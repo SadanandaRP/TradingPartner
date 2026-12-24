@@ -2594,12 +2594,12 @@ def request_candle_rebuild() -> bool:
 
 def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
                            include_volume_diagnostics: bool = True) -> dict:
-    """Take a generation-consistent price snapshot and optionally inspect volume.
+    """Build a generation-consistent Candle Store read bundle for scanner use.
 
     Price/source validity controls whether completed socket candles can reach
     candidate screening. The scanner can defer volume attribution until a
-    symbol is selected for its watchlist. This is a read-only snapshot option;
-    it does not touch tick ingestion or candle construction.
+    symbol is selected for its watchlist. This read path never touches tick
+    ingestion or candle construction.
     Reconnects, missing bars, and snapshot races still fail closed.
     """
     from core.time_utils import IST, epoch_ist_date
@@ -2677,7 +2677,7 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
             stamp = int(row["timestamp"])
             supplied = provided_current.get(stamp)
             if supplied is None:
-                reason = "SCANNER_5M_SNAPSHOT_MISSING_CANONICAL_FEED_BAR"
+                reason = "CANDLE_STORE_5M_MISSING_CANONICAL_LIVE_BAR"
                 break
             try:
                 if any(
@@ -2685,10 +2685,10 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
                                      rel_tol=0.0, abs_tol=1e-9)
                     for field in ("open", "high", "low", "close", "volume")
                 ):
-                    reason = "SCANNER_5M_SNAPSHOT_DIFFERS_FROM_CANONICAL_FEED"
+                    reason = "CANDLE_STORE_5M_CANONICAL_LIVE_BAR_MISMATCH"
                     break
             except (KeyError, TypeError, ValueError, OverflowError):
-                reason = "SCANNER_5M_SNAPSHOT_INVALID_CANONICAL_BAR"
+                reason = "CANDLE_STORE_5M_INVALID_CANONICAL_BAR"
                 break
     if reason:
         return {
@@ -2718,7 +2718,7 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
         "historical_15m_count": len(historical_15m),
         "candles_5m": list(five_minute_history or []),
         "candles_15m": combined_15m,
-        "source": "FYERS_REST_HISTORY_PLUS_CANONICAL_WEBSOCKET_CANDLES",
+        "source": "CANDLE_STORE_HISTORY_PLUS_CANONICAL_WEBSOCKET_CANDLES",
         "observed_at": observed_at.isoformat(),
         "live_orders_enabled": False, "entry_authorized": False,
     }
@@ -2856,45 +2856,6 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
     return result
 
 
-def strategy_15m_snapshot(symbol: str, five_minute_history=None, *, now=None):
-    """Read historical and current-session 15m bars from Candle Store only."""
-    from core.time_utils import IST, epoch_ist_date
-    from services.candle_store import read_candles
-
-    observed_at = now or datetime.now(timezone.utc)
-    if observed_at.tzinfo is None or observed_at.utcoffset() is None:
-        raise ValueError("now must be timezone-aware")
-    session_date = observed_at.astimezone(IST).date()
-    with _LOCK:
-        socket_usable = bool(
-            _state.get("connected")
-            and not _state.get("recovery_required")
-            and not _state.get("reconnect_gap_detected")
-        )
-    is_index = symbol in _INDEX_SYMBOLS
-    rows = read_candles(symbol, 15, now_epoch=observed_at.timestamp())
-    accepted = []
-    for row in rows:
-        try:
-            stamp = int(row["timestamp"])
-            if epoch_ist_date(stamp) < session_date:
-                accepted.append(row)
-                continue
-            if not socket_usable:
-                continue
-            if row.get("all_constituents_socket_observed") is not True:
-                continue
-            if int(row.get("ticks") or 0) <= 0:
-                continue
-            if row.get("volume_integrity_invalidated") is True:
-                continue
-            if not is_index and row.get("volume_baseline_valid") is not True:
-                continue
-            accepted.append(row)
-        except (KeyError, TypeError, ValueError, OverflowError):
-            continue
-    accepted.sort(key=lambda row: int(row["timestamp"]))
-    return accepted
 
 
 def _history_derived_15m_quality(symbol: str, *, now_epoch: float) -> dict:
