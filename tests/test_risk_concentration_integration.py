@@ -34,7 +34,7 @@ def test_second_position_requires_observed_pairwise_correlation(tmp_path,monkeyp
 def test_entry_fails_closed_when_portfolio_liquidity_observations_are_missing(tmp_path,monkeypatch):
     _setup(tmp_path,monkeypatch)
     result=assess_new_entry(1,"100","99",[],equity="20000",target_price="102",
-        side="LONG",symbol="RELIANCE",sector="ENERGY")
+        side="LONG",symbol="RELIANCE",sector="ENERGY",atr14="0.5")
     assert result["approved"] is False
     assert "PORTFOLIO_LIQUIDITY_DATA_UNAVAILABLE" in result["reasons"]
 
@@ -63,7 +63,7 @@ def test_liquidity_capacity_never_rounds_sub_share_participation_up():
 def test_gross_two_to_one_setup_is_rejected_when_net_ratio_falls_below_two(tmp_path,monkeypatch):
     _setup(tmp_path,monkeypatch)
     result=assess_new_entry(1,"100","99",[],equity="20000",target_price="102",
-        side="LONG",symbol="RELIANCE",sector="ENERGY",
+        side="LONG",symbol="RELIANCE",sector="ENERGY",atr14="0.5",
         liquidity_positions=[{"symbol":"RELIANCE","side":"LONG","quantity":1,
             "exit_depth_quantity":100,"observed_5m_volume":"1000"}],observed_spread_bps="5")
     assert result["approved"] is False
