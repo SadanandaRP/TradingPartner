@@ -267,7 +267,7 @@ def test_independent_structure_evidence_rejects_misaligned_intraday_rows():
 @pytest.mark.parametrize("signal,future,reason", [
     ({"side": "SIDE", "entry_price": "100", "stop_loss": "99"}, [], "INVALID_SIGNAL_SIDE"),
     ({"side": "LONG", "entry_price": "100", "stop_loss": "100"}, [], "INVALID_OUTCOME_RISK_OR_COSTS"),
-    ({"side": "LONG", "entry_price": "100", "stop_loss": "99"}, [], "INITIAL_STOP_ON_WRONG_SIDE"),
+    ({"side": "LONG", "entry_price": "100", "stop_loss": "101"}, [], "INITIAL_STOP_ON_WRONG_SIDE"),
 ])
 def test_two_r_outcome_rejects_invalid_side_risk_and_stop(signal, future, reason):
     with pytest.raises(ValueError, match=reason):
