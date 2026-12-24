@@ -166,14 +166,10 @@
  </div>
 
  <article class="candles-workspace-panel">
-  <div class="candles-section-heading">
-   <div><div class="candles-section-index">01 / BUILDER EXECUTION</div><h3>Event-driven candle pipeline</h3><p>Completed 1m events feed the isolated 5m accumulator. Committed 5m Candle Store rows feed the 15m accumulator. Validation runs separately.</p></div>
-   <div class="candles-engine-state"><span class="candles-engine-led"></span><b id="candle-build-mode">EVENT-DRIVEN</b></div>
-  </div>
   <div class="candles-feed-progress">
-   <div class="candles-feed-progress-heading"><b>OVERALL CANDLE-FEED PROGRESS</b><strong id="candle-build-overall">0 / — · 0.0%</strong></div>
-   <div class="candles-feed-progress-track" role="progressbar" aria-label="Overall candle construction progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="candle-build-overall-fill"></div></div>
-   <div class="candles-feed-progress-foot"><span id="candle-build-progress-detail">Completed 1m events → 5m commits → 15m commits</span><span>1M INPUTS PROCESSED · 5M/15M COMMITTED · NOT READINESS</span></div>
+   <div class="candles-feed-progress-heading"><b>READ-ONLY CANDLE VALIDATION PROGRESS</b><strong id="candle-build-overall">0 / — · 0.0%</strong></div>
+   <div class="candles-feed-progress-track" role="progressbar" aria-label="Read-only candle validation progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="candle-build-overall-fill"></div></div>
+   <div class="candles-feed-progress-foot"><span id="candle-build-progress-detail">Symbols checked · 1M / 5M / 15M</span><span>VALIDATION AUDIT PROGRESS · NOT FEED READINESS</span></div>
   </div>
   <div class="candles-execution-strip">
    <div class="candles-execution-cell candles-execution-wide"><small>AGGREGATION WORKER</small><b id="candle-build-active">Waiting for completed 1m events</b></div>
