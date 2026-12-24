@@ -53,6 +53,7 @@ jobs:
           tests/test_paper_broker_limits.py::test_manual_paper_stop_policy_enforces_atr_floor_and_1_5_percent_cap
           tests/test_candle_quality_coverage.py
           tests/test_risk_budget.py
+          tests/test_risk_concentration_integration.py
           tests/test_strategy_engine.py
           tests/test_execution_management_policy.py
           tests/test_paper_readiness_acceptance.py::test_legacy_position_margin_migration_defaults_to_cash_funded
