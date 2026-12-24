@@ -523,6 +523,7 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                 socket_count = 0
                 history_count = 0
                 socket_latest = None
+                socket_earliest = None
                 history_latest = None
                 history_current_count = 0
                 history_current_latest = None
@@ -537,6 +538,11 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                     if source == "FYERS_SOCKET_CANDLE_BUILDER":
                         socket_count += 1
                         socket_latest = row
+                        if (
+                            socket_earliest is None
+                            or int(row.get("timestamp", 0)) < int(socket_earliest.get("timestamp", 0))
+                        ):
+                            socket_earliest = row
                     elif source == "FYERS_HISTORY_BOOTSTRAP":
                         history_count += 1
                         history_latest = row
@@ -568,6 +574,7 @@ def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None
                         latest and latest.get("all_constituents_socket_observed") is True
                     ),
                     "latest_quality": deepcopy(latest.get("quality")) if latest else None,
+                    "socket_earliest_completed_timestamp": socket_earliest.get("timestamp") if socket_earliest else None,
                     "socket_latest_completed_timestamp": socket_latest.get("timestamp") if socket_latest else None,
                     "socket_latest_completed_age_seconds": (
                         round(now - (int(socket_latest["timestamp"]) + minutes * 60), 3)
