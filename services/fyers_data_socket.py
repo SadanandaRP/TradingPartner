@@ -3094,7 +3094,7 @@ def snapshot():
                 else "QUEUED_FOR_STORE" if processed_id != publication_id
                 else "STORE_REJECTED_ROWS" if int(processed.get("rejected_rows") or 0) > 0
                 else "STORE_TIMESTAMP_MISMATCH"
-                if processed.get("latest_output_timestamp") != submitted.get("latest_output_timestamp")
+                if processed.get("stored_output_timestamp") != submitted.get("latest_output_timestamp")
                 else "STORED"
             )
             publication_lag_ms = None
@@ -3115,7 +3115,7 @@ def snapshot():
                 "publication_id": publication_id,
                 "publication_submitted_at": submitted.get("submitted_at"),
                 "store_acknowledged_at": processed.get("processed_at") if processed_id == publication_id else None,
-                "store_acknowledged_timestamp": processed.get("latest_output_timestamp") if processed_id == publication_id else None,
+                "store_acknowledged_timestamp": processed.get("stored_output_timestamp") if processed_id == publication_id else None,
                 "store_inserted_rows": processed.get("inserted_rows") if processed_id == publication_id else None,
                 "store_corrected_rows": processed.get("corrected_rows") if processed_id == publication_id else None,
                 "store_duplicate_rows": processed.get("duplicate_rows") if processed_id == publication_id else None,
