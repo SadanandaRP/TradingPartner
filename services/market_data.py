@@ -498,6 +498,46 @@ def validate_executable_exit_quote(snapshot: dict, *, symbol: str, side: str,
 
 
 
+def validate_entry_top_of_book_depth(quote: dict, depth: dict | None, *, side: str,
+                                     quantity: int, max_age_seconds: float = 15) -> dict:
+    """Require fresh socket L2 at the L1 executable price with enough top-level size."""
+    reasons = []
+    if side not in {"LONG", "SHORT"} or not isinstance(quantity, int) or isinstance(quantity, bool) or quantity <= 0:
+        return {"valid": False, "reasons": ["ENTRY_DEPTH_INPUT_INVALID"]}
+    if not isinstance(quote, dict) or quote.get("source") != "FYERS_QUOTE_SNAPSHOT_STORE":
+        return {"valid": False, "reasons": ["ENTRY_QUOTE_SNAPSHOT_PROVENANCE_INVALID"]}
+    if not isinstance(depth, dict) or depth.get("valid") is not True or depth.get("source") != "FYERS_DEPTH_SOCKET":
+        return {"valid": False, "reasons": ["ENTRY_SOCKET_DEPTH_UNAVAILABLE"]}
+    age = quote_age_seconds(depth.get("received_at"))
+    if age is None or age < 0 or age > max_age_seconds:
+        reasons.append("ENTRY_SOCKET_DEPTH_STALE")
+    try:
+        bid, ask = Decimal(str(quote.get("bid"))), Decimal(str(quote.get("ask")))
+        depth_bid, depth_ask = Decimal(str(depth.get("bid"))), Decimal(str(depth.get("ask")))
+        if not all(v.is_finite() and v > 0 for v in (bid, ask, depth_bid, depth_ask)) or bid > ask:
+            reasons.append("ENTRY_DEPTH_PRICES_INVALID")
+        elif bid != depth_bid or ask != depth_ask:
+            reasons.append("ENTRY_DEPTH_BEST_PRICE_MISMATCH")
+        levels = depth.get("asks" if side == "LONG" else "bids")
+        if not isinstance(levels, list) or not levels:
+            reasons.append("ENTRY_DEPTH_LEVELS_MISSING")
+            top_price, top_size = None, 0
+        else:
+            top_price = Decimal(str(levels[0].get("price")))
+            top_size = int(levels[0].get("size") or 0)
+            expected = ask if side == "LONG" else bid
+            if not top_price.is_finite() or top_price != expected:
+                reasons.append("ENTRY_DEPTH_EXECUTABLE_PRICE_MISMATCH")
+            if top_size < quantity:
+                reasons.append("ENTRY_TOP_OF_BOOK_SIZE_INSUFFICIENT")
+    except (InvalidOperation, TypeError, ValueError, AttributeError, OverflowError):
+        top_price, top_size = None, 0
+        reasons.append("ENTRY_DEPTH_LEVEL_INVALID")
+    return {"valid": not reasons, "reasons": list(dict.fromkeys(reasons)),
+            "depth_age_seconds": age, "top_price": str(top_price) if top_price is not None else None,
+            "top_size": top_size, "required_quantity": quantity}
+
+
 def fetch_live_quotes(symbols: Iterable[str] | None = None) -> list[dict]:
     requested = list(dict.fromkeys(canonical_symbol(s) for s in (symbols or WATCHLIST.keys())))
     if not requested:
