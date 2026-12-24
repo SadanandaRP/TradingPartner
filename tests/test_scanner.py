@@ -54,6 +54,8 @@ def _fyers_master_payload(session_date):
         rows[ticker] = {
             "symTicker": ticker, "exchange": 10, "segment": 10,
             "exInstType": 0, "tradeStatus": 1, "tickSize": "0.05",
+            "exSeries": "EQ", "asmGsmVal": "", "upperPrice": "110",
+            "lowerPrice": "90", "previousClose": "100", "isCasEligible": True,
             "lastUpdate": session_date,
         }
     return rows
@@ -79,6 +81,9 @@ def test_instrument_master_auto_refreshes_from_official_fyers_json(tmp_path, mon
     assert result["active_equity_count"] == 500
     from services.market_data import WATCHLIST
     assert len(result["tick_sizes"]) == len(WATCHLIST)
+    assert len(result["security_controls"]) == len(WATCHLIST)
+    assert result["security_controls_missing"] == []
+    assert result["security_controls"]["RELIANCE"]["series"] == "EQ"
     assert path.is_file()
 
 
@@ -126,6 +131,7 @@ def test_instrument_master_keeps_available_symbols_when_watchlist_member_is_miss
     assert result["valid"] is True
     assert "RELIANCE" not in result["tick_sizes"]
     assert "RELIANCE" in result["missing_watchlist_symbols"]
+    assert "RELIANCE" in result["security_controls_missing"]
     assert len(result["tick_sizes"]) == len(WATCHLIST) - 1
 
 def test_trailing_sessions_validate_actual_regular_session_timestamps():
