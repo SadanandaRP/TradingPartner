@@ -192,6 +192,16 @@ def _symbol_sync_diagnostics(symbol, processed):
     }
 
 
+def _configured_symbols():
+    """Return the configured market universe independently of stored candle rows."""
+    from services.market_data import WATCHLIST
+    return tuple(dict.fromkeys((
+        *WATCHLIST.values(),
+        "NSE:NIFTY50-INDEX",
+        "NSE:INDIAVIX-INDEX",
+    )))
+
+
 def snapshot():
     from services.candle_store import health as candle_store_health
     store = candle_store_health()
@@ -205,6 +215,18 @@ def snapshot():
     with _LOCK:
         result = dict(_STATE)
         symbols = {key: dict(value) for key, value in _STATE["symbols"].items()}
+        # Keep the full configured universe visible even before its first
+        # Candle Store publication. Store membership is not instrument
+        # registration and must not determine the monitor's row count.
+        for key in _configured_symbols():
+            symbols.setdefault(key, {
+                "symbol": key,
+                "status": "WAITING",
+                "history_seed_status": "WAITING",
+                "readiness_reason": "WAITING_FOR_CANDLE_STORE_PUBLICATION",
+                "entry_authorized": False,
+                "live_orders_enabled": False,
+            })
         for key in _STORE_DIAGNOSTICS:
             symbols.setdefault(key, {"symbol": key, "status": "WAITING"})
         result["worker_alive"] = bool(_THREAD and _THREAD.is_alive())
@@ -277,7 +299,21 @@ def _poll_candle_store_updates():
         or int(health.get("queue_depth") or 0) > 1024
     ):
         return
-    for symbol in known_symbols():
+    # Register configured symbols before any candle exists. Poll both this
+    # roster and any additional symbols already represented in the store.
+    configured = _configured_symbols()
+    with _LOCK:
+        for symbol in configured:
+            _STATE["symbols"].setdefault(symbol, {
+                "symbol": symbol,
+                "status": "WAITING",
+                "history_seed_status": "WAITING",
+                "readiness_reason": "WAITING_FOR_CANDLE_STORE_PUBLICATION",
+                "entry_authorized": False,
+                "live_orders_enabled": False,
+            })
+    symbols_to_poll = tuple(dict.fromkeys((*configured, *known_symbols())))
+    for symbol in symbols_to_poll:
         revision = read_revision(symbol)
         with _LOCK:
             known_revision = int(_STORE_REVISIONS.get(symbol) or 0)
