@@ -25,7 +25,7 @@
 - Missing, invalid, duplicate-conflicting, or out-of-order constituents block that aggregate. No synthetic candle is created.
 - A repeated identical 1m event is idempotent. A conflicting revision of an already completed 1m timestamp is rejected and reported.
 - The 5m volume evidence collected by the existing socket-side observation logic is carried as detached metadata. The aggregation worker does not read or modify socket volume state.
-- Queue overflow is latched in aggregation diagnostics. A bounded recovery buffer and periodic Candle Store revision reconciliation recover missed events where the 1m row was committed.
+- Queue overflow is latched in aggregation diagnostics. Periodic revision-based Candle Store reconciliation recovers missed events from committed 1m rows; unaccepted 1m store submissions are retried by the existing finalizer handoff.
 - The 15m accumulator consumes only committed 5m Candle Store rows; it never reads ticks or reconstructs 5m independently.
 - Candle Store publication is asynchronous. The aggregation worker tracks pending publications and waits for commit visibility before advancing the 5m-to-15m dependency.
 - Feed-generation fencing prevents rows from an earlier socket generation from being combined with the current generation.
@@ -43,7 +43,7 @@ The repeated derived-timeframe scan/rebuild path was removed from `services/fyer
 
 ## Operational diagnostics
 
-The socket snapshot now includes `candle_aggregation` with worker health, queue depth, pending/recovery work, 5m/15m committed counts, per-symbol last timestamps, blockers, and the declared dependency sources. The existing Candle Store publication chain remains the authority for confirming that an output was committed.
+The socket snapshot now includes `candle_aggregation` with worker health, queue depth, overflow latch, pending publications, 5m/15m committed counts, per-symbol last timestamps, blockers, and the declared dependency sources. The existing Candle Store publication chain remains the authority for confirming that an output was committed.
 
 ## Verification status
 
