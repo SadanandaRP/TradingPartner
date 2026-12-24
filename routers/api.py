@@ -368,9 +368,36 @@ def _next_dashboard_depth_symbol():
 
 @router.get('/quotes/depth/next')
 def next_dashboard_depth():
- return {"status":"DIAGNOSTICS_UNAVAILABLE","retry_after_seconds":None,"item":None,
-  "reason":"Depth diagnostics are disabled in strict lock-isolated mode; no live quote or socket state is read.",
-  "socket_lock_acquired":False,"entry_authorized":False}
+ """Return one detached depth-store row; never dispatch REST or touch socket internals."""
+ if _scanner_priority_active():
+  return {"status":"THROTTLED","retry_after_seconds":None,"item":None,
+   "reason":"Scanner priority is active; dashboard depth rotation is paused.",
+   "entry_authorized":False,"live_orders_enabled":False}
+ symbol,wait=_next_dashboard_depth_symbol()
+ if symbol is None:
+  return {"status":"THROTTLED","retry_after_seconds":wait,"item":None,
+   "reason":"Dashboard depth rotation is rate-limited.",
+   "entry_authorized":False,"live_orders_enabled":False}
+ try:
+  from services.quote_snapshot_store import read_depths
+  depth=read_depths([symbol],max_age_seconds=15).get(symbol)
+ except Exception as exc:
+  return {"status":"UNAVAILABLE","retry_after_seconds":_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS,
+   "item":None,"reason":"QUOTE_SNAPSHOT_DEPTH_STORE_UNAVAILABLE:"+type(exc).__name__,
+   "entry_authorized":False,"live_orders_enabled":False}
+ if not depth or depth.get("valid") is not True:
+  return {"status":"WAITING_FOR_DEPTH","retry_after_seconds":_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS,
+   "item":{"symbol":display_symbol(symbol),"fyers_symbol":symbol,"depth_valid":False},
+   "reason":"No fresh validated socket depth is available for this symbol.",
+   "entry_authorized":False,"live_orders_enabled":False}
+ return {"status":"VALID","retry_after_seconds":_DASHBOARD_DEPTH_MIN_INTERVAL_SECONDS,
+  "item":{"symbol":display_symbol(symbol),"fyers_symbol":symbol,
+   "bid":depth.get("bid"),"ask":depth.get("ask"),
+   "bid_levels":depth.get("bids",[]),"ask_levels":depth.get("asks",[]),
+   "bid_top_qty":depth.get("bid_size"),"ask_top_qty":depth.get("ask_size"),
+   "received_at":depth.get("received_at"),"depth_source":"FYERS_DEPTH_SOCKET",
+   "depth_valid":True,"depth_fresh":True},
+  "reason":None,"entry_authorized":False,"live_orders_enabled":False}
 
 @router.get('/config/universe')
 def stock_universe_configuration():
