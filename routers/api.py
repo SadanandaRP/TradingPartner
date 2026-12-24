@@ -1,5 +1,5 @@
 import csv,io,json,time
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from datetime import datetime,timezone
 from fastapi import APIRouter,HTTPException
 from fastapi.responses import PlainTextResponse,Response,StreamingResponse
