@@ -155,6 +155,8 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         contract = entry_metadata["execution_contract"]
         if contract.get("contract_version") != "1":
             raise ValueError("STRATEGY_ENTRY_EXECUTION_CONTRACT_VERSION_INVALID")
+        if contract.get("quote_source") != quote_snapshot.get("source"):
+            raise ValueError("STRATEGY_ENTRY_EXECUTION_CONTRACT_QUOTE_PROVENANCE_MISMATCH")
         expected_contract = {
             "side": side,
             "entry_price": entry,
