@@ -99,15 +99,13 @@ def recover_symbols(
         for symbol in requested:
             for resolution in selected_resolutions:
                 try:
-                    from services.fyers_data_socket import candle_snapshot, history_bootstrap_snapshot
-                    if resolution == "1":
-                        before = {
-                            int(row["timestamp"])
-                            for row in candle_snapshot(symbol, 1, completed_only=False)
-                            if row.get("timestamp") is not None
-                        }
-                    else:
-                        before = int(history_bootstrap_snapshot(symbol, int(resolution))["completed_candles"])
+                    from services.candle_store import read_candles
+                    before = {
+                        int(row["timestamp"])
+                        for row in read_candles(
+                            symbol, int(resolution), completed_only=False,
+                        )
+                    }
                     rows = fetch_history(
                         symbol,
                         resolution,
@@ -117,16 +115,15 @@ def recover_symbols(
                         budget_wait_seconds=budget_wait_seconds,
                     )
                     provider_count = len(rows)
-                    if resolution == "1":
-                        after = {
-                            int(row["timestamp"])
-                            for row in candle_snapshot(symbol, 1, completed_only=False)
-                            if row.get("timestamp") is not None
-                        }
-                        added = len(after - before)
-                    else:
-                        after = int(history_bootstrap_snapshot(symbol, int(resolution))["completed_candles"])
-                        added = max(0, after - before)
+                    # This opt-in legacy utility refreshes FYERS history cache
+                    # only. It is not authorized to publish into Candle Store.
+                    after = {
+                        int(row["timestamp"])
+                        for row in read_candles(
+                            symbol, int(resolution), completed_only=False,
+                        )
+                    }
+                    added = len(after - before)
                     provider_total += provider_count
                     newly_added_total += added
                     completed += 1
@@ -136,7 +133,8 @@ def recover_symbols(
                         "status": "SUCCESS" if provider_count else "EMPTY",
                         "provider_candles": provider_count,
                         "newly_added_candles": added,
-                        "source": "FYERS_HISTORY",
+                        "source": "FYERS_HISTORY_CACHE_ONLY",
+                        "store_ingested": False,
                     })
                 except (MarketDataUnavailable, ValueError) as exc:
                     failed += 1
@@ -147,9 +145,6 @@ def recover_symbols(
                         "candles": 0,
                         "reason": str(exc),
                     })
-        if any(row["resolution"] == "1" and row["provider_candles"] > 0 for row in results):
-            from services.fyers_data_socket import request_candle_rebuild
-            request_candle_rebuild()
     finally:
         _RUN_LOCK.release()
 
