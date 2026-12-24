@@ -574,7 +574,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 strategy_payload={"position_id":pid,"symbol":symbol,"side":side,
                     "quantity":qty,"source":"FYERS","mode":"PAPER"}
                 for field in ("score","module_scores","indicators","risk_checks","runway_r",
-                              "cost_economics","portfolio_risk","execution_contract"):
+                              "cost_economics","portfolio_risk","execution_contract","market_context"):
                     if field in metadata:strategy_payload[field]=metadata[field]
                 strategy_ev=append_event_in_transaction(db,"STRATEGY_PAPER_ENTRY",strategy_payload)
             db.execute("COMMIT")
