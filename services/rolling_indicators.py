@@ -58,34 +58,32 @@ def _required_indicators_available(state):
 
 
 def _validate_seed_series(rows, interval_seconds, minimum_rows, label):
-    """Validate Candle Store history before it is allowed to seed rolling state."""
+    """Validate individual completed candles; report gaps without discarding valid history.
+
+    Missing intervals are not fabricated and do not invalidate an otherwise
+    usable indicator seed. Timestamp gaps remain visible in the rolling
+    diagnostics and are handled by advancing state only on observed candles.
+    """
     if len(rows) < minimum_rows:
         return f"{label}_INSUFFICIENT: {len(rows)}<{minimum_rows}"
     stamps = []
-    by_day = {}
     for row in rows:
         try:
             stamp = int(row["timestamp"])
             op, high, low, close, volume = (
                 Decimal(str(row[key])) for key in ("open", "high", "low", "close", "volume")
             )
+            values = (op, high, low, close, volume)
             if (row.get("complete") is not True or stamp % interval_seconds
+                    or not all(value.is_finite() for value in values)
                     or min(op, high, low, close) <= 0 or volume < 0
                     or high < max(op, close, low) or low > min(op, close, high)):
                 return f"{label}_INVALID_CANDLE:{stamp}"
             stamps.append(stamp)
-            by_day.setdefault(epoch_ist_date(stamp), []).append(stamp)
         except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
             return f"{label}_MALFORMED_CANDLE"
     if stamps != sorted(stamps) or len(stamps) != len(set(stamps)):
         return f"{label}_TIMESTAMPS_NOT_UNIQUE_AND_ORDERED"
-    for day, day_stamps in by_day.items():
-        from core.time_utils import IST
-        local = datetime.fromtimestamp(day_stamps[0], IST)
-        if (local.hour, local.minute) != (9, 15):
-            return f"{label}_SESSION_START_MISALIGNED:{day}"
-        if any(right - left != interval_seconds for left, right in zip(day_stamps, day_stamps[1:])):
-            return f"{label}_SESSION_GAP:{day}"
     return None
 
 
@@ -443,7 +441,7 @@ def get_indicator_snapshot(symbol):
 
 
 def _history_seed(symbol):
-    """Read prior-session 5m/15m history exclusively from Candle Store."""
+    """Read completed historical 5m/15m candles, including today's history, from Candle Store."""
     from core.time_utils import IST
     from services.candle_store import read_bundle
     today = datetime.now(IST).date()
@@ -462,15 +460,18 @@ def _history_seed(symbol):
     store_bundle = read_bundle(symbol, timeframes=(5, 15))
     five_rows = store_bundle["5m"]
     fifteen_rows = store_bundle["15m"]
+    # Include completed current-session history as well as prior sessions.
+    # The preload source remains distinct from socket-built rows; live rows are
+    # merged later and take precedence at matching timestamps. This lets VWAP
+    # start from the session's first available completed historical candle
+    # after a mid-session application start.
     regular_five = [
         row for row in five_rows
         if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
-        and datetime.fromtimestamp(int(row["timestamp"]), IST).date() < today
     ]
     regular_fifteen = [
         row for row in fifteen_rows
         if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
-        and datetime.fromtimestamp(int(row["timestamp"]), IST).date() < today
     ]
     regular_five.sort(key=lambda row: int(row["timestamp"]))
     regular_fifteen.sort(key=lambda row: int(row["timestamp"]))
@@ -731,14 +732,9 @@ def _calculate_unlocked(payload):
         readiness_reason = "INDICATOR_WARMUP_INCOMPLETE"
     elif not same_session_date:
         readiness_reason = "LATEST_CANDLES_NOT_FROM_CURRENT_IST_SESSION"
-    elif not _session_prefix_complete(
-        list(state.five_rows_by_timestamp.values()), 300, now_local.date(),
-    ):
-        readiness_reason = "LIVE_GENERATION_5M_CONTINUITY_INCOMPLETE"
-    elif not _session_prefix_complete(
-        list(state.fifteen_rows_by_timestamp.values()), 900, now_local.date(),
-    ):
-        readiness_reason = "LIVE_GENERATION_15M_CONTINUITY_INCOMPLETE"
+    # Gaps are reported in five_minute_gaps/fifteen_minute_gaps diagnostics.
+    # They do not invalidate indicator state by themselves: no synthetic bars
+    # are inserted, and Wilder/EMA state advances only on actual completed rows.
     elif in_regular_session and (
         five_age is None or five_age < -2 or five_age > 600
         or latest_five_timestamp < (
