@@ -2703,6 +2703,8 @@ def snapshot():
             "queue_depth": int(aggregation_state.get("queue_depth") or 0),
             "last_1m_timestamp": aggregation_symbol.get("last_1m_timestamp"),
             "last_blocker": aggregation_symbol.get("last_blocker"),
+            "five_minute_last_blocker": aggregation_symbol.get("five_minute_last_blocker"),
+            "fifteen_minute_last_blocker": aggregation_symbol.get("fifteen_minute_last_blocker"),
             "five_minute_status": aggregation_symbol.get("five_minute_status"),
             "five_minute_bucket_timestamp": aggregation_symbol.get("five_minute_bucket_timestamp"),
             "five_minute_expected_next_timestamp": aggregation_symbol.get("five_minute_expected_next"),
