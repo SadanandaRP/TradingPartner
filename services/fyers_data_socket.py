@@ -2640,6 +2640,23 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
             "entry_authorized": False, "live_orders_enabled": False,
         }
 
+    if state["connected"] and (
+        int(store_bundle.get("5m_generation") or 0) != state["feed_generation"]
+        or (
+            symbol != "NSE:INDIAVIX-INDEX"
+            and int(store_bundle.get("15m_generation") or 0) != state["feed_generation"]
+        )
+    ):
+        return {
+            "synchronized": False, "status": "BLOCKED",
+            "reason": "CANDLE_STORE_AWAITING_CURRENT_FEED_GENERATION",
+            "feed_generation": state["feed_generation"],
+            "store_5m_generation": store_bundle.get("5m_generation"),
+            "store_15m_generation": store_bundle.get("15m_generation"),
+            "candles_5m": list(local_5m), "candles_15m": [],
+            "entry_authorized": False, "live_orders_enabled": False,
+        }
+
     def eligible_current(rows, minutes):
         accepted = []
         for row in rows:
