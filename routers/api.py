@@ -916,7 +916,7 @@ def gold_dashboard_snapshot():
     """Read-only operational snapshot for the enhanced control-centre UI."""
     with connect() as db:
         position_rows=[dict(r) for r in db.execute(
-            "SELECT position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,closed_at,gross_pnl,net_pnl,exit_price FROM positions ORDER BY opened_at DESC LIMIT 250"
+            "SELECT position_id,symbol,side,quantity,entry_price,stop_loss,target_price,status,opened_at,closed_at,gross_pnl,net_pnl,exit_price,mis_leverage_factor FROM positions ORDER BY opened_at DESC LIMIT 250"
         )]
         event_rows=[dict(r) for r in db.execute(
             "SELECT seq,event_type,payload,created_at FROM journal ORDER BY seq DESC LIMIT 250"
@@ -946,7 +946,17 @@ def gold_dashboard_snapshot():
     active_risk,risk_issues=active_position_stop_risk(risk_positions)
     gross_open_exposure=sum((Decimal(str(p["entry_price"]))*Decimal(str(p["quantity"]))
         for p in open_rows),Decimal("0"))
-    simulated_margin_used=gross_open_exposure/MIS_MAX_LEVERAGE
+    simulated_margin_used=Decimal("0")
+    for position in open_rows:
+        try:
+            position_leverage=Decimal(str(position.get("mis_leverage_factor") or "1.00"))
+        except (InvalidOperation,TypeError,ValueError):
+            position_leverage=Decimal("1.00")
+            risk_issues.append("OPEN_POSITION_MIS_LEVERAGE_STATE_INVALID")
+        if not position_leverage.is_finite() or position_leverage<1 or position_leverage>MIS_MAX_LEVERAGE:
+            position_leverage=Decimal("1.00")
+            risk_issues.append("OPEN_POSITION_MIS_LEVERAGE_STATE_INVALID")
+        simulated_margin_used += Decimal(str(position["entry_price"]))*Decimal(str(position["quantity"]))/position_leverage
     daily=daily_paper_stats()
     daily_pnl=daily.get("realized_net_pnl",Decimal("0"))
     daily_unrealized=daily.get("session_unrealized_net_pnl",Decimal("0"))
@@ -1006,9 +1016,6 @@ def gold_dashboard_snapshot():
             if daily.get("peak_drawdown_pct") is not None else None),
         "risk_data_status":"INSUFFICIENT_DATA" if risk_data_issues or not daily.get("journal_available") else "ESTIMATED_FROM_PAPER_LEDGER",
         "risk_data_issues":list(dict.fromkeys(risk_data_issues)),
-        "gross_open_exposure":str(gross_open_exposure),
-        "simulated_margin_used":str(simulated_margin_used),
-        "simulated_margin_remaining":str(max(Decimal("0"),simulated_margin_cap-simulated_margin_used)) if simulated_margin_cap is not None else None,
         "policy":{"mis_product_type":"INTRADAY","mis_max_leverage":str(MIS_MAX_LEVERAGE),
             "margin_utilization_cap_pct":str(CASH_UTILIZATION_CAP*Decimal("100")),
             "risk_per_trade_pct":str(RISK_PER_TRADE_PCT),"daily_loss_limit_pct":str(DAILY_LOSS_LIMIT_PCT),
