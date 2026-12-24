@@ -1821,6 +1821,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                     "indicators":signal.get("indicators",{}),"risk_checks":signal.get("risk_checks",{}),
                     "runway_r":signal.get("runway_r"),"cost_economics":executable_economics,
                     "portfolio_risk":portfolio_risk,"execution_contract":order_terms,
+                    "security_control":policy.get("security_control"),
                     "market_context":{"regime":market_context.get("regime"),
                         "entries_allowed":market_context.get("entries_allowed"),
                         "hysteresis":market_context.get("hysteresis"),
