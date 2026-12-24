@@ -435,6 +435,12 @@ def paper_trade_monitor():
   "management_actions_cycle_at":guardian_state.get("last_cycle_at"),
   "management_actions_cycles_completed":guardian_state.get("cycles_completed",0),
   "management_actions_worker_status":guardian_state.get("status","STOPPED"),
+  "guardian_risk_snapshot_status":guardian_state.get("risk_snapshot_status"),
+  "guardian_risk_snapshot_at":guardian_state.get("risk_snapshot_at"),
+  "guardian_peak_equity":guardian_state.get("peak_equity"),
+  "guardian_peak_drawdown_pct":guardian_state.get("peak_drawdown_pct"),
+  "guardian_peak_drawdown_active":guardian_state.get("peak_drawdown_active"),
+  "guardian_risk_snapshot_error":guardian_state.get("risk_snapshot_error"),
   "chart_feed":{
    "source":"CANDLE_STORE_READ_ONLY","interval":"1m","connected":None,
    "store_status":store_state.get("status"),
