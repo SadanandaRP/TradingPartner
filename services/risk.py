@@ -268,6 +268,9 @@ def active_position_stop_risk(positions, *, include_details=False):
                 raise ValueError("invalid open position risk fields")
             if qty != qty.to_integral_value():
                 raise ValueError("open position quantity must be an integer")
+            tick_size=p.get("tick_size")
+            if tick_size is None:
+                raise ValueError("open position instrument tick size unavailable")
             initial_r=abs(entry-initial)
             if initial_r<=0:
                 raise ValueError("initial stop distance unavailable")
@@ -286,7 +289,7 @@ def active_position_stop_risk(positions, *, include_details=False):
             economics=stop_risk_rupees(
                 entry_price=entry,stop_price=effective_stop,quantity=int(qty),side=side,
                 spread_pct=spread,slippage_multiplier=p.get("stop_slippage_multiplier"),
-                tick_size=p.get("tick_size"),
+                tick_size=tick_size,
             )
             total+=Decimal(str(economics["risk_rupees"]))
         except (KeyError,TypeError,ValueError,ArithmeticError):
