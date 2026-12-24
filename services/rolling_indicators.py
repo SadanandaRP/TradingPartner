@@ -248,8 +248,11 @@ def _poll_candle_store_updates():
     """Poll full read-only store snapshots and enqueue changed symbols for calculation."""
     if _STOP.is_set():
         return
-    from services.candle_store import known_symbols, read_bundle
+    from services.candle_store import known_symbols, read_bundle, read_revision
     for symbol in known_symbols():
+        revision = read_revision(symbol)
+        if revision <= int(_STORE_REVISIONS.get(symbol) or 0):
+            continue
         bundle = read_bundle(symbol)
         revision = int(bundle.get("store_revision") or 0)
         if revision <= int(_STORE_REVISIONS.get(symbol) or 0):
