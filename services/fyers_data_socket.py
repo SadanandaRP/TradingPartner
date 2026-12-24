@@ -732,8 +732,6 @@ def _validate_completed_candles(symbols, *, now_epoch):
             last_pass_failed_symbols={"1m": [], "5m": [], "15m": []},
         )
         current_feed_generation = int(_state.get("feed_generation") or 0)
-        with _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK:
-            _CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
         candle_copy = {
             (symbol, 1): [
                 dict(row) for row in _candles.get((symbol, 1), {}).values()
@@ -753,6 +751,9 @@ def _validate_completed_candles(symbols, *, now_epoch):
             ]
 
     results = {}
+    # Keep the last complete diagnostic snapshot visible while this pass runs.
+    # This worker-local map is published atomically only after validation succeeds.
+    construction_diagnostics = {}
     checked = {"1m": 0, "5m": 0, "15m": 0}
     try:
         for minutes in (1, 5, 15):
@@ -841,10 +842,9 @@ def _validate_completed_candles(symbols, *, now_epoch):
                             symbol != "NSE:INDIAVIX-INDEX"
                         )
                     frame_result["construction_diagnostic"] = construction_diagnostic
-                    with _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK:
-                        _CANDLE_CONSTRUCTION_DIAGNOSTICS.setdefault(symbol, {})[
-                            timeframe
-                        ] = dict(construction_diagnostic)
+                    construction_diagnostics.setdefault(symbol, {})[
+                        timeframe
+                    ] = dict(construction_diagnostic)
                 if minutes == 15:
                     frame_result["history_derived_from_5m"] = _history_derived_15m_quality(
                         symbol, now_epoch=now_epoch,
@@ -876,6 +876,20 @@ def _validate_completed_candles(symbols, *, now_epoch):
                         last_error="SOURCE_1M_CHANGED_DURING_VALIDATION",
                     )
                     return False
+            # Publish the complete source-chain diagnostic set as one swap.
+            # Readers therefore see either the previous complete pass or this
+            # complete pass, never an empty/partially rebuilt intermediate map.
+            with _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK:
+                _CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
+                _CANDLE_CONSTRUCTION_DIAGNOSTICS.update(
+                    {
+                        symbol: {
+                            timeframe: dict(values)
+                            for timeframe, values in frames.items()
+                        }
+                        for symbol, frames in construction_diagnostics.items()
+                    }
+                )
             _CANDLE_VALIDATION_STATE.update(
                 status="COMPLETE",
                 generation=int(_CANDLE_VALIDATION_STATE.get("generation") or 0) + 1,
