@@ -955,12 +955,21 @@ def close_trade(pid:str):
  p=next((x for x in positions() if x['position_id']==pid and x['status']=='OPEN'),None)
  if not p:raise HTTPException(404,'Open position not found')
  try:
+  from services.quote_snapshot_store import read_quotes,read_depths
+  from services.market_data import canonical_symbol,fetch_live_depth,attach_market_depth,attach_quote_store_depth_snapshot,validate_executable_exit_quote
   symbol=canonical_symbol(p['symbol'])
-  q=next((x for x in fetch_live_quotes([symbol]) if x['fyers_symbol']==symbol),None)
-  if q:q=attach_market_depth(q,fetch_live_depth(symbol))
+  quote=read_quotes([symbol],max_age_seconds=15).get(symbol)
+  if not quote:raise MarketDataUnavailable('Fresh Quote Snapshot Store observation unavailable.')
+  depth=read_depths([symbol],max_age_seconds=15).get(symbol)
+  q=attach_quote_store_depth_snapshot(quote,depth)
+  if not q.get('depth_valid'):
+   q=attach_market_depth(q,fetch_live_depth(symbol,force_refresh=True))
+   q['quote_source']='FYERS_QUOTE_SNAPSHOT_STORE'
+   q['upstream_source']='FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT'
+  check=validate_executable_exit_quote(q,symbol=symbol,side=p['side'],quantity=int(p['quantity']),require_depth=True)
+  if not check.get('valid'):raise MarketDataUnavailable('Executable FYERS exit book invalid: '+','.join(check.get('reasons',[])))
  except (MarketDataUnavailable,ValueError) as exc:
   raise HTTPException(503,str(exc))
- if not q or not q.get('quote_valid'):raise HTTPException(409,'A valid live FYERS bid and ask are required to close this paper position.')
  try:return close_position(pid,str(q['bid']),str(q['ask']),quote_snapshot=q)
  except Exception as e:raise HTTPException(400,str(e))
 @router.post('/kill-switch')
