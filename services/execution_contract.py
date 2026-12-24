@@ -7,6 +7,7 @@ broker-specific fills, partial fills and reconciliation remain adapter duties.
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_CEILING
 
 from services.strategy_engine import round_target_to_tick
+from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
 
 
 def _positive(value, name):
@@ -52,6 +53,10 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
         raise ValueError("SIGNAL_TARGET_BELOW_MINIMUM_2R")
     if target_r <= 0:
         raise ValueError("TARGET_R_MUST_BE_POSITIVE")
+    constraints = signal.get("runway_constraints")
+    if not isinstance(constraints, dict):
+        raise ValueError("EXECUTABLE_RUNWAY_CONSTRAINTS_MISSING")
+    atr14 = _positive(constraints.get("atr14"), "ATR14")
     actual_one_r = abs(entry - stop)
     if actual_one_r <= 0:
         raise ValueError("EXECUTABLE_STOP_DISTANCE_INVALID")
@@ -65,16 +70,12 @@ def build_executable_order_terms(signal: dict, quote: dict) -> dict:
     target = round_target_to_tick(raw_target, tick, side)
     if abs(target - entry) / actual_one_r < Decimal("2"):
         raise ValueError("EXECUTABLE_TARGET_ROUNDING_COMPRESSES_BELOW_2R")
-    constraints = signal.get("runway_constraints")
-    if not isinstance(constraints, dict):
-        raise ValueError("EXECUTABLE_RUNWAY_CONSTRAINTS_MISSING")
     adr_abs = _positive(constraints.get("adr_abs"), "ADR_ABS")
     day_open = _positive(constraints.get("day_open"), "DAY_OPEN")
     session_high = _positive(constraints.get("session_high"), "SESSION_HIGH")
     session_low = _positive(constraints.get("session_low"), "SESSION_LOW")
     if session_high < session_low:
         raise ValueError("EXECUTABLE_SESSION_RANGE_INVALID")
-    atr14 = _positive(constraints.get("atr14"), "ATR14")
     pullback_low = _positive(constraints.get("pullback_low"), "PULLBACK_LOW")
     pullback_high = _positive(constraints.get("pullback_high"), "PULLBACK_HIGH")
     raw_stop = (pullback_low - Decimal("0.5") * atr14 if side == "LONG"
