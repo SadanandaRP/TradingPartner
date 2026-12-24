@@ -149,6 +149,28 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             raise ValueError("STRATEGY_ENTRY_METADATA_SCORE_INVALID")
         if not runway_value.is_finite() or runway_value < Decimal("2"):
             raise ValueError("STRATEGY_ENTRY_METADATA_RUNWAY_BELOW_2R")
+        contract = entry_metadata["execution_contract"]
+        if contract.get("contract_version") != "1":
+            raise ValueError("STRATEGY_ENTRY_EXECUTION_CONTRACT_VERSION_INVALID")
+        expected_contract = {
+            "side": side,
+            "entry_price": entry,
+            "stop_loss": sl,
+            "target_price": tp,
+            "tick_size": tick,
+        }
+        for field, expected_value in expected_contract.items():
+            actual_value = contract.get(field)
+            if field == "side":
+                matches = actual_value == expected_value
+            else:
+                try:
+                    parsed_value = Decimal(str(actual_value))
+                    matches = parsed_value.is_finite() and parsed_value == expected_value
+                except (InvalidOperation, TypeError, ValueError):
+                    matches = False
+            if not matches:
+                raise ValueError("STRATEGY_ENTRY_EXECUTION_CONTRACT_MISMATCH:" + field)
     if entry_metadata is not None and (not strategy_managed or not isinstance(entry_metadata,dict)):
         raise ValueError("entry_metadata is only accepted as a strategy-managed dictionary")
     if require_market_session:
