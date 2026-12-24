@@ -302,7 +302,8 @@ def read_candles(
     with _LOCK:
         stored = list(_ROWS.get((str(symbol), timeframe_minutes), {}).values())
         if limit is not None:
-            stored = stored[-max(0, int(limit)):]
+            count = max(0, int(limit))
+            stored = stored[-count:] if count else []
         copied = deepcopy(stored)
     if completed_only:
         copied = [
