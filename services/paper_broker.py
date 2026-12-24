@@ -38,9 +38,51 @@ def _validate_quantity(value):
     return value
 
 
+def _fresh_open_position_unrealized_pnl(db):
+    """Mark every existing paper position from fresh socket quotes while the DB write lock is held."""
+    rows = db.execute(
+        "SELECT symbol,side,quantity,entry_price FROM positions WHERE status='OPEN'"
+    ).fetchall()
+    if not rows:
+        return Decimal("0")
+    from services.market_data import canonical_symbol, validate_quote
+    from services.quote_snapshot_store import read_quotes
+    symbols = list(dict.fromkeys(canonical_symbol(row["symbol"]) for row in rows))
+    quotes = read_quotes(symbols, max_age_seconds=15)
+    unrealized = Decimal("0")
+    for position in rows:
+        symbol = canonical_symbol(position["symbol"])
+        quote = quotes.get(symbol)
+        if not quote or quote.get("source") != "FYERS_DATA_SOCKET":
+            raise ValueError("OPEN_POSITION_MARK_UNAVAILABLE:" + symbol)
+        check = validate_quote(
+            bid=quote.get("bid"), ask=quote.get("ask"), ltp=quote.get("ltp"),
+            volume=quote.get("volume"), timestamp=quote.get("last_trade_timestamp"),
+            received_at=quote.get("received_at"), max_age_seconds=15,
+        )
+        if not check.get("quote_valid"):
+            raise ValueError("OPEN_POSITION_MARK_STALE_OR_INVALID:" + symbol)
+        entry = _positive_decimal(position["entry_price"], "open_entry")
+        mark = _positive_decimal(
+            quote["bid"] if position["side"] == "LONG" else quote["ask"],
+            "open_executable_mark",
+        )
+        quantity = int(position["quantity"])
+        side = str(position["side"]).upper()
+        if side not in {"LONG", "SHORT"} or quantity < 1:
+            raise ValueError("OPEN_POSITION_MARK_FIELDS_INVALID:" + symbol)
+        gross = (mark - entry) * quantity * (1 if side == "LONG" else -1)
+        charges = calculate_equity_intraday_charges(
+            entry_price=entry, exit_price=mark, quantity=quantity, side=side,
+        )
+        unrealized += gross - Decimal(str(charges["total_charges"]))
+    return unrealized
+
+
 def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,session_key=None,
                   tick_size=None,entry_metadata=None,quote_snapshot=None,
-                  require_market_session=False,max_open_positions=2):
+                  require_market_session=False,max_open_positions=2,
+                  expected_trigger_bar_timestamp=None,expected_feed_generation=None):
     """Create a paper fill only after a final, serialized safety check.
 
     This is deliberately not a broker gateway: it never submits an exchange order.
@@ -70,6 +112,43 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_QUOTE_SNAPSHOT")
         if not isinstance(entry_metadata, dict):
             raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_ENTRY_METADATA")
+        if expected_trigger_bar_timestamp is None:
+            raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_TRIGGER_CANDLE_TIMESTAMP")
+        try:
+            expected_generation = int(expected_feed_generation)
+            trigger_stamp = int(expected_trigger_bar_timestamp)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_VALID_CANDLE_GENERATION")
+        if expected_generation <= 0 or trigger_stamp <= 0:
+            raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_VALID_CANDLE_GENERATION")
+        key_parts = session_key.split(":")
+        if len(key_parts) != 3 or key_parts[0] != "paper_entry":
+            raise ValueError("STRATEGY_ENTRY_SESSION_KEY_FORMAT_INVALID")
+        try:
+            parsed_day = datetime.strptime(key_parts[1], "%Y-%m-%d").date()
+        except ValueError:
+            raise ValueError("STRATEGY_ENTRY_SESSION_KEY_DATE_INVALID")
+        if parsed_day.isoformat() != key_parts[1]:
+            raise ValueError("STRATEGY_ENTRY_SESSION_KEY_DATE_INVALID")
+        from services.market_data import canonical_symbol
+        if key_parts[2] != canonical_symbol(symbol):
+            raise ValueError("STRATEGY_ENTRY_SESSION_KEY_SYMBOL_MISMATCH")
+        metadata_types = {
+            "module_scores": dict, "indicators": dict, "risk_checks": dict,
+            "cost_economics": dict, "portfolio_risk": dict, "execution_contract": dict,
+        }
+        for field, expected_type in metadata_types.items():
+            if not isinstance(entry_metadata.get(field), expected_type):
+                raise ValueError("STRATEGY_ENTRY_METADATA_INVALID:" + field)
+        try:
+            score_value = Decimal(str(entry_metadata.get("score")))
+            runway_value = Decimal(str(entry_metadata.get("runway_r")))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValueError("STRATEGY_ENTRY_METADATA_SCORE_OR_RUNWAY_INVALID")
+        if not score_value.is_finite() or not Decimal("0") <= score_value <= Decimal("100"):
+            raise ValueError("STRATEGY_ENTRY_METADATA_SCORE_INVALID")
+        if not runway_value.is_finite() or runway_value < Decimal("2"):
+            raise ValueError("STRATEGY_ENTRY_METADATA_RUNWAY_BELOW_2R")
     if entry_metadata is not None and (not strategy_managed or not isinstance(entry_metadata,dict)):
         raise ValueError("entry_metadata is only accepted as a strategy-managed dictionary")
     if require_market_session:
@@ -141,14 +220,15 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             if legacy and str(legacy["value"]).upper() not in {"OFF","0","FALSE",""}:
                 raise ValueError("ENTRY_BLOCKED_BY_LEGACY_KILL_SWITCH")
             if require_market_session:
-                # Revalidate the quote and exchange session inside the same
-                # serialized transaction that commits the paper position.
+                # Revalidate the executable quote, canonical candle evidence and
+                # exchange session inside the serialized position transaction.
                 from services.market_data import canonical_symbol, validate_quote
                 from services.quote_snapshot_store import read_quotes
                 latest_rows = read_quotes([canonical_symbol(symbol)], max_age_seconds=15)
                 latest_quote = latest_rows.get(canonical_symbol(symbol))
-                if not latest_quote or latest_quote.get("source") != "FYERS_DATA_SOCKET":
-                    raise ValueError("FINAL_LATEST_QUOTE_SNAPSHOT_UNAVAILABLE")
+                if (not latest_quote or latest_quote.get("source") != "FYERS_DATA_SOCKET"
+                        or latest_quote.get("fyers_symbol") != canonical_symbol(symbol)):
+                    raise ValueError("FINAL_LATEST_QUOTE_SNAPSHOT_UNAVAILABLE_OR_UNTRUSTED")
                 final_quote_check=validate_quote(
                     bid=latest_quote.get("bid"),ask=latest_quote.get("ask"),
                     ltp=latest_quote.get("ltp"),volume=latest_quote.get("volume"),
@@ -159,8 +239,18 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 if not final_quote_check["entry_eligible"]:
                     raise ValueError("FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID:"+",".join(final_quote_check["entry_rejection_reasons"]))
                 if (Decimal(str(latest_quote.get("bid"))) != bid_d
-                        or Decimal(str(latest_quote.get("ask"))) != ask_d):
-                    raise ValueError("FINAL_FYERS_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
+                        or Decimal(str(latest_quote.get("ask"))) != ask_d
+                        or Decimal(str(latest_quote.get("ltp"))) != Decimal(str(quote_snapshot.get("ltp")))):
+                    raise ValueError("FINAL_FYERS_EXECUTABLE_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
+                if strategy_managed:
+                    from services.entry_authority import _validated_local_candle_evidence
+                    evidence = _validated_local_candle_evidence(
+                        symbol, expected_trigger_bar_timestamp,
+                    )
+                    if not evidence.get("valid"):
+                        raise ValueError("FINAL_CANDLE_STORE_EVIDENCE_REJECTED:" + str(evidence.get("reason")))
+                    if int(evidence.get("active_feed_generation") or 0) != int(expected_feed_generation):
+                        raise ValueError("FINAL_CANDLE_STORE_FEED_GENERATION_CHANGED")
                 final_session=market_session_status(clock_report=final_clock_report)
                 if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
                         and final_session.get("market_open")):
@@ -184,11 +274,22 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             )
             if account_equity<=0:
                 raise ValueError("PAPER_ACCOUNT_EQUITY_DEPLETED")
-            # The final broker gate must include marked open-position losses,
-            # not only closed-trade P&L. The snapshot is freshly obtained from
-            # Quote Snapshot Store marks before this serialized transaction.
-            daily_realized=Decimal(str(weekly_snapshot.get("realized_net_pnl") or 0))
-            daily_unrealized=Decimal(str(weekly_snapshot.get("unrealized_net_pnl") or 0))
+            # Re-mark the complete open book while the SQLite write lock is
+            # held. This prevents a stale pre-transaction equity snapshot from
+            # authorizing additional paper risk.
+            daily_unrealized = _fresh_open_position_unrealized_pnl(db)
+            from zoneinfo import ZoneInfo
+            ist=ZoneInfo("Asia/Kolkata")
+            session_day=datetime.now(ist).date()
+            day_start=datetime.combine(session_day,datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
+            day_end=datetime.combine(session_day+timedelta(days=1),datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
+            daily_pnl_row=db.execute(
+                "SELECT COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS net_pnl FROM positions "
+                "WHERE status='CLOSED' AND closed_at>=? AND closed_at<? "
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'",
+                (day_start, day_end),
+            ).fetchone()
+            daily_realized=Decimal(str(daily_pnl_row["net_pnl"] or 0))
             daily_mtm_loss=max(Decimal("0"),-(daily_realized+daily_unrealized))
             if daily_mtm_loss>=account_equity*DAILY_LOSS_LIMIT_PCT/Decimal("100"):
                 raise ValueError("DAILY_LOSS_LIMIT_REACHED")
@@ -210,11 +311,18 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 raise ValueError("WEEKLY_RISK_STATE_INVALID")
             if weekly_state.get("week_key")!=week_key or weekly_start_equity<=0:
                 raise ValueError("WEEKLY_RISK_STATE_STALE")
+            week_start=session_day-timedelta(days=session_day.weekday())
+            week_start_utc=datetime.combine(week_start,datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
+            weekly_realized_row=db.execute(
+                "SELECT COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS net_pnl FROM positions "
+                "WHERE status='CLOSED' AND closed_at>=? "
+                "AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'",
+                (week_start_utc,),
+            ).fetchone()
+            weekly_net=Decimal(str(weekly_realized_row["net_pnl"] or 0))+daily_unrealized
+            weekly_loss_pct=max(Decimal("0"),-weekly_net)/weekly_start_equity*Decimal("100")
             if weekly_state.get("halted") or weekly_loss_pct>=WEEKLY_LOSS_LIMIT_PCT:
                 raise ValueError("WEEKLY_LOSS_LIMIT_REACHED")
-            day_start=datetime.combine(session_day,datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
-            day_end=datetime.combine(session_day+timedelta(days=1),
-                                     datetime.min.time(),tzinfo=ist).astimezone(timezone.utc).isoformat()
             daily_row=db.execute(
                 "SELECT SUM(CASE WHEN CAST(net_pnl AS REAL)<0 THEN 1 ELSE 0 END) AS losses, "
                 "COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS net_pnl FROM positions "
