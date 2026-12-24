@@ -142,7 +142,7 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         metadata_types = {
             "module_scores": dict, "indicators": dict, "risk_checks": dict,
             "cost_economics": dict, "portfolio_risk": dict, "execution_contract": dict,
-            "signal_evidence": dict,
+            "market_context": dict, "signal_evidence": dict,
         }
         for field, expected_type in metadata_types.items():
             if not isinstance(entry_metadata.get(field), expected_type):
@@ -161,9 +161,21 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             minimum_score=Decimal(str(entry_metadata["risk_checks"].get("minimum_score")))
         except (InvalidOperation,TypeError,ValueError):
             raise ValueError("STRATEGY_ENTRY_MINIMUM_SCORE_MISSING")
-        if (not minimum_score.is_finite() or minimum_score<Decimal("75")
-                or minimum_score>Decimal("100") or score_value<minimum_score):
-            raise ValueError("STRATEGY_ENTRY_SCORE_BELOW_REQUIRED_MINIMUM")
+        market_context=entry_metadata["market_context"]
+        market_regime=str(market_context.get("regime") or "").upper()
+        allowed_regimes={"STRONG_BULLISH","WEAK_BULLISH","STRONG_BEARISH","WEAK_BEARISH"}
+        hysteresis=market_context.get("hysteresis") or {}
+        signal_gate=market_context.get("signal_gate") or {}
+        if (market_regime not in allowed_regimes
+                or market_context.get("entries_allowed") is not True
+                or hysteresis.get("confirmed") is not True
+                or signal_gate.get("allowed") is not True
+                or str(signal_gate.get("regime") or "").upper()!=market_regime):
+            raise ValueError("STRATEGY_ENTRY_MARKET_REGIME_OR_HYSTERESIS_NOT_AUTHORIZED")
+        expected_minimum_score=Decimal("82") if market_regime in {"WEAK_BULLISH","WEAK_BEARISH"} else Decimal("75")
+        if (not minimum_score.is_finite() or minimum_score!=expected_minimum_score
+                or score_value<minimum_score):
+            raise ValueError("STRATEGY_ENTRY_SCORE_BELOW_REGIME_MINIMUM")
         if entry_metadata["risk_checks"].get("trigger_valid") is not True:
             raise ValueError("STRATEGY_ENTRY_TRIGGER_NOT_VALIDATED")
         if not runway_value.is_finite() or runway_value < Decimal("2"):
