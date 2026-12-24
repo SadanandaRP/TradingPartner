@@ -287,7 +287,20 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             raise ValueError("MANUAL_ENTRY_ROLLING_ATR_NOT_READY_FROM_CANDLE_STORE")
         _validate_paper_stop_distance(entry, sl, indicator.get("atr14"))
     security_decision = None
+    security_master = None
+    security_master_mtime_ns = None
     if require_market_session:
+        # Load and validate the daily symbol master before acquiring the SQLite
+        # write lock. The final transaction checks the file identity is unchanged.
+        from pathlib import Path
+        from services.scanner import load_instrument_tick_sizes
+        security_master = load_instrument_tick_sizes(allow_network=False)
+        if not security_master.get("valid") or not security_master.get("path"):
+            raise ValueError("SECURITY_CONTROL_MASTER_UNAVAILABLE_OR_STALE")
+        try:
+            security_master_mtime_ns = Path(security_master["path"]).stat().st_mtime_ns
+        except OSError as exc:
+            raise ValueError("SECURITY_CONTROL_MASTER_UNAVAILABLE_OR_STALE") from exc
         if not isinstance(quote_snapshot,dict):
             raise ValueError("A fresh FYERS quote snapshot is required for a final paper-entry check")
         from services.market_data import canonical_symbol,validate_quote
@@ -385,12 +398,16 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 # Recheck daily exchange security controls from the local,
                 # validated FYERS NSE-CM master inside the serialized commit.
                 # This path is local-file only: it never consumes FYERS REST quota.
-                from services.scanner import load_instrument_tick_sizes
+                from pathlib import Path
                 from services.market_data import display_symbol
                 from services.security_controls import evaluate_security_control
-                security_master = load_instrument_tick_sizes(allow_network=False)
+                try:
+                    current_master_mtime_ns = Path(security_master["path"]).stat().st_mtime_ns
+                except (OSError, TypeError, KeyError) as exc:
+                    raise ValueError("FINAL_SECURITY_CONTROL_MASTER_UNAVAILABLE_OR_STALE") from exc
                 symbol_key = display_symbol(symbol)
                 if (not security_master.get("valid")
+                        or current_master_mtime_ns != security_master_mtime_ns
                         or symbol_key not in (security_master.get("tick_sizes") or {})
                         or symbol_key not in (security_master.get("security_controls") or {})):
                     raise ValueError("FINAL_SECURITY_CONTROL_MASTER_UNAVAILABLE_OR_STALE")
