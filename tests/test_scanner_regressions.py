@@ -511,6 +511,12 @@ def test_shared_preparation_cache_includes_expected_session_window(monkeypatch):
     monkeypatch.setattr(preparation, "_completed", lambda candles, minutes, now: list(candles or []))
     monkeypatch.setattr(preparation, "_freshness", lambda *args, **kwargs: (True, 1.0))
     monkeypatch.setattr(preparation, "strategy_candle_bundle", lambda *args, **kwargs: dict(bundle))
+    from services import candle_store
+    monkeypatch.setattr(candle_store, "read_bundle", lambda *args, **kwargs: {
+        "store_status": "RUNNING", "store_worker_alive": True,
+        "store_queue_depth": 0, "overflow_latched": False,
+        "store_last_error": None, "5m": rows, "15m": rows,
+    })
 
     def diagnostic(*args, **kwargs):
         calls.append(tuple(kwargs.get("expected_sessions") or []))
