@@ -2639,6 +2639,8 @@ def strategy_candle_bundle(symbol: str, five_minute_history=None, *, now=None,
             "reason": (
                 "CANDLE_STORE_PUBLICATION_OVERFLOW"
                 if store_bundle.get("overflow_latched") is True
+                else "CANDLE_STORE_WRITER_ERROR"
+                if store_bundle.get("store_last_error")
                 else "CANDLE_STORE_BACKLOG_EXCESSIVE"
                 if int(store_bundle.get("store_queue_depth") or 0) > 1024
                 else "CANDLE_STORE_NOT_RUNNING"
