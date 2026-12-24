@@ -61,14 +61,32 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         for name,price in (("bid",bid_d),("ask",ask_d),("entry",entry),("stop",sl),("target",tp)):
             if price % tick != 0:
                 raise ValueError(f"{name} price is not aligned to instrument tick size")
+    if strategy_managed:
+        if not require_market_session or not isinstance(session_key, str) or not session_key.strip():
+            raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_SESSION_AND_FINAL_MARKET_VALIDATION")
+        if tick is None:
+            raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_INSTRUMENT_TICK_SIZE")
+        if not isinstance(quote_snapshot, dict):
+            raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_QUOTE_SNAPSHOT")
+        if not isinstance(entry_metadata, dict):
+            raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_ENTRY_METADATA")
     if entry_metadata is not None and (not strategy_managed or not isinstance(entry_metadata,dict)):
         raise ValueError("entry_metadata is only accepted as a strategy-managed dictionary")
     if require_market_session:
         if not isinstance(quote_snapshot,dict):
             raise ValueError("A fresh FYERS quote snapshot is required for a final paper-entry check")
         from services.market_data import canonical_symbol,validate_quote
-        if quote_snapshot.get("source") not in {"FYERS", "FYERS_DATA_SOCKET"}:
-            raise ValueError("FINAL_MARKET_DATA_SOURCE_MUST_BE_FYERS")
+        quote_source = quote_snapshot.get("source")
+        quote_upstream = quote_snapshot.get("upstream_source")
+        trusted_quote_source = (
+            quote_source in {"FYERS", "FYERS_DATA_SOCKET"}
+            or (
+                quote_source == "FYERS_QUOTE_SNAPSHOT_STORE"
+                and quote_upstream in {"FYERS_DATA_SOCKET", "FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT"}
+            )
+        )
+        if not trusted_quote_source:
+            raise ValueError("FINAL_MARKET_DATA_SOURCE_MUST_BE_TRUSTED_FYERS")
         if quote_snapshot.get("fyers_symbol")!=canonical_symbol(symbol):
             raise ValueError("FINAL_FYERS_QUOTE_SYMBOL_MISMATCH")
         check=validate_quote(bid=quote_snapshot.get("bid"),ask=quote_snapshot.get("ask"),
@@ -125,16 +143,24 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
             if require_market_session:
                 # Revalidate the quote and exchange session inside the same
                 # serialized transaction that commits the paper position.
-                from services.market_data import validate_quote
+                from services.market_data import canonical_symbol, validate_quote
+                from services.quote_snapshot_store import read_quotes
+                latest_rows = read_quotes([canonical_symbol(symbol)], max_age_seconds=15)
+                latest_quote = latest_rows.get(canonical_symbol(symbol))
+                if not latest_quote or latest_quote.get("source") != "FYERS_DATA_SOCKET":
+                    raise ValueError("FINAL_LATEST_QUOTE_SNAPSHOT_UNAVAILABLE")
                 final_quote_check=validate_quote(
-                    bid=quote_snapshot.get("bid"),ask=quote_snapshot.get("ask"),
-                    ltp=quote_snapshot.get("ltp"),volume=quote_snapshot.get("volume"),
-                    timestamp=quote_snapshot.get("timestamp"),
-                    received_at=quote_snapshot.get("response_received_at") or quote_snapshot.get("snapshot_received_at"),
+                    bid=latest_quote.get("bid"),ask=latest_quote.get("ask"),
+                    ltp=latest_quote.get("ltp"),volume=latest_quote.get("volume"),
+                    timestamp=latest_quote.get("last_trade_timestamp"),
+                    received_at=latest_quote.get("received_at"),
                     max_age_seconds=15,
                 )
                 if not final_quote_check["entry_eligible"]:
                     raise ValueError("FINAL_PAPER_QUOTE_EXPIRED_OR_INVALID:"+",".join(final_quote_check["entry_rejection_reasons"]))
+                if (Decimal(str(latest_quote.get("bid"))) != bid_d
+                        or Decimal(str(latest_quote.get("ask"))) != ask_d):
+                    raise ValueError("FINAL_FYERS_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
                 final_session=market_session_status(clock_report=final_clock_report)
                 if not (final_session.get("calendar_verified") and final_session.get("is_trading_day")
                         and final_session.get("market_open")):
@@ -151,7 +177,11 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 "SELECT COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS pnl FROM positions "
                 "WHERE status='CLOSED' AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
             ).fetchone()
-            account_equity=starting_capital+Decimal(str(realised_row["pnl"] or 0))
+            account_equity = (
+                starting_capital
+                + Decimal(str(realised_row["pnl"] or 0))
+                + Decimal(str(weekly_snapshot.get("unrealized_net_pnl") or 0))
+            )
             if account_equity<=0:
                 raise ValueError("PAPER_ACCOUNT_EQUITY_DEPLETED")
             # The final broker gate must include marked open-position losses,
@@ -224,19 +254,21 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                                  +Decimal(str(candidate_stop_costs["total_charges"])))
             if candidate_stop_risk>account_equity*RISK_PER_TRADE_PCT/Decimal("100"):
                 raise ValueError("PER_TRADE_RISK_LIMIT_REACHED")
-            active_stop_risk=Decimal("0")
-            for row in active_rows:
-                active_entry=Decimal(str(row["entry_price"]))
-                active_stop=Decimal(str(row["risk_stop"]))
-                active_qty=int(row["quantity"])
-                active_costs=calculate_equity_intraday_charges(
-                    entry_price=active_entry,exit_price=active_stop,
-                    quantity=active_qty,side=row["side"]
-                )
-                active_stop_risk+=(
-                    abs(active_entry-active_stop)*Decimal(active_qty)
-                    +Decimal(str(active_costs["total_charges"]))
-                )
+            from services.risk import active_position_stop_risk
+            active_risk_rows = [
+                {
+                    "status": "OPEN",
+                    "entry_price": row["entry_price"],
+                    "stop_loss": row["risk_stop"],
+                    "initial_stop_loss": row["risk_stop"],
+                    "quantity": row["quantity"],
+                    "side": row["side"],
+                }
+                for row in active_rows
+            ]
+            active_stop_risk, active_risk_issues = active_position_stop_risk(active_risk_rows)
+            if active_risk_issues:
+                raise ValueError("ACTIVE_POSITION_STOP_RISK_UNAVAILABLE")
             if active_stop_risk+candidate_stop_risk>account_equity*GLOBAL_ACTIVE_STOP_RISK_PCT/Decimal("100"):
                 raise ValueError("GLOBAL_ACTIVE_STOP_RISK_CAP_REACHED")
             if db.execute("SELECT COUNT(*) n FROM positions WHERE status='OPEN'").fetchone()["n"]>=max_open_positions:
