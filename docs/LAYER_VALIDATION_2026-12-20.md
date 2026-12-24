@@ -97,7 +97,7 @@ This document update does not authorize changes to socket ingestion, candle cons
 
 ## Candle Store integration addendum — 2026-12-24
 
-Source revision reviewed: `d1451294312e0d07511e5843677b45f46882aee9` (`main`). This is a source-level integration review only. No tests were run and no local Windows runtime/dashboard verification was performed.
+Source revision reviewed: `b9459225b4da77bac2ec69fd5eec799748c89a78` (`main`). This is a source-level integration review only. No tests were run and no local Windows runtime/dashboard verification was performed.
 
 ### Implemented source flow
 
@@ -111,7 +111,7 @@ Source revision reviewed: `d1451294312e0d07511e5843677b45f46882aee9` (`main`). T
 - Post-scan feed audit reads Candle Store diagnostics directly while retaining socket-owned transport and quote evidence. Rolling indicator values and status fail closed when the store is degraded.
 - Store diagnostics use bounded summary reads under the store lock; scanner integrity and 15m synchronization consume the same atomic store bundle, avoiding a validation/read race.
 - The socket module's private candle working set remains builder-owned; it is not exposed as a downstream candle read model. The opt-in legacy recovery utility is cache-only and cannot publish into Candle Store.
-- Candle Construction now renders the per-symbol publication chain for 1m/5m/15m: builder output timestamp/count → non-blocking queue submission → writer acknowledgement and publication lag → stored live row timestamp/provenance/ingest time. It also exposes store worker health, queue depth, overflow latch, rejected/inserted/corrected/duplicate counts, and timestamp mismatches.
+- Candle Construction now renders the per-symbol publication chain for 1m/5m/15m: builder output timestamp/count → non-blocking queue submission → writer acknowledgement and publication lag → stored live row timestamp/provenance/ingest time. It also exposes store worker health, queue depth, overflow latch, queue-rejected/store-stopped publication attempts, rejected/inserted/corrected/duplicate counts, and timestamp mismatches.
 - Publication receipts are written by the producer without acquiring the Candle Store lock; the writer acknowledges the matching publication ID after its serialized store transaction. This is source-integrated; live timing and dashboard rendering still require local runtime verification.
 - The old rolling builder-update buffer, rolling publisher queue, socket-owned history candle cache, `candle_snapshot`, `history_bootstrap_snapshot` and `record_history_bootstrap` paths were removed.
 - Data Feed Quality now requires a healthy store, live 5m coverage for the expected universe and live 15m coverage for equities plus NIFTY 50 (India VIX remains exempt). History fallback cannot satisfy live readiness. Store overflow or writer failure blocks scanner readiness.
