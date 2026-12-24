@@ -498,6 +498,28 @@ def health() -> dict:
         return _state_copy_unlocked()
 
 
+def publication_status(
+    symbol: str, timeframe_minutes: int,
+    source: str = "FYERS_HISTORY_BOOTSTRAP",
+) -> dict:
+    """Return the latest submitted/committed receipt for one publication stream."""
+    key = (str(symbol), int(timeframe_minutes), str(source))
+    with _LOCK:
+        submitted = dict(_PUBLICATION_SUBMITTED.get(key) or {})
+        processed = dict(_PUBLICATION_PROCESSED.get(key) or {})
+    publication_id = submitted.get("publication_id")
+    if not publication_id:
+        return {"status": "NOT_SUBMITTED", "submitted": None, "processed": None}
+    if processed.get("publication_id") != publication_id:
+        processed = {}
+    return {
+        "status": processed.get("status") or submitted.get("status") or "QUEUED",
+        "submitted": submitted,
+        "processed": processed or None,
+        "publication_id": publication_id,
+    }
+
+
 def diagnostics(*, expected_symbols: Iterable[str] = (), now_epoch: float | None = None) -> dict:
     """Read-only store health, provenance, coverage and latest-candle diagnostics."""
     now = time.time() if now_epoch is None else float(now_epoch)
