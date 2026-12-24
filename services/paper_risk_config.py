@@ -38,7 +38,12 @@ HISTORICAL_SLIPPAGE_PER_SHARE = Decimal(os.getenv("HISTORICAL_SLIPPAGE_PER_SHARE
 if not HISTORICAL_SLIPPAGE_PER_SHARE.is_finite() or HISTORICAL_SLIPPAGE_PER_SHARE < 0:
     raise RuntimeError("HISTORICAL_SLIPPAGE_PER_SHARE must be a finite non-negative rupee amount.")
 
-# Shared dynamic sizing limits used by scanner estimates and final paper-entry policy.
+# Paper MIS simulation: 4x is a hard ceiling, not a promise of broker availability.
+# The paper ledger reserves at least 25% of notional as simulated margin.
+MIS_MAX_LEVERAGE = Decimal("4.00")
+MIS_MIN_MARGIN_PCT = Decimal("25.00")
+
+# Margin utilization cap applies to reserved margin, not gross position notional.
 CASH_UTILIZATION_CAP = Decimal("0.98")
 MAX_PARTICIPATION_PCT = Decimal("2.00")
 
