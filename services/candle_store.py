@@ -138,8 +138,26 @@ def _publish(
     symbol: str, timeframe_minutes: int, rows: Iterable[dict], *,
     feed_generation: int, source: str, replace_buckets: Iterable[int] = (),
 ) -> bool:
-    if (_STOP.is_set() or _THREAD is None or not _THREAD.is_alive()
-            or timeframe_minutes not in _TIMEFRAMES):
+    if timeframe_minutes not in _TIMEFRAMES:
+        return False
+    if _STOP.is_set() or _THREAD is None or not _THREAD.is_alive():
+        if source == "FYERS_SOCKET_CANDLE_BUILDER":
+            attempted = tuple(row for row in (rows or ()) if isinstance(row, dict))
+            attempted_stamps = []
+            for row in attempted:
+                try:
+                    attempted_stamps.append(int(row["timestamp"]))
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    continue
+            attempted_at = time.time()
+            receipt_key = (str(symbol), int(timeframe_minutes), source)
+            _PUBLICATION_SUBMITTED[receipt_key] = {
+                "publication_id": f"{symbol}:{timeframe_minutes}:{time.time_ns()}",
+                "source": source, "feed_generation": int(feed_generation or 0),
+                "submitted_at": attempted_at,
+                "latest_output_timestamp": max(attempted_stamps, default=None),
+                "row_count": len(attempted), "status": "STORE_NOT_RUNNING",
+            }
         return False
     now = time.time()
     accepted = []
@@ -193,7 +211,9 @@ def _publish(
         return True
     except queue.Full:
         if _PUBLICATION_SUBMITTED.get(receipt_key, {}).get("publication_id") == publication_id:
-            _PUBLICATION_SUBMITTED.pop(receipt_key, None)
+            _PUBLICATION_SUBMITTED[receipt_key] = {
+                **receipt, "status": "QUEUE_REJECTED",
+            }
         # Event.set is independent of the store lock. A dropped batch remains a
         # permanent readiness blocker until the feed is rebuilt/reconciled.
         _QUEUE_OVERFLOW_EVENT.set()
