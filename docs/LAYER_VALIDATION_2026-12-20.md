@@ -97,7 +97,7 @@ This document update does not authorize changes to socket ingestion, candle cons
 
 ## Candle Store integration addendum — 2026-12-24
 
-Source revision reviewed: `3ecc5c51e0a57fde517f9642a5ae58acd8945d67` (`main`). This is a source-level integration review only. No tests were run and no local Windows runtime/dashboard verification was performed.
+Source revision reviewed: `ff2d01b41b32a0128d0e5ad2ecb441c1ebe78c65` (`main`). This is a source-level integration review only. No tests were run and no local Windows runtime/dashboard verification was performed.
 
 ### Implemented source flow
 
@@ -106,7 +106,7 @@ Source revision reviewed: `3ecc5c51e0a57fde517f9642a5ae58acd8945d67` (`main`). T
 - The protected live builder publishes newly completed 1m rows after finalization and completed 5m/15m rows after their existing aggregation pass. Publication uses bounded `put_nowait`; it does not acquire the store lock, wait for the writer or call indicators.
 - The startup history-preload worker is the only history publisher. It publishes validated 5m provider rows and 15m aggregates made from complete real 5m constituents, tagged `FYERS_HISTORY_BOOTSTRAP`.
 - Live and history provenance remain separate. Live builder data wins for a matching timestamp. A new feed generation removes stale same-session live rows for that symbol across all three timeframes while retaining history rows.
-- Rolling indicators poll read-only per-symbol Candle Store revisions. Scanner preparation, strategy candle reads, intraday history access, candle integrity classification, Data Feed Quality and market-data audit read from the store.
+- Rolling indicators poll read-only per-symbol Candle Store revisions. Scanner preparation, strategy candle reads, intraday history access, candle integrity classification, Data Feed Quality, market-data audit, dashboard candle diagnostics and paper-position candle charts read from the store.
 - The old rolling builder-update buffer, rolling publisher queue, socket-owned history candle cache, `candle_snapshot`, `history_bootstrap_snapshot` and `record_history_bootstrap` paths were removed.
 - Data Feed Quality now requires a healthy store, live 5m coverage for the expected universe and live 15m coverage for equities plus NIFTY 50 (India VIX remains exempt). History fallback cannot satisfy live readiness. Store overflow or writer failure blocks scanner readiness.
 
