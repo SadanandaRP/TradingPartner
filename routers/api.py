@@ -561,7 +561,9 @@ def start_data_feed_quality_check():
    _DATA_FEED_CHECK_THREAD is not None
    and _DATA_FEED_CHECK_THREAD.is_alive()
   )
- status = "RUNNING" if worker_alive else str(state.get("status") or "NOT_STARTED")
+ status = "RUNNING" if worker_alive or (
+  started and str(state.get("status") or "NOT_STARTED") == "NOT_STARTED"
+ ) else str(state.get("status") or "NOT_STARTED")
  return {
   "status": status,
   "started": started,
