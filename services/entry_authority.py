@@ -135,7 +135,7 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     symbol = canonical_symbol(symbol)
     today = moment.astimezone(IST).date()
     bundle = read_bundle(
-        symbol, now_epoch=moment.timestamp(), timeframes=(1, 5),
+        symbol, now_epoch=moment.timestamp(), timeframes=(1, 5, 15),
     )
     if (
         bundle.get("store_status") != "RUNNING"
@@ -181,6 +181,69 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     )
     if not signal_setup.get("valid"):
         return {"valid": False, "reason": signal_setup.get("reason", "SIGNAL_SETUP_EVIDENCE_INVALID")}
+
+    # The 5m trigger is not sufficient by itself: the active strategy also
+    # consumes 15m trend confirmation. Recheck the exact latest completed
+    # 15m Candle Store bar and its three committed 5m constituents at commit.
+    expected_fifteen_stamp = ((expected - 1) // 900) * 900
+    fifteen_rows = list(bundle.get("15m") or [])
+    today_fifteen = [
+        row for row in fifteen_rows
+        if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() == today
+    ]
+    if not today_fifteen:
+        return {"valid": False, "reason": "NO_CURRENT_SESSION_CANDLE_STORE_15M_CANDLE"}
+    latest_fifteen = max(today_fifteen, key=lambda row: int(row["timestamp"]))
+    if int(latest_fifteen.get("timestamp", -1)) != expected_fifteen_stamp:
+        return {"valid": False, "reason": "LATEST_COMPLETED_15M_CANDLE_MISSING_OR_STALE"}
+    if (
+        latest_fifteen.get("source") != "LOCAL_5M_AGGREGATION"
+        or latest_fifteen.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
+        or latest_fifteen.get("complete") is not True
+        or latest_fifteen.get("constituent_count") != 3
+        or latest_fifteen.get("expected_constituent_count") != 3
+        or latest_fifteen.get("all_constituents_socket_observed") is not True
+        or latest_fifteen.get("volume_baseline_valid") is not True
+        or latest_fifteen.get("volume_integrity_invalidated") is True
+        or int(latest_fifteen.get("feed_generation") or 0) != active_generation
+    ):
+        return {"valid": False, "reason": "CANDLE_STORE_15M_PROVENANCE_VOLUME_OR_GENERATION_INVALID"}
+
+    fifteen_constituent_stamps = [expected_fifteen_stamp + offset * 300 for offset in range(3)]
+    five_by_stamp = {int(row["timestamp"]): row for row in five_rows}
+    fifteen_constituents = [five_by_stamp.get(stamp) for stamp in fifteen_constituent_stamps]
+    if any(row is None for row in fifteen_constituents):
+        return {"valid": False, "reason": "CANDLE_STORE_15M_5M_CONSTITUENTS_MISSING"}
+    if any(
+        row.get("complete") is not True
+        or row.get("source") != "LOCAL_1M_AGGREGATION"
+        or row.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
+        or row.get("constituent_count") != 5
+        or row.get("expected_constituent_count") != 5
+        or row.get("all_constituents_socket_observed") is not True
+        or row.get("volume_baseline_valid") is not True
+        or row.get("volume_integrity_invalidated") is True
+        or int(row.get("feed_generation") or 0) != active_generation
+        for row in fifteen_constituents
+    ):
+        return {"valid": False, "reason": "CANDLE_STORE_15M_5M_CONSTITUENT_PROVENANCE_INVALID"}
+    try:
+        expected_fifteen_ohlcv = {
+            "open": Decimal(str(fifteen_constituents[0]["open"])),
+            "high": max(Decimal(str(row["high"])) for row in fifteen_constituents),
+            "low": min(Decimal(str(row["low"])) for row in fifteen_constituents),
+            "close": Decimal(str(fifteen_constituents[-1]["close"])),
+            "volume": sum(int(row["volume"]) for row in fifteen_constituents),
+        }
+        stored_fifteen_ohlcv = {
+            field: Decimal(str(latest_fifteen[field]))
+            for field in ("open", "high", "low", "close", "volume")
+        }
+        if (not all(value.is_finite() for value in (*expected_fifteen_ohlcv.values(), *stored_fifteen_ohlcv.values()))
+                or stored_fifteen_ohlcv != expected_fifteen_ohlcv):
+            return {"valid": False, "reason": "CANDLE_STORE_15M_OHLCV_DOES_NOT_MATCH_5M_CONSTITUENTS"}
+    except (KeyError, InvalidOperation, TypeError, ValueError, ArithmeticError, OverflowError):
+        return {"valid": False, "reason": "CANDLE_STORE_15M_OHLCV_RECOMPUTE_INVALID"}
 
     one_rows = list(bundle.get("1m") or [])
     one_by_stamp = {int(row["timestamp"]): row for row in one_rows}
@@ -229,6 +292,8 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         "trigger_bar_source": latest_five.get("source"),
         "trigger_bar_store_source": latest_five.get("store_ingest_source"),
         "trigger_bar_constituents": 5,
+        "latest_15m_timestamp": int(latest_fifteen["timestamp"]),
+        "15m_constituent_timestamps": fifteen_constituent_stamps,
         "candle_source": "CANONICAL_CANDLE_STORE",
         "timeframe": "5m",
         "store_revision": bundle.get("store_revision"),
