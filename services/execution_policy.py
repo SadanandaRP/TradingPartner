@@ -33,19 +33,10 @@ def evaluate_entry_policy(
     open_positions = [p for p in positions if p.get("status") == "OPEN"]
     if len(open_positions) >= max_open_positions:
         raise ValueError("MAX_OPEN_POSITIONS_REACHED")
-    active_stop_risk = Decimal("0")
-    for position in open_positions:
-        active_entry = Decimal(str(position["entry_price"]))
-        active_stop = Decimal(str(position.get("stop_loss") or position.get("initial_stop_loss")))
-        active_quantity = int(position["quantity"])
-        active_costs = calculate_equity_intraday_charges(
-            entry_price=active_entry, exit_price=active_stop,
-            quantity=active_quantity, side=position["side"],
-        )
-        active_stop_risk += (
-            abs(active_entry - active_stop) * Decimal(active_quantity)
-            + Decimal(str(active_costs["total_charges"]))
-        )
+    from services.risk import active_position_stop_risk
+    active_stop_risk, risk_issues = active_position_stop_risk(open_positions)
+    if risk_issues:
+        raise ValueError("ACTIVE_POSITION_STOP_RISK_UNAVAILABLE:" + ",".join(risk_issues))
     committed = sum(
         (Decimal(str(p["entry_price"])) * Decimal(str(p["quantity"])) for p in open_positions),
         Decimal("0"),
