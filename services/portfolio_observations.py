@@ -1,7 +1,7 @@
-"""Observed FYERS depth, active-bar volume and aligned pairwise correlations.
+"""Observed FYERS depth, completed Candle Store volume and pairwise correlations.
 
-This module deliberately fails closed when a current bar, a quote/depth match,
-or enough aligned historical observations are unavailable.
+This module deliberately fails closed when the latest completed live candle,
+a quote/depth match, or enough aligned historical observations are unavailable.
 """
 from __future__ import annotations
 from datetime import datetime,timezone,time
