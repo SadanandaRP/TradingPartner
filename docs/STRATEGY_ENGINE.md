@@ -101,7 +101,7 @@ Source: `services/paper_risk_config.py` and the paper broker.
 
 Weekly loss is measured against a persisted weekly starting-equity baseline using closed net P&L plus executable-side mark-to-market P&L and estimated exit charges for open positions. At 5% the system records a warning only; it does not reduce position size or stop entries. At 8% it latches a new-entry halt until the next ISO week. The weekly state survives application restarts, and the guardian continues managing existing positions. The first risk evaluation in a new ISO week establishes the baseline; weekly state transitions are journaled.
 
-The legacy maximum-stop-distance constant is retained for compatibility and is not an active fixed stop-distance cap in the current paper sizing policy. Cash-funded sizing is 1×. Broker MIS leverage and 3×/4× buying power are not simulated.
+The legacy maximum-stop-distance constant is retained for compatibility and is not an active fixed stop-distance cap in the current paper sizing policy. Paper MIS sizing is simulated at up to 4× gross notional with a 25% minimum margin reserve; the 98% utilization cap applies to reserved margin. Actual FYERS instrument-specific margin and MIS eligibility are not verified by this model.
 
 ## Portfolio loss-control inventory and review status
 
