@@ -898,11 +898,80 @@ def quotes():
 
 @router.get('/quotes/socket')
 def socket_quotes():
- payload=_socket_diagnostics_unavailable()
- items=[{"symbol":name,"fyers_symbol":symbol,"ltp":None,"socket_fresh":False,"socket_age_seconds":None,"source":"UNAVAILABLE_LOCK_ISOLATED"} for name,symbol in WATCHLIST.items()]
- payload["items"]=items
- payload.update({"equity_universe_size":len(WATCHLIST),"equity_symbols_expected":len(WATCHLIST),"equity_symbols_returned":len(items),"index_symbols_expected":2,"total_subscription_count":len(WATCHLIST)+2,"symbols_expected":len(WATCHLIST),"symbols_returned":len(items),"universe_complete":False})
- return payload
+  """Serve detached quote/depth snapshots; never read or mutate socket internals here."""
+  from services.quote_snapshot_store import read_quotes, read_depths, snapshot as store_snapshot
+  from services.market_data import validate_quote
+  from datetime import datetime, timezone
+  import time as clock_time
+  symbols=list(WATCHLIST.values())
+  quote_rows=read_quotes(symbols,max_age_seconds=15)
+  depth_rows=read_depths(symbols,max_age_seconds=15)
+  store=store_snapshot()
+  transport=_socket_diagnostics_snapshot()
+  items=[]
+  for symbol in symbols:
+   quote=quote_rows.get(symbol)
+   if not quote:
+    continue
+   quality=validate_quote(
+    bid=quote.get("bid"),ask=quote.get("ask"),ltp=quote.get("ltp"),
+    volume=quote.get("volume"),timestamp=quote.get("last_trade_timestamp"),
+    received_at=quote.get("received_at"),now=datetime.now(timezone.utc),max_age_seconds=15)
+   depth=depth_rows.get(symbol)
+   depth_valid=bool(depth and depth.get("valid") is True
+    and depth.get("source")=="FYERS_DEPTH_SOCKET"
+    and isinstance(depth.get("bids"),list) and depth.get("bids")
+    and isinstance(depth.get("asks"),list) and depth.get("asks"))
+   l1_bid=quote.get("bid");l1_ask=quote.get("ask")
+   bid=depth.get("bid") if depth_valid else l1_bid
+   ask=depth.get("ask") if depth_valid else l1_ask
+   bids=depth.get("bids",[]) if depth_valid else []
+   asks=depth.get("asks",[]) if depth_valid else []
+   try:
+    bid_total=sum(max(0,int(level.get("size") or 0)) for level in bids)
+    ask_total=sum(max(0,int(level.get("size") or 0)) for level in asks)
+    bid_top=max(0,int(bids[0].get("size") or 0)) if bids else 0
+    ask_top=max(0,int(asks[0].get("size") or 0)) if asks else 0
+   except (TypeError,ValueError,OverflowError):
+    depth_valid=False;bid_total=ask_total=bid_top=ask_top=0
+    bid=l1_bid;ask=l1_ask;bids=[];asks=[]
+   items.append({
+    "symbol":display_symbol(symbol),"fyers_symbol":symbol,"ltp":quote.get("ltp"),
+    "bid":bid,"ask":ask,"l1_bid":l1_bid,"l1_ask":l1_ask,
+    "change":quote.get("change"),"change_pct":quote.get("change_pct"),
+    "volume":quote.get("volume"),"last_trade_timestamp":quote.get("last_trade_timestamp"),
+    "snapshot_received_at":quote.get("received_at"),
+    "socket_fresh":quality.get("quote_fresh") is True,
+    "socket_age_seconds":quality.get("last_trade_age_seconds"),
+    "quote_fresh":quality.get("quote_fresh") is True,
+    "quote_valid":quality.get("quote_valid") is True,
+    "entry_eligible":False,"market_data_entry_eligible":False,
+    "spread_pct":quality.get("spread_pct"),
+    "depth_valid":depth_valid,"depth_fresh":depth_valid,
+    "depth_source":"FYERS_DEPTH_SOCKET" if depth_valid else None,
+    "bid_depth_qty":bid_total,"ask_depth_qty":ask_total,
+    "bid_top_qty":bid_top,"ask_top_qty":ask_top,
+    "bid_levels":bids,"ask_levels":asks,
+    "source":"FYERS_QUOTE_SNAPSHOT_STORE","upstream_source":"FYERS_DATA_SOCKET",
+    "quality_reasons":quality.get("quality_reasons",[]),
+    "entry_rejection_reasons":quality.get("entry_rejection_reasons",[]),
+   })
+  connected=transport.get("connected") is True and store.get("worker_alive") is True
+  return {
+   "status":"RUNNING" if connected and items else store.get("status","WAITING_FOR_QUOTES"),
+   "source":"FYERS_QUOTE_SNAPSHOT_STORE","upstream_source":"FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT",
+   "connected":connected,"transport_connected":transport.get("transport_connected"),
+   "recovery_required":transport.get("recovery_required"),
+   "fresh_symbols":len(items),"symbols_expected":len(symbols),
+   "symbols_returned":len(items),"equity_universe_size":len(WATCHLIST),
+   "equity_symbols_expected":len(WATCHLIST),"equity_symbols_returned":len(items),
+   "index_symbols_expected":2,"total_subscription_count":len(WATCHLIST)+2,
+   "universe_complete":len(items)==len(symbols),"items":items,
+   "quote_store":store,"feed_diagnostics":transport.get("feed_diagnostics",{}),
+   "diagnostic_snapshot_available":transport.get("diagnostic_snapshot_available") is True,
+   "entry_authorized":False,"live_orders_enabled":False,
+   "reason":"Detached read-only quote/depth snapshot; never grants entry or live-order authority.",
+  }
 
 @router.get('/quotes/stream')
 def socket_quote_stream():
