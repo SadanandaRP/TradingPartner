@@ -37,6 +37,32 @@ def _update(**values):
         _state.update(values)
 
 
+def entry_readiness(*, max_cycle_age_seconds=12):
+    """Require a live, recently successful guardian when paper positions are open."""
+    state = snapshot()
+    active = [p for p in positions() if p.get("status") == "OPEN"]
+    if not active:
+        return {"ready": True, "required": False, "reason": None, "open_positions": 0,
+                "guardian": state}
+    reasons = []
+    if state.get("status") != "RUNNING" or not state.get("thread_alive"):
+        reasons.append("GUARDIAN_WORKER_NOT_RUNNING")
+    try:
+        age = time.time() - float(state.get("last_cycle_at"))
+    except (TypeError, ValueError, OverflowError):
+        age = None
+    if age is None or age < 0 or age > max_cycle_age_seconds:
+        reasons.append("GUARDIAN_CYCLE_STALE")
+    if state.get("last_error"):
+        reasons.append("GUARDIAN_LAST_CYCLE_FAILED")
+    unsafe = {"EXIT_DATA_UNAVAILABLE", "POSITION_MANAGEMENT_ERROR", "TIME_BASED_EXIT_UNAVAILABLE"}
+    if any(isinstance(a, dict) and a.get("action") in unsafe for a in (state.get("last_actions") or [])):
+        reasons.append("GUARDIAN_POSITION_MANAGEMENT_INCOMPLETE")
+    return {"ready": not reasons, "required": True, "reason": ",".join(reasons) or None,
+            "open_positions": len(active), "last_cycle_age_seconds": age, "guardian": state}
+
+
+
 def _build_position_quote_map(active):
     """Build exit observations only from the detached quote/depth stores."""
     from services.market_data import canonical_symbol, attach_quote_store_depth_snapshot, validate_executable_exit_quote
