@@ -2651,13 +2651,15 @@ def _record_history_bootstrap_locked(
 
 
 def history_bootstrap_snapshot(symbol: str, minutes: int = 5):
+    """Compatibility read adapter backed exclusively by Candle Store."""
     if minutes not in (1, 5, 15):
         raise ValueError("Only 1-minute, 5-minute and 15-minute history bootstrap is supported.")
+    from services.candle_store import read_candles
     now = time.time()
-    with _LOCK:
-        rows = [dict(row) for row in _history_candles.get((symbol, minutes), {}).values()]
-    rows.sort(key=lambda row: row["timestamp"])
-    rows = [row for row in rows if row["timestamp"] + minutes * 60 <= now]
+    rows = [
+        row for row in read_candles(symbol, minutes, now_epoch=now)
+        if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
+    ]
     latest = rows[-1] if rows else None
     session_dates = sorted({
         datetime.fromtimestamp(row["timestamp"], timezone.utc).astimezone(_IST).date().isoformat()
@@ -2670,22 +2672,17 @@ def history_bootstrap_snapshot(symbol: str, minutes: int = 5):
         "latest_completed_timestamp": latest["timestamp"] if latest else None,
         "latest_completed_age_seconds": round(now - (latest["timestamp"] + minutes * 60), 1) if latest else None,
         "source": "FYERS_HISTORY_BOOTSTRAP" if latest else None,
+        "read_only": True,
     }
 
 
 def candle_snapshot(symbol: str, minutes: int = 5, *, completed_only: bool = True):
+    """Compatibility read adapter; Candle Store is the only candle source."""
     if minutes not in (1, 5, 15):
         raise ValueError("Only local 1-minute, 5-minute and 15-minute candles are supported.")
-    with _LOCK:
-        rows = [dict(row) for row in _candles.get((symbol, minutes), {}).values()]
-    rows.sort(key=lambda row: row["timestamp"])
+    from services.candle_store import read_candles
     now = time.time()
-    if completed_only:
-        rows = [
-            row for row in rows
-            if row["timestamp"] + minutes * 60 <= now
-            and row.get("complete") is True
-        ]
+    rows = read_candles(symbol, minutes, completed_only=completed_only, now_epoch=now)
     max_age = {1: 120.0, 5: 360.0, 15: 1200.0}[minutes]
     for row in rows:
         row["quality"] = classify_candle(
@@ -2718,8 +2715,6 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
     Reconnects, missing bars, and snapshot races still fail closed.
     """
     from core.time_utils import IST, epoch_ist_date
-    from services.strategy_engine import aggregate_15m
-
     observed_at = now or datetime.now(timezone.utc)
     if observed_at.tzinfo is None or observed_at.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
@@ -2733,8 +2728,13 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
             "reconnect_gap_detected": bool(_state.get("reconnect_gap_detected")),
             "feed_generation": int(_state.get("feed_generation") or 0),
         }
-        local_5m = [dict(row) for row in _candles.get((symbol, 5), {}).values()]
-        local_15m = [dict(row) for row in _candles.get((symbol, 15), {}).values()]
+    from services.candle_store import read_bundle
+    store_bundle = read_bundle(symbol, now_epoch=observed_at.timestamp())
+    local_5m = store_bundle["5m"]
+    local_15m = store_bundle["15m"]
+    # Caller-provided history is deliberately ignored: all candle inputs,
+    # including prior-session warm-up, must originate from Candle Store.
+    five_minute_history = local_5m
 
     def eligible_current(rows, minutes):
         accepted = []
@@ -2802,7 +2802,10 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
         row for row in (five_minute_history or [])
         if epoch_ist_date(row.get("timestamp")) < session_date
     ]
-    historical_15m = aggregate_15m(historical_5m) if historical_5m else []
+    historical_15m = [
+        row for row in local_15m
+        if epoch_ist_date(row.get("timestamp")) < session_date
+    ]
     canonical_15m = eligible_current(local_15m, 15)
     combined_15m = historical_15m + canonical_15m
     combined_15m.sort(key=lambda row: int(row["timestamp"]))
@@ -2952,63 +2955,45 @@ def strategy_candle_bundle(symbol: str, five_minute_history, *, now=None,
     return result
 
 
-def strategy_15m_snapshot(symbol: str, five_minute_history, *, now=None):
-    """Return historical 15m bars plus Data Feed-owned current-session 15m bars.
-
-    Historical 5m bars are aggregated only for prior sessions. Current-session
-    15m bars are consumed from the canonical socket candle engine, avoiding a
-    second scanner-side reconstruction of bars already built by the Data Feed.
-    """
+def strategy_15m_snapshot(symbol: str, five_minute_history=None, *, now=None):
+    """Read historical and current-session 15m bars from Candle Store only."""
     from core.time_utils import IST, epoch_ist_date
-    from services.strategy_engine import aggregate_15m
+    from services.candle_store import read_candles
 
     observed_at = now or datetime.now(timezone.utc)
     if observed_at.tzinfo is None or observed_at.utcoffset() is None:
         raise ValueError("now must be timezone-aware")
     session_date = observed_at.astimezone(IST).date()
-    historical = [
-        row for row in (five_minute_history or [])
-        if epoch_ist_date(row.get("timestamp")) < session_date
-    ]
-    historical_15m = aggregate_15m(historical) if historical else []
-    socket_state = snapshot()
-    socket_history_usable = bool(
-        socket_state.get("connected")
-        and not socket_state.get("recovery_required")
-        and not socket_state.get("reconnect_gap_detected")
-    )
-    # This path is used directly by the scanner, so it must apply the same
-    # reconnect-gap gate as fetch_strategy_history. Provider 5m fallback below
-    # remains available because it is independently timestamped history.
-    current_15m = (
-        candle_snapshot(symbol, 15, completed_only=True)
-        if socket_history_usable else []
-    )
+    with _LOCK:
+        socket_usable = bool(
+            _state.get("connected")
+            and not _state.get("recovery_required")
+            and not _state.get("reconnect_gap_detected")
+        )
     is_index = symbol in _INDEX_SYMBOLS
-    accepted_current = []
-    for row in current_15m:
+    rows = read_candles(symbol, 15, now_epoch=observed_at.timestamp())
+    accepted = []
+    for row in rows:
         try:
-            if epoch_ist_date(row["timestamp"]) != session_date:
+            stamp = int(row["timestamp"])
+            if epoch_ist_date(stamp) < session_date:
+                accepted.append(row)
                 continue
-            if row.get("complete") is not True:
-                continue
-            if row.get("volume_integrity_invalidated") is True:
+            if not socket_usable:
                 continue
             if row.get("all_constituents_socket_observed") is not True:
                 continue
             if int(row.get("ticks") or 0) <= 0:
                 continue
+            if row.get("volume_integrity_invalidated") is True:
+                continue
             if not is_index and row.get("volume_baseline_valid") is not True:
                 continue
-            accepted_current.append(dict(row))
+            accepted.append(row)
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
-    socket_by_stamp = {int(row["timestamp"]): row for row in accepted_current}
-    # Current-session 15m bars are sourced only from the sequential 1m->5m->15m
-    # builder. Provider 5m history is not promoted into live 15m bars.
-    combined = historical_15m + list(socket_by_stamp.values())
-    combined.sort(key=lambda row: int(row["timestamp"]))
-    return combined
+    accepted.sort(key=lambda row: int(row["timestamp"]))
+    return accepted
 
 
 def _history_derived_15m_quality(symbol: str, *, now_epoch: float) -> dict:
@@ -3019,10 +3004,11 @@ def _history_derived_15m_quality(symbol: str, *, now_epoch: float) -> dict:
     This is diagnostic metadata only; it does not create or persist candles.
     """
     today = datetime.fromtimestamp(now_epoch, timezone.utc).astimezone(_IST).date()
-    with _LOCK:
-        rows = [
-            dict(row) for row in _history_candles.get((symbol, 5), {}).values()
-        ]
+    from services.candle_store import read_candles
+    rows = [
+        row for row in read_candles(symbol, 5, now_epoch=now_epoch)
+        if row.get("store_ingest_source") == "FYERS_HISTORY_BOOTSTRAP"
+    ]
     grouped = {}
     for row in rows:
         try:
