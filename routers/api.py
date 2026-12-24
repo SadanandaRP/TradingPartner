@@ -76,6 +76,8 @@ def _candle_quality_coverage(symbols, expected_symbols):
     Missing wall-clock minutes remain diagnostics; continuity is established
     from observed candle provenance and completed construction evidence.
     """
+    symbols = symbols if isinstance(symbols, dict) else {}
+    expected_symbols = list(expected_symbols or [])
     thresholds = {"1m": 120, "5m": 360, "15m": 960}
     result = {}
     for timeframe, max_age in thresholds.items():
