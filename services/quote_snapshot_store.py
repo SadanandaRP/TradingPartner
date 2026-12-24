@@ -17,7 +17,7 @@ _QUOTES: dict[str, dict] = {}
 _STATE = {"last_poll_at": None, "last_new_quote_at": None, "poll_count": 0,
           "new_quote_count": 0, "last_error": None}
 _MAX_AGE_SECONDS = 15.0
-_POLL_INTERVAL_SECONDS = 1.0
+_POLL_INTERVAL_SECONDS = 5.0
 
 
 def publish_quote(row: dict) -> bool:
