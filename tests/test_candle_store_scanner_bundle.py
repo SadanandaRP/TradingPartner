@@ -45,13 +45,10 @@ def _store_bundle(now):
 
 
 def test_scanner_bundle_uses_only_canonical_store_and_published_volume_evidence(monkeypatch):
-    import services.fyers_data_socket as socket
+    from services import candle_store
 
-    monkeypatch.setattr(socket, "snapshot", lambda: (_ for _ in ()).throw(
-        AssertionError("scanner adapter must not read socket snapshots")
-    ))
-    monkeypatch.setattr(socket, "candle_snapshot", lambda *args, **kwargs: (
-        (_ for _ in ()).throw(AssertionError("scanner adapter must not read socket candles"))
+    monkeypatch.setattr(candle_store, "read_bundle", lambda *args, **kwargs: (
+        (_ for _ in ()).throw(AssertionError("provided canonical bundle must be reused"))
     ))
     now = datetime(2026, 12, 24, 10, 10, tzinfo=ZoneInfo("Asia/Kolkata"))
     store = _store_bundle(now)
