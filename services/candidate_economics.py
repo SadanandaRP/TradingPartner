@@ -124,22 +124,34 @@ def round_trip_net_reward_risk(*, entry_price, stop_price, target_price, quantit
 
 
 def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="2.00",
-                           available_funds=None, participation_cap_pct=None, bar_volume=None,
+                           available_funds=None, leverage_factor="1.00",
+                           participation_cap_pct=None, bar_volume=None,
                            spread_pct=None, entry_price_is_executable=False, tick_size=None):
-    """Size using Phase-1 risk budget, available cash and volume participation."""
+    """Size using stop risk, margin buying power and volume participation.
+
+    ``available_funds`` is the remaining margin budget. ``leverage_factor``
+    converts that margin budget into a gross-notional ceiling. The default 1x
+    preserves cash-funded sizing for callers that do not opt into MIS.
+    """
     eq, entry, stop = (D(str(v)) for v in (equity, entry_price, stop_price))
     if min(eq, entry, stop) <= 0 or not all(v.is_finite() for v in (eq, entry, stop)):
         raise ValueError("Equity and prices must be finite and positive")
     side = str(side).upper()
     if side not in {"LONG", "SHORT"}:
         raise ValueError("side must be LONG or SHORT")
+    leverage = D(str(leverage_factor))
+    if not leverage.is_finite() or leverage < 1:
+        raise ValueError("leverage_factor must be finite and at least 1")
     distance = abs(entry-stop)
     if distance <= 0:
         return {"quantity":0, "reason":"INVALID_STOP_DISTANCE"}
     budget = eq*D(str(risk_pct))/D(100)
     qty = int((budget/distance).to_integral_value(rounding=ROUND_FLOOR))
     if available_funds is not None:
-        qty = min(qty, int((D(str(available_funds))/entry).to_integral_value(rounding=ROUND_FLOOR)))
+        margin_budget = D(str(available_funds))
+        if not margin_budget.is_finite() or margin_budget < 0:
+            raise ValueError("available_funds must be finite and non-negative")
+        qty = min(qty, int(((margin_budget*leverage)/entry).to_integral_value(rounding=ROUND_FLOOR)))
     if participation_cap_pct is not None and bar_volume is not None:
         qty = min(qty, int((D(str(bar_volume))*D(str(participation_cap_pct))/100).to_integral_value(rounding=ROUND_FLOOR)))
     qty = max(0, qty)
@@ -153,10 +165,15 @@ def size_quantity_for_risk(*, equity, entry_price, stop_price, side, risk_pct="2
         costs = calculate_equity_intraday_charges(entry_price=entry_fill, exit_price=stop_fill, quantity=qty, side=side)
         total_risk = abs(entry_fill-stop_fill)*qty + D(costs["total_charges"])
         if total_risk <= budget:
+            notional = entry*qty
             return {"quantity":qty, "risk_budget_rupees":str(budget),
                 "estimated_stop_risk_rupees":str(total_risk), "estimated_stop_charges_rupees":costs["total_charges"],
+                "notional_rupees":str(notional), "estimated_margin_rupees":str(notional/leverage),
+                "leverage_factor":str(leverage),
                 "slippage_allowance_rupees":str((entry_slip+exit_slip+stop_extra_slip+tick_rounding_slippage)*qty),
                 "stop_extra_slippage_per_share":str(stop_extra_slip),
                 "stop_tick_rounding_slippage_per_share":str(tick_rounding_slippage), "reason":None}
         qty -= 1
-    return {"quantity":0, "risk_budget_rupees":str(budget), "reason":"QUANTITY_ZERO_AFTER_COST_AND_CAPS"}
+    return {"quantity":0, "risk_budget_rupees":str(budget), "notional_rupees":"0",
+        "estimated_margin_rupees":"0", "leverage_factor":str(leverage),
+        "reason":"QUANTITY_ZERO_AFTER_COST_AND_CAPS"}
