@@ -51,6 +51,8 @@ Startup preload is asynchronous: the worker is launched before the scanner worke
 
 `services/candle_store.py` is the single downstream source for completed 1m, 5m and 15m candles and their rolling indexes.
 
+The socket module's private candle working set remains owned by the protected 1m → 5m → 15m builder. It is not a downstream read source; all consumers use Candle Store.
+
 - The live candle builder publishes completed rows only. Its publication call is bounded and non-blocking; it does not acquire the store lock, wait for the writer, or run indicator/integrity work.
 - The startup history-preload worker is the only provider-history writer. It publishes validated 5m rows and real 15m aggregates tagged `FYERS_HISTORY_BOOTSTRAP`.
 - All other processes receive detached read-only copies. Scanner preparation, rolling indicators, integrity checks, API feed readiness, dashboard diagnostics and paper-position candle charts cannot mutate the store.
