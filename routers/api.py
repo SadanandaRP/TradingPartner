@@ -912,7 +912,8 @@ def create_position(req:Trade):
   reasons=(q or {}).get('entry_rejection_reasons',[])
   raise HTTPException(409,{'message':'FYERS quote failed entry-quality validation. Paper entry blocked.','reasons':reasons})
  entry=q['ask'] if side=='LONG' else q['bid']
- current_positions=positions()
+ from services.paper_performance import is_test_or_demo_trade
+ current_positions=[p for p in positions() if not is_test_or_demo_trade(p)]
  from services.portfolio_observations import (current_5m_bar_observation,
      build_portfolio_liquidity_book,build_pairwise_correlation_matrix)
  active_bar=current_5m_bar_observation(symbol)
