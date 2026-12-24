@@ -71,7 +71,7 @@ The lock levels are protective-stop calculations, not guaranteed realized return
 
 ### Take-profit (TP) status — important implementation distinction
 
-The strategy calculates and stores a target price when creating a signal/paper position. However, the current guardian management path does not contain an explicit target-price-hit check or a TAKE_PROFIT close action. Therefore, the stored target is currently a planned/reference target, not a verified automatic TP execution rule. Positions are presently managed by protective-stop triggers and time-based exits. Do not describe the target as an active automatic take-profit until a target-trigger close path is implemented and verified.
+The strategy calculates and stores a target price when creating a signal/paper position. The guardian checks the executable-side mark (bid for long, ask for short) and initiates an `AUTO_TARGET` simulated close when that mark reaches the target. The close uses the verified L2 / explicitly labelled L1 paper fallback path. This is implemented in source but remains subject to long/short regression tests and paper-session evidence; it is not a guaranteed broker fill.
 
 ### Time-based exits and failure handling
 
@@ -116,13 +116,13 @@ These controls address different failure patterns and must be reviewed together.
 | Consecutive losing trades | 3 | Stops new entries after three consecutive losing closed trades; currently account-wide across sessions |
 | Weekly warning | 5.00% | Journal warning; no automatic size reduction |
 | Weekly hard halt | 8.00% | Blocks new entries for the remainder of the ISO week |
-| Peak-to-trough equity drawdown halt | NOT IMPLEMENTED / NOT VERIFIED | No verified high-water-mark circuit breaker currently blocks entries |
+| Peak-to-trough equity drawdown breaker | IMPLEMENTED IN SOURCE · NOT RUNTIME-VERIFIED | Persistent marked-equity high-water mark; 10% default configurable limit; risk assessment and final broker transaction both block new entries while active |
 
 **Important review gap:** Earlier risk reviews concentrated on per-trade, daily and consecutive-loss controls and did not reconcile the full portfolio-level control plan against the live entry path. Weekly protection was consequently missed in the earlier implementation review and added only after it was raised again. Treat that as a review-process defect, not as evidence that weekly protection had been implemented earlier.
 
 **Required review discipline:** For every risk control, trace (1) the configured threshold, (2) the source data and calculation window, (3) the normal risk-assessment gate, (4) the independent final paper-broker transaction gate where applicable, (5) persistence and reset behaviour, (6) interaction with open-position guardian exits, and (7) operator-visible reason/journal event. Documentation or a helper function alone is not proof of enforcement.
 
-The weekly circuit breaker does not liquidate open positions. The guardian continues protective-stop and time-based management. The consecutive-loss control currently spans sessions; do not assume it resets at the start of a new day or week. Peak-equity drawdown protection remains an explicit outstanding item and must not be described as active.
+The weekly and peak-drawdown circuit breakers block new entries without liquidating open positions. The guardian continues protective-stop, target-hit and time-based management. The consecutive-loss control currently spans sessions; do not assume it resets at the start of a new day or week. Peak drawdown is implemented in source but remains NOT RUNTIME-VERIFIED.
 
 ## Research and validation boundaries
 
