@@ -1711,6 +1711,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
         return {"status":"NO_ENTRIES","reason":"PAPER_ACCOUNT_EQUITY_INVALID",
             "scan":result,"opened":[],"rejected":[]}
     scan_signals=result.get("signals",[])
+    market_context=result.get("market_regime") or {}
     for signal_index,signal in enumerate(scan_signals):
         if signal.get("status")!="SIGNAL":
             append_event("STRATEGY_SCAN_DECISION",{"symbol":signal.get("symbol"),"status":signal.get("status"),
@@ -1719,10 +1720,10 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
         symbol=signal["symbol"];side=signal["side"]
         paper_stage="ONE_ENTRY_PER_DAY_CHECK"
         paper_context={"market_context":{
-            "regime":regime.get("regime"),
-            "entries_allowed":regime.get("entries_allowed"),
-            "hysteresis":regime.get("hysteresis"),
-            "signal_gate":regime.get("signal_gate"),
+            "regime":market_context.get("regime"),
+            "entries_allowed":market_context.get("entries_allowed"),
+            "hysteresis":market_context.get("hysteresis"),
+            "signal_gate":market_context.get("signal_gate"),
         }}
         with connect() as db:
             key="paper_entry:"+datetime.now(IST).date().isoformat()+":"+symbol
@@ -1815,10 +1816,10 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
                     "indicators":signal.get("indicators",{}),"risk_checks":signal.get("risk_checks",{}),
                     "runway_r":signal.get("runway_r"),"cost_economics":executable_economics,
                     "portfolio_risk":portfolio_risk,"execution_contract":order_terms,
-                    "market_context":{"regime":regime.get("regime"),
-                        "entries_allowed":regime.get("entries_allowed"),
-                        "hysteresis":regime.get("hysteresis"),
-                        "signal_gate":regime.get("signal_gate")},
+                    "market_context":{"regime":market_context.get("regime"),
+                        "entries_allowed":market_context.get("entries_allowed"),
+                        "hysteresis":market_context.get("hysteresis"),
+                        "signal_gate":market_context.get("signal_gate")},
                     "signal_evidence":{"side":signal["side"],"setup_window":signal.get("setup_window"),
                         "indicators":signal.get("indicators"),"entry_reference":signal.get("entry_reference"),
                         "stop_loss":signal.get("stop_loss"),"tick_size":signal.get("tick_size"),
