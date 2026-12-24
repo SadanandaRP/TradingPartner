@@ -654,7 +654,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     """
     from datetime import datetime, timezone
     from zoneinfo import ZoneInfo
-    from services.fyers_data_socket import snapshot as socket_snapshot
+    from services.fyers_data_socket import connection_snapshot as socket_connection_snapshot
     from services.candle_store import read_candles
 
     moment = now or datetime.now(timezone.utc)
@@ -703,7 +703,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
     if resolution not in {"5", "15"}:
         return cached_history
     if socket_only_current_session:
-        state = socket_snapshot()
+        state = socket_connection_snapshot()
         if not (
             state.get("connected")
             and not state.get("recovery_required")
@@ -762,7 +762,7 @@ def fetch_strategy_history(symbol: str, resolution: str, days: int, *, now=None,
         merged.sort(key=lambda row: int(row["timestamp"]))
         return merged
 
-    state = socket_snapshot()
+    state = socket_connection_snapshot()
     socket_usable = bool(
         state.get("connected")
         and not state.get("recovery_required")
