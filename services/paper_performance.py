@@ -76,6 +76,17 @@ def summarize_trades(trades, starting_capital=None):
             exit_mode=str(trade.get("exit_liquidity_mode") or "LEGACY_UNKNOWN")
             exit_liquidity_modes[exit_mode]=exit_liquidity_modes.get(exit_mode,0)+1
     auto_stop_exits=sum(1 for t in closed if t.get("exit_reason")=="AUTO_STOP")
+    execution_trade_rows=[{
+        "position_id":t.get("position_id"),
+        "symbol":t.get("symbol"),
+        "entry_liquidity_mode":t.get("entry_liquidity_mode") or "LEGACY_UNKNOWN",
+        "entry_spread_pct":t.get("entry_spread_pct"),
+        "exit_liquidity_mode":t.get("exit_liquidity_mode") or "LEGACY_UNKNOWN",
+        "exit_reason":t.get("exit_reason"),
+        "observed_exit_price":t.get("observed_exit_price"),
+        "modeled_exit_price":t.get("exit_price"),
+        "modeled_exit_slippage_per_share":t.get("modeled_exit_slippage_per_share"),
+    } for t in reversed(account_trades[-50:])]
     win_rate = (Decimal(winning_trades) / Decimal(len(closed)) * 100) if closed else Decimal("0")
     if starting_capital is None:
         starting_capital = get_starting_capital()
@@ -111,6 +122,7 @@ def summarize_trades(trades, starting_capital=None):
             "automatic_stop_exits": auto_stop_exits,
             "modeled_stop_slippage_total_rupees": str(modeled_stop_slippage),
             "closed_trades_with_modeled_stop_slippage": modeled_stop_slippage_rows,
+            "recent_trade_execution_details": execution_trade_rows,
             "execution_quality_basis": "OBSERVED_L1_L2_QUOTE_AND_EXPLICIT_PAPER_SLIPPAGE_MODEL",
         },
     }
