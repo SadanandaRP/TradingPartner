@@ -1472,7 +1472,10 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
  const rolling=p.rolling_indicators||{};
  const rollingSymbols=rolling.symbols||{};
  const preloadSymbols=p.rolling_history_preload?.symbols||{};
- const rollingUniverse=Array.isArray(p.rolling_indicator_universe)?p.rolling_indicator_universe:Object.keys(rollingSymbols).sort();
+ const rollingUniverse=[...new Set([
+  ...(Array.isArray(p.rolling_indicator_universe)?p.rolling_indicator_universe:[]),
+  ...Object.keys(rollingSymbols)
+])].sort();
  const rollingReady=rollingUniverse.filter(symbol=>String(rollingSymbols[symbol]?.status||'').toUpperCase()==='READY').length;
  const rollingErrors=rollingUniverse.filter(symbol=>String(rollingSymbols[symbol]?.status||'').toUpperCase()==='ERROR').length;
  const rollingWarming=Math.max(0,rollingUniverse.length-rollingReady-rollingErrors);
