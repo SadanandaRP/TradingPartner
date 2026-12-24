@@ -77,7 +77,7 @@ def test_scanner_bundle_blocks_timeframe_generation_mismatch():
     store["15m_generation"] = 3
 
     result = adapter.strategy_candle_bundle(
-        "NSE:RELIANCE-EQ", now=now, store_bundle=store,
+        "NSE:NIFTY50-INDEX", now=now, store_bundle=store,
     )
 
     assert result["synchronized"] is False
@@ -98,3 +98,18 @@ def test_scanner_bundle_blocks_candle_store_overflow():
 
     assert result["synchronized"] is False
     assert result["reason"] == "CANDLE_STORE_PUBLICATION_OVERFLOW"
+
+
+
+def test_vix_scanner_bundle_does_not_require_15m_generation():
+    now = datetime(2026, 12, 24, 10, 10, tzinfo=ZoneInfo("Asia/Kolkata"))
+    store = _store_bundle(now)
+    store["15m_generation"] = 0
+
+    result = adapter.strategy_candle_bundle(
+        "NSE:INDIAVIX-INDEX", now=now, include_volume_diagnostics=False,
+        store_bundle=store,
+    )
+
+    assert result["synchronized"] is True
+    assert result["feed_generation"] == 4
