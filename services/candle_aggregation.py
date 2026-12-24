@@ -570,6 +570,7 @@ def _submit_pending_5m(key) -> None:
             with _LOCK:
                 status = _symbol_status(key[0])
                 status["five_minute_status"] = "QUEUED_WAITING_FOR_STORE_COMMIT"
+                status["five_minute_last_blocker"] = None
         else:
             with _LOCK:
                 _STATE["last_error"] = "CANDLE_STORE_5M_PUBLICATION_NOT_ACCEPTED"
@@ -640,6 +641,7 @@ def _submit_pending_15m(key) -> None:
             _PENDING_15M_PUBLICATIONS.pop(key, None)
             with _LOCK:
                 _symbol_status(key[0])["fifteen_minute_status"] = "QUEUED_WAITING_FOR_STORE_COMMIT"
+                _symbol_status(key[0])["fifteen_minute_last_blocker"] = None
         else:
             with _LOCK:
                 _STATE["last_error"] = "CANDLE_STORE_15M_PUBLICATION_NOT_ACCEPTED"
@@ -691,6 +693,7 @@ def _poll_committed_5m_locked() -> None:
                     status = _symbol_status(symbol)
                     status["last_5m_timestamp"] = stamp
                     status["five_minute_status"] = "COMMITTED"
+                    status["five_minute_last_blocker"] = None
                     _LAST_5M_TIMESTAMP[symbol] = stamp
                 _notify_output(symbol, 5, stamp)
                 _process_committed_5m(symbol, stored[stamp], _GENERATION)
