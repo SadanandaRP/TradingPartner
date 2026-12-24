@@ -232,6 +232,7 @@ def _parse_fyers_json_master(raw: bytes, *, session_date: str) -> dict:
     if not isinstance(payload, dict) or len(payload) < 500:
         raise ValueError("FYERS NSE-CM master is incomplete (fewer than 500 records).")
     active = {}
+    active_rows = {}
     for key, row in payload.items():
         if not isinstance(row, dict):
             continue
@@ -254,8 +255,30 @@ def _parse_fyers_json_master(raw: bytes, *, session_date: str) -> dict:
         if tick <= 0:
             continue
         active[ticker] = format(tick, "f")
+        active_rows[ticker] = row
 
     from services.market_data import WATCHLIST
+    security_controls = {}
+    for name, ticker in WATCHLIST.items():
+        row = active_rows.get(ticker.upper())
+        if row is None:
+            continue
+        surveillance = row.get("asmGsmVal") if "asmGsmVal" in row else None
+        cas_value = row.get("isCasEligible")
+        cas_eligible = (cas_value is True or str(cas_value).strip().lower() == "true")
+        security_controls[name] = {
+            "trade_status": int(row.get("tradeStatus", 0)),
+            "series": str(row.get("exSeries") or "").strip().upper(),
+            "surveillance_status": (
+                None if surveillance is None else str(surveillance).strip()
+            ),
+            "upper_price": row.get("upperPrice"),
+            "lower_price": row.get("lowerPrice"),
+            "previous_close": row.get("previousClose"),
+            "cas_eligible": cas_eligible,
+            "master_session_date": session_date,
+            "source": "FYERS_NSE_CM_DAILY_SYMBOL_MASTER",
+        }
     # A missing/inactive configured symbol is a per-symbol availability issue,
     # not a reason to reject the entire instrument master or stop the scanner.
     if len(active) < 500:
@@ -263,6 +286,10 @@ def _parse_fyers_json_master(raw: bytes, *, session_date: str) -> dict:
     return {
         "tick_sizes": {name: active[ticker.upper()] for name, ticker in WATCHLIST.items()
                        if ticker.upper() in active},
+        "security_controls": security_controls,
+        "security_controls_missing": [
+            name for name in WATCHLIST if name not in security_controls
+        ],
         "missing_watchlist_symbols": [
             name for name, ticker in WATCHLIST.items() if ticker.upper() not in active
         ],
