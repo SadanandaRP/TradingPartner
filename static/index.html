@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=dashboard-startup-recovery-20261222-r2">
+<link rel="stylesheet" href="/static/styles.css?v=candle-ops-console-20261224-r1">
 </head>
 <body>
 <div class="app-shell">
@@ -149,8 +149,8 @@
  <div class="candles-command-header">
   <div class="candles-title-block">
    <div class="candles-eyebrow"><span class="candles-live-dot"></span> MARKET DATA OPERATIONS <span class="candles-eyebrow-divider">/</span> NSE CASH</div>
-   <h2>Candle infrastructure</h2>
-   <p>Observed FYERS market stream <span>·</span> deterministic sequential construction <span>·</span> no synthetic bars</p>
+   <h2>Candle construction</h2>
+   <p>Tick evidence → completed 1m → completed 5m → completed 15m → Candle Store → Rolling Index</p>
   </div>
   <div class="candles-update-block"><small>UI RECEIVED</small><b id="datafeed-asof">WAITING FOR UPDATE</b><span class="snapshot-freshness" id="snapshot-datafeed-freshness">WAITING FOR FEED SNAPSHOT</span><span id="datafeed-started-at">FEED STARTED · WAITING FOR FYERS CONNECTION</span><span>Auto-refresh · read only</span></div>
  </div>
@@ -160,14 +160,14 @@
   <article class="candles-kpi-card"><div class="candles-kpi-top"><span>SCANNER PREPARATION</span><i class="candles-kpi-indicator"></i></div><b id="datafeed-scanner-quality">WAITING</b><small id="datafeed-scanner-quality-reason">Current scanner data validation</small></article>
   <article class="candles-kpi-card"><div class="candles-kpi-top"><span>STARTUP GATE</span><i class="candles-kpi-indicator"></i></div><b id="datafeed-startup-gate">WAITING</b><small id="datafeed-startup-reason">Global scanner readiness</small></article>
   <article class="candles-kpi-card"><div class="candles-kpi-top"><span>FYERS TRANSPORT</span><i class="candles-kpi-indicator"></i></div><b id="datafeed-status">WAITING</b><small id="datafeed-socket-detail">Connection and recovery state</small></article>
-  <article class="candles-kpi-card candles-kpi-timeframe"><div class="candles-kpi-top"><span>01 / ONE MINUTE</span><em>1M</em></div><b id="datafeed-1m-symbols">—</b><small>Completed · price-valid · source-valid</small></article>
-  <article class="candles-kpi-card candles-kpi-timeframe"><div class="candles-kpi-top"><span>02 / FIVE MINUTES</span><em>5M</em></div><b id="datafeed-5m-symbols">—</b><small>Five completed 1m sources required</small></article>
-  <article class="candles-kpi-card candles-kpi-timeframe"><div class="candles-kpi-top"><span>03 / FIFTEEN MINUTES</span><em>15M</em></div><b id="datafeed-15m-symbols">—</b><small>Three completed 5m sources required</small></article>
+  <article class="candles-kpi-card candles-kpi-timeframe"><div class="candles-kpi-top"><span>01 / ONE MINUTE</span><em>1M</em></div><b id="datafeed-1m-symbols">—</b><small>Completed / expected · recent · source-valid</small></article>
+  <article class="candles-kpi-card candles-kpi-timeframe"><div class="candles-kpi-top"><span>02 / FIVE MINUTES</span><em>5M</em></div><b id="datafeed-5m-symbols">—</b><small>5 completed 1m constituents</small></article>
+  <article class="candles-kpi-card candles-kpi-timeframe"><div class="candles-kpi-top"><span>03 / FIFTEEN MINUTES</span><em>15M</em></div><b id="datafeed-15m-symbols">—</b><small>3 completed 5m constituents</small></article>
  </div>
 
  <article class="candles-workspace-panel">
   <div class="candles-section-heading">
-   <div><div class="candles-section-index">01 / CONSTRUCTION ENGINE</div><h3>Sequential candle pipeline</h3><p>One worker processes the complete universe in timeframe order. Validation begins after all three passes.</p></div>
+   <div><div class="candles-section-index">01 / BUILDER EXECUTION</div><h3>Sequential candle pipeline</h3><p>One worker processes the complete universe in timeframe order. Validation begins after all three passes.</p></div>
    <div class="candles-engine-state"><span class="candles-engine-led"></span><b id="candle-build-mode">SEQUENTIAL</b></div>
   </div>
   <div class="candles-pipeline-rail">
@@ -200,9 +200,32 @@
   <div class="candles-cycle-foot"><span>PROCESSED ≠ SUCCESSFULLY BUILT</span><b id="candle-build-summary">Waiting for initial pass</b></div>
  </article>
 
+<article class="candles-coverage-panel candles-source-chain-panel">
+  <div class="candles-section-heading">
+   <div><div class="candles-section-index">02 / SOURCE-TO-STORE TRACE</div><h3>Builder → publication → committed store row</h3><p>Each interval is shown in dependency order. Compare source timestamps, builder output, queue submission, writer acknowledgement, committed output timestamp, stored row, provenance and exact blockers.</p></div>
+   <span class="candles-readonly-tag">PER SYMBOL · LIVE</span>
+  </div>
+  <div class="candles-chain-stack">
+   <details class="candles-chain-details" open><summary><b>01 · 1-minute · FYERS tick source</b><span>Exchange time · accepted/rejected socket updates · completed, unconfirmed, no-trade and feed-gap counts across the last 30 elapsed session minutes; current forming minute shown separately; hover the status for exact minute timestamps and unconfirmed-source reasons</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>1M BARS CREATED</th><th>LAST EXCHANGE TIME</th><th>ACCEPTED / REJECTED</th><th>BUILDER OUTPUT</th><th>PUBLICATION</th><th>STORE ACCEPTANCE</th><th>STATUS / REASON</th></tr></thead><tbody id="candle-chain-1m"><tr><td colspan="8" class="empty-cell">Waiting for 1m source diagnostics.</td></tr></tbody></table></div></details>
+   <details class="candles-chain-details" open><summary><b>02 · 5-minute · 5 × completed 1m</b><span>Expected timestamps · observed sources · missing / pending sources</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>SOURCES</th><th>CONSECUTIVE</th><th>OBSERVED SOURCE TIMES</th><th>BUILDER OUTPUT</th><th>PUBLICATION</th><th>STORE ACCEPTANCE</th><th>MISSING / PENDING</th><th>BUILD RESULT</th></tr></thead><tbody id="candle-chain-5m"><tr><td colspan="9" class="empty-cell">Waiting for 5m source-chain diagnostics.</td></tr></tbody></table></div></details>
+   <details class="candles-chain-details" open><summary><b>03 · 15-minute · 3 × completed 5m</b><span>Expected timestamps · observed sources · missing / pending sources</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>SOURCES</th><th>CONSECUTIVE</th><th>OBSERVED SOURCE TIMES</th><th>BUILDER OUTPUT</th><th>PUBLICATION</th><th>STORE ACCEPTANCE</th><th>MISSING / PENDING</th><th>BUILD RESULT</th></tr></thead><tbody id="candle-chain-15m"><tr><td colspan="9" class="empty-cell">Waiting for 15m source-chain diagnostics.</td></tr></tbody></table></div></details>
+  </div>
+ </article>
+
+<article class="candles-coverage-panel candles-indicator-panel">
+  <div class="candles-section-heading candles-coverage-heading">
+   <div><div class="candles-section-index">04 / ROLLING INDEX</div><h3>Rolling indicator monitor</h3><p>Mandatory rolling readiness: ATR 14 and VWAP from completed 5-minute candles, plus ADX 14 from completed 15-minute candles. EMA 20 and Relative Volume 20 are informational only and do not gate readiness.</p></div>
+   <div class="candles-indicator-meta"><span class="candles-readonly-tag">SOCKET-DERIVED · READ ONLY</span><b id="rolling-indicator-summary">WAITING FOR SNAPSHOTS</b></div>
+  </div>
+  <div class="table-scroll candles-indicator-scroll"><table class="wide-table candles-indicator-table"><thead><tr><th>SYMBOL</th><th>STATE</th><th>SCANNER HISTORY ↑</th><th>ROLLING SEED</th><th>HISTORY</th><th>ADX 14 <small>15M · REQUIRED</small></th><th>EMA 20 <small>5M · INFO</small></th><th>ATR 14 <small>5M · REQUIRED</small></th><th>VWAP <small>5M · REQUIRED</small></th><th>RELATIVE VOLUME 20 <small>5M · INFO</small></th><th>LATEST 5M</th><th>LATEST 15M</th><th>WORKER UPDATED</th><th>ROLLING SYNC</th><th>BUILDER 5M / 15M</th><th>PROCESSED 5M / 15M</th><th>LAG 5M / 15M</th><th>QUEUE</th><th>GAPS 5M / 15M</th><th>DUPLICATES / CORRECTIONS</th><th>PRELOAD DIAGNOSTICS</th></tr></thead><tbody id="rolling-indicator-table"><tr><td colspan="21" class="empty-cell">Waiting for rolling indicator snapshots.</td></tr></tbody></table></div>
+  <div class="candles-coverage-foot"><b>COMPLETED CANDLES ONLY</b><span>Values update when the rolling worker processes new completed candles. The page refreshes the displayed snapshot every 5 seconds; it does not trigger calculations or REST requests.</span></div>
+ </article>
+
+
+
  <article class="candles-coverage-panel">
   <div class="candles-section-heading candles-coverage-heading">
-   <div><div class="candles-section-index">02 / DATA INTEGRITY</div><h3>Timeframe coverage</h3><p>Per-symbol publication and source validation. Missing bars remain visible; no gaps are silently filled.</p></div>
+   <div><div class="candles-section-index">05 / CANDLE STORE INTEGRITY</div><h3>Timeframe coverage</h3><p>Per-symbol publication and source validation. Missing bars remain visible; no gaps are silently filled.</p></div>
    <span class="candles-readonly-tag">READ ONLY · LIVE AUDIT</span>
   </div>
   <div class="table-scroll candles-table-wrap"><table class="wide-table candle-quality-table candles-institution-table"><thead><tr><th>INTERVAL</th><th>COMPLETED</th><th>PRICE VALID</th><th>SOURCE VALID</th><th>FEED VALID</th><th>SYMBOL EXCEPTIONS</th></tr></thead><tbody id="datafeed-symbols"><tr><td colspan="6" class="empty-cell">Waiting for candle quality snapshot.</td></tr></tbody></table></div>
@@ -211,7 +234,7 @@
 
  <article class="candles-coverage-panel candles-preparation-panel">
   <div class="candles-section-heading candles-coverage-heading">
-   <div><div class="candles-section-index">03 / SCANNER DATA PREPARATION</div><h3>Per-symbol readiness stages</h3><p>Data Feed validates completed 5m integrity and freshness, canonical 15m synchronization, current-session volume provenance and the 20-session historical volume baseline. A failed symbol does not block its peers.</p></div>
+   <div><div class="candles-section-index">06 / SCANNER PREPARATION</div><h3>Per-symbol readiness stages</h3><p>Data Feed validates completed 5m integrity and freshness, canonical 15m synchronization, current-session volume provenance and the 20-session historical volume baseline. A failed symbol does not block its peers.</p></div>
    <span class="candles-readonly-tag">PER SYMBOL · NO GLOBAL SYMBOL COUNT GATE</span>
   </div>
   <div class="candles-preparation-summary" id="datafeed-preparation-summary">Waiting for per-symbol preparation checks.</div>
@@ -223,26 +246,9 @@
   </div>
  </article>
 
- <article class="candles-coverage-panel candles-indicator-panel">
-  <div class="candles-section-heading candles-coverage-heading">
-   <div><div class="candles-section-index">03 / LIVE INDICATORS</div><h3>Rolling indicator monitor</h3><p>Mandatory rolling readiness: ATR 14 and VWAP from completed 5-minute candles, plus ADX 14 from completed 15-minute candles. EMA 20 and Relative Volume 20 are informational only and do not gate readiness.</p></div>
-   <div class="candles-indicator-meta"><span class="candles-readonly-tag">SOCKET-DERIVED · READ ONLY</span><b id="rolling-indicator-summary">WAITING FOR SNAPSHOTS</b></div>
-  </div>
-  <div class="table-scroll candles-indicator-scroll"><table class="wide-table candles-indicator-table"><thead><tr><th>SYMBOL</th><th>STATE</th><th>SCANNER HISTORY ↑</th><th>ROLLING SEED</th><th>HISTORY</th><th>ADX 14 <small>15M · REQUIRED</small></th><th>EMA 20 <small>5M · INFO</small></th><th>ATR 14 <small>5M · REQUIRED</small></th><th>VWAP <small>5M · REQUIRED</small></th><th>RELATIVE VOLUME 20 <small>5M · INFO</small></th><th>LATEST 5M</th><th>LATEST 15M</th><th>WORKER UPDATED</th><th>ROLLING SYNC</th><th>BUILDER 5M / 15M</th><th>PROCESSED 5M / 15M</th><th>LAG 5M / 15M</th><th>QUEUE</th><th>GAPS 5M / 15M</th><th>DUPLICATES / CORRECTIONS</th><th>PRELOAD DIAGNOSTICS</th></tr></thead><tbody id="rolling-indicator-table"><tr><td colspan="21" class="empty-cell">Waiting for rolling indicator snapshots.</td></tr></tbody></table></div>
-  <div class="candles-coverage-foot"><b>COMPLETED CANDLES ONLY</b><span>Values update when the rolling worker processes new completed candles. The page refreshes the displayed snapshot every 5 seconds; it does not trigger calculations or REST requests.</span></div>
- </article>
+ 
 
- <article class="candles-coverage-panel candles-source-chain-panel">
-  <div class="candles-section-heading">
-   <div><div class="candles-section-index">03 / SOURCE-CHAIN DIAGNOSTICS</div><h3>Why each candle did or did not build</h3><p>Trace each symbol from source candles to builder output, non-blocking publication, Candle Store writer acknowledgement and the stored live row; inspect exact timestamps, lag, provenance and blockers.</p></div>
-   <span class="candles-readonly-tag">PER SYMBOL · LIVE</span>
-  </div>
-  <div class="candles-chain-stack">
-   <details class="candles-chain-details"><summary><b>1-minute · FYERS tick source</b><span>Exchange time · accepted/rejected socket updates · completed, unconfirmed, no-trade and feed-gap counts across the last 30 elapsed session minutes; current forming minute shown separately; hover the status for exact minute timestamps and unconfirmed-source reasons</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>1M BARS CREATED</th><th>LAST EXCHANGE TIME</th><th>ACCEPTED / REJECTED</th><th>BUILDER OUTPUT</th><th>PUBLICATION</th><th>STORE ACCEPTANCE</th><th>STATUS / REASON</th></tr></thead><tbody id="candle-chain-1m"><tr><td colspan="8" class="empty-cell">Waiting for 1m source diagnostics.</td></tr></tbody></table></div></details>
-   <details class="candles-chain-details" open><summary><b>5-minute · 5 × completed 1m</b><span>Expected timestamps · observed sources · missing / pending sources</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>SOURCES</th><th>CONSECUTIVE</th><th>OBSERVED SOURCE TIMES</th><th>BUILDER OUTPUT</th><th>PUBLICATION</th><th>STORE ACCEPTANCE</th><th>MISSING / PENDING</th><th>BUILD RESULT</th></tr></thead><tbody id="candle-chain-5m"><tr><td colspan="9" class="empty-cell">Waiting for 5m source-chain diagnostics.</td></tr></tbody></table></div></details>
-   <details class="candles-chain-details"><summary><b>15-minute · 3 × completed 5m</b><span>Expected timestamps · observed sources · missing / pending sources</span></summary><div class="table-scroll"><table class="wide-table candles-chain-table"><thead><tr><th>SYMBOL</th><th>SOURCES</th><th>CONSECUTIVE</th><th>OBSERVED SOURCE TIMES</th><th>BUILDER OUTPUT</th><th>PUBLICATION</th><th>STORE ACCEPTANCE</th><th>MISSING / PENDING</th><th>BUILD RESULT</th></tr></thead><tbody id="candle-chain-15m"><tr><td colspan="9" class="empty-cell">Waiting for 15m source-chain diagnostics.</td></tr></tbody></table></div></details>
-  </div>
- </article>
+ 
 
  <div class="candles-secondary-grid">
   <details class="candles-disclosure candles-timing-details">
