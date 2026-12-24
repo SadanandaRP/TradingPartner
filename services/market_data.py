@@ -973,11 +973,42 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, includ
                 volume=item.get("volume"), timestamp=item.get("last_trade_timestamp"),
                 received_at=item.get("received_at"),
             )
-            # Breadth needs a fresh traded price, not a two-sided executable
-            # quote. Keep these quality dimensions separate: missing bid/ask
-            # must not erase a valid live LTP observation or trigger per-symbol REST
-            # depth fallbacks during every strategy scan.
+            # Index feeds do not publish a last-trade timestamp or executable
+            # bid/ask. Their exchange-feed observation timestamp is authoritative
+            # for breadth/context only; never promote an index to an entry quote.
             ltp_value = float(item.get("ltp") or 0)
+            is_index = symbol.endswith("-INDEX")
+            if is_index:
+                observation_age = quote_age_seconds(
+                    item.get("observation_timestamp") or item.get("exchange_feed_time")
+                )
+                snapshot_age = quote_age_seconds(item.get("received_at"))
+                index_fresh = (observation_age is not None and 0 <= observation_age <= 15
+                    and snapshot_age is not None and 0 <= snapshot_age <= 15)
+                if not index_fresh or not math.isfinite(ltp_value) or ltp_value <= 0:
+                    continue
+                stream_rows[symbol] = {
+                    "symbol": display_symbol(symbol), "fyers_symbol": symbol,
+                    "bid": None, "ask": None, "ltp": item.get("ltp"),
+                    "spread_pct": None, "volume": 0,
+                    "timestamp": item.get("observation_timestamp") or item.get("exchange_feed_time"),
+                    "last_trade_timestamp": None,
+                    "last_trade_age_seconds": observation_age,
+                    "quote_age_seconds": observation_age,
+                    "snapshot_received_at": item.get("received_at"),
+                    "snapshot_age_seconds": snapshot_age,
+                    "quote_fresh": True, "quote_valid": False,
+                    "breadth_valid": True, "breadth_fresh": True,
+                    "entry_eligible": False, "depth_valid": False, "depth_fresh": False,
+                    "depth_source": None, "source": "FYERS_QUOTE_SNAPSHOT_STORE",
+                    "upstream_source": "FYERS_DATA_SOCKET",
+                    "quality_reasons": ["INDEX_LTP_ONLY_NO_EXECUTABLE_BOOK"],
+                    "entry_rejection_reasons": ["INDEX_NOT_EXECUTABLE"], "score": None,
+                }
+                continue
+            # Breadth needs a fresh traded price, not a two-sided executable
+            # quote. Missing bid/ask must not erase a valid equity LTP observation
+            # or trigger per-symbol REST depth fallbacks during every strategy scan.
             if not check["quote_fresh"] or not math.isfinite(ltp_value) or ltp_value <= 0:
                 continue
             reasons = list(check["entry_rejection_reasons"])
