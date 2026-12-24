@@ -267,17 +267,17 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 "SELECT COALESCE(SUM(CAST(net_pnl AS REAL)),0) AS pnl FROM positions "
                 "WHERE status='CLOSED' AND symbol NOT LIKE 'TEST-%' AND symbol NOT LIKE 'TEST_%' AND symbol NOT LIKE 'DEMO-%' AND symbol NOT LIKE 'DEMO_%'"
             ).fetchone()
+            # Re-mark the complete open book while the SQLite write lock is
+            # held, then use that same mark for equity and all daily/weekly risk
+            # calculations below.
+            daily_unrealized = _fresh_open_position_unrealized_pnl(db)
             account_equity = (
                 starting_capital
                 + Decimal(str(realised_row["pnl"] or 0))
-                + Decimal(str(weekly_snapshot.get("unrealized_net_pnl") or 0))
+                + daily_unrealized
             )
             if account_equity<=0:
                 raise ValueError("PAPER_ACCOUNT_EQUITY_DEPLETED")
-            # Re-mark the complete open book while the SQLite write lock is
-            # held. This prevents a stale pre-transaction equity snapshot from
-            # authorizing additional paper risk.
-            daily_unrealized = _fresh_open_position_unrealized_pnl(db)
             from zoneinfo import ZoneInfo
             ist=ZoneInfo("Asia/Kolkata")
             session_day=datetime.now(ist).date()
