@@ -331,6 +331,7 @@ def read_bundle(symbol: str, *, now_epoch: float | None = None) -> dict:
                 _SERIES_GENERATIONS.get((str(symbol), minutes), 0)
             )
         result["store_status"] = _STATE["status"]
+        result["store_worker_alive"] = bool(_THREAD is not None and _THREAD.is_alive())
         result["overflow_latched"] = bool(_STATE["overflow_latched"])
         result["store_revision"] = int(_SYMBOL_REVISIONS.get(str(symbol), 0))
     return result
