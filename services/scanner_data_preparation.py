@@ -63,6 +63,8 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
     store_failure = (
         "CANDLE_STORE_PUBLICATION_OVERFLOW"
         if store_bundle.get("overflow_latched") is True
+        else "CANDLE_STORE_WRITER_ERROR"
+        if store_bundle.get("store_last_error")
         else "CANDLE_STORE_BACKLOG_EXCESSIVE"
         if int(store_bundle.get("store_queue_depth") or 0) > 1024
         else "CANDLE_STORE_NOT_RUNNING"
