@@ -58,8 +58,9 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
                 _CURRENT_FEED_GENERATION = generation_key
     # Ignore caller-supplied candle arrays. Scanner integrity, freshness and
     # preparation must all inspect the same canonical read-only Candle Store.
-    from services.candle_store import read_candles
-    rows = read_candles(symbol, 5, now_epoch=observed_at.timestamp())
+    from services.candle_store import read_bundle
+    store_bundle = read_bundle(symbol, now_epoch=observed_at.timestamp())
+    rows = list(store_bundle.get("5m") or [])
     latest = str(rows[-1].get("timestamp")) if rows else "NO_5M_CANDLE"
     fingerprint = tuple(
         tuple(str(row.get(field)) for field in ("timestamp", "open", "high", "low", "close", "volume"))
@@ -103,7 +104,8 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
                 "latest_age_seconds": age, "checked_at": observed_at.isoformat()}
     try:
         bundle = strategy_candle_bundle(
-            symbol, None, now=observed_at, include_volume_diagnostics=True
+            symbol, None, now=observed_at, include_volume_diagnostics=True,
+            store_bundle=store_bundle
         )
     except Exception as exc:
         return {"status": "ERROR", "reason": "CANONICAL_FEED_SYNC_ERROR:" + type(exc).__name__}
