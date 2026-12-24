@@ -55,7 +55,7 @@ The previous review missed weekly loss protection because it focused on per-trad
 
 ## Automatic paper-entry policy
 
-Automatic paper mode is an unattended local research experiment, not a calibrated production release. Its final authorization requires a fresh, valid two-sided L1 quote plus operational, data-quality, candle, session/clock, journal, kill-switch and risk gates. It does not require L2 depth or per-trade owner confirmation, and it does not authorize broker orders. The separate non-automatic authorization path retains its L2 depth requirement.
+Automatic paper mode is an unattended local research experiment, not a calibrated production release. Its central authorization helper validates a fresh, valid two-sided L1 quote plus operational, data-quality, candle, session/clock, journal, kill-switch and risk gates without per-trade owner confirmation. The final serialized broker transaction independently requires a fresh socket L2 top-of-book size observation sufficient for the requested quantity for both automatic and manual paper entries. It does not authorize broker orders.
 
 ## Evidence requirements
 
@@ -104,7 +104,7 @@ prices and transaction costs; do not infer profitability from runway pass rate.
 
 Use `docs/LAYER_VALIDATION_2026-12-20.md` as the current source-review snapshot and `docs/ARCHITECTURE.md` as the enduring layer ownership map.
 
-Automatic paper mode is explicitly an uncalibrated research experiment. The automatic branch bypasses calibration evidence and release approval only; it still evaluates its other operational and risk gates. Source inspection confirms that this branch requires a fresh, valid two-sided L1 quote and does not require L2 depth. The L2 depth gate belongs to the separate non-automatic authorization path. Keep the branch distinction covered by regression tests.
+Automatic paper mode is explicitly an uncalibrated research experiment. The central automatic authorization branch bypasses calibration evidence and release approval only; it still evaluates its other operational and risk gates. That helper requires a fresh, valid two-sided L1 quote. Independently, the final serialized paper broker transaction rechecks fresh socket L2 top-of-book displayed size for both automatic and manual entries. Keep the distinction between the authorization helper and final broker commit covered by regression tests.
 
 The current guardian contains an executable-side target-hit close path (`AUTO_TARGET`) for long and short positions. This implementation must still be covered by authorized long/short regression tests and paper-session evidence.
 
