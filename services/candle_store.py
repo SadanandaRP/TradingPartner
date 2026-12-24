@@ -392,10 +392,20 @@ def _writer_worker() -> None:
                 _STATE["queue_depth"] = _PUBLISH_QUEUE.qsize()
                 receipt_key = (symbol, minutes, source)
                 submitted = _PUBLICATION_SUBMITTED.get(receipt_key) or {}
+                stored_output_timestamp = max(
+                    (
+                        int(row["timestamp"])
+                        for row in valid_rows
+                        if (series.get(int(row["timestamp"])) or {}).get("store_ingest_source") == source
+                    ),
+                    default=None,
+                )
                 if submitted.get("publication_id") == publication_id:
                     _PUBLICATION_PROCESSED[receipt_key] = {
                         **submitted, "status": "STORED",
-                        "processed_at": now, "inserted_rows": inserted,
+                        "processed_at": now,
+                        "stored_output_timestamp": stored_output_timestamp,
+                        "inserted_rows": inserted,
                         "corrected_rows": corrected, "duplicate_rows": duplicates,
                         "rejected_rows": rejected,
                     }
