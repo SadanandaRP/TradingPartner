@@ -241,6 +241,34 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
         ):
             regular_rows.append(row)
     fifteen = aggregate_15m(regular_rows)
+
+    # Publish validated provider candles through the store's dedicated history
+    # ingestion API. This is the only history write path; downstream workers
+    # receive detached read-only store results. Current-session history retains
+    # history provenance and can never satisfy socket-live readiness.
+    store_rows = []
+    now_epoch = time.time()
+    for row in rows:
+        try:
+            stamp = int(row["timestamp"])
+            local = datetime.fromtimestamp(stamp, IST)
+            clock = local.time().replace(tzinfo=None)
+            if (
+                stamp % 300 == 0 and stamp + 300 <= now_epoch
+                and local.weekday() < 5
+                and (clock.hour, clock.minute) >= (9, 15)
+                and (clock.hour, clock.minute) <= (15, 25)
+            ):
+                store_rows.append(dict(row))
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            continue
+    store_fifteen = aggregate_15m(store_rows) if store_rows else []
+    from services.candle_store import publish_completed_from_history
+    if not publish_completed_from_history(symbol, 5, store_rows):
+        raise RuntimeError("CANDLE_STORE_5M_HISTORY_PUBLICATION_FAILED")
+    if store_fifteen and not publish_completed_from_history(symbol, 15, store_fifteen):
+        raise RuntimeError("CANDLE_STORE_15M_HISTORY_PUBLICATION_FAILED")
+
     # adx_wilder_state(period=14) needs 28 complete 15m candles to produce
     # its first ADX value. Each 15m candle requires 3 contiguous real 5m bars.
     rolling_ready = len(regular_rows) >= 84 and len(fifteen) >= 28
