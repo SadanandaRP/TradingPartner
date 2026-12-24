@@ -37,6 +37,7 @@ async def lifespan(app: FastAPI):
         initialize_database()
         reset_history_cache_for_new_process()
 
+        from services.candle_store import start_worker as start_candle_store_worker
         from services.paper_guardian_worker import start_guardian_worker
         from services.rolling_indicators import start_rolling_indicator_worker
         from services.research_scanner_worker import start_research_scanner
@@ -46,6 +47,9 @@ async def lifespan(app: FastAPI):
         from services.startup_alignment import initialize_startup_alignment
 
         workers_may_have_started = True
+        # Start the canonical candle read model before any aligned live producer
+        # or history-preload worker can publish into it.
+        start_candle_store_worker()
         initialize_startup_alignment()
         start_guardian_worker()
         start_rolling_indicator_worker()
@@ -150,6 +154,18 @@ async def _stop_background_services():
         if thread.is_alive() and thread.name.startswith("TradingPartnerFyers")
     ]
     still_running.extend(name for name in active_fyers if name not in still_running)
+    # Stop the store only after every producer and downstream reader has
+    # stopped. If another worker remains alive, retain the store and process
+    # lock rather than rejecting its final publication during shutdown.
+    if not still_running:
+        try:
+            from services.candle_store import stop_worker as stop_candle_store_worker
+            store_state = stop_candle_store_worker(timeout=2.0)
+            if store_state.get("worker_alive"):
+                still_running.append("candle_store:worker_alive")
+        except Exception as exc:
+            logger.exception("Candle Store shutdown failed")
+            still_running.append("candle_store:" + type(exc).__name__)
     if still_running:
         logger.error(
             "Shutdown left active workers; process lock remains held until process exit: %s",
