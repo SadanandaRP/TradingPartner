@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter,HTTPException,Query
 from pydantic import BaseModel,Field
 from services.fyers_history import fetch_history
-from services.strategy_engine import evaluate_setup
+from services.strategy_engine import evaluate_setup, confirmed_intraday_structure
 from services.candle_store_scanner_bundle import strategy_candle_bundle
 from services.market_data import MarketDataUnavailable,WATCHLIST,SECTOR_MAP,fetch_live_quotes_with_depth
 from services.session_guard import session_policy,is_nse_trading_day
@@ -91,7 +91,9 @@ def _prepare_intraday_candidate(symbol, m5, quote, now, observed_at, *,
 def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_size, regime):
     """Evaluate one immutable candidate once and independently validate its decision."""
     today = prepared["today"]
-    obstacles = list(ctx["obstacles"]) + [prepared["day_high"], prepared["day_low"]]
+    intraday_obstacle_evidence = confirmed_intraday_structure(m5, m15)
+    obstacles = (list(ctx["obstacles"]) + [prepared["day_high"], prepared["day_low"]]
+                 + [float(item["price"]) for item in intraday_obstacle_evidence])
     minimum_score = 82 if regime["regime"] in {"WEAK_BULLISH", "WEAK_BEARISH"} else 75
     rolling_snapshot = prepared.get("indicator_snapshot")
     setup_args = {"tick_size": tick_size, "obstacles": obstacles,
@@ -102,7 +104,8 @@ def _evaluate_ranked_candidate_decision(symbol, m5, m15, prepared, ctx, tick_siz
         "relative_strength": str(ctx["relative_strength"]), "liquidity": str(ctx["liquidity"]),
         "minimum_score": minimum_score, "session_candles": today,
         "time_of_day_rvol": ctx["tod_rvol"], "day_open": today[0]["open"],
-        "spread_pct": ctx["research_quote"]["spread_pct"]}
+        "spread_pct": ctx["research_quote"]["spread_pct"],
+        "obstacle_evidence": intraday_obstacle_evidence}
     try:
         # One strategy evaluation is sufficient. The independent Decimal
         # validator checks the resulting decision without replaying the engine.
