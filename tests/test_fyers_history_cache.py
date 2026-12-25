@@ -282,3 +282,24 @@ def test_research_cache_validator_refetches_partial_history_window(monkeypatch, 
 
     assert len(calls) == 1
     assert len(result) == 2
+
+
+def test_history_cancellation_check_prevents_rest_dispatch(monkeypatch):
+    dispatched = []
+
+    def cancel():
+        raise RuntimeError("RESEARCH_WINDOW_CLOSED")
+
+    def guarded_rest_call(method, payload, **kwargs):
+        kwargs["cancel_check"]()
+        dispatched.append(payload)
+        raise AssertionError("A cancelled historical request must not dispatch.")
+
+    monkeypatch.setattr(history, "run_fyers_rest_call", guarded_rest_call)
+
+    with pytest.raises(RuntimeError, match="RESEARCH_WINDOW_CLOSED"):
+        history.fetch_history(
+            "RELIANCE", "5", 20, use_cache=False, cancel_check=cancel,
+        )
+
+    assert dispatched == []
