@@ -582,7 +582,8 @@ def data_feed_quality():
   "data_preparation": data_preparation,
   "scanner_expected_symbols": len(expected),
   "initial_15m_builder_pass_complete": initial_15m_complete,
-  "initial_15m_construction_complete": initial_15m_complete,
+  "initial_15m_builder_pass_completed_at": candle_build_progress.get("initial_15m_builder_pass_completed_at"),
+  "initial_15m_construction_complete": candle_build_progress.get("initial_15m_construction_complete") is True,
   "initial_15m_construction_completed_at": candle_build_progress.get("initial_15m_construction_completed_at"),
   "initial_15m_symbols_missing": list(candle_build_progress.get("initial_15m_symbols_missing") or []),
   "candle_quality_coverage": {
