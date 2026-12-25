@@ -99,23 +99,28 @@ def _classify_daily_regime(index_daily):
 
 def _historical_symbol_worker(payload):
     """Process-isolated replay for one symbol; returns data only."""
-    symbol, candles, daily, tick_size, index_daily, minimum_score = payload
+    symbol, candles, daily, tick_size, index_daily, minimum_score, evaluation_dates = payload
     return generate_point_in_time_signals(
         {symbol: candles}, {symbol: daily}, {symbol: tick_size}, index_daily,
-        minimum_score=minimum_score, progress_callback=None, _allow_process_pool=False)
+        minimum_score=minimum_score, progress_callback=None, _allow_process_pool=False,
+        evaluation_session_dates=evaluation_dates)
 
 
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
                                    index_daily, *, minimum_score=75, progress_callback=None,
-                                   _allow_process_pool=True):
+                                   _allow_process_pool=True, evaluation_session_dates=None):
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
 
     Historical spread/depth, live breadth, VIX and production regime are not
     reconstructed. Scores use the strategy's conservative 0.08% spread ceiling.
     """
     signals = []
+    evaluation_dates = set(evaluation_session_dates or [])
     diagnostics = {"symbols_requested": len(candles_by_symbol), "symbols_valid": 0,
-                   "bars_evaluated": 0, "signals": 0, "symbols_skipped": {},
+                   "bars_seen": 0, "bars_evaluated": 0,
+                   "evaluation_bars_seen": 0, "evaluation_setup_evaluations": 0,
+                   "setup_status_counts": {}, "setup_failure_counts": {},
+                   "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "PER_SIGNAL_POINT_IN_TIME",
                    "regime_proxy_method": "PREVIOUS_COMPLETED_NSE_DAILY_SESSIONS_ONLY"}
     from services.market_data import WATCHLIST
@@ -131,7 +136,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     if _allow_process_pool and len(candles_by_symbol) > 1:
         items = list(candles_by_symbol.items())
         tasks = [(symbol, raw5, daily_by_symbol.get(symbol, []),
-                  tick_sizes.get(symbol), index_daily, minimum_score)
+                  tick_sizes.get(symbol), index_daily, minimum_score, evaluation_dates)
                  for symbol, raw5 in items]
         completed = 0
         combined = []
@@ -157,15 +162,29 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             return generate_point_in_time_signals(
                 candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
                 minimum_score=minimum_score, progress_callback=progress_callback,
-                _allow_process_pool=False)
+                _allow_process_pool=False, evaluation_session_dates=evaluation_dates)
         for part in combined:
             signals.extend(part["signals"])
             diag = part["diagnostics"]
             diagnostics["symbols_valid"] += diag["symbols_valid"]
+            for key in ("bars_seen", "evaluation_bars_seen", "evaluation_setup_evaluations"):
+                diagnostics[key] += diag.get(key, 0)
+            for key in ("setup_status_counts", "setup_failure_counts"):
+                for label, count in diag.get(key, {}).items():
+                    diagnostics[key][label] = diagnostics[key].get(label, 0) + count
             diagnostics["bars_evaluated"] += diag["bars_evaluated"]
             diagnostics["symbols_skipped"].update(diag["symbols_skipped"])
         signals.sort(key=lambda x: (x["timestamp"], x["symbol"]))
         diagnostics["signals"] = len(signals)
+        diagnostics["candidate_funnel"] = {
+            "bars_seen": diagnostics["evaluation_bars_seen"],
+            "setup_evaluations": diagnostics["evaluation_setup_evaluations"],
+            "signals_scoring_70": sum(1 for row in signals if dec(row.get("score", 0)) >= 70),
+            "signals_scoring_75": sum(1 for row in signals if dec(row.get("score", 0)) >= 75),
+            "signals_scoring_80": sum(1 for row in signals if dec(row.get("score", 0)) >= 80),
+            "setup_status_counts": dict(diagnostics["setup_status_counts"]),
+            "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
+        }
         if progress_callback:
             progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": None,
                 "symbols_completed": total_symbols, "symbols_total": total_symbols,
@@ -218,6 +237,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             trigger = candle
             prefix.append(candle)
             session_date = epoch_ist_date(candle["timestamp"])
+            diagnostics["bars_seen"] += 1
+            is_evaluation_bar = not evaluation_dates or session_date.isoformat() in evaluation_dates
+            if is_evaluation_bar:
+                diagnostics["evaluation_bars_seen"] += 1
             if session_date != active_session:
                 active_session = session_date
                 session_rows = []
@@ -286,12 +309,20 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             turnover_component = min(Decimal(100), context["average_turnover"] / Decimal("50000000") * 100)
             spread_component = max(Decimal(0), Decimal(100) - spread / Decimal(".08") * 100)
             liquidity = turnover_component * Decimal(".70") + spread_component * Decimal(".30")
+            if is_evaluation_bar:
+                diagnostics["evaluation_setup_evaluations"] += 1
             result = evaluate_setup(
                 symbol, prefix, prefix15, tick_size=tick, obstacles=context["obstacles"],
                 adr_abs=context["adr_abs"], day_range=day_range, day_open=context["day_open"],
                 relative_strength=context["relative_strength"], liquidity=liquidity,
                 spread_pct=str(spread), minimum_score=minimum_score,
                 session_candles=session_rows, time_of_day_rvol=tod_rvol)
+            if is_evaluation_bar:
+                status = str(result.get("status") or "UNKNOWN")
+                diagnostics["setup_status_counts"][status] = diagnostics["setup_status_counts"].get(status, 0) + 1
+                if status != "SIGNAL":
+                    reason = str(result.get("reason") or result.get("failure_reason") or status)
+                    diagnostics["setup_failure_counts"][reason] = diagnostics["setup_failure_counts"].get(reason, 0) + 1
             diagnostics["bars_evaluated"] += 1
             symbol_bars_evaluated += 1
             if progress_callback and (symbol_bars_evaluated == 1 or symbol_bars_evaluated % 25 == 0):
@@ -318,6 +349,15 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "bars_evaluated": diagnostics["bars_evaluated"],
             "detail": f"Point-in-time replay complete · {diagnostics['bars_evaluated']} evaluated bars"})
     diagnostics["signals"] = len(signals)
+    diagnostics["candidate_funnel"] = {
+        "bars_seen": diagnostics["evaluation_bars_seen"],
+        "setup_evaluations": diagnostics["evaluation_setup_evaluations"],
+        "signals_scoring_70": sum(1 for row in signals if dec(row.get("score", 0)) >= 70),
+        "signals_scoring_75": sum(1 for row in signals if dec(row.get("score", 0)) >= 75),
+        "signals_scoring_80": sum(1 for row in signals if dec(row.get("score", 0)) >= 80),
+        "setup_status_counts": dict(diagnostics["setup_status_counts"]),
+        "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
+    }
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
             "limitations": [
