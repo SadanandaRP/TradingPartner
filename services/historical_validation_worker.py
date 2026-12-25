@@ -166,6 +166,11 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now):
     }
 
 
+class _ResearchWindowClosed(Exception):
+    """Legacy control-flow sentinel retained for compatibility; no market gate raises it."""
+    pass
+
+
 def _check_research_window():
     """Historical replay is market-hours independent; REST calls remain quota-governed.
 
