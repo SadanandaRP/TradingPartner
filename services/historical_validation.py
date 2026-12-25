@@ -535,8 +535,8 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         if progress_callback:
             progress_callback({"stage": "SENSITIVITY_AND_RECONCILIATION",
                 "threshold": threshold, "threshold_index": threshold_index,
-                "thresholds_total": 3,
-                "detail": f"Simulating threshold {threshold} from cached score results ({threshold_index}/3)"})
+                "thresholds_total": 4,
+                "detail": f"Simulating threshold {threshold} from cached score results ({threshold_index}/4)"})
         selected = [row for row in base_signals
                     if dec(row.get("score", 0)) >= Decimal(threshold)]
         backtest = simulate_trades(
