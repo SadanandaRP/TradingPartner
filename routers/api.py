@@ -546,7 +546,8 @@ def data_feed_quality():
   and not store.get("last_error")
  )
  quote_store_ok = (
-  quote_snapshot_store.get("worker_alive") is True
+  quote_snapshot_store.get("universe_loaded") is True
+  and quote_snapshot_store.get("worker_alive") is True
   and int(quote_snapshot_store.get("symbols_fresh") or 0) > 0
  )
  if not quote_store_ok:
