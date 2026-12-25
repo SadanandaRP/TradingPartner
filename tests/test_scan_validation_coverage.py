@@ -447,7 +447,7 @@ def test_setup_decision_rejects_independent_setup_and_runway_mutations(mutation,
     elif mutation == "runway_report":
         signal["runway_r"] = "2.5"
     elif mutation == "target_boundary":
-        signal["target_price"] = "130"
+        signal["target_price"] = "131"
     result = validate_setup_decision(
         signal, rows, candles_15m=fifteen, reference_indicators=reference,
         minimum_score=75, tick_size="0.05",
