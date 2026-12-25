@@ -121,7 +121,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "evaluation_bars_seen": 0, "evaluation_setup_evaluations": 0,
                    "setup_status_counts": {}, "setup_failure_counts": {},
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
-                   "per_symbol_evaluation": {},
+                   "per_symbol_evaluation": {}, "setup_stage_totals": {},
                    "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "PER_SIGNAL_POINT_IN_TIME",
                    "regime_proxy_method": "PREVIOUS_COMPLETED_NSE_DAILY_SESSIONS_ONLY"}
@@ -171,7 +171,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             diagnostics["symbols_valid"] += diag["symbols_valid"]
             for key in ("bars_seen", "evaluation_bars_seen", "evaluation_setup_evaluations"):
                 diagnostics[key] += diag.get(key, 0)
-            for key in ("setup_status_counts", "setup_failure_counts", "prefilter_rejections", "evaluation_dispositions"):
+            for key in ("setup_status_counts", "setup_failure_counts", "prefilter_rejections", "evaluation_dispositions", "setup_stage_totals"):
                 for label, count in diag.get(key, {}).items():
                     diagnostics[key][label] = diagnostics[key].get(label, 0) + count
             for symbol, values in diag.get("per_symbol_evaluation", {}).items():
@@ -199,6 +199,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "evaluation_dispositions": dict(diagnostics["evaluation_dispositions"]),
             "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
             "evaluation_bars_unaccounted": diagnostics["evaluation_bars_seen"] - sum(diagnostics["evaluation_dispositions"].values()),
+            "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
         }
         if progress_callback:
             progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": None,
@@ -368,6 +369,11 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 spread_pct=str(spread), minimum_score=minimum_score,
                 session_candles=session_rows, time_of_day_rvol=tod_rvol)
             if is_evaluation_bar:
+                stage_diagnostics = result.get("setup_diagnostics") or {}
+                for stage in ("windows_tested", "directional_impulses", "pullbacks_in_range",
+                              "directional_trigger_bars", "valid_triggers", "score_passes", "runway_passes"):
+                    value = int(stage_diagnostics.get(stage, 0) or 0)
+                    diagnostics["setup_stage_totals"][stage] = diagnostics["setup_stage_totals"].get(stage, 0) + value
                 status = str(result.get("status") or "UNKNOWN")
                 diagnostics["setup_status_counts"][status] = diagnostics["setup_status_counts"].get(status, 0) + 1
                 if status != "SIGNAL":
