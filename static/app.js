@@ -1958,14 +1958,35 @@ async function refreshAll(){
  state.busy=true;refreshQueued=false;const generation=++refreshGeneration;++positionRefreshGeneration;
  const feedSeq=++panelRequestSeq.datafeed,journalSeq=++panelRequestSeq.journal;
  try{
-  const tasks=await Promise.allSettled([
-   api('/api/dashboard',{},25000),api('/api/dashboard/gold'),api('/api/paper/monitor',{},25000),
-   api('/api/analytics'),api('/healthz'),api('/api/fyers/status'),
-   api('/api/strategy/scan/research/status'),api('/api/data-feed/quality'),api('/api/analytics/excursions'),api('/api/startup/alignment')
-  ]);
+  const sources=[
+   {name:'dashboard',path:'/api/dashboard',timeout:25000},
+   {name:'journal / closed positions',path:'/api/dashboard/gold'},
+   {name:'paper positions',path:'/api/paper/monitor',timeout:25000},
+   {name:'analytics',path:'/api/analytics'},
+   {name:'health',path:'/healthz'},
+   {name:'FYERS status',path:'/api/fyers/status'},
+   {name:'scanner status',path:'/api/strategy/scan/research/status'},
+   {name:'data-feed quality',path:'/api/data-feed/quality'},
+   {name:'excursion analytics',path:'/api/analytics/excursions'},
+   {name:'startup alignment',path:'/api/startup/alignment'}
+  ];
+  const requestSource=source=>api(source.path,{},source.timeout||20000);
+  let tasks=await Promise.allSettled(sources.map(requestSource));
+  // Retry only failed read-only snapshots once. This handles short-lived server
+  // contention without repeating successful requests or mutating trading state.
+  const retryIndexes=tasks.map((task,index)=>task.status==='rejected'?index:-1).filter(index=>index>=0);
+  if(retryIndexes.length){
+   await new Promise(resolve=>setTimeout(resolve,350));
+   const retried=await Promise.allSettled(retryIndexes.map(index=>requestSource(sources[index])));
+   for(let offset=0;offset<retryIndexes.length;offset++){
+    const index=retryIndexes[offset];
+    if(retried[offset].status==='fulfilled')tasks[index]=retried[offset];
+   }
+  }
   const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
   if(generation!==refreshGeneration)return;
   const successCount=tasks.filter(t=>t.status==='fulfilled').length;
+  const failedSources=tasks.map((task,index)=>task.status==='rejected'?sources[index].name+' ('+sources[index].path+'): '+(task.reason?.message||'request failed'):null).filter(Boolean);
   if(val(1)&&journalSeq===panelRequestSeq.journal){state.gold=asObject(val(1));markSnapshot('closed-positions','snapshot-closed-positions-freshness',null,'closed paper trades');}
   if(val(0))safeRender('portfolio',()=>renderDashboard(asObject(val(0))));else showError('Dashboard');
   if(val(2))safeRender('positions',()=>renderMonitor(asObject(val(2)),state.gold));
@@ -1981,8 +2002,13 @@ async function refreshAll(){
   if(successCount){
    const updatedAt=new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
    set('last-updated',(successCount===tasks.length?'ALL SOURCES UPDATED ':'PARTIAL REFRESH · '+successCount+'/'+tasks.length+' SOURCES UPDATED · ')+updatedAt);
-   if(successCount<tasks.length)toast('Refresh partially completed. Some panels retain previous data; open the relevant page for diagnostics.');
-  }else{set('last-updated','REFRESH FAILED · CHECK SERVER');toast('Refresh failed. Check that the TradingPartner server is running.');}
+   if(successCount<tasks.length){
+    const detail='Refresh incomplete after one retry: '+failedSources.join(' · ');
+    set('last-updated','PARTIAL REFRESH · '+successCount+'/'+tasks.length+' SOURCES · FAILED: '+failedSources.map(x=>x.split(' (')[0]).join(', '));
+    console.warn(detail);
+    toast(detail);
+   }
+  }else{set('last-updated','REFRESH FAILED · CHECK SERVER');toast('Refresh failed: all dashboard snapshot endpoints failed. Check server availability and browser console.');}
  }catch(error){
   console.error('Dashboard refresh failed:',error);set('last-updated','REFRESH FAILED · CHECK CONSOLE');
   toast('Dashboard refresh failed: '+(error?.message||'Unknown error'));
