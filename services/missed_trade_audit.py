@@ -342,8 +342,11 @@ def _load_scanner_records(session_date):
 
 
 def _research_window_closed():
-    from services.deferred_research_scheduler import should_stop_research
-    return should_stop_research()
+    # This is a historical point-in-time replay and journal reconciliation,
+    # not a current-session trading audit. It may run during market hours;
+    # application shutdown remains the only cooperative stop condition.
+    from services.deferred_research_scheduler import shutdown_requested
+    return shutdown_requested()
 
 
 def _pause_for_market_open():
