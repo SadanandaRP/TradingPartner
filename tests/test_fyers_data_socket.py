@@ -1555,6 +1555,7 @@ def test_initial_15m_builder_pass_completes_with_symbol_isolated_failure(monkeyp
         stream._CANDLE_BUILD_STATE.update(
             initial_pass_complete=False,
             initial_15m_builder_pass_complete=False,
+            initial_15m_builder_pass_completed_at=None,
             initial_15m_construction_complete=False,
             initial_15m_construction_completed_at=None,
             initial_pass_started_at=None,
@@ -1576,7 +1577,9 @@ def test_initial_15m_builder_pass_completes_with_symbol_isolated_failure(monkeyp
         stream._finalize_due_candles_locked()
 
         assert stream._CANDLE_BUILD_STATE["initial_15m_builder_pass_complete"] is True
-        assert stream._CANDLE_BUILD_STATE["initial_15m_construction_complete"] is True
+        assert stream._CANDLE_BUILD_STATE["initial_15m_construction_complete"] is False
+        assert stream._CANDLE_BUILD_STATE["initial_15m_construction_completed_at"] is None
+        assert stream._CANDLE_BUILD_STATE["initial_15m_builder_pass_completed_at"] == now
         assert stream._CANDLE_BUILD_STATE["initial_15m_symbols_missing"] == ["NSE:FAILED-EQ"]
         assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["15m"] == 2
         assert stream._CANDLE_BUILD_STATE["timeframe_failures"]["15m"] == 1
