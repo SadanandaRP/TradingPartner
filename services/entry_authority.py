@@ -24,11 +24,20 @@ def _validate_signal_setup_from_candles(signal: dict, session_rows: list, expect
         return {"valid": False, "reason": "SIGNAL_EVIDENCE_MISSING"}
     try:
         side = signal["side"]
-        if int(signal.get("trigger_bar_timestamp") or 0) != expected_timestamp:
+
+        def whole_integer(value, field):
+            if isinstance(value, bool):
+                raise ValueError(field + "_INVALID")
+            parsed = Decimal(str(value))
+            if not parsed.is_finite() or parsed != parsed.to_integral_value():
+                raise ValueError(field + "_INVALID")
+            return int(parsed)
+
+        if whole_integer(signal.get("trigger_bar_timestamp"), "SIGNAL_TRIGGER_TIMESTAMP") != expected_timestamp:
             return {"valid": False, "reason": "SIGNAL_TRIGGER_TIMESTAMP_MISMATCH"}
         setup = signal["setup_window"]
-        impulse_len = int(setup["impulse_bars"])
-        pullback_len = int(setup["pullback_bars"])
+        impulse_len = whole_integer(setup["impulse_bars"], "SIGNAL_IMPULSE_BARS")
+        pullback_len = whole_integer(setup["pullback_bars"], "SIGNAL_PULLBACK_BARS")
         if side not in {"LONG", "SHORT"} or not 3 <= impulse_len <= 5 or not 1 <= pullback_len <= 4:
             raise ValueError("SIGNAL_SETUP_WINDOW_INVALID")
         ordered = sorted(
@@ -126,8 +135,14 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     if not isinstance(symbol, str) or not symbol.strip():
         return {"valid": False, "reason": "CANDLE_EVIDENCE_SYMBOL_MISSING"}
     try:
-        expected = int(expected_trigger_bar_timestamp)
-    except (TypeError, ValueError, OverflowError):
+        if isinstance(expected_trigger_bar_timestamp, bool):
+            raise ValueError("boolean trigger timestamp")
+        expected_decimal = Decimal(str(expected_trigger_bar_timestamp))
+        if (not expected_decimal.is_finite()
+                or expected_decimal != expected_decimal.to_integral_value()):
+            raise ValueError("non-integer trigger timestamp")
+        expected = int(expected_decimal)
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
         return {"valid": False, "reason": "TRIGGER_BAR_TIMESTAMP_MISSING"}
     if moment.tzinfo is None or moment.utcoffset() is None:
         return {"valid": False, "reason": "CANDLE_EVIDENCE_CLOCK_NOT_TIMEZONE_AWARE"}
