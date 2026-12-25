@@ -166,23 +166,13 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now):
     }
 
 
-class _ResearchWindowClosed(Exception):
-    pass
-
-
 def _check_research_window():
-    global _LAST_WINDOW_CHECK_MONOTONIC, _LAST_WINDOW_ALLOWED
-    from services.deferred_research_scheduler import should_stop_research, research_window_status
-    if should_stop_research():
-        raise _ResearchWindowClosed("NSE_MARKET_OPEN_RESEARCH_PAUSED")
-    now = time.monotonic()
-    with _WINDOW_CHECK_LOCK:
-        if now - _LAST_WINDOW_CHECK_MONOTONIC >= 1.0:
-            _LAST_WINDOW_ALLOWED = bool(research_window_status().get("allowed"))
-            _LAST_WINDOW_CHECK_MONOTONIC = now
-        allowed = _LAST_WINDOW_ALLOWED
-    if not allowed:
-        raise _ResearchWindowClosed("NSE_MARKET_WINDOW_CLOSED_RESEARCH_PAUSED")
+    """Historical replay is market-hours independent; REST calls remain quota-governed.
+
+    Keep this callback for fetch_history cancellation compatibility. Market-hours
+    pausing remains in place for the separate current-session missed-trade audit.
+    """
+    return None
 
 
 def _run():
@@ -845,7 +835,7 @@ def _run():
 
 
 def _start_now():
-    """Start only when the deferred-research scheduler has granted the safe window."""
+    """Start historical replay independently of the NSE market-hours window."""
     global _THREAD
     with _LOCK:
         if _STATE["status"] in {"QUEUED", "RUNNING"}:
@@ -856,10 +846,10 @@ def _start_now():
                       result=None, entry_authorized=False, live_orders_enabled=False)
         _THREAD = threading.Thread(target=_run, name="HistoricalValidation", daemon=True)
         _THREAD.start()
-        return {"status": "QUEUED", "message": "Historical validation started in the post-market research window."}
+        return {"status": "QUEUED", "message": "Historical validation started; it can run during NSE market hours using the shared quota-governed FYERS REST path."}
 
 
 def start():
-    """Queue historical validation; it never consumes live-session resources."""
+    """Queue isolated historical validation; it never bypasses shared REST quota controls."""
     from services.deferred_research_scheduler import request
     return request("historical_validation")
