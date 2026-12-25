@@ -346,7 +346,7 @@ def run_research(period, progress=None, cancelled=None):
                 1 for row in evaluation_replay_signals
                 if Decimal(str(row.get("score", 0))) >= Decimal(str(threshold))
             )
-            for threshold in (70, 75, 80)
+            for threshold in (70, 75, 80, 82)
         }
         replay_at_70 = {
             **replay,
@@ -462,7 +462,7 @@ def run_research(period, progress=None, cancelled=None):
         {"topic": topic, "status": evidence_status, "finding": evidence_finding,
          "sample_size": len(trades), "automatic_change": False}
         for topic in (
-            "Entry-score threshold (70 / 75 / 80)",
+            "Entry-score threshold (70 / 75 / 80 / 82)",
             "Entry time windows and rejected-signal timing",
             "Market-regime performance",
             "Per-symbol and sector concentration",
@@ -509,7 +509,7 @@ def run_research(period, progress=None, cancelled=None):
         "replay": _json_safe(replay.get("diagnostics", {})),
         "strategy_equivalence": {
             "status": "PARTIAL_NOT_PRODUCTION_EQUIVALENT",
-            "score_threshold": "75-point baseline; production weak-regime 82-point threshold is not reconstructed",
+            "score_threshold": "75-point baseline; 82-point score sensitivity is included, but production weak-regime activation is not reconstructed",
             "unavailable_historical_inputs": [
                 "Intraday breadth and India VIX regime/hysteresis",
                 "Point-in-time universe membership and synchronized sector-cap ranking",
