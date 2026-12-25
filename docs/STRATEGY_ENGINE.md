@@ -71,7 +71,7 @@ The lock levels are protective-stop calculations, not guaranteed realized return
 
 ### Take-profit (TP) status — important implementation distinction
 
-The strategy calculates and stores a target price when creating a signal/paper position. The guardian checks the executable-side mark (bid for long, ask for short) and initiates an `AUTO_TARGET` simulated close when that mark reaches the target. The close uses the verified L2 / explicitly labelled L1 paper fallback path. This is implemented in source but remains subject to long/short regression tests and paper-session evidence; it is not a guaranteed broker fill.
+The strategy calculates and stores a target price when creating a signal/paper position. The stored target is a reference for entry terms and runway validation only. Reaching that price does not trigger a guardian close. The 2R requirement is minimum available runway at entry, not a fixed take-profit. The guardian manages exits through protective/trailing-stop rules, prior-session recovery and end-of-day square-off, subject to fresh executable quote/depth and exit-capacity checks.
 
 ### Time-based exits and failure handling
 
@@ -123,7 +123,7 @@ These controls address different failure patterns and must be reviewed together.
 
 **Required review discipline:** For every risk control, trace (1) the configured threshold, (2) the source data and calculation window, (3) the normal risk-assessment gate, (4) the independent final paper-broker transaction gate where applicable, (5) persistence and reset behaviour, (6) interaction with open-position guardian exits, and (7) operator-visible reason/journal event. Documentation or a helper function alone is not proof of enforcement.
 
-The weekly and peak-drawdown circuit breakers block new entries without liquidating open positions. The guardian continues protective-stop, target-hit and time-based management. The consecutive-loss control currently spans sessions; do not assume it resets at the start of a new day or week. Peak drawdown is implemented in source but remains NOT RUNTIME-VERIFIED.
+The weekly and peak-drawdown circuit breakers block new entries without liquidating open positions. The guardian continues protective/trailing-stop and time-based management; the stored reference target does not trigger an exit. The consecutive-loss control currently spans sessions; do not assume it resets at the start of a new day or week. Peak drawdown is implemented in source but remains NOT RUNTIME-VERIFIED.
 
 ## Research and validation boundaries
 
