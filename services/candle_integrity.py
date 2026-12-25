@@ -146,7 +146,7 @@ def classify_candle(row, timeframe_minutes, *, now_epoch, is_index=False,
     invalidated = row.get("volume_integrity_invalidated") is True
     if is_index or row.get("volume_source") == "NOT_APPLICABLE_INDEX_NO_VOLUME":
         volume_quality = "NOT_APPLICABLE"
-    elif volume is None or volume < 0:
+    elif volume is None or volume < 0 or not volume.is_integer():
         volume_quality = "UNKNOWN"
         reasons.append("VOLUME_VALUE_INVALID")
     elif invalidated:
