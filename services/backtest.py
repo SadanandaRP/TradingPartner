@@ -44,9 +44,14 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     active_entry_windows = ENTRY_WINDOWS if entry_windows is None else tuple(entry_windows)
     if not active_entry_windows or any(start >= end for start, end in active_entry_windows):
         raise ValueError("entry_windows must contain valid (start, end) time pairs")
-    if not Decimal(0)<daily_loss_fraction<=Decimal(".10"):
+    if (not fixed.is_finite() or fixed < 0
+            or not slippage.is_finite() or slippage < 0):
+        raise ValueError("fixed_cost and slippage_per_share must be finite and non-negative")
+    if (not daily_loss_fraction.is_finite()
+            or not Decimal(0)<daily_loss_fraction<=Decimal(".10")):
         raise ValueError("daily_loss_limit_pct must be >0 and <=10%")
-    if equity<=0 or not Decimal(0)<risk_fraction<=Decimal(".05"):
+    if (not equity.is_finite() or equity<=0 or not risk_fraction.is_finite()
+            or not Decimal(0)<risk_fraction<=Decimal(".05")):
         raise ValueError("equity must be positive and risk_pct must be >0 and <=5%")
     if (not leverage.is_finite() or not Decimal(1)<=leverage<=MIS_MAX_LEVERAGE
             or not cash_cap.is_finite() or not Decimal(0)<cash_cap<=Decimal(1)
@@ -281,7 +286,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             # percentage cap. Position sizing and aggregate stop-risk limits
             # remain the governing risk controls.
             risk_budget=equity*risk_fraction
-            stop_cost_per_share=_round_trip_cost(entry,stop,1,side,fixed,slippage)[0]
+            # Fixed round-trip cost is a per-position amount, not a per-share
+            # charge. Keep it outside the per-share risk denominator.
+            stop_cost_per_share=_round_trip_cost(entry,stop,1,side,Decimal(0),slippage)[0]
             cost_inclusive_per_share=abs(entry-stop)+stop_cost_per_share
             available_risk=risk_budget-fixed
             if available_risk<=0 or cost_inclusive_per_share<=0:
