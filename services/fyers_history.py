@@ -371,7 +371,8 @@ def _cached_history(key, start, end, ttl):
 def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date|None=None,
                   *, use_cache: bool=True, budget_wait_seconds: float|None=None,
                   cache_ttl_seconds: float|None=None, require_cached: bool=False,
-                  allow_socket_bootstrap: bool=True):
+                  allow_socket_bootstrap: bool=True, cache_validator=None,
+                  cancel_check=None):
     if resolution not in {"1","5","15","D"}:raise ValueError("resolution must be 1, 5, 15 or D")
     if not 1<=days<=365:raise ValueError("days must be 1..365")
     today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
@@ -381,6 +382,15 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     start=end-timedelta(days=days*2)
     key=(canonical_symbol(symbol),resolution,days,end.isoformat())
     ttl = _CACHE_TTL[resolution] if cache_ttl_seconds is None else max(0.0, float(cache_ttl_seconds))
+    def cache_is_acceptable(rows):
+        if rows is None:
+            return False
+        if cache_validator is None:
+            return True
+        try:
+            return bool(cache_validator(rows))
+        except Exception:
+            return False
     if use_cache:
         # Cache-only means "never dispatch REST", not "ignore freshness".
         # Index intraday context always retains its explicitly configured short TTL.
@@ -389,7 +399,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
             else max(ttl, 24 * 60 * 60) if require_cached else ttl
         )
         cached = _cached_history(key, start, end, cache_ttl)
-        if cached is not None:
+        if cache_is_acceptable(cached):
             from services.fyers_rest_telemetry import record_cache_hit
             record_cache_hit("history")
             _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE",
@@ -412,7 +422,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
     with key_lock:
         if use_cache:
             cached = _cached_history(key, start, end, ttl)
-            if cached is not None:
+            if cache_is_acceptable(cached):
                 from services.fyers_rest_telemetry import record_cache_hit
                 record_cache_hit("history")
                 _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE",
@@ -430,6 +440,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
             response = run_fyers_rest_call(
                 "history", payload, rate_limit_wait_seconds=wait_seconds,
                 dispatch_timestamp_callback=lambda epoch: dispatch_cutoff.update(epoch=float(epoch)),
+                cancel_check=cancel_check,
             )
         except Exception as exc:
             record_outcome(request_event_id, "RATE_LIMITED" if any(x in str(exc).lower() for x in ("429", "-360", "rate limit", "too many")) else "ERROR")
@@ -515,6 +526,11 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         candles = sorted(candles_by_timestamp.values(), key=lambda x:x["timestamp"])
         if not candles:
             raise MarketDataUnavailable("FYERS returned no valid historical candles.")
+        if not cache_is_acceptable(candles):
+            raise MarketDataUnavailable(
+                f"FYERS history for {key[0]} resolution {resolution} failed the caller's "
+                "required historical coverage validation; incomplete data was not cached."
+            )
         with _CACHE_LOCK:
             _CACHE[key]=(time.monotonic(),candles)
             _HISTORY_DIAGNOSTICS[key] = {
