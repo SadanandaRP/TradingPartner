@@ -782,14 +782,16 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
     with connect() as read_db:
         pre=read_db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
     if not pre:raise ValueError("Open paper position not found or already closed")
+    pre_quantity=_validate_quantity(pre["quantity"])
     _validate_exit_snapshot(pre,bid_d,ask_d,quote_snapshot,allow_clock_unverified=(reason in {"AUTO_STOP","RECOVERY_PRIOR_SESSION"}),allow_l1_fallback=(reason in {"AUTO_STOP","EOD_SQUARE_OFF","RECOVERY_PRIOR_SESSION"}))
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
             p=db.execute("SELECT * FROM positions WHERE position_id=? AND status='OPEN'",(pid,)).fetchone()
             if not p:raise ValueError("Open paper position not found or already closed")
+            current_quantity=_validate_quantity(p["quantity"])
             if pre is not None and (p["symbol"]!=pre["symbol"] or p["side"]!=pre["side"]
-                    or int(p["quantity"])!=int(pre["quantity"]) or p["tick_size"]!=pre["tick_size"]):
+                    or current_quantity!=pre_quantity or p["tick_size"]!=pre["tick_size"]):
                 raise ValueError("POSITION_CHANGED_DURING_EXIT_VALIDATION")
             # Revalidate the exact detached L1/L2 observation after acquiring
             # SQLite's write lock, then require that both store observations are
@@ -843,7 +845,7 @@ def close_position(pid,bid,ask,reason="MANUAL",*,quote_snapshot=None):
                 if exitp<=0:
                     raise ValueError("AUTO_STOP_MODELED_FILL_NON_POSITIVE")
                 modeled_exit_slippage=abs(observed_exitp-exitp)
-            entry=Decimal(p["entry_price"]);qty=int(p["quantity"])
+            entry=Decimal(p["entry_price"]);qty=current_quantity
             gross=(exitp-entry)*qty if p["side"]=="LONG" else (entry-exitp)*qty
             charge_breakdown=calculate_equity_intraday_charges(entry_price=entry,exit_price=exitp,quantity=qty,side=p["side"])
             charge_breakdown.update({
