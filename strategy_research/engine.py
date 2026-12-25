@@ -481,7 +481,8 @@ def run_research(period, progress=None, cancelled=None):
         "generated_at": datetime.now(IST).isoformat(),
     }
     update(
-        "COMPLETE", 100,
+        "COMPLETE" if coverage_complete else "COVERAGE_BLOCKED",
+        100,
         "Research completed with full coverage." if coverage_complete
         else "Coverage report completed; replay and sensitivity were blocked because history is incomplete.",
     )
