@@ -177,7 +177,9 @@ def _check_research_window():
     Keep this callback for fetch_history cancellation compatibility. Market-hours
     pausing remains in place for the separate current-session missed-trade audit.
     """
-    return None
+    from services.deferred_research_scheduler import shutdown_requested
+    if shutdown_requested():
+        raise _ResearchWindowClosed("APPLICATION_SHUTDOWN")
 
 
 def _run():
@@ -830,8 +832,8 @@ def _run():
                         if coverage_partial else "Historical validation completed"),
                 result=result, last_error=None)
     except _ResearchWindowClosed:
-        _update(status="QUEUED_FOR_SAFE_WINDOW", stage="PAUSED_AT_MARKET_OPEN",
-                completed_at=None, detail="Research paused at NSE market open; it will resume in the next safe window.",
+        _update(status="QUEUED_FOR_SAFE_WINDOW", stage="PAUSED_FOR_SHUTDOWN",
+                completed_at=None, detail="Research paused for application shutdown; the queued job can resume after restart.",
                 entry_authorized=False, live_orders_enabled=False)
     except Exception as exc:
         _update(status="ERROR", stage="ERROR", completed_at=datetime.now(timezone.utc).isoformat(),
