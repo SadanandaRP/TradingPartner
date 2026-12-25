@@ -121,6 +121,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "evaluation_bars_seen": 0, "evaluation_setup_evaluations": 0,
                    "setup_status_counts": {}, "setup_failure_counts": {},
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
+                   "per_symbol_evaluation": {},
                    "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "PER_SIGNAL_POINT_IN_TIME",
                    "regime_proxy_method": "PREVIOUS_COMPLETED_NSE_DAILY_SESSIONS_ONLY"}
@@ -173,6 +174,15 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             for key in ("setup_status_counts", "setup_failure_counts", "prefilter_rejections", "evaluation_dispositions"):
                 for label, count in diag.get(key, {}).items():
                     diagnostics[key][label] = diagnostics[key].get(label, 0) + count
+            for symbol, values in diag.get("per_symbol_evaluation", {}).items():
+                target = diagnostics["per_symbol_evaluation"].setdefault(symbol, {
+                    "evaluation_bars_seen": 0, "accounted": 0, "setup_evaluations": 0,
+                    "prefilter_rejections": {},
+                })
+                for key in ("evaluation_bars_seen", "accounted", "setup_evaluations"):
+                    target[key] += values.get(key, 0)
+                for reason, count in values.get("prefilter_rejections", {}).items():
+                    target["prefilter_rejections"][reason] = target["prefilter_rejections"].get(reason, 0) + count
             diagnostics["bars_evaluated"] += diag["bars_evaluated"]
             diagnostics["symbols_skipped"].update(diag["symbols_skipped"])
         signals.sort(key=lambda x: (x["timestamp"], x["symbol"]))
@@ -228,6 +238,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             continue
         diagnostics["symbols_valid"] += 1
         symbol_bars_evaluated = 0
+        symbol_eval = diagnostics["per_symbol_evaluation"].setdefault(symbol, {
+            "evaluation_bars_seen": 0, "accounted": 0, "setup_evaluations": 0,
+            "prefilter_rejections": {},
+        })
         # Prepare immutable daily/index context once per exchange session.
         # Keep the 5m prefix and complete 15m bars incrementally rather than
         # rebuilding/aggregating the entire history for every trigger bar.
@@ -244,6 +258,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["evaluation_dispositions"][reason] = (
                     diagnostics["evaluation_dispositions"].get(reason, 0) + 1
                 )
+                symbol_eval["accounted"] += 1
+                symbol_eval["prefilter_rejections"][reason] = (
+                    symbol_eval["prefilter_rejections"].get(reason, 0) + 1
+                )
         session_high = None
         session_low = None
         for i, candle in enumerate(rows):
@@ -254,6 +272,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             is_evaluation_bar = not evaluation_dates or session_date.isoformat() in evaluation_dates
             if is_evaluation_bar:
                 diagnostics["evaluation_bars_seen"] += 1
+                symbol_eval["evaluation_bars_seen"] += 1
             if session_date != active_session:
                 active_session = session_date
                 session_rows = []
@@ -340,6 +359,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["evaluation_dispositions"]["SETUP_EVALUATED"] = (
                     diagnostics["evaluation_dispositions"].get("SETUP_EVALUATED", 0) + 1
                 )
+                symbol_eval["accounted"] += 1
+                symbol_eval["setup_evaluations"] += 1
             result = evaluate_setup(
                 symbol, prefix, prefix15, tick_size=tick, obstacles=context["obstacles"],
                 adr_abs=context["adr_abs"], day_range=day_range, day_open=context["day_open"],
@@ -386,6 +407,11 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "signals_scoring_80": sum(1 for row in signals if dec(row.get("score", 0)) >= 80),
         "setup_status_counts": dict(diagnostics["setup_status_counts"]),
         "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
+        "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
+        "evaluation_dispositions": dict(diagnostics["evaluation_dispositions"]),
+        "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
+        "evaluation_bars_unaccounted": diagnostics["evaluation_bars_seen"] - sum(diagnostics["evaluation_dispositions"].values()),
+        "per_symbol_evaluation": diagnostics["per_symbol_evaluation"],
     }
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
