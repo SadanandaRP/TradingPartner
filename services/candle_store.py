@@ -265,6 +265,7 @@ def _valid_row(source_row: dict, minutes: int, now: float, source: str):
                 or stamp + minutes * 60 > now
                 or not all(math.isfinite(value) for value in values)
                 or min(op, high, low, close) <= 0 or volume < 0
+                or not volume.is_integer()
                 or high < max(op, close, low) or low > min(op, close, high)):
             return None
         if source == "FYERS_SOCKET_CANDLE_BUILDER":
