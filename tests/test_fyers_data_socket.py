@@ -1341,7 +1341,7 @@ def test_queue_overflow_latches_and_subsequent_messages_are_counted(monkeypatch)
     import queue
 
     target = queue.Queue(maxsize=1)
-    target.put_nowait((time.perf_counter(), int(stream._state.get("feed_generation") or 0), {"type": "sf"}))
+    target.put_nowait((time.perf_counter(), int(stream._state.get("feed_generation") or 0), stream._ACTIVE_SOCKET_INSTANCE_ID, {"type": "sf"}))
     monkeypatch.setattr(stream, "_ensure_pipeline_workers", lambda: None)
     monkeypatch.setattr(stream, "_message_queue_for_symbol", lambda symbol: target)
     monkeypatch.setattr(stream, "_stopping", __import__("threading").Event())
@@ -1597,3 +1597,41 @@ def test_initial_15m_builder_pass_completes_with_symbol_isolated_failure(monkeyp
             stream._stopping.set()
         if pipeline_was_set:
             stream._pipeline_stop.set()
+
+
+def test_stale_sdk_instance_callbacks_cannot_mutate_or_enqueue_into_new_feed(monkeypatch):
+    import queue
+    import threading
+    monkeypatch.setattr(stream, "_ACTIVE_SOCKET_INSTANCE_ID", 22)
+    monkeypatch.setattr(stream, "_state", {**stream._state, "connected": True,
+        "status": "CONNECTED", "feed_generation": 9, "recovery_required": False,
+        "reconnect_gap_detected": False})
+    monkeypatch.setattr(stream, "_socket_diagnostics", dict(stream._socket_diagnostics))
+    monkeypatch.setattr(stream, "_stopping", threading.Event())
+    monkeypatch.setattr(stream, "_pipeline_stop", threading.Event())
+    target = queue.Queue()
+    monkeypatch.setattr(stream, "_message_queue_for_symbol", lambda _symbol: target)
+    stream._on_message({"type": "sf", "symbol": "NSE:RELIANCE-EQ"}, socket_instance_id=21)
+    stream._on_close(None, socket_instance_id=21)
+    assert target.empty()
+    assert stream._state["connected"] is True
+    assert stream._state["feed_generation"] == 9
+    assert stream._state["reconnect_gap_detected"] is False
+
+
+def test_quote_snapshot_store_rejects_old_generation_observations():
+    from services import quote_snapshot_store as store
+    store.invalidate_feed_generation(31)
+    now = time.time()
+    stale_quote = {"symbol": "NSE:RELIANCE-EQ", "received_at": now,
+        "source": "FYERS_DATA_SOCKET", "feed_generation": 30}
+    current_quote = {**stale_quote, "received_at": now + 1, "feed_generation": 31}
+    stale_depth = {"symbol": "NSE:RELIANCE-EQ", "received_at": now + 2,
+        "source": "FYERS_DEPTH_SOCKET", "feed_generation": 30,
+        "bids": [], "asks": [], "valid": True}
+    assert store.publish_quote(stale_quote) is False
+    assert store.publish_quote(current_quote) is True
+    assert store.publish_depth(stale_depth) is False
+    assert store.read_quotes(["NSE:RELIANCE-EQ"])["NSE:RELIANCE-EQ"]["feed_generation"] == 31
+    store.invalidate_feed_generation(32)
+    assert store.read_quotes(["NSE:RELIANCE-EQ"]) == {}

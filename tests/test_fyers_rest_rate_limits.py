@@ -110,3 +110,20 @@ def test_wait_for_fyers_rest_fails_fast_on_extended_daily_cooldown(monkeypatch):
         assert "cooldown remains active" in str(exc)
     else:
         raise AssertionError("extended cooldown should fail fast")
+
+
+def test_rest_executor_has_bounded_shutdown_and_can_be_recreated(monkeypatch):
+    class FakeExecutor:
+        def __init__(self):
+            self.shutdown_args = None
+            self._threads = set()
+        def shutdown(self, *, wait, cancel_futures):
+            self.shutdown_args = (wait, cancel_futures)
+    fake = FakeExecutor()
+    monkeypatch.setattr(fyers_connection, "_REST_EXECUTOR", fake)
+    monkeypatch.setattr(fyers_connection, "_REST_FUTURES", set())
+    result = fyers_connection.shutdown_fyers_rest_executor(timeout=0.0)
+    assert fake.shutdown_args == (False, True)
+    assert result["shutdown_requested"] is True
+    assert result["pending_after_timeout"] == 0
+    assert fyers_connection._REST_EXECUTOR is None

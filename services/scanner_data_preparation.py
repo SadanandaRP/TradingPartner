@@ -60,15 +60,9 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
     # remains None.
     effective_generation = (
         feed_generation if feed_generation is not None
-        else store_bundle.get("feed_generation")
+        else store_bundle.get("active_feed_generation")
     )
-    if effective_generation is not None:
-        generation_key = str(effective_generation)
-        with _CACHE_LOCK:
-            if _CURRENT_FEED_GENERATION != generation_key:
-                _PREPARED.clear()
-                _VOLUME_BASELINE_CACHE.clear()
-                _CURRENT_FEED_GENERATION = generation_key
+    generation_key = None
     store_failure = (
         "CANDLE_STORE_PUBLICATION_OVERFLOW"
         if store_bundle.get("overflow_latched") is True
@@ -87,6 +81,25 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
             "feed_generation": feed_generation,
             "feed_sync": {"synchronized": False, "reason": store_failure},
         }
+    try:
+        store_generation = int(store_bundle.get("active_feed_generation") or 0)
+        effective_generation = int(feed_generation if feed_generation is not None else store_generation)
+    except (TypeError, ValueError, OverflowError):
+        store_generation = 0
+        effective_generation = 0
+    if store_generation <= 0 or effective_generation != store_generation:
+        return {
+            "status": "FEED_SYNC_FAILED",
+            "reason": "CANDLE_STORE_ACTIVE_FEED_GENERATION_UNAVAILABLE_OR_MISMATCHED",
+            "feed_generation": None,
+            "feed_sync": {"synchronized": False, "reason": "CANDLE_STORE_ACTIVE_FEED_GENERATION_UNAVAILABLE_OR_MISMATCHED"},
+        }
+    generation_key = str(effective_generation)
+    with _CACHE_LOCK:
+        if _CURRENT_FEED_GENERATION != generation_key:
+            _PREPARED.clear()
+            _VOLUME_BASELINE_CACHE.clear()
+            _CURRENT_FEED_GENERATION = generation_key
     rows = list(store_bundle.get("5m") or [])
     latest = str(rows[-1].get("timestamp")) if rows else "NO_5M_CANDLE"
     fingerprint = tuple(
@@ -141,6 +154,14 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
     if not bundle.get("synchronized"):
         return {"status": "FEED_SYNC_FAILED", "reason": str(bundle.get("reason") or "UNKNOWN"),
                 "feed_generation": bundle.get("feed_generation"), "feed_sync": bundle}
+    try:
+        bundle_generation = int(bundle.get("feed_generation") or 0)
+    except (TypeError, ValueError, OverflowError):
+        bundle_generation = 0
+    if bundle_generation != store_generation:
+        return {"status": "FEED_SYNC_FAILED",
+                "reason": "CANDLE_STORE_AND_SOCKET_FEED_GENERATIONS_DIFFER",
+                "feed_generation": bundle_generation, "feed_sync": bundle}
     m15 = _completed(bundle.get("candles_15m"), 15, observed_at)
     m15_fresh, m15_age = _freshness(m15, 15, observed_at, 1200.0)
     if not m15_fresh:
@@ -248,7 +269,7 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
         "time_of_day_rvol": baseline_check.get("value") if baseline_check else None,
         "time_of_day_rvol_diagnostics": baseline_diagnostics,
     }
-    key = (symbol, latest, str(bundle.get("feed_generation") or ""), fingerprint,
+    key = (symbol, latest, generation_key, fingerprint,
            expected_sessions_key)
     with _CACHE_LOCK:
         cached_prepared = deepcopy(prepared)

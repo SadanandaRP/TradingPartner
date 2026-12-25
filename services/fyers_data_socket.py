@@ -65,6 +65,7 @@ _CANDLE_CONSTRUCTION_DIAGNOSTICS_LOCK = threading.RLock()
 _lifecycle_lock = threading.RLock()
 _socket = None
 _thread = None
+_ACTIVE_SOCKET_INSTANCE_ID = 0
 _quotes: dict[str, dict] = {}
 _depth_quotes: dict[str, dict] = {}
 _candles: dict[tuple[str, int], dict[int, dict]] = {}
@@ -490,7 +491,7 @@ def _message_queue_worker(message_queue, shard_index):
     shard_key = str(shard_index)
     while not _pipeline_stop.is_set():
         try:
-            queued_at, generation, message = message_queue.get(timeout=0.25)
+            queued_at, generation, socket_instance_id, message = message_queue.get(timeout=0.25)
         except queue.Empty:
             _apply_price_queue_overflow()
             continue
@@ -507,7 +508,7 @@ def _message_queue_worker(message_queue, shard_index):
             with _generation_process_lock:
                 with _LOCK:
                     current_generation = int(_state.get("feed_generation") or 0)
-                if generation != current_generation:
+                if generation != current_generation or socket_instance_id != _ACTIVE_SOCKET_INSTANCE_ID:
                     handled = False
                 else:
                     handled = handle_message(message)
@@ -532,7 +533,7 @@ def _depth_message_queue_worker():
     """Process depth updates independently so depth bursts cannot starve price ticks."""
     while not _pipeline_stop.is_set():
         try:
-            queued_at, generation, message = _DEPTH_MESSAGE_QUEUE.get(timeout=0.25)
+            queued_at, generation, socket_instance_id, message = _DEPTH_MESSAGE_QUEUE.get(timeout=0.25)
         except queue.Empty:
             if _DEPTH_QUEUE_OVERFLOW_EVENT.is_set():
                 with _QUEUE_DIAGNOSTICS_LOCK:
@@ -550,7 +551,7 @@ def _depth_message_queue_worker():
             with _generation_process_lock:
                 with _LOCK:
                     current_generation = int(_state.get("feed_generation") or 0)
-                if generation == current_generation:
+                if generation == current_generation and socket_instance_id == _ACTIVE_SOCKET_INSTANCE_ID:
                     handle_message(message)
             with _QUEUE_DIAGNOSTICS_LOCK:
                 _DEPTH_QUEUE_DIAGNOSTICS["processed"] += 1
@@ -2539,6 +2540,7 @@ def _handle_message_ordered(message):
         with _LOCK:
             _depth_quotes[symbol] = {
                 "symbol": symbol, "bids": bids, "asks": asks,
+                "feed_generation": int(_state.get("feed_generation") or 0),
                 "bid": bids[0]["price"], "ask": asks[0]["price"],
                 "bid_size": bids[0]["size"], "ask_size": asks[0]["size"],
                 "received_at": received_at, "valid": top_valid,
@@ -2607,6 +2609,7 @@ def _handle_message_ordered(message):
         "source": "FYERS_DATA_SOCKET",
     }
     with _LOCK:
+        quote["feed_generation"] = int(_state.get("feed_generation") or 0)
         previous_trade = _last_trade_timestamp.get(symbol)
         if traded_at is not None and previous_trade is not None and traded_at < previous_trade:
             _trace_candle(symbol, "rejected", "OUT_OF_ORDER_EXCHANGE_TRADE", stamp=traded_at)
@@ -2651,6 +2654,12 @@ def _handle_message_ordered(message):
             _logger.exception("1m candle construction failed for %s.", symbol)
             return False
     return True
+
+
+def current_feed_generation() -> int:
+    """Return the active socket feed generation for downstream read-model fencing."""
+    with _LOCK:
+        return int(_state.get("feed_generation") or 0)
 
 
 def quote_snapshot(symbol: str, *, max_age_seconds: float = 15.0):
@@ -3267,6 +3276,9 @@ def snapshot():
                 "latest_observed_age_seconds": round(now - latest_observed["timestamp"], 1) if latest_observed else None,
                 "latest_completed_timestamp": store_frame.get("latest_completed_timestamp"),
                 "latest_completed_age_seconds": store_frame.get("latest_completed_age_seconds"),
+                "socket_completed_candles": int(store_frame.get("socket_completed_candles") or 0),
+                "socket_latest_completed_age_seconds": store_frame.get("socket_latest_completed_age_seconds"),
+                "active_feed_generation": int(store_frame.get("active_feed_generation") or 0),
                 "latest_volume_baseline_valid": bool(latest_socket and latest_socket.get("volume_baseline_valid")),
                 "latest_quality": latest_quality,
                 "latest_socket_quality": latest_socket_quality,
@@ -3774,7 +3786,7 @@ def _schedule_post_connect_setup(socket):
         raise
 
 
-def _on_message(message):
+def _on_message(message, *, socket_instance_id=None):
     """Record transport liveness and enqueue SDK events without blocking.
 
     FYERS may resume delivering messages after an SDK-managed reconnect
@@ -3784,7 +3796,10 @@ def _on_message(message):
     reconnect/data-integrity latches.
     """
     try:
-        if _stopping.is_set() or _pipeline_stop.is_set():
+        if socket_instance_id is None:
+            socket_instance_id = _ACTIVE_SOCKET_INSTANCE_ID
+        if (socket_instance_id != _ACTIVE_SOCKET_INSTANCE_ID
+                or _stopping.is_set() or _pipeline_stop.is_set()):
             return
 
         callback_at = time.time()
@@ -3820,7 +3835,7 @@ def _on_message(message):
         # Integer generation reads are atomic under CPython's GIL. A concurrent
         # generation change is fenced again by the consumer before event apply.
         generation = int(_state.get("feed_generation") or 0)
-        message_queue.put_nowait((time.perf_counter(), generation, payload))
+        message_queue.put_nowait((time.perf_counter(), generation, socket_instance_id, payload))
 
         # Best-effort telemetry: callback execution never waits on diagnostics.
         if _QUEUE_DIAGNOSTICS_LOCK.acquire(blocking=False):
@@ -3884,7 +3899,7 @@ def _on_message(message):
             finally:
                 _CALLBACK_DIAGNOSTICS_LOCK.release()
 
-def _on_error(message):
+def _on_error(message, *, socket_instance_id=None):
     """Record an SDK error without inventing a transport disconnect.
 
     FYERS can report an error while its websocket is still open (for example,
@@ -3894,12 +3909,14 @@ def _on_error(message):
     scanner's existing transport state; fatal failures are handled by the
     subsequent close/worker-exit path.
     """
-    if _stopping.is_set():
+    if socket_instance_id is None:
+        socket_instance_id = _ACTIVE_SOCKET_INSTANCE_ID
+    if socket_instance_id != _ACTIVE_SOCKET_INSTANCE_ID or _stopping.is_set():
         return
     error_type = type(message).__name__
     _logger.warning("FYERS Data Socket reported an error (%s).", error_type)
     with _LOCK:
-        if _stopping.is_set():
+        if socket_instance_id != _ACTIVE_SOCKET_INSTANCE_ID or _stopping.is_set():
             return
         _socket_diagnostics["last_sdk_error_at"] = time.time()
         _socket_diagnostics["last_sdk_error_type"] = error_type
@@ -3911,8 +3928,12 @@ def _on_error(message):
         _state["last_error"] = "FYERS_SDK_ERROR_" + error_type
 
 
-def _on_close(message):
+def _on_close(message, *, socket_instance_id=None):
+    if socket_instance_id is None:
+        socket_instance_id = _ACTIVE_SOCKET_INSTANCE_ID
     with _LOCK:
+        if socket_instance_id != _ACTIVE_SOCKET_INSTANCE_ID:
+            return
         if _stopping.is_set():
             _state.update(status="STOPPED", connected=False, recovery_required=False)
         else:
@@ -3930,6 +3951,12 @@ def _on_close(message):
             _last_observation_timestamp.clear()
             _state.update(status="DISCONNECTED", connected=False, reconnect_gap_detected=True,
                           recovery_required=True, symbols_seen=0)
+        disconnected_generation = int(_state.get("feed_generation") or 0)
+    try:
+        from services.quote_snapshot_store import invalidate_feed_generation
+        invalidate_feed_generation(disconnected_generation)
+    except Exception:
+        _logger.exception("Quote Snapshot Store generation invalidation failed after socket close.")
     _logger.warning("FYERS Data Socket closed.")
 
 
@@ -3996,6 +4023,11 @@ def _reset_active_candle_state_locked():
         _DEPTH_QUEUE_DIAGNOSTICS.update(overflow_latched=False, overflow_count=0)
         _QUEUE_OVERFLOW_EVENT.clear()
         _DEPTH_QUEUE_OVERFLOW_EVENT.clear()
+    try:
+        from services.quote_snapshot_store import invalidate_feed_generation
+        invalidate_feed_generation(int(_state.get("feed_generation") or 0))
+    except Exception:
+        _logger.exception("Quote Snapshot Store generation invalidation failed during feed reset.")
 
 
 def _begin_reconnect_generation_if_needed() -> bool:
@@ -4019,7 +4051,7 @@ def _begin_reconnect_generation_if_needed() -> bool:
 
 def _start_fyers_data_socket():
     """Start one SDK-managed socket thread after OAuth has supplied a token."""
-    global _socket, _thread
+    global _socket, _thread, _ACTIVE_SOCKET_INSTANCE_ID
     with _LOCK:
         if _thread and _thread.is_alive():
             return snapshot()
@@ -4029,6 +4061,10 @@ def _start_fyers_data_socket():
         with _LOCK:
             _state.update(status="WAITING_FOR_FYERS_AUTH", connected=False)
         return snapshot()
+    # Fence callbacks from any previously detached SDK object before resetting.
+    with _LOCK:
+        _ACTIVE_SOCKET_INSTANCE_ID += 1
+        socket_instance_id = _ACTIVE_SOCKET_INSTANCE_ID
     # Every app/socket start begins a new live-candle generation. Disk rows
     # remain untouched, but only newly observed socket ticks can build local bars.
     _reset_active_candle_state_for_startup()
@@ -4064,6 +4100,8 @@ def _start_fyers_data_socket():
         from fyers_apiv3.FyersWebsocket import data_ws
 
         def on_connect():
+            if socket_instance_id != _ACTIVE_SOCKET_INSTANCE_ID:
+                return
             if _stopping.is_set():
                 threading.Thread(
                     target=socket.close_connection,
@@ -4079,14 +4117,17 @@ def _start_fyers_data_socket():
         socket = data_ws.FyersDataSocket(
             access_token=token, log_path="", litemode=False,
             write_to_file=False, reconnect=True, reconnect_retry=10,
-            on_connect=on_connect, on_close=_on_close,
-            on_error=_on_error, on_message=_on_message,
+            on_connect=on_connect,
+            on_close=lambda message: _on_close(message, socket_instance_id=socket_instance_id),
+            on_error=lambda message: _on_error(message, socket_instance_id=socket_instance_id),
+            on_message=lambda message: _on_message(message, socket_instance_id=socket_instance_id),
         )
         def run():
             try:
                 socket.connect()
             except Exception as exc:
-                if not _stopping.is_set():
+                if (not _stopping.is_set()
+                        and socket_instance_id == _ACTIVE_SOCKET_INSTANCE_ID):
                     with _LOCK:
                         _state.update(status="ERROR", connected=False,
                                       recovery_required=True, reconnect_gap_detected=True,
@@ -4095,7 +4136,8 @@ def _start_fyers_data_socket():
             else:
                 # Some SDK/network failure paths can return without delivering
                 # on_close. Never leave a dead connect worker advertised as live.
-                if not _stopping.is_set():
+                if (not _stopping.is_set()
+                        and socket_instance_id == _ACTIVE_SOCKET_INSTANCE_ID):
                     with _LOCK:
                         if _socket is socket and _state.get("connected"):
                             _state.update(status="DISCONNECTED", connected=False,
@@ -4124,7 +4166,7 @@ def _stop_fyers_data_socket():
     joins/lock attempts, detaches daemon threads, and dispatches SDK close on a
     daemon helper. No unbounded wait is allowed on the application shutdown path.
     """
-    global _socket, _thread
+    global _socket, _thread, _ACTIVE_SOCKET_INSTANCE_ID
     _stopping.set()
     _recovery_cancel.set()
     _pipeline_stop.set()
@@ -4134,6 +4176,7 @@ def _stop_fyers_data_socket():
     # Do not let a callback holding the data lock stall FastAPI shutdown.
     acquired = _LOCK.acquire(timeout=0.05)
     try:
+        _ACTIVE_SOCKET_INSTANCE_ID += 1
         socket, worker = _socket, _thread
         _socket = None
         _thread = None

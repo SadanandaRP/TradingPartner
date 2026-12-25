@@ -489,8 +489,21 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
                     else pullback_high + D("0.5") * atr14)
         stop_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
         expected_stop = (raw_stop / tick).to_integral_value(rounding=stop_rounding) * tick
+        from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
+        minimum_stop_distance = max(
+            atr14,
+            entry * _number(MINIMUM_STOP_DISTANCE_PCT, "MINIMUM_STOP_DISTANCE_PCT") / D(100),
+        )
+        maximum_stop_distance = entry * _number(MAX_STOP_DISTANCE_PCT, "MAXIMUM_STOP_DISTANCE_PCT") / D(100)
+        if minimum_stop_distance > maximum_stop_distance:
+            raise ValueError("STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM")
+        if abs(entry - expected_stop) < minimum_stop_distance:
+            adjusted_stop = entry - minimum_stop_distance if side == "LONG" else entry + minimum_stop_distance
+            expected_stop = (adjusted_stop / tick).to_integral_value(rounding=stop_rounding) * tick
         if stop != expected_stop:
-            raise ValueError("STRUCTURAL_STOP_DOES_NOT_MATCH_PULLBACK_AND_ATR")
+            raise ValueError("STRUCTURAL_STOP_DOES_NOT_MATCH_PULLBACK_ATR_AND_MINIMUM_DISTANCE")
+        if abs(entry - stop) > maximum_stop_distance:
+            raise ValueError("STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM")
         travelled = (max(D(0), entry - day_open) if side == "LONG"
                      else max(D(0), day_open - entry))
         session_range_consumed = session_high - session_low

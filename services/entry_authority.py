@@ -152,6 +152,12 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     active_generation = int(bundle.get("active_feed_generation") or 0)
     if active_generation <= 0:
         return {"valid": False, "reason": "CANDLE_STORE_ACTIVE_FEED_GENERATION_UNAVAILABLE"}
+    from services.fyers_data_socket import current_feed_generation
+    current_generation = int(current_feed_generation() or 0)
+    if current_generation <= 0 or active_generation != current_generation:
+        return {"valid": False, "reason": "CANDLE_STORE_FEED_GENERATION_NOT_CURRENT",
+                "store_feed_generation": active_generation,
+                "active_socket_feed_generation": current_generation}
     five_rows = list(bundle.get("5m") or [])
     today_five = [
         row for row in five_rows

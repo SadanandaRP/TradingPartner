@@ -94,6 +94,7 @@ async def _stop_background_services():
     from services.research_scanner_worker import stop_research_scanner
     from services.scanner_history_preload import stop_history_preload_worker
     from services.fyers_data_socket import stop_fyers_data_socket
+    from services.fyers_connection import shutdown_fyers_rest_executor
     from services.rolling_indicators import stop_rolling_indicator_worker
     from services.premarket_intelligence import stop_premarket_worker
     from services.deferred_research_scheduler import stop_scheduler
@@ -146,6 +147,13 @@ async def _stop_background_services():
         thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
     still_running = [thread.name for thread in threads if thread.is_alive()]
+    try:
+        rest_shutdown = shutdown_fyers_rest_executor(timeout=2.0)
+        if rest_shutdown.get("pending_after_timeout"):
+            still_running.append("fyers_rest_executor:pending_requests")
+    except Exception as exc:
+        logger.exception("FYERS REST executor shutdown failed")
+        still_running.append("fyers_rest_executor:" + type(exc).__name__)
     if quote_store_state.get("shutdown_error"):
         still_running.append("quote_snapshot_store:shutdown_error")
     for name, result in results.items():

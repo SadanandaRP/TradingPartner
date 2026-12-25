@@ -15,6 +15,7 @@ _STOP = threading.Event()
 _THREAD: threading.Thread | None = None
 _QUOTES: dict[str, dict] = {}
 _DEPTHS: dict[str, dict] = {}
+_ACTIVE_FEED_GENERATION: int | None = None
 _STATE = {"last_poll_at": None, "last_new_quote_at": None, "poll_count": 0,
           "new_quote_count": 0, "last_error": None}
 _MAX_AGE_SECONDS = 15.0
@@ -31,8 +32,28 @@ def _expected_symbols():
     return equities + [symbol for symbol in _INDEX_SYMBOLS if symbol not in equities]
 
 
+def invalidate_feed_generation(generation: int) -> dict:
+    """Atomically invalidate quote/depth observations from earlier socket generations."""
+    global _ACTIVE_FEED_GENERATION
+    try:
+        generation = int(generation)
+    except (TypeError, ValueError, OverflowError):
+        return {"invalidated": False, "reason": "INVALID_FEED_GENERATION"}
+    if generation < 0:
+        return {"invalidated": False, "reason": "INVALID_FEED_GENERATION"}
+    with _LOCK:
+        _ACTIVE_FEED_GENERATION = generation
+        removed_quotes, removed_depths = len(_QUOTES), len(_DEPTHS)
+        _QUOTES.clear()
+        _DEPTHS.clear()
+        _STATE["last_new_quote_at"] = None
+    return {"invalidated": True, "feed_generation": generation,
+            "quotes_cleared": removed_quotes, "depths_cleared": removed_depths}
+
+
 def publish_quote(row: dict) -> bool:
     """Publish one detached socket observation; reject malformed/out-of-order data."""
+    global _ACTIVE_FEED_GENERATION
     if not isinstance(row, dict):
         return False
     symbol = str(row.get("symbol") or "").strip().upper()
@@ -44,13 +65,21 @@ def publish_quote(row: dict) -> bool:
         return False
     if row.get("source") != "FYERS_DATA_SOCKET":
         return False
+    try:
+        row_generation = int(row.get("feed_generation"))
+    except (TypeError, ValueError, OverflowError):
+        row_generation = None
     fields = ("symbol", "ltp", "bid", "ask", "volume", "last_trade_timestamp",
         "observation_timestamp", "timestamp_source", "received_at", "exchange_feed_time",
         "open", "high", "low", "previous_close", "change", "change_pct", "source",
-        "candle_eligible", "candle_skip_reason")
+        "candle_eligible", "candle_skip_reason", "feed_generation")
     detached = {key: row.get(key) for key in fields}
     detached["fyers_symbol"] = symbol
     with _LOCK:
+        if _ACTIVE_FEED_GENERATION is not None and row_generation != _ACTIVE_FEED_GENERATION:
+            return False
+        if _ACTIVE_FEED_GENERATION is None and row_generation is not None:
+            _ACTIVE_FEED_GENERATION = row_generation
         previous = _QUOTES.get(symbol)
         if previous and received_at <= float(previous.get("received_at") or 0):
             return False
@@ -62,6 +91,7 @@ def publish_quote(row: dict) -> bool:
 
 def publish_depth(row: dict) -> bool:
     """Publish a detached FYERS socket depth observation without touching socket state."""
+    global _ACTIVE_FEED_GENERATION
     if not isinstance(row, dict) or row.get("source") != "FYERS_DEPTH_SOCKET":
         return False
     symbol = str(row.get("symbol") or "").strip().upper()
@@ -71,6 +101,10 @@ def publish_depth(row: dict) -> bool:
         return False
     if not symbol or not math.isfinite(received_at) or received_at <= 0:
         return False
+    try:
+        row_generation = int(row.get("feed_generation"))
+    except (TypeError, ValueError, OverflowError):
+        row_generation = None
     bids, asks = row.get("bids"), row.get("asks")
     if not isinstance(bids, list) or not isinstance(asks, list):
         return False
@@ -81,9 +115,14 @@ def publish_depth(row: dict) -> bool:
         "bid": row.get("bid"), "ask": row.get("ask"),
         "bid_size": row.get("bid_size"), "ask_size": row.get("ask_size"),
         "received_at": received_at, "valid": row.get("valid") is True,
+        "feed_generation": row_generation,
         "source": "FYERS_DEPTH_SOCKET",
     }
     with _LOCK:
+        if _ACTIVE_FEED_GENERATION is not None and row_generation != _ACTIVE_FEED_GENERATION:
+            return False
+        if _ACTIVE_FEED_GENERATION is None and row_generation is not None:
+            _ACTIVE_FEED_GENERATION = row_generation
         previous = _DEPTHS.get(symbol)
         if previous and received_at <= float(previous.get("received_at") or 0):
             return False
@@ -150,6 +189,7 @@ def snapshot() -> dict:
     now = time.time()
     with _LOCK:
         thread, state, stored = _THREAD, dict(_STATE), len(_QUOTES)
+        active_feed_generation = _ACTIVE_FEED_GENERATION
         stored_rows = {symbol: dict(_QUOTES[symbol]) for symbol in expected if symbol in _QUOTES}
     per_symbol = []
     for symbol in expected:
@@ -180,6 +220,7 @@ def snapshot() -> dict:
     status = "RUNNING" if alive and fresh else "WAITING_FOR_QUOTES" if alive else "STOPPED"
     equity_expected = len(expected) - len([x for x in _INDEX_SYMBOLS if x in expected])
     return {"status": status, "source": "FYERS_QUOTE_SNAPSHOT_STORE",
+        "active_feed_generation": active_feed_generation,
         "upstream_source": "FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT", "worker_alive": alive,
         "symbols_expected": len(expected), "symbols_fresh": len(fresh), "symbols_stored": stored,
         "equity_symbols_expected": equity_expected,

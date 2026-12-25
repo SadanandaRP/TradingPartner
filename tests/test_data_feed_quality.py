@@ -5,14 +5,24 @@ def _install_feed_dependencies(monkeypatch, *, audit=None, store=None, quote_sto
     from services import quote_snapshot_store, rolling_indicators, scanner_history_preload
     from monitoring import market_data_audit
 
+    first_symbol = next(iter(api.WATCHLIST.values()))
     feed = {
         "connected": True,
+        "feed_generation": 7,
         "status": "CONNECTED",
         "recovery_required": False,
         "reconnect_gap_detected": False,
         "candle_store": {
             "status": "RUNNING", "worker_alive": True,
             "overflow_latched": False, "last_error": None, "queue_depth": 0,
+        },
+        "symbol_health": {
+            first_symbol: {"candles": {"15m": {
+                "socket_completed_candles": 1, "active_feed_generation": 7,
+                "latest_socket_quality": {"price_quality": "VALID", "coverage_status": "COMPLETE", "freshness": "FRESH", "source_provenance": "OBSERVED"},
+                "all_constituents_socket_observed": True,
+                "construction_diagnostic": {"status": "READY"},
+            }}}
         },
         "candle_build_progress": {
             "initial_15m_builder_pass_complete": True,
@@ -141,11 +151,13 @@ def test_data_feed_quality_does_not_dispatch_rest_and_requires_quote_store(monke
 
 def test_data_feed_quality_uses_builder_pass_not_universe_wide_15m_coverage(monkeypatch):
     feed = _install_feed_dependencies(monkeypatch)
-    symbol = next(iter(api.WATCHLIST.values()))
+    symbols = list(api.WATCHLIST.values())
+    missing_symbol, successful_symbol = symbols[0], symbols[1]
+    feed["symbol_health"] = {successful_symbol: feed["symbol_health"][symbols[0]]}
     feed["candle_build_progress"].update(
         initial_15m_builder_pass_complete=True,
         initial_15m_construction_complete=False,
-        initial_15m_symbols_missing=[symbol],
+        initial_15m_symbols_missing=[missing_symbol],
     )
 
     result = api.data_feed_quality()
@@ -153,7 +165,8 @@ def test_data_feed_quality_uses_builder_pass_not_universe_wide_15m_coverage(monk
     assert result["scanner_feed_status"] == "VALID"
     assert result["initial_15m_builder_pass_complete"] is True
     assert result["initial_15m_construction_complete"] is False
-    assert result["initial_15m_symbols_missing"] == [symbol]
+    assert result["initial_15m_symbols_missing"] == [missing_symbol]
+    assert result["initial_15m_successful_symbols"] == [successful_symbol]
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
@@ -164,15 +177,16 @@ def test_data_feed_quality_publishes_dashboard_compatible_diagnostics(monkeypatc
     feed = _install_feed_dependencies(monkeypatch)
     symbol = next(iter(api.WATCHLIST.values()))
     valid_frame = {
-        "completed_candles": 1,
+        "completed_candles": 1, "socket_completed_candles": 1,
         "socket_latest_completed_age_seconds": 1.0,
-        "latest_quality": {
+        "latest_observed_age_seconds": 1.0, "active_feed_generation": 7,
+        "all_constituents_socket_observed": True,
+        "latest_socket_quality": {
             "price_quality": "VALID",
             "coverage_status": "COMPLETE",
             "freshness": "FRESH",
             "source_provenance": "OBSERVED",
         },
-        "latest_ingest_source": "FYERS_SOCKET_CANDLE_BUILDER",
         "construction_diagnostic": {"status": "READY"},
     }
     feed["symbol_health"] = {
@@ -200,3 +214,19 @@ def test_data_feed_quality_publishes_dashboard_compatible_diagnostics(monkeypatc
     assert symbol not in result["candle_missing_symbols"]["15m"]
     assert result["data_preparation"]["per_symbol"][symbol]["status"] == "READY"
     assert result["data_preparation"]["global_gate"] is False
+
+
+def test_data_feed_quality_blocks_when_initial_pass_has_no_successful_15m_symbol(monkeypatch):
+    feed = _install_feed_dependencies(monkeypatch)
+    feed["symbol_health"] = {}
+    feed["candle_build_progress"].update(
+        initial_15m_builder_pass_complete=True,
+        initial_15m_construction_complete=False,
+        initial_15m_symbols_missing=list(api.WATCHLIST.values()),
+    )
+    result = api.data_feed_quality()
+    assert result["scanner_feed_status"] == "DEGRADED"
+    assert "NO_SUCCESSFUL_INITIAL_15M_CONSTRUCTION" in result["scanner_feed_reason"]
+    assert result["initial_15m_successful_symbol_count"] == 0
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False

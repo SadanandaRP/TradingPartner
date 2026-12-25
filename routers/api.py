@@ -70,7 +70,7 @@ def start_automatic_data_feed_quality_check():
         _DATA_FEED_CHECK_THREAD=worker
         worker.start()
         return True
-def _candle_quality_coverage(symbols, expected_symbols):
+def _candle_quality_coverage(symbols, expected_symbols, *, active_feed_generation=None):
     """Summarize candle presence, freshness and observed source continuity.
 
     Missing wall-clock minutes remain diagnostics; continuity is established
@@ -93,11 +93,17 @@ def _candle_quality_coverage(symbols, expected_symbols):
             frame = candle_map.get(timeframe) or {}
             if not isinstance(frame, dict):
                 frame = {}
+            if active_feed_generation is not None:
+                try:
+                    if int(frame.get("active_feed_generation") or 0) != int(active_feed_generation):
+                        frame = {}
+                except (TypeError, ValueError, OverflowError):
+                    frame = {}
             try:
-                count = int(frame.get("completed_candles", frame.get("socket_completed_candles", 0)) or 0)
+                count = int(frame.get("socket_completed_candles", frame.get("completed_candles", 0)) or 0)
             except (TypeError, ValueError, OverflowError):
                 count = 0
-            quality = frame.get("latest_quality") or {}
+            quality = frame.get("latest_socket_quality") or {}
             if not isinstance(quality, dict):
                 quality = {}
             diagnostic = frame.get("construction_diagnostic") or {}
@@ -105,7 +111,9 @@ def _candle_quality_coverage(symbols, expected_symbols):
                 diagnostic = {}
             if count > 0:
                 any_completed.append(symbol)
-            age = frame.get("socket_latest_completed_age_seconds") if frame.get("socket_latest_completed_age_seconds") is not None else frame.get("latest_completed_age_seconds")
+            age = (frame.get("socket_latest_completed_age_seconds")
+                   if frame.get("socket_latest_completed_age_seconds") is not None
+                   else frame.get("latest_observed_age_seconds"))
             try:
                 age_value = float(age)
             except (TypeError, ValueError, OverflowError):
@@ -118,17 +126,11 @@ def _candle_quality_coverage(symbols, expected_symbols):
             )
             if recent:
                 recent_valid.append(symbol)
-            source_provenance_ok = (
-                quality.get("source_provenance") == "OBSERVED"
-                or frame.get("latest_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
-            )
+            source_provenance_ok = quality.get("source_provenance") == "OBSERVED"
             construction_ready = (
                 diagnostic.get("status") == "READY"
-                if diagnostic else (
-                    frame.get("latest_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
-                    and (frame.get("socket_latest_all_constituents_observed") is True
-                         or frame.get("all_constituents_socket_observed") is True)
-                )
+                if timeframe in {"5m", "15m"}
+                else frame.get("all_constituents_socket_observed") is True
             )
             source_ok = recent and source_provenance_ok and construction_ready
             if source_ok:
@@ -511,9 +513,29 @@ def data_feed_quality():
   feed.get("candle_build_progress")
   if isinstance(feed.get("candle_build_progress"), dict) else {}
  )
- initial_15m_complete = candle_build_progress.get("initial_15m_builder_pass_complete") is True
- if not initial_15m_complete:
-  reasons.append("INITIAL_15M_CANDLE_CONSTRUCTION_NOT_COMPLETE")
+ initial_15m_builder_pass_complete = candle_build_progress.get("initial_15m_builder_pass_complete") is True
+ symbol_health = feed.get("symbol_health") if isinstance(feed.get("symbol_health"), dict) else {}
+ required_15m_symbols = [symbol for symbol in expected if symbol != "NSE:INDIAVIX-INDEX"]
+ active_generation = int(feed.get("feed_generation") or 0)
+ successful_initial_15m_symbols = []
+ for symbol in required_15m_symbols:
+  symbol_row = symbol_health.get(symbol) if isinstance(symbol_health.get(symbol), dict) else {}
+  frame = ((symbol_row.get("candles") or {}).get("15m") or {})
+  quality = frame.get("latest_socket_quality") if isinstance(frame.get("latest_socket_quality"), dict) else {}
+  diagnostic = frame.get("construction_diagnostic") if isinstance(frame.get("construction_diagnostic"), dict) else {}
+  if (int(frame.get("socket_completed_candles") or 0) > 0
+      and int(frame.get("active_feed_generation") or 0) == active_generation > 0
+      and quality.get("price_quality") == "VALID"
+      and quality.get("coverage_status") == "COMPLETE"
+      and quality.get("freshness") == "FRESH"
+      and frame.get("all_constituents_socket_observed") is True
+      and diagnostic.get("status") == "READY"):
+   successful_initial_15m_symbols.append(symbol)
+ initial_15m_complete = initial_15m_builder_pass_complete and bool(successful_initial_15m_symbols)
+ if not initial_15m_builder_pass_complete:
+  reasons.append("INITIAL_15M_BUILDER_PASS_NOT_COMPLETE")
+ elif not successful_initial_15m_symbols:
+  reasons.append("NO_SUCCESSFUL_INITIAL_15M_CONSTRUCTION")
  # This is only a global initial-builder-pass milestone. Candle availability,
  # freshness, integrity and provenance remain per-symbol candidate gates.
  store_ok = (
@@ -542,7 +564,9 @@ def data_feed_quality():
   symbol: {"candles": (details.get("candles") or {})}
   for symbol, details in health.items() if isinstance(details, dict)
  }
- coverage_by_timeframe = _candle_quality_coverage(coverage_input, expected)
+ coverage_by_timeframe = _candle_quality_coverage(
+  coverage_input, expected, active_feed_generation=feed.get("feed_generation"),
+ )
  for timeframe, row in coverage_by_timeframe.items():
   row["symbols_with_price_valid_candle"] = row.get("symbols_with_recent_valid_candle", 0)
   row["symbols_with_source_valid_candle"] = row.get("symbols_with_continuous_source", 0)
@@ -581,7 +605,9 @@ def data_feed_quality():
   "quote_snapshot_store": quote_snapshot_store,
   "data_preparation": data_preparation,
   "scanner_expected_symbols": len(expected),
-  "initial_15m_builder_pass_complete": initial_15m_complete,
+  "initial_15m_builder_pass_complete": initial_15m_builder_pass_complete,
+  "initial_15m_successful_symbols": successful_initial_15m_symbols,
+  "initial_15m_successful_symbol_count": len(successful_initial_15m_symbols),
   "initial_15m_builder_pass_completed_at": candle_build_progress.get("initial_15m_builder_pass_completed_at"),
   "initial_15m_construction_complete": candle_build_progress.get("initial_15m_construction_complete") is True,
   "initial_15m_construction_completed_at": candle_build_progress.get("initial_15m_construction_completed_at"),

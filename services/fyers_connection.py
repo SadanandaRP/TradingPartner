@@ -24,6 +24,8 @@ router = APIRouter()
 # REST is isolated from the FYERS WebSocket SDK thread. Each bounded REST
 # worker owns its own synchronous FyersModel client instance.
 _REST_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="TradingPartnerFyersREST")
+_REST_EXECUTOR_LOCK = threading.RLock()
+_REST_FUTURES = set()
 _REST_IN_FLIGHT = threading.BoundedSemaphore(4)
 _REST_THREAD_LOCAL = threading.local()
 _REST_CALL_TIMEOUT_SECONDS = 25.0
@@ -424,14 +426,23 @@ def run_fyers_rest_call(
     wait_seconds = max(0.0, min(1.0, float(timeout or _REST_CALL_TIMEOUT_SECONDS) / 10.0))
     if not _REST_IN_FLIGHT.acquire(timeout=wait_seconds):
         raise TimeoutError("FYERS REST worker capacity is temporarily exhausted.")
+    global _REST_EXECUTOR
     try:
-        future = _REST_EXECUTOR.submit(_invoke_fyers_rest, method, args, kwargs, dispatch_timestamp_callback)
+        with _REST_EXECUTOR_LOCK:
+            if _REST_EXECUTOR is None:
+                _REST_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="TradingPartnerFyersREST")
+            future = _REST_EXECUTOR.submit(_invoke_fyers_rest, method, args, kwargs, dispatch_timestamp_callback)
+            _REST_FUTURES.add(future)
     except Exception:
         _REST_IN_FLIGHT.release()
         raise
     # Release capacity only when the underlying SDK call really exits. A caller
     # timeout cannot create an unbounded backlog of abandoned REST operations.
-    future.add_done_callback(lambda _future: _REST_IN_FLIGHT.release())
+    def _rest_done(completed):
+        _REST_IN_FLIGHT.release()
+        with _REST_EXECUTOR_LOCK:
+            _REST_FUTURES.discard(completed)
+    future.add_done_callback(_rest_done)
     call_timeout = _REST_CALL_TIMEOUT_SECONDS if timeout is None else max(0.1, float(timeout))
     try:
         return future.result(timeout=call_timeout)
@@ -439,7 +450,31 @@ def run_fyers_rest_call(
         raise TimeoutError(f"FYERS REST {method} request timed out.") from exc
 
 
- 
+
+def shutdown_fyers_rest_executor(*, timeout: float = 2.0) -> dict:
+    """Stop accepting new REST work and drain in-flight SDK calls for a bounded interval."""
+    global _REST_EXECUTOR
+    with _REST_EXECUTOR_LOCK:
+        executor = _REST_EXECUTOR
+        _REST_EXECUTOR = None
+        pending = tuple(_REST_FUTURES)
+    if executor is not None:
+        executor.shutdown(wait=False, cancel_futures=True)
+    if pending:
+        from concurrent.futures import wait
+        _, not_done = wait(pending, timeout=max(0.0, float(timeout)))
+    else:
+        not_done = set()
+    return {
+        "shutdown_requested": True,
+        "in_flight_at_shutdown": len(pending),
+        "pending_after_timeout": len(not_done),
+        "worker_threads_alive": sorted(
+            thread.name for thread in getattr(executor, "_threads", set()) if thread.is_alive()
+        ) if executor is not None else [],
+    }
+
+
 def get_fyers_socket_access_token() -> str | None:
     """Return the SDK-required app-id:token pair internally; never expose it via HTTP."""
     _expire_token_if_needed()

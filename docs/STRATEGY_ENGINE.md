@@ -39,7 +39,7 @@ The indicator worker is asynchronous and reads detached completed rows from Cand
 
 - Entry reference is the trigger candle close; the final paper fill uses the executable quote side (ask for long, bid for short).
 - Initial long stop is placed below the pullback low by 0.5 × ATR14. Initial short stop is above the pullback high by 0.5 × ATR14.
-- Stop distance must be at least max(ATR14, 0.45% of entry) and no greater than min(2.5 × ATR14, 1.5% of entry). Stop levels are rounded to the instrument tick.
+- Stop distance must be at least max(ATR14, 0.45% of entry) and no greater than 1.50% of entry. If the structural stop is closer than the minimum, the engine widens it to the minimum and rounds adversely to the instrument tick; if the minimum exceeds the maximum, the candidate is rejected.
 - The strategy checks nearby obstacles, the next ₹50 round-number level and remaining directional daily range (capped using 85% ADR).
 - A candidate needs at least 2R of available runway. The calculated target is derived from the available runway and rounded to tick size. This is the target recorded with the paper entry.
 

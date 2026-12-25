@@ -106,19 +106,23 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
     from services.scan_validation import _reference_atr
     from decimal import Decimal
     rows = bars(60)
+    for index, row in enumerate(rows):
+        base = Decimal("100") + Decimal(index) * Decimal("0.1")
+        row.update({"open": str(base), "high": str(base + Decimal("0.20")),
+                    "low": str(base - Decimal("0.20")), "close": str(base + Decimal("0.10"))})
     rows[-1] = {**rows[-1], "open": "105.50", "high": "108.00",
                 "low": "105.00", "close": "107.50"}
     atr14 = _reference_atr(rows, 14)
-    pullback_low = Decimal("106.50") + Decimal("0.5") * atr14
+    pullback_low = Decimal("107.20") + Decimal("0.5") * atr14
     modules = {"adx_momentum": "100", "dual_relative_strength": "100",
                "time_of_day_rvol": "100", "golden_retracement": "100",
                "candle_conviction_spread": "100"}
     structure_evidence, structure_obstacles = _structure_evidence(rows)
     signal = {"status": "SIGNAL", "side": "LONG",
               "trigger_bar_timestamp": rows[-1]["timestamp"],
-              "entry_reference": "107.50", "stop_loss": "106.50",
-              "target_price": "109.50", "one_r": "1.00",
-              "runway_r": "2.45", "score": "100",
+              "entry_reference": "107.50", "stop_loss": "107.00",
+              "target_price": "108.50", "one_r": "0.50",
+              "runway_r": "4.90", "score": "100",
               "runway_constraints": {"pullback_low": str(pullback_low),
                   "pullback_high": str(pullback_low + Decimal("0.50")), "atr14": str(atr14),
                   "adr_abs": "20.00", "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00",

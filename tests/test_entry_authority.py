@@ -323,6 +323,7 @@ def test_final_entry_candle_evidence_uses_only_canonical_candle_store(monkeypatc
         "adx14": "22", "ema20": "100", "atr14": "1", "vwap": "101",
         "relative_volume20": "1.2",
     })
+    monkeypatch.setattr("services.fyers_data_socket.current_feed_generation", lambda: 7)
     monkeypatch.setattr(candle_store, "read_bundle", lambda *args, **kwargs: {
         "1m": one_rows, "5m": five_rows, "15m": [fifteen_row],
         "active_feed_generation": 7,
