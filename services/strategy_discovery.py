@@ -88,7 +88,9 @@ def _candidate_specs():
             expanded.append({
                 "id": spec["id"] + "_" + exit_mode,
                 "family": spec["family"],
-                "params": {**spec["params"], "target_r": 2, "exit_mode": exit_mode},
+                "params": {**spec["params"], "stop_atr_multiple": 1.2,
+                           "minimum_stop_pct": 0.45, "maximum_stop_pct": 1.5,
+                           "target_r": 2, "exit_mode": exit_mode},
             })
     return expanded
 
@@ -178,8 +180,11 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
             if volatility is None or volatility <= 0:
                 skipped["ATR_UNAVAILABLE"] += 1
                 continue
-            distance = max(volatility * Decimal("1.2"), close * Decimal("0.0045"))
-            if distance > close * Decimal("0.015"):
+            stop_atr_multiple = Decimal(str(spec["params"].get("stop_atr_multiple", 1.2)))
+            minimum_stop_pct = Decimal(str(spec["params"].get("minimum_stop_pct", 0.45)))
+            maximum_stop_pct = Decimal(str(spec["params"].get("maximum_stop_pct", 1.5)))
+            distance = max(volatility * stop_atr_multiple, close * minimum_stop_pct / Decimal(100))
+            if distance > close * maximum_stop_pct / Decimal(100):
                 skipped["STOP_DISTANCE_OVER_1_50_PERCENT"] += 1
                 continue
             stop_raw = close - distance if side == "LONG" else close + distance
