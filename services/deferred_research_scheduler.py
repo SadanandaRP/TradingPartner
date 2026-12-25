@@ -64,10 +64,20 @@ def _research_window(now=None):
 def research_window_status():
     allowed, reason = _research_window()
     return {"allowed": allowed, "reason": reason, "timezone": "Asia/Kolkata",
+            "historical_validation_allowed": True,
+            "historical_validation_policy": "ANYTIME_SHARED_REST_QUOTA_GOVERNED",
+            "missed_trade_audit_policy": "POST_MARKET_OR_NONTRADING_DAY_ONLY",
             "market_activity_start": "09:00", "market_open": "09:15",
             "market_close": "15:30", "post_close_end": "16:00",
             "post_market_start": "16:05",
             "entry_authorized": False, "live_orders_enabled": False}
+
+
+def _job_window(job, now=None):
+    """Apply per-job scheduling: static historical replay may run anytime."""
+    if job == "historical_validation":
+        return True, "HISTORICAL_RESEARCH_ANYTIME"
+    return _research_window(now)
 
 
 def should_stop_research():
@@ -99,10 +109,10 @@ def request(job):
     """Persist a deduplicated request; never launch heavy work in the caller."""
     if job not in _ALLOWED:
         raise ValueError("UNSUPPORTED_RESEARCH_JOB")
-    allowed, reason = _research_window()
+    allowed, reason = _job_window(job)
     with _LOCK:
         if _active_job() == job:
-            queued = not allowed or any(item.get("job") == job for item in _read_queue())
+            queued = any(item.get("job") == job for item in _read_queue())
             return {"status": "QUEUED_FOR_SAFE_WINDOW" if queued else "RUNNING", "job": job,
                     "reason": reason if not allowed else None,
                     "message": ("This research request is already queued; no duplicate was added."
@@ -113,18 +123,26 @@ def request(job):
         existing = next((item for item in items if item.get("job") == job), None)
         if not existing:
             now = datetime.now(IST).isoformat()
-            items.append({"job": job, "queued_at": now, "status": "QUEUED_FOR_SAFE_WINDOW"})
+            items.append({"job": job, "queued_at": now,
+                          "status": "QUEUED" if job == "historical_validation" else "QUEUED_FOR_SAFE_WINDOW"})
             _write_queue(items)
         else:
-            existing["status"] = "QUEUED_FOR_SAFE_WINDOW"
+            existing["status"] = ("QUEUED" if job == "historical_validation"
+                                  else "QUEUED_FOR_SAFE_WINDOW")
             _write_queue(items)
     _publish_queued_state(job)
-    return {"status": "QUEUED_FOR_SAFE_WINDOW", "job": job, "reason": reason,
-            "message": ("Research request saved. It will run after the NSE cash-market sessions and "
-                        "the 5-minute post-close safety buffer (16:05 IST)."
-                        if allowed is False and reason == "NSE_MARKET_HOURS" else
-                        "Research request saved. It will run when the verified NSE calendar confirms a safe window."),
-            "entry_authorized": False, "live_orders_enabled": False}
+    queued_status = "QUEUED" if job == "historical_validation" else "QUEUED_FOR_SAFE_WINDOW"
+    message = (
+        "Historical validation is queued to start without waiting for market close. "
+        "It uses the shared FYERS REST quota limiter and yields to live data requests."
+        if job == "historical_validation" else
+        "Research request saved. It will run after the NSE cash-market sessions and "
+        "the 5-minute post-close safety buffer (16:05 IST)."
+        if reason == "NSE_MARKET_HOURS" else
+        "Research request saved. It will run when the verified NSE calendar confirms a safe window."
+    )
+    return {"status": queued_status, "job": job, "reason": reason,
+            "message": message, "entry_authorized": False, "live_orders_enabled": False}
 
 
 def _publish_queued_state(job):
@@ -132,8 +150,8 @@ def _publish_queued_state(job):
     if job == "historical_validation":
         from services.historical_validation_worker import _update, snapshot
         if snapshot().get("status") not in {"RUNNING", "QUEUED"}:
-            _update(status="QUEUED_FOR_SAFE_WINDOW", stage="WAITING_FOR_SAFE_WINDOW",
-                    detail="Queued; research runs only outside NSE market hours.",
+            _update(status="QUEUED", stage="WAITING_TO_START",
+                    detail="Queued; historical replay may run during NSE market hours using the shared REST quota limiter.",
                     queued_at=now, entry_authorized=False, live_orders_enabled=False)
     else:
         from services.missed_trade_audit import _set_deferred
@@ -173,11 +191,16 @@ def _run_scheduler():
                 _LAST_WINDOW_WARNING_REASON = None
             else:
                 _WINDOW_CLOSED.set()
-            if ready and not _RUNNING:
+            if not _RUNNING:
                 with _LOCK:
                     items = _read_queue()
-                    if items:
-                        item = items[0]
+                    eligible_index = next(
+                        (index for index, queued in enumerate(items)
+                         if _job_window(queued.get("job"))[0]),
+                        None,
+                    )
+                    if eligible_index is not None:
+                        item = items[eligible_index]
                         item["status"] = "RUNNING"
                         item["started_at"] = datetime.now(IST).isoformat()
                         _write_queue(items)
@@ -193,9 +216,9 @@ def _run_scheduler():
                             if _job_terminal(job):
                                 completed = True
                                 break
-                            if _WINDOW_CLOSED.is_set():
+                            if job != "historical_validation" and _WINDOW_CLOSED.is_set():
                                 break
-                            allowed_now, _ = _research_window()
+                            allowed_now, _ = _job_window(job)
                             if not allowed_now:
                                 _WINDOW_CLOSED.set()
                             if _STOP.wait(2):
@@ -217,6 +240,8 @@ def _run_scheduler():
                             _write_queue(remaining)
                         _RUNNING = False
             else:
+                if item is not None:
+                    pass
                 if reason not in {"WAITING_FOR_POSTMARKET_OR_NONTRADING_DAY", "NON_TRADING_DAY"}:
                     if reason != _LAST_WINDOW_WARNING_REASON:
                         import logging
