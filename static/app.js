@@ -1828,13 +1828,16 @@ function renderHistorical(payload){
   return;
  }
  const replay=result.point_in_time_replay||{},bt=result.backtest||{},diag=replay.diagnostics||{};
- set('historical-signals',compact(diag.signals??replay.signals?.length??0));
- set('historical-trades',compact(bt.closed_trades??0));
- const net=num(bt.ending_equity)!==null&&num(bt.starting_equity)!==null?num(bt.ending_equity)-num(bt.starting_equity):null;
- set('historical-pnl',money(net));set('historical-drawdown',pct(bt.max_drawdown_pct));
- set('historical-journal',result.journal_persisted?'JOURNAL PERSISTED':'JOURNAL NOT CONFIRMED');
+ const availableSections=new Set(result.available_sections||[]);
+ const haveBacktest=availableSections.has('trade_simulation')||!result.is_partial;
+ set('historical-signals',compact(diag.signals??replay.signal_count??replay.signals?.length??0));
+ set('historical-trades',haveBacktest?compact(bt.closed_trades??0):'—');
+ const net=haveBacktest&&num(bt.ending_equity)!==null&&num(bt.starting_equity)!==null?num(bt.ending_equity)-num(bt.starting_equity):null;
+ set('historical-pnl',haveBacktest?money(net):'—');set('historical-drawdown',haveBacktest?pct(bt.max_drawdown_pct):'—');
+ set('historical-journal',result.journal_persisted?'JOURNAL PERSISTED':(result.is_partial?'PENDING':'JOURNAL NOT CONFIRMED'));
  const outcome=$('historical-outcomes');
- if(outcome){const excursion=bt.excursion_summary||{},bucketLabels={'BELOW_MINUS_1R':'< -1R','MINUS_1_TO_0R':'-1 to 0R','0_TO_1R':'0 to 1R','1_TO_2R':'1 to 2R','2_TO_3R':'2 to 3R','3_TO_5R':'3 to 5R','5R_PLUS':'5R+'};
+ if(outcome&&!haveBacktest){outcome.innerHTML='<tr><td colspan="2" class="empty-cell">Trade simulation is still running; metrics will appear when this section is published.</td></tr>';}
+ if(outcome&&haveBacktest){const excursion=bt.excursion_summary||{},bucketLabels={'BELOW_MINUS_1R':'< -1R','MINUS_1_TO_0R':'-1 to 0R','0_TO_1R':'0 to 1R','1_TO_2R':'1 to 2R','2_TO_3R':'2 to 3R','3_TO_5R':'3 to 5R','5R_PLUS':'5R+'};
  const bucketText=Object.entries(excursion.time_in_r_buckets_seconds||{}).map(([k,v])=>(bucketLabels[k]||k)+' '+Math.round(Number(v)/60)+'m').join(' · ')||'—';
  const rows=[
   ['Starting equity',money(bt.starting_equity)],['Ending equity',money(bt.ending_equity)],
@@ -1852,9 +1855,9 @@ function renderHistorical(payload){
   ['Simulated 250-trade ruin probability',pct(result.outcome_validation?.simulated_250_trade_ruin_probability_pct)]
  ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
  const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
- if(regimes){const rows=Object.entries(reg);regimes.innerHTML=rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
+ if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">Waiting for trade simulation.</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
  const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{};
- if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.profit_factor??'—')+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No sensitivity results.</td></tr>';}
+ if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.profit_factor??'—')+'</td></tr>').join(''): '<tr><td colspan="5" class="empty-cell">'+(result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
  const compare=result.paper_comparison||{};
  set('historical-paper-compare','Closed paper trades: '+(compare.paper_closed_trades??0)+' · matched: '+(compare.matched??0)+' · unmatched: '+(compare.unmatched_paper_trades??0));
  const reconciliation=result.scanner_reconciliation||{};
