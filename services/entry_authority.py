@@ -183,6 +183,10 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     latest_five = max(today_five, key=lambda row: int(row["timestamp"]))
     if int(latest_five.get("timestamp", -1)) != expected:
         return {"valid": False, "reason": "SIGNAL_NOT_LATEST_COMPLETED_CANDLE_STORE_5M_BAR"}
+    five_minute_age = moment.timestamp() - (expected + 300)
+    if not 0 <= five_minute_age <= 360:
+        return {"valid": False, "reason": "FINAL_5M_CANDLE_STALE_OR_NOT_YET_COMPLETE",
+                "candle_age_seconds": round(five_minute_age, 3)}
     if (
         latest_five.get("source") != "LOCAL_1M_AGGREGATION"
         or latest_five.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
@@ -220,6 +224,10 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
     latest_fifteen = max(today_fifteen, key=lambda row: int(row["timestamp"]))
     if int(latest_fifteen.get("timestamp", -1)) != expected_fifteen_stamp:
         return {"valid": False, "reason": "LATEST_COMPLETED_15M_CANDLE_MISSING_OR_STALE"}
+    fifteen_minute_age = moment.timestamp() - (expected_fifteen_stamp + 900)
+    if not 0 <= fifteen_minute_age <= 1200:
+        return {"valid": False, "reason": "FINAL_15M_CANDLE_STALE_OR_NOT_YET_COMPLETE",
+                "candle_age_seconds": round(fifteen_minute_age, 3)}
     if (
         latest_fifteen.get("source") != "LOCAL_5M_AGGREGATION"
         or latest_fifteen.get("store_ingest_source") != "FYERS_SOCKET_CANDLE_BUILDER"
