@@ -60,6 +60,19 @@ def _expected_nse_sessions(end_date, holidays, count):
     return list(reversed(result))
 
 
+def _completed_nse_daily_rows(rows, *, as_of_date, holidays):
+    holiday_dates = {str(value) for value in (holidays or [])}
+    return [
+        row for row in (rows or [])
+        if (
+            (lambda day: day < as_of_date and day.weekday() < 5
+             and day.isoformat() not in holiday_dates)(
+                datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date()
+            )
+        )
+    ]
+
+
 def _daily_history_is_ready(rows, *, as_of_date, holidays, minimum_sessions=21):
     ordered = sorted(rows or [], key=lambda row: int(row["timestamp"]))
     if len(ordered) < minimum_sessions:
@@ -190,18 +203,14 @@ def _run():
                 rows = fetch_history(
                     symbol, "D", 35, use_cache=True, budget_wait_seconds=65,
                     cache_validator=lambda cached: _daily_history_is_ready(
-                        [x for x in cached if datetime.fromtimestamp(
-                            int(x["timestamp"]), timezone.utc
-                        ).astimezone(IST).date() < local_date],
+                        _completed_nse_daily_rows(cached, as_of_date=local_date, holidays=nse_holidays),
                         as_of_date=local_date, holidays=nse_holidays),
                     cancel_check=_check_research_window,
                 )
                 history_integrity["daily"][symbol] = history_diagnostics(symbol, "D", 35)
-                daily_by_symbol[symbol] = [
-                    x for x in rows if datetime.fromtimestamp(
-                        int(x["timestamp"]), timezone.utc
-                    ).astimezone(IST).date() < local_date
-                ]
+                daily_by_symbol[symbol] = _completed_nse_daily_rows(
+                    rows, as_of_date=local_date, holidays=nse_holidays
+                )
                 if not _daily_history_is_ready(daily_by_symbol[symbol],
                                                as_of_date=local_date, holidays=nse_holidays):
                     history_failures["daily"][symbol] = "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
@@ -280,15 +289,13 @@ def _run():
         index_daily_raw = fetch_history(
             "NSE:NIFTY50-INDEX", "D", 35, use_cache=True, budget_wait_seconds=65,
             cache_validator=lambda cached: _daily_history_is_ready(
-                [x for x in cached if datetime.fromtimestamp(
-                    int(x["timestamp"]), timezone.utc
-                ).astimezone(IST).date() < local_date],
+                _completed_nse_daily_rows(cached, as_of_date=local_date, holidays=nse_holidays),
                 as_of_date=local_date, holidays=nse_holidays),
             cancel_check=_check_research_window,
         )
-        index_daily = [x for x in index_daily_raw if datetime.fromtimestamp(
-            int(x["timestamp"]), timezone.utc
-        ).astimezone(IST).date() < local_date]
+        index_daily = _completed_nse_daily_rows(
+            index_daily_raw, as_of_date=local_date, holidays=nse_holidays
+        )
         if not _daily_history_is_ready(index_daily, as_of_date=local_date, holidays=nse_holidays):
             raise RuntimeError("INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_NIFTY_DAILY_HISTORY")
         _check_research_window()
