@@ -1855,7 +1855,7 @@ def run_paper_strategy(symbols:str=Query(default=",".join(WATCHLIST.keys()),max_
             paper_stage="PAPER_POSITION_OPEN"
             position=open_position(symbol,side,qty,str(q["bid"]),str(q["ask"]),
                 str(stop),str(target),strategy_managed=True,session_key=key,tick_size=str(tick_size),
-                quote_snapshot=q,require_market_session=True,max_open_positions=MAX_OPEN_POSITIONS,
+                quote_snapshot=q,require_market_session=True,
                 expected_trigger_bar_timestamp=signal["trigger_bar_timestamp"],
                 expected_feed_generation=active_bar["feed_generation"],
                 entry_metadata={"score":signal["score"],"module_scores":signal.get("module_scores",{}),
