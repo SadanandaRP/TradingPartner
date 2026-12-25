@@ -418,6 +418,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
         "evaluation_bars_unaccounted": diagnostics["evaluation_bars_seen"] - sum(diagnostics["evaluation_dispositions"].values()),
         "per_symbol_evaluation": diagnostics["per_symbol_evaluation"],
+        "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
     }
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
