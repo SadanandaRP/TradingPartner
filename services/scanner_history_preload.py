@@ -166,8 +166,10 @@ def _intraday_history_validation(symbol, rows, local_date):
 
 
 def _rolling_session_continuity(rows, minutes: int):
-    """Validate observed historical timestamps and count gaps without rejecting sessions."""
+    """Require every regular-session interval; never infer or synthesize missing bars."""
     interval = int(minutes) * 60
+    if interval not in (300, 900):
+        raise ValueError("Historical continuity supports only 5m and 15m candles.")
     by_day = {}
     invalid = {}
     for row in rows or []:
@@ -187,15 +189,47 @@ def _rolling_session_continuity(rows, minutes: int):
         if len(ordered) != len(set(ordered)):
             invalid[day] = "DUPLICATE_TIMESTAMP"
             continue
-        for left, right in zip(ordered, ordered[1:]):
-            if right - left > interval:
-                missing = max(1, (right - left) // interval - 1)
-                gap_count += missing
-                if len(gap_samples) < 10:
-                    gap_samples.append({
-                        "session": day, "previous_timestamp": left,
-                        "next_timestamp": right, "missing_intervals": missing,
-                    })
+        session_start = datetime.fromisoformat(day).replace(
+            hour=9, minute=15, second=0, microsecond=0, tzinfo=IST,
+        )
+        session_end = datetime.fromisoformat(day).replace(
+            hour=15, minute=30, second=0, microsecond=0, tzinfo=IST,
+        )
+        expected = list(range(
+            int(session_start.timestamp()), int(session_end.timestamp()), interval,
+        ))
+        observed = set(ordered)
+        missing_stamps = [stamp for stamp in expected if stamp not in observed]
+        if not missing_stamps:
+            continue
+        gap_count += len(missing_stamps)
+        # Group adjacent missing intervals so diagnostics show the actual gap,
+        # including missing bars at the session open or close.
+        runs = []
+        for stamp in missing_stamps:
+            if not runs or stamp != runs[-1][-1] + interval:
+                runs.append([stamp])
+            else:
+                runs[-1].append(stamp)
+        for run in runs:
+            if len(gap_samples) >= 10:
+                break
+            first, last = run[0], run[-1]
+            previous = max((stamp for stamp in ordered if stamp < first), default=None)
+            following = min((stamp for stamp in ordered if stamp > last), default=None)
+            gap_samples.append({
+                "session": day,
+                "previous_timestamp": previous,
+                "next_timestamp": following,
+                "first_missing_timestamp": first,
+                "last_missing_timestamp": last,
+                "missing_intervals": len(run),
+                "gap_position": (
+                    "SESSION_OPEN" if previous is None
+                    else "SESSION_CLOSE" if following is None
+                    else "INTRASESSION"
+                ),
+            })
     return {
         "valid": not invalid, "session_count": len(by_day),
         "invalid_sessions": invalid, "gap_intervals": gap_count,
@@ -360,18 +394,30 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
     five_continuity = _rolling_session_continuity(regular_rows, 5)
     fifteen_continuity = _rolling_session_continuity(fifteen, 15)
     continuity_valid = five_continuity["valid"] and fifteen_continuity["valid"]
-    continuity_error = None if continuity_valid else (
-        "HISTORICAL_TIMESTAMP_VALIDATION_FAILED: "
-        f"5m_invalid={five_continuity['invalid_sessions']}; "
-        f"15m_invalid={fifteen_continuity['invalid_sessions']}"
+    gap_free = (
+        continuity_valid
+        and five_continuity["gap_intervals"] == 0
+        and fifteen_continuity["gap_intervals"] == 0
     )
+    continuity_error = None
+    if not continuity_valid:
+        continuity_error = (
+            "HISTORICAL_TIMESTAMP_VALIDATION_FAILED: "
+            f"5m_invalid={five_continuity['invalid_sessions']}; "
+            f"15m_invalid={fifteen_continuity['invalid_sessions']}"
+        )
+    elif not gap_free:
+        continuity_error = (
+            "HISTORICAL_SESSION_GAPS_UNRESOLVED: "
+            f"5m_missing={five_continuity['gap_intervals']}; "
+            f"15m_missing={fifteen_continuity['gap_intervals']}"
+        )
 
     # ADX14 needs 28 complete 15m candles. A seed also requires a fresh provider
-    # fetch, successful SQLite readback, valid aligned timestamps, and committed
-    # Candle Store rows. Missing intervals are counted as diagnostics, not filled
-    # with synthetic bars or treated as automatic seed failure.
+    # fetch, successful SQLite readback, full regular-session continuity, and
+    # committed Candle Store rows. Missing intervals are never synthesized.
     rolling_ready = (
-        fetch_error is None and read_error is None and continuity_valid
+        fetch_error is None and read_error is None and gap_free
         and publication_ready and len(regular_rows) >= 84 and len(fifteen) >= 28
     )
     rolling_reasons = []
@@ -417,6 +463,8 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
             "timestamp_errors": validation.get("timestamp_errors", {}).get(symbol),
         }
         scanner_error = "INSUFFICIENT_20_SESSION_5M_HISTORY: " + str(detail)[:420]
+    if not gap_free and scanner_error is None:
+        scanner_error = continuity_error or "HISTORICAL_SESSION_GAPS_UNRESOLVED"
     return {
         "source": "FYERS_FULL_HISTORY_PRELOAD",
         "request_status": "SUCCESS" if fetch_error is None else "FAILED",
@@ -441,7 +489,7 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
         "derived_complete_15m_rows": len(fifteen),
         "candles": len(rows),
         "sessions": validation.get("sessions") or [],
-        "scanner_intraday_ready": bool(validation["valid"] and fetch_error is None and read_error is None),
+        "scanner_intraday_ready": bool(validation["valid"] and fetch_error is None and read_error is None and gap_free),
         "scanner_intraday_error": scanner_error,
         "rolling_seed_status": "READY" if rolling_ready else "INSUFFICIENT",
         "rolling_seed_error": rolling_error,
@@ -449,9 +497,7 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
         "rolling_seed_15m_count": len(fifteen),
         "history_continuity_status": (
             "INVALID" if not continuity_valid
-            else "VALID_WITH_GAPS" if (
-                five_continuity["gap_intervals"] or fifteen_continuity["gap_intervals"]
-            )
+            else "UNRESOLVED_GAPS" if not gap_free
             else "VALID"
         ),
         "history_continuity_error": continuity_error,
