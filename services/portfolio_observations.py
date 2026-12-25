@@ -92,6 +92,18 @@ def current_5m_bar_observation(symbol, *, now=None):
 
 def build_portfolio_liquidity_book(open_positions, candidate):
     """Build observed exit depth and active 5m volume for every open/proposed position."""
+    def strict_quantity(value, field):
+        if isinstance(value, bool):
+            raise MarketDataUnavailable(field + "_INVALID")
+        try:
+            parsed = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise MarketDataUnavailable(field + "_INVALID") from exc
+        if (not parsed.is_finite() or parsed < 1
+                or parsed != parsed.to_integral_value()):
+            raise MarketDataUnavailable(field + "_INVALID")
+        return int(parsed)
+
     rows=[]
     existing=[p for p in open_positions if p.get("status")=="OPEN"]
     if existing:
@@ -110,7 +122,7 @@ def build_portfolio_liquidity_book(open_positions, candidate):
             active=current_5m_bar_observation(symbol)
             side=p["side"]
             exit_depth=merged["bid_depth_qty"] if side=="LONG" else merged["ask_depth_qty"]
-            rows.append({"symbol":symbol,"side":side,"quantity":int(p["quantity"]),
+            rows.append({"symbol":symbol,"side":side,"quantity":strict_quantity(p.get("quantity"), "OPEN_POSITION_QUANTITY"),
                 "exit_depth_quantity":exit_depth,"observed_5m_volume":active["volume"],
                 "observed_spread_bps":format(Decimal(str(merged["spread_pct"]))*Decimal("100"),"f"),
                 "depth_source":"FYERS_DEPTH","volume_source":active["source"]})
@@ -121,7 +133,7 @@ def build_portfolio_liquidity_book(open_positions, candidate):
     side=candidate["side"]
     exit_depth=quote["bid_depth_qty"] if side=="LONG" else quote["ask_depth_qty"]
     rows.append({"symbol":canonical_symbol(candidate["symbol"]),"side":side,
-        "quantity":int(candidate["quantity"]),"exit_depth_quantity":exit_depth,
+        "quantity":strict_quantity(candidate.get("quantity"), "CANDIDATE_QUANTITY"),"exit_depth_quantity":exit_depth,
         "observed_5m_volume":active["volume"],
         "observed_spread_bps":format(Decimal(str(quote["spread_pct"]))*Decimal("100"),"f"),
         "depth_source":"FYERS_DEPTH","volume_source":active["source"]})
