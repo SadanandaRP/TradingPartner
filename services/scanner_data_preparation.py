@@ -554,7 +554,7 @@ def prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_s
 
 
 def _required_stage_statuses(row):
-    """Resolve all six required stages without treating missing evidence as a pass."""
+    """Resolve all eight required stages without treating missing evidence as a pass."""
     stages = row.get("stages") or {}
 
     def explicit(name, fallback):
