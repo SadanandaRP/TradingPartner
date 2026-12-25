@@ -105,7 +105,10 @@ def entry_readiness(*, active_positions=None, max_cycle_age_seconds=12):
                 break
             raw_opened = position.get("opened_at")
             try:
-                opened_at = datetime.fromisoformat(str(raw_opened).replace("Z", "+00:00")).timestamp()
+                parsed_opened_at = datetime.fromisoformat(str(raw_opened).replace("Z", "+00:00"))
+                if parsed_opened_at.tzinfo is None or parsed_opened_at.utcoffset() is None:
+                    raise ValueError("timezone-naive opened_at")
+                opened_at = parsed_opened_at.timestamp()
             except (TypeError, ValueError, OverflowError):
                 reasons.append("GUARDIAN_POSITION_OPEN_TIME_INVALID")
                 continue
