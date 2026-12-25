@@ -6,7 +6,7 @@ execution simulator after a signal has been timestamped.
 """
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -22,12 +22,20 @@ def _daily_before(rows, session_date):
     return [x for x in rows if epoch_ist_date(x["timestamp"]) < session_date]
 
 
-def _daily_context(rows, session_date):
+def _daily_context(rows, session_date, holidays=None):
+    """Return daily context only when the 21 prior NSE sessions are present."""
     if len(rows) < 21:
         return None
-    # Do not silently carry an old daily snapshot forward as if it were the
-    # immediately preceding completed exchange session.
-    if (session_date - epoch_ist_date(rows[-1]["timestamp"])).days > 4:
+    holiday_dates = {str(value) for value in (holidays or set())}
+    expected = []
+    day = session_date
+    while len(expected) < 21:
+        day -= timedelta(days=1)
+        if day.weekday() < 5 and day.isoformat() not in holiday_dates:
+            expected.append(day)
+    expected.reverse()
+    actual = [epoch_ist_date(row["timestamp"]) for row in rows[-21:]]
+    if actual != expected:
         return None
     sample = rows[-14:]
     ranges = [dec(x["high"]) - dec(x["low"]) for x in sample]
@@ -99,16 +107,17 @@ def _classify_daily_regime(index_daily):
 
 def _historical_symbol_worker(payload):
     """Process-isolated replay for one symbol; returns data only."""
-    symbol, candles, daily, tick_size, index_daily, minimum_score, evaluation_dates = payload
+    symbol, candles, daily, tick_size, index_daily, minimum_score, evaluation_dates, holidays = payload
     return generate_point_in_time_signals(
         {symbol: candles}, {symbol: daily}, {symbol: tick_size}, index_daily,
         minimum_score=minimum_score, progress_callback=None, _allow_process_pool=False,
-        evaluation_session_dates=evaluation_dates)
+        evaluation_session_dates=evaluation_dates, holidays=holidays)
 
 
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
                                    index_daily, *, minimum_score=75, progress_callback=None,
-                                   _allow_process_pool=True, evaluation_session_dates=None):
+                                   _allow_process_pool=True, evaluation_session_dates=None,
+                                   holidays=None):
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
 
     Historical spread/depth, live breadth, VIX and production regime are not
@@ -138,7 +147,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     if _allow_process_pool and len(candles_by_symbol) > 1:
         items = list(candles_by_symbol.items())
         tasks = [(symbol, raw5, daily_by_symbol.get(symbol, []),
-                  tick_sizes.get(symbol), index_daily, minimum_score, evaluation_dates)
+                  tick_sizes.get(symbol), index_daily, minimum_score, evaluation_dates,
+                  set(holidays or []))
                  for symbol, raw5 in items]
         completed = 0
         combined = []
@@ -164,7 +174,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             return generate_point_in_time_signals(
                 candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
                 minimum_score=minimum_score, progress_callback=progress_callback,
-                _allow_process_pool=False, evaluation_session_dates=evaluation_dates)
+                _allow_process_pool=False, evaluation_session_dates=evaluation_dates,
+                holidays=holidays)
         for part in combined:
             signals.extend(part["signals"])
             diag = part["diagnostics"]
@@ -298,7 +309,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             context = session_context[session_date]
             if context is None:
                 prior_daily = _daily_before(daily, session_date)
-                daily_context = _daily_context(prior_daily, session_date)
+                daily_context = _daily_context(prior_daily, session_date, holidays=holidays)
                 if daily_context is None:
                     session_context[session_date] = False
                     reject_evaluation_bar("DAILY_CONTEXT_UNAVAILABLE")
