@@ -113,7 +113,7 @@ def request(job):
     with _LOCK:
         if _active_job() == job:
             queued = any(item.get("job") == job for item in _read_queue())
-            return {"status": "QUEUED_FOR_SAFE_WINDOW" if queued else "RUNNING", "job": job,
+            return {"status": ("QUEUED" if job == "historical_validation" else "QUEUED_FOR_SAFE_WINDOW") if queued else "RUNNING", "job": job,
                     "reason": reason if not allowed else None,
                     "message": ("This research request is already queued; no duplicate was added."
                                 if queued else
@@ -191,6 +191,7 @@ def _run_scheduler():
                 _LAST_WINDOW_WARNING_REASON = None
             else:
                 _WINDOW_CLOSED.set()
+            item = None
             if not _RUNNING:
                 with _LOCK:
                     items = _read_queue()
@@ -239,9 +240,7 @@ def _run_scheduler():
                                         queued.pop("started_at", None)
                             _write_queue(remaining)
                         _RUNNING = False
-            else:
-                if item is not None:
-                    pass
+            elif not _RUNNING and item is None:
                 if reason not in {"WAITING_FOR_POSTMARKET_OR_NONTRADING_DAY", "NON_TRADING_DAY"}:
                     if reason != _LAST_WINDOW_WARNING_REASON:
                         import logging
