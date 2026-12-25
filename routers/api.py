@@ -511,11 +511,11 @@ def data_feed_quality():
   feed.get("candle_build_progress")
   if isinstance(feed.get("candle_build_progress"), dict) else {}
  )
- initial_15m_complete = candle_build_progress.get("initial_15m_construction_complete") is True
+ initial_15m_complete = candle_build_progress.get("initial_15m_builder_pass_complete") is True
  if not initial_15m_complete:
   reasons.append("INITIAL_15M_CANDLE_CONSTRUCTION_NOT_COMPLETE")
- # Ongoing per-symbol candle coverage remains isolated to candidate readiness.
- # The initial 15m builder pass is a separate global startup-readiness barrier.
+ # This is only a global initial-builder-pass milestone. Candle availability,
+ # freshness, integrity and provenance remain per-symbol candidate gates.
  store_ok = (
   store.get("status") == "RUNNING"
   and store.get("worker_alive") is True
@@ -535,17 +535,53 @@ def data_feed_quality():
   and quote_store_ok
   and initial_15m_complete
  )
+ # Publish the timeframe-specific coverage expected by the Data Feed page.
+ # This is derived from the detached Candle Store-backed symbol snapshot.
+ health = feed.get("symbol_health") if isinstance(feed.get("symbol_health"), dict) else {}
+ coverage_input = {
+  symbol: {"candles": (details.get("candles") or {})}
+  for symbol, details in health.items() if isinstance(details, dict)
+ }
+ coverage_by_timeframe = _candle_quality_coverage(coverage_input, expected)
+ for timeframe, row in coverage_by_timeframe.items():
+  row["symbols_with_price_valid_candle"] = row.get("symbols_with_recent_valid_candle", 0)
+  row["symbols_with_source_valid_candle"] = row.get("symbols_with_continuous_source", 0)
+  row["feed_valid_required_symbols"] = len(expected)
+ candle_missing_symbols = {
+  timeframe: list((row or {}).get("symbols_missing_continuous_source") or [])
+  for timeframe, row in coverage_by_timeframe.items()
+ }
+ try:
+  from services.scanner_data_preparation import readiness_snapshot
+  data_preparation = readiness_snapshot(
+   list(WATCHLIST.values()), now_epoch=time.time(),
+  )
+ except Exception as exc:
+  data_preparation = {
+   "status": "DIAGNOSTICS_UNAVAILABLE",
+   "symbols_expected": len(WATCHLIST),
+   "symbols_prepared": 0,
+   "symbols_ready": [],
+   "symbols_with_stage_failures": {},
+   "per_symbol": {},
+   "global_gate": False,
+   "reason": "SCANNER_PREPARATION_SNAPSHOT_FAILED:" + type(exc).__name__,
+  }
  snapshot.update({
   "status": "VALID" if scanner_valid else "DEGRADED",
   "scanner_feed_status": "VALID" if scanner_valid else "DEGRADED",
   "live_feed_status": "VALID" if scanner_valid else "DEGRADED",
   "scanner_feed_reason": None if scanner_valid else "; ".join(reasons or ["CANDLE_STORE_FEED_NOT_READY"]),
   "feed_audit": audit,
+  "scanner_feed_audit": audit,
   "candle_store": store,
   "rolling_indicators": rolling_indicators,
   "rolling_indicator_universe": rolling_universe,
   "rolling_history_preload": rolling_history_preload,
   "quote_snapshot_store": quote_snapshot_store,
+  "data_preparation": data_preparation,
+  "scanner_expected_symbols": len(expected),
+  "initial_15m_builder_pass_complete": initial_15m_complete,
   "initial_15m_construction_complete": initial_15m_complete,
   "initial_15m_construction_completed_at": candle_build_progress.get("initial_15m_construction_completed_at"),
   "initial_15m_symbols_missing": list(candle_build_progress.get("initial_15m_symbols_missing") or []),
@@ -556,7 +592,10 @@ def data_feed_quality():
    "symbols_required_15m": len(required_15m),
    "symbols_with_live_15m": len(required_15m) - len(missing_15m),
    "symbols_missing_live_15m": missing_15m,
+   **coverage_by_timeframe,
+   "by_timeframe": coverage_by_timeframe,
   },
+  "candle_missing_symbols": candle_missing_symbols,
   "entry_authorized": False,
   "live_orders_enabled": False,
  })
