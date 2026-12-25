@@ -135,10 +135,13 @@ def validate_fhs_holdout(standardized_residuals, *, realized_returns_pct,
 
 def stationary_block_bootstrap(values, *, samples=5000, mean_block_length=5, seed=1729):
     import random
-    vals=[Decimal(str(x)) for x in values]
+    vals=[_decimal(x, "bootstrap_return") for x in values]
     if len(vals)<1600: return {"status":RiskModelStatus.INSUFFICIENT_DATA.value,"samples":0,"reason":"1600 aligned sessions required"}
-    if samples!=5000 or mean_block_length not in {3,5,10}:
-        raise ValueError("Specification requires 5000 resamples and block length 3, 5 or 10")
+    if (isinstance(samples, bool) or not isinstance(samples, int) or samples!=5000
+            or isinstance(mean_block_length, bool) or not isinstance(mean_block_length, int)
+            or mean_block_length not in {3,5,10}
+            or isinstance(seed, bool) or not isinstance(seed, int)):
+        raise ValueError("Specification requires 5000 resamples, block length 3, 5 or 10, and an integer seed")
     rng=random.Random(seed); n=len(vals); out=[]
     for _ in range(samples):
         sample=[]
