@@ -182,3 +182,12 @@ The key production correction was in `services/entry_authority.py`: the 15m aggr
 The test suite does not grant permission to alter protected runtime paths. No source changes were made to `services/fyers_data_socket.py`, `services/candle_store.py`, `services/rolling_indicators.py`, or the active two-position risk configuration during this repair.
 
 CI #4511 result: https://github.com/SadanandaRP/TradingPartner/actions/runs/51662334069
+
+
+## 2026-12-25 documentation reconciliation
+
+- Updated `docs/ARCHITECTURE.md` and `docs/STRATEGY_ENGINE.md` to describe the active guardian's actual behavior: no fixed-percentage hard stop is supplied; routine guardian monitoring reads detached Quote Snapshot Store L1/L2 observations and does not dispatch REST; a fresh L1 quote is mandatory; valid L2 capacity is used when available; missing/stale L2 may use the labelled L1 fallback for automatic exit reasons, while a present but insufficient L2 book blocks the exit.
+- Updated `docs/PAPER_TRADING_VALIDATION.md` to remove the inaccurate hard 2% stop claim and align its guardian validation checklist with the implemented L1/L2 fallback and capacity rules.
+- Updated `docs/SCANNER_POLICY.md` to distinguish historical-candle REST ownership from quote/depth operations and to state that routine scanner and guardian cycles do not dispatch quote/depth REST requests.
+- Confirmed the active candle design remains bucket-based; the detailed `docs/CANDLE_AGGREGATION_ARCHITECTURE.md` already describes exact 5m/15m constituents and does not need a change.
+- These are documentation-only commits. No source code or tests were changed/run as part of this reconciliation. The earlier recorded CI evidence remains tied to its stated code commit and is not a test result for these documentation commits.
