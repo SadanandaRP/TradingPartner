@@ -36,6 +36,7 @@ _CANDLE_BUILD_STATE = {
     "started_at": None, "completed_at": None,
     "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
     "initial_15m_builder_pass_complete": False,
+    "initial_15m_builder_pass_completed_at": None,
     "initial_15m_construction_complete": False,
     "initial_15m_construction_completed_at": None,
     "initial_15m_symbols_missing": [],
@@ -983,14 +984,26 @@ def _finalize_due_candles_locked():
         # every symbol with eligible 1m source data. Missing outputs and
         # per-symbol failures remain diagnostics and candidate-level gates.
         if initial_builder_pass_covered:
+            pass_completed_at = time.time()
             _CANDLE_BUILD_STATE.update(
                 initial_15m_builder_pass_complete=True,
-                initial_15m_construction_complete=True,
-                initial_15m_construction_completed_at=(
-                    _CANDLE_BUILD_STATE.get("initial_15m_construction_completed_at")
-                    or time.time()
+                initial_15m_builder_pass_completed_at=(
+                    _CANDLE_BUILD_STATE.get("initial_15m_builder_pass_completed_at")
+                    or pass_completed_at
                 ),
             )
+            # Keep the stronger output-coverage flag truthful for diagnostics.
+            if (
+                not fifteen_minute_symbols_missing
+                and int(_CANDLE_BUILD_STATE["timeframe_failures"].get("15m") or 0) == 0
+            ):
+                _CANDLE_BUILD_STATE.update(
+                    initial_15m_construction_complete=True,
+                    initial_15m_construction_completed_at=(
+                        _CANDLE_BUILD_STATE.get("initial_15m_construction_completed_at")
+                        or pass_completed_at
+                    ),
+                )
     with _LOCK:
         completed_at = time.time()
         _CANDLE_BUILD_STATE["cycle_timing"].update(
@@ -3954,6 +3967,7 @@ def _reset_active_candle_state_locked():
             started_at=None, completed_at=None,
             initial_pass_complete=False, initial_pass_symbols_checked=0,
             initial_15m_builder_pass_complete=False,
+            initial_15m_builder_pass_completed_at=None,
             initial_15m_construction_complete=False,
             initial_15m_construction_completed_at=None,
             initial_15m_symbols_missing=[],
