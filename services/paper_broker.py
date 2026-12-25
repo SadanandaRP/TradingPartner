@@ -751,7 +751,7 @@ def _validate_exit_snapshot(position,bid_d,ask_d,quote_snapshot,*,allow_clock_un
         raise ValueError("L1_ONLY_EXIT_FALLBACK_RESERVED_FOR_AUTOMATIC_PROTECTIVE_EXITS")
     check=validate_executable_exit_quote(
         quote_snapshot, symbol=position["symbol"], side=position["side"],
-        quantity=int(position["quantity"]), require_depth=not l1_fallback, max_age_seconds=15,
+        quantity=_validate_quantity(position["quantity"]), require_depth=not l1_fallback, max_age_seconds=15,
     )
     if (quote_snapshot.get("source") not in {"FYERS","FYERS_DATA_SOCKET"}
             or quote_snapshot.get("quote_source") != "FYERS_QUOTE_SNAPSHOT_STORE"
