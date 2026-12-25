@@ -17,6 +17,7 @@ from services.scan_validation import validate_candles
 from services.candle_store_scanner_bundle import strategy_candle_bundle
 
 _MAX_5M_AGE_SECONDS = 360.0
+_MAX_FUTURE_CLOCK_SKEW_SECONDS = 5.0
 _CACHE_LOCK = threading.RLock()
 _PREPARED: dict[tuple[Any, ...], dict[str, Any]] = {}
 _CANDLE_VALIDATION_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -459,8 +460,10 @@ def _required_stage_failures(row):
     return failures
 
 
-def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.0):
-    """Return cached scanner preparation only; never perform market-data work."""
+def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.0, active_feed_generation=None):
+    """Return cached scanner preparation only; never perform market-data work.
+n    A cached READY row is valid only for the currently active feed generation.
+    """
     import time
 
     now = time.time() if now_epoch is None else float(now_epoch)
@@ -483,16 +486,38 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
             failures[key] = "WAITING_FOR_CANDLE_STORE_COVERAGE"
             continue
         age = None
+        future_timestamp = False
         try:
-            age = max(0.0, now - float(row["checked_at_epoch"]))
+            checked_at_epoch = float(row["checked_at_epoch"])
+            raw_age = now - checked_at_epoch
+            future_timestamp = raw_age < -_MAX_FUTURE_CLOCK_SKEW_SECONDS
+            age = 0.0 if raw_age < 0 and not future_timestamp else raw_age
         except (KeyError, TypeError, ValueError, OverflowError):
             pass
         item = {**row, "age_seconds": round(age, 2) if age is not None else None}
-        if age is None or age > float(max_age_seconds):
+        try:
+            row_generation = int(row.get("feed_generation") or 0)
+            current_generation = int(active_feed_generation or 0)
+        except (TypeError, ValueError, OverflowError):
+            row_generation = 0
+            current_generation = 0
+        generation_mismatch = current_generation > 0 and row_generation != current_generation
+        if generation_mismatch:
+            item["status"] = "STALE"
+            item["reason"] = "PREPARATION_FEED_GENERATION_MISMATCH"
+        elif future_timestamp:
+            item["status"] = "STALE"
+            item["reason"] = "PREPARATION_TIMESTAMP_IN_FUTURE"
+        elif age is None or age > float(max_age_seconds):
             item["status"] = "STALE"
             item["reason"] = "PREPARATION_SNAPSHOT_STALE"
         stage_failures = _required_stage_failures(item)
-        is_fresh = age is not None and age <= float(max_age_seconds)
+        is_fresh = (
+            age is not None
+            and age <= float(max_age_seconds)
+            and not future_timestamp
+            and not generation_mismatch
+        )
         is_ready = (
             item.get("status") == "READY"
             and not stage_failures
@@ -501,7 +526,11 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
         if is_ready:
             ready.append(key)
         else:
-            if not is_fresh:
+            if generation_mismatch:
+                reason = "PREPARATION_FEED_GENERATION_MISMATCH"
+            elif future_timestamp:
+                reason = "PREPARATION_TIMESTAMP_IN_FUTURE"
+            elif not is_fresh:
                 reason = "PREPARATION_SNAPSHOT_STALE"
             elif stage_failures:
                 reason = "; ".join(stage_failures[:6])
