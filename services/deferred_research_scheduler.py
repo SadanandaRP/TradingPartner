@@ -240,7 +240,7 @@ def _run_scheduler():
                                         queued.pop("started_at", None)
                             _write_queue(remaining)
                         _RUNNING = False
-            elif not _RUNNING and item is None:
+            if not _RUNNING and item is None:
                 if reason not in {"WAITING_FOR_POSTMARKET_OR_NONTRADING_DAY", "NON_TRADING_DAY"}:
                     if reason != _LAST_WINDOW_WARNING_REASON:
                         import logging
