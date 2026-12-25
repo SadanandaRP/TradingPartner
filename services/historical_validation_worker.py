@@ -469,6 +469,13 @@ def _run():
             "warning": "Scanner journal evidence is observational. Missing historical records are UNKNOWN, not proof the scanner failed. Development versions and configuration may differ from the replay.",
         }
         paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
+        replay_skipped_symbols = replay.get("diagnostics", {}).get("symbols_skipped", {})
+        coverage_partial = bool(
+            history_failures["daily"] or history_failures["intraday_5m"]
+            or coverage_gap_symbols or replay_skipped_symbols
+            or valid_intraday_symbols != len(symbols)
+            or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
+        )
         _check_research_window()
         _update(symbols_loaded=replay.get("diagnostics", {}).get("symbols_valid", 0),
                 symbols_expected=len(symbols))
@@ -530,10 +537,14 @@ def _run():
             "paper_comparison": paper_compare,
             "scanner_reconciliation": scanner_reconciliation,
             "walk_forward": {
-                "status": "INSUFFICIENT_SAMPLE",
+                "status": "BLOCKED_INCOMPLETE_HISTORY" if coverage_partial else "INSUFFICIENT_SAMPLE",
                 "trades_available": len(backtest.get("trades", [])),
                 "minimum_required": 150,
-                "reason": "Three chronological development folds plus a locked 20% holdout require at least 150 closed replay trades.",
+                "reason": (
+                    "Walk-forward validation is blocked because one or more symbols or history windows failed coverage."
+                    if coverage_partial else
+                    "Three chronological development folds plus a locked 20% holdout require at least 150 closed replay trades."
+                ),
             },
             "entry_authorized": False, "live_orders_enabled": False,
             "research_warning": (
@@ -551,13 +562,16 @@ def _run():
             for x in trades if float(x.get("estimated_stop_risk", 0)) > 0
         ]
         result["outcome_validation"] = (
+            {"status": "BLOCKED_INCOMPLETE_HISTORY", "trades": len(r_multiples),
+             "reason": "Outcome inference is blocked because the replay did not have complete symbol and history coverage."}
+            if coverage_partial else
             validate_outcomes(r_multiples, bootstrap_samples=1000)
             if len(r_multiples) >= 30 else {
                 "status": "INSUFFICIENT_SAMPLE", "trades": len(r_multiples),
                 "minimum_required": 30,
             }
         )
-        if len(trades) >= 150:
+        if len(trades) >= 150 and not coverage_partial:
             from services.walk_forward import chronological_validation
             wf_rows = [{
                 "timestamp": x.get("exit_timestamp"),
@@ -593,13 +607,6 @@ def _run():
             key: value for key, value in backtest.items()
             if key not in {"trades", "equity_curve"}
         }
-        replay_skipped_symbols = replay.get("diagnostics", {}).get("symbols_skipped", {})
-        coverage_partial = bool(
-            history_failures["daily"] or history_failures["intraday_5m"]
-            or coverage_gap_symbols or replay_skipped_symbols
-            or valid_intraday_symbols != len(symbols)
-            or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
-        )
         result["research_warning"] += (
             " HISTORY COVERAGE IS PARTIAL: one or more FYERS symbol series failed validation or retrieval; "
             "those symbols were excluded rather than repaired. Review history_coverage before interpreting metrics."
