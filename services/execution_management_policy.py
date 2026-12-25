@@ -77,7 +77,7 @@ def evaluate_protective_management(
     stop_half_spread=e*observed_spread/Decimal("200")
     stop_extra_slippage=e*observed_spread/Decimal("100")*PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER
     stop_execution_friction=stop_half_spread+stop_extra_slippage
-    trailing = target_stop_r(peak, e, one_r, side, friction_per_share=stop_execution_friction, peak_cap_r=10)
+    trailing = target_stop_r(peak, e, one_r, side, friction_per_share=stop_execution_friction)
     stop_friction = stop_execution_friction
     candidate = stop
     if trailing:
@@ -86,7 +86,7 @@ def evaluate_protective_management(
             stop_friction = round_trip_cost_per_share(
                 entry_price=e, exit_price=candidate, quantity=int(quantity), side=side
             ) + stop_execution_friction
-            revised = target_stop_r(peak, e, one_r, side, friction_per_share=stop_friction, peak_cap_r=10)
+            revised = target_stop_r(peak, e, one_r, side, friction_per_share=stop_friction)
             if revised["stop_price"] == trailing["stop_price"]:
                 trailing = revised
                 break

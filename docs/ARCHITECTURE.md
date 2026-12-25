@@ -162,7 +162,7 @@ entry-space requirement, not a fixed take-profit.
 
 The 2R value is a minimum entry-space requirement, not a fixed take-profit.
 The existing cost-adjusted protective-stop ladder and uncapped upside remain
-unchanged. The 10R value remains only the existing trailing-calculation cap.
+unchanged. The trailing calculation uses the uncapped observed peak R.
 
 ## Central paper risk configuration
 
