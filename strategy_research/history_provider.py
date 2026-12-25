@@ -23,12 +23,12 @@ def fetch_research_history(
     use_cache: bool = True,
     budget_wait_seconds: float = 65,
 ) -> tuple[list[dict], dict]:
-    """Fetch the existing 2x-calendar-day lookback in compliant date chunks.
+    """Fetch the requested calendar-day lookback in compliant date chunks.
 
     FYERS permits at most 100 calendar days for minute candles and 366 days
     for daily candles. fetch_history's public `days` argument expands to a
-    2*days+1 calendar-day range, so each research chunk uses 49 days for
-    intraday (99 calendar days) or 182 days for daily (365 calendar days).
+    2*days+1 calendar-day range, so each research chunk uses at most 49 days
+    for intraday (99 calendar days) or 182 days for daily (365 calendar days).
     """
     if resolution not in {"1", "5", "15", "D"}:
         raise ValueError("resolution must be 1, 5, 15 or D")
@@ -77,7 +77,9 @@ def fetch_research_history(
             # listing/availability date. That chunk contributes no rows; all
             # other provider errors (including invalid-input and rate limits)
             # remain visible and fail this symbol's history fetch.
-            if "status='no_data'" in message.lower() or "no historical candles" in message.lower():
+            if ("status='no_data'" in message.lower()
+                    or "no historical candles" in message.lower()
+                    or "no valid historical candles" in message.lower()):
                 rows = []
                 diag = {"source": "FYERS_NO_DATA", "unique_candles": 0}
             else:
