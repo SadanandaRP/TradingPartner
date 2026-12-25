@@ -433,30 +433,31 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     open_trades.remove(position)
                     continue
 
-            # Also account for favorable movement on the entry bar when
-            # determining whether the trailing stop activates in that bar.
-            friction=favorable_cost
-            net_peak=max(Decimal(0),(favorable_move-friction)/one_r)
-            position["peak_r"]=net_peak
-            trailing=target_stop_r(net_peak,entry,one_r,side,friction_per_share=friction)
-            if trailing:
-                candidate=dec(trailing["stop_price"])
-                tightens=candidate>stop if side=="LONG" else candidate<stop
-                trailing_hit=(entry_bar_low<=candidate if side=="LONG" else entry_bar_high>=candidate)
-                if tightens:
-                    position["stop"]=str(candidate)
-                    if trailing_hit:
-                        gross=(candidate-entry)*qty*(1 if side=="LONG" else -1)
-                        costs,charge_breakdown=_round_trip_cost(entry,candidate,qty,side,fixed,slippage)
-                        net=gross-costs
-                        equity+=net;daily_net[day]+=net
-                        if net<0:daily_losses[day]+=1
-                        closed.append({**position,**exit_excursion_metrics(position,net),
-                            "exit":str(candidate),"exit_timestamp":ts,"gross_pnl":str(gross),
-                            "costs":str(costs),"charge_breakdown":charge_breakdown,
-                            "net_pnl":str(net),"exit_reason":"TRAILING_STOP_SAME_BAR"})
-                        open_trades.remove(position)
-        open_unrealized = unrealized_net_pnl()
+            if target_mode == "TRAILING_STOP_EOD":
+                # Also account for favorable movement on the entry bar when
+                # determining whether the trailing stop activates in that bar.
+                friction=favorable_cost
+                net_peak=max(Decimal(0),(favorable_move-friction)/one_r)
+                position["peak_r"]=net_peak
+                trailing=target_stop_r(net_peak,entry,one_r,side,friction_per_share=friction)
+                if trailing:
+                    candidate=dec(trailing["stop_price"])
+                    tightens=candidate>stop if side=="LONG" else candidate<stop
+                    trailing_hit=(entry_bar_low<=candidate if side=="LONG" else entry_bar_high>=candidate)
+                    if tightens:
+                        position["stop"]=str(candidate)
+                        if trailing_hit:
+                            gross=(candidate-entry)*qty*(1 if side=="LONG" else -1)
+                            costs,charge_breakdown=_round_trip_cost(entry,candidate,qty,side,fixed,slippage)
+                            net=gross-costs
+                            equity+=net;daily_net[day]+=net
+                            if net<0:daily_losses[day]+=1
+                            closed.append({**position,**exit_excursion_metrics(position,net),
+                                "exit":str(candidate),"exit_timestamp":ts,"gross_pnl":str(gross),
+                                "costs":str(costs),"charge_breakdown":charge_breakdown,
+                                "net_pnl":str(net),"exit_reason":"TRAILING_STOP_SAME_BAR"})
+                            open_trades.remove(position)
+            open_unrealized = unrealized_net_pnl()
         marked_equity = equity + open_unrealized
         equity_curve.append({"timestamp":ts,"bar_end_timestamp":int(bar_end.timestamp()),
             "equity":str(marked_equity),"realized_equity":str(equity),
