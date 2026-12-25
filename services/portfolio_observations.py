@@ -4,7 +4,7 @@ This module deliberately fails closed when the latest completed live candle,
 a quote/depth match, or enough aligned historical observations are unavailable.
 """
 from __future__ import annotations
-from datetime import datetime,timezone,time
+from datetime import datetime,timezone,time,timedelta
 from decimal import Decimal,InvalidOperation
 from math import sqrt
 from zoneinfo import ZoneInfo
@@ -156,14 +156,47 @@ def build_pairwise_correlation_matrix(symbols, *, now=None):
     if len(unique)<2:return {}
     moment=datetime.now(timezone.utc) if now is None else require_aware(now,field="now")
     now_epoch=moment.timestamp();today=moment.astimezone(IST).date()
+    from services.exchange_calendar import load_nse_holidays,is_nse_trading_day
+    calendar=load_nse_holidays()
+    if not calendar.get("available"):
+        raise MarketDataUnavailable("VERIFIED_NSE_CALENDAR_REQUIRED_FOR_60_SESSION_CORRELATION")
+    holidays=calendar.get("holidays") or set()
+    candidate_days=[
+        today-timedelta(days=offset)
+        for offset in range(1,151)
+        if is_nse_trading_day(today-timedelta(days=offset),holidays)
+    ]
+    candidate_days.sort()
+    if len(candidate_days)<61:
+        raise MarketDataUnavailable("INSUFFICIENT_EXPECTED_NSE_SESSIONS_FOR_60_SESSION_CORRELATION")
+    required_daily_days=candidate_days[-61:]
+    required_daily_keys=[day.isoformat() for day in required_daily_days]
     daily={};intraday={}
     for symbol in unique:
-        drows=fetch_history(symbol,"D",60)
+        drows=fetch_history(symbol,"D",150)
         mrows=fetch_history(symbol,"15",20)
-        daily[symbol]={}
+        daily_values={}
+        daily_invalid=False
         for row in drows:
             stamp=normalize_epoch_seconds(row["timestamp"]);day=epoch_ist_date(stamp)
-            if day<today:daily[symbol][day.isoformat()]=float(row["close"])
+            key=day.isoformat()
+            if key not in required_daily_keys:
+                continue
+            try:
+                close=Decimal(str(row["close"]))
+                if not close.is_finite() or close<=0 or key in daily_values:
+                    daily_invalid=True
+                    break
+                daily_values[key]=float(close)
+            except (InvalidOperation,TypeError,ValueError,OverflowError):
+                daily_invalid=True
+                break
+        # Do not silently bridge a missing expected trading session. A
+        # multi-session return is not comparable to a one-session return.
+        daily[symbol]=(
+            daily_values if not daily_invalid
+            and all(key in daily_values for key in required_daily_keys) else {}
+        )
         intraday[symbol]={}
         for row in mrows:
             stamp=normalize_epoch_seconds(row["timestamp"])
@@ -175,7 +208,19 @@ def build_pairwise_correlation_matrix(symbols, *, now=None):
     matrix={}
     for i,a in enumerate(unique):
         for b in unique[i+1:]:
-            corr60=_returns_on_common_keys(daily[a],daily[b],limit=60)
+            corr60=None
+            if daily[a] and daily[b]:
+                returns_a=[];returns_b=[]
+                for previous,current in zip(required_daily_keys,required_daily_keys[1:]):
+                    pa,pb=daily[a][previous],daily[a][current]
+                    qa,qb=daily[b][previous],daily[b][current]
+                    if min(pa,pb,qa,qb)<=0:
+                        returns_a=[];returns_b=[]
+                        break
+                    returns_a.append(pb/pa-1.0)
+                    returns_b.append(qb/qa-1.0)
+                if len(returns_a)==60 and len(returns_b)==60:
+                    corr60=_pearson(returns_a,returns_b)
             corr15=_returns_on_common_keys(intraday[a],intraday[b],interval_seconds=900,limit=60)
             if corr60 is None or corr15 is None:continue
             value={"corr_60d":format(Decimal(str(round(corr60,6))),"f"),
