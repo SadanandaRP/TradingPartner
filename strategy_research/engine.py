@@ -291,7 +291,8 @@ def run_research(period, progress=None, cancelled=None):
         update("POINT_IN_TIME_REPLAY", 90,
                "Evaluating completed candles with prefix-only historical inputs")
         replay = generate_point_in_time_signals(
-            intraday, daily, master["tick_sizes"], index_daily, minimum_score=70
+            intraday, daily, master["tick_sizes"], index_daily, minimum_score=70,
+            evaluation_session_dates=[day.isoformat() for day in evaluation_sessions],
         )
         evaluation_replay_signals = [
             row for row in replay.get("signals", [])
@@ -313,6 +314,7 @@ def run_research(period, progress=None, cancelled=None):
                 **replay.get("diagnostics", {}),
                 "signals": len(evaluation_replay_signals),
                 "score_threshold_counts": score_threshold_counts,
+                "candidate_funnel": replay.get("diagnostics", {}).get("candidate_funnel", {}),
             },
         }
         signals = [
@@ -329,22 +331,40 @@ def run_research(period, progress=None, cancelled=None):
                 "score_threshold_counts": score_threshold_counts,
             },
         }
-        check_cancel()
-        update("TRADE_SIMULATION", 95,
-               "Applying configured paper sizing, costs and historical exit model")
-        research_entry_windows = ((time(9, 45), time(14, 45)),)
-        backtest = simulate_trades(
-            intraday, signals, **historical_simulation_kwargs(), fixed_cost="0",
-            entry_windows=research_entry_windows,
+        replay_diag = replay.get("diagnostics", {})
+        replay_complete = (
+            replay_diag.get("symbols_valid") == len(symbols)
+            and replay_diag.get("symbols_requested") == len(symbols)
+            and replay_diag.get("evaluation_setup_evaluations", 0) > 0
         )
-        trades = backtest.get("trades", [])
-        rejected = backtest.get("rejected_signals", [])
-        two_r_summary = _historical_two_r_outcomes(
-            intraday, signals,
-            slippage_per_share=str(
-                historical_simulation_kwargs().get("slippage_per_share", "0")
-            ),
-        )
+        if not replay_complete:
+            replay = {**replay, "diagnostics": {
+                **replay_diag,
+                "status": "BLOCKED_INCOMPLETE_REPLAY",
+                "reason": "Replay did not validate every configured symbol and/or did not execute setup evaluations in the requested evaluation window.",
+            }}
+            signals = []
+            trades = []
+            rejected = []
+            backtest = {"net_pnl_total": "0"}
+            two_r_summary = {"status": "NOT_RUN_INCOMPLETE_REPLAY"}
+        else:
+            check_cancel()
+            update("TRADE_SIMULATION", 95,
+                   "Applying configured paper sizing, costs and historical exit model")
+            research_entry_windows = ((time(9, 45), time(14, 45)),)
+            backtest = simulate_trades(
+                intraday, signals, **historical_simulation_kwargs(), fixed_cost="0",
+                entry_windows=research_entry_windows,
+            )
+            trades = backtest.get("trades", [])
+            rejected = backtest.get("rejected_signals", [])
+            two_r_summary = _historical_two_r_outcomes(
+                intraday, signals,
+                slippage_per_share=str(
+                    historical_simulation_kwargs().get("slippage_per_share", "0")
+                ),
+            )
     else:
         replay = {"diagnostics": {
             "status": "BLOCKED_INCOMPLETE_HISTORY",
@@ -369,7 +389,13 @@ def run_research(period, progress=None, cancelled=None):
         sorted_r[len(sorted_r)//2] if len(sorted_r) % 2
         else (sorted_r[len(sorted_r)//2-1] + sorted_r[len(sorted_r)//2]) / 2
     ) if sorted_r else None
-    report_status = "COMPLETE" if coverage_complete else "PARTIAL"
+    replay_complete = bool(
+        coverage_complete
+        and replay.get("diagnostics", {}).get("status") != "BLOCKED_INCOMPLETE_REPLAY"
+        and replay.get("diagnostics", {}).get("evaluation_setup_evaluations", 0) > 0
+        and replay.get("diagnostics", {}).get("symbols_valid") == len(symbols)
+    )
+    report_status = "COMPLETE" if coverage_complete and replay_complete else "PARTIAL"
     # Do not present recommendations from tiny samples as statistically supported.
     evidence_status = "INSUFFICIENT_EVIDENCE" if len(trades) < 30 else "REQUIRES_OUT_OF_SAMPLE_REVIEW"
     evidence_finding = (
@@ -392,8 +418,9 @@ def run_research(period, progress=None, cancelled=None):
     ]
     result = {
         "status": report_status,
-        "coverage_status": report_status,
+        "coverage_status": "COMPLETE" if coverage_complete else "PARTIAL",
         "coverage_complete": coverage_complete,
+        "replay_complete": replay_complete,
         "coverage_shortfall_sessions": max(0, sessions_target - len(observed_evaluation_sessions)),
         "incomplete_symbols": incomplete_symbols,
         "period": period,
@@ -449,9 +476,9 @@ def run_research(period, progress=None, cancelled=None):
             parameter_sensitivity(
                 intraday, daily, master["tick_sizes"], index_daily,
                 replay_at_70=replay_at_70, entry_windows=research_entry_windows,
-            ) if coverage_complete else {
-                "status": "NOT_RUN_INCOMPLETE_HISTORY",
-                "reason": "Parameter sensitivity is disabled until required history coverage is complete.",
+            ) if coverage_complete and replay_complete else {
+                "status": "NOT_RUN_INCOMPLETE_REPLAY" if coverage_complete else "NOT_RUN_INCOMPLETE_HISTORY",
+                "reason": "Parameter sensitivity is disabled until history coverage and replay completion checks pass.",
             }
         ),
         "execution_diagnostics": _json_safe({
@@ -481,9 +508,10 @@ def run_research(period, progress=None, cancelled=None):
         "generated_at": datetime.now(IST).isoformat(),
     }
     update(
-        "COMPLETE" if coverage_complete else "COVERAGE_BLOCKED",
+        "COMPLETE" if coverage_complete and replay_complete else "REPLAY_BLOCKED" if coverage_complete else "COVERAGE_BLOCKED",
         100,
-        "Research completed with full coverage." if coverage_complete
+        "History coverage and point-in-time replay completed." if coverage_complete and replay_complete
+        else "History coverage passed, but replay diagnostics did not meet completion criteria; performance conclusions are blocked." if coverage_complete
         else "Coverage report completed; replay and sensitivity were blocked because history is incomplete.",
     )
     return _json_safe(result)
