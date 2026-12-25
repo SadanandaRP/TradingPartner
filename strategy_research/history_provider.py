@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from services.fyers_history import fetch_history, history_diagnostics
 from services.market_data import MarketDataUnavailable
@@ -31,10 +32,11 @@ def fetch_research_history(
     """
     if resolution not in {"1", "5", "15", "D"}:
         raise ValueError("resolution must be 1, 5, 15 or D")
-    if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 365:
-        raise ValueError("days must be an integer from 1 to 365")
+    if not isinstance(days, int) or isinstance(days, bool) or not 1 <= days <= 730:
+        raise ValueError("days must be an integer from 1 to 730")
 
-    today = datetime.now().astimezone().date()
+    ist = ZoneInfo("Asia/Kolkata")
+    today = datetime.now(ist).date()
     end = end_date or today
     if isinstance(end, datetime) or not isinstance(end, date):
         raise ValueError("end_date must be a date, not a datetime")
@@ -80,9 +82,7 @@ def fetch_research_history(
         accepted = 0
         for row in rows:
             stamp = int(row["timestamp"])
-            candle_date = datetime.fromtimestamp(
-                stamp, datetime.now().astimezone().tzinfo
-            ).date()
+            candle_date = datetime.fromtimestamp(stamp, ist).date()
             if candle_date < chunk_start or candle_date > cursor_end:
                 continue
             previous = by_timestamp.get(stamp)
