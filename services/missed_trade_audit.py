@@ -635,7 +635,7 @@ def _mark_start_error(message):
 def _start_audit_now():
     global _AUDIT_THREAD
     with _LOCK:
-        if _JOB.get("status") in {"RUNNING", "QUEUED", "QUEUED_FOR_SAFE_WINDOW"}:
+        if _AUDIT_THREAD and _AUDIT_THREAD.is_alive():
             return snapshot()
         job_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         queued_at = datetime.now(IST).isoformat()
