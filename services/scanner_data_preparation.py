@@ -13,7 +13,7 @@ import threading
 import time
 from typing import Any
 
-from core.time_utils import candle_is_complete, epoch_datetime, epoch_ist_date
+from core.time_utils import IST, candle_is_complete, epoch_datetime, epoch_ist_date
 from services.scan_validation import validate_candles
 from services.candle_store_scanner_bundle import strategy_candle_bundle
 
@@ -81,7 +81,7 @@ def _observed_series_continuity(
     missing_count = 0
     missing_stamps = set()
     if require_session_open and ordered:
-        session_start = datetime.fromtimestamp(ordered[0], timezone.utc).astimezone().replace(
+        session_start = datetime.fromtimestamp(ordered[0], IST).replace(
             hour=9, minute=15, second=0, microsecond=0,
         )
         missing_stamps.update(
@@ -116,7 +116,7 @@ def _observed_series_continuity(
                 "gap_position": (
                     "SESSION_OPEN" if previous is None
                     else "INTRASESSION" if following is not None
-                    else "SESSION_CLOSE",
+                    else "SESSION_CLOSE"
                 ),
             })
     return {
