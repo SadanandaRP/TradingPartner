@@ -222,7 +222,10 @@ def _run_scheduler():
                             if _job_terminal(job):
                                 completed = True
                                 break
-                            if job != "historical_validation" and _WINDOW_CLOSED.is_set():
+                            # Historical replay and missed-pattern replay are both
+                            # market-hours independent. Only current-session jobs may
+                            # yield when the market window closes.
+                            if job not in {"historical_validation", "missed_trade_audit"} and _WINDOW_CLOSED.is_set():
                                 break
                             allowed_now, _ = _job_window(job)
                             if not allowed_now:
