@@ -163,11 +163,12 @@ def request(job):
     _publish_queued_state(job)
     queued_status = "QUEUED"
     message = (
-        "Historical validation is queued to start without waiting for market close. "
+        "Historical validation is queued and will start only after FYERS read-only REST authentication is available. "
         "It uses the shared FYERS REST quota limiter and yields to live data requests."
         if job == "historical_validation" else
         "Historical missed-pattern replay and scanner-journal reconciliation are queued "
-        "to run without waiting for market close, using the shared FYERS REST quota limiter."
+        "and will start only after FYERS read-only REST authentication is available, "
+        "using the shared FYERS REST quota limiter."
         if job == "missed_trade_audit" else
         "Research request saved. It will run when the verified NSE calendar confirms a safe window."
     )
