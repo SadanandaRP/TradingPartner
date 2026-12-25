@@ -548,9 +548,9 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             "symbols_valid": replay["diagnostics"]["symbols_valid"],
             "closed_trades": backtest.get("closed_trades", 0),
             "ending_equity": backtest.get("ending_equity"),
-            "win_rate_pct": backtest.get("win_rate_pct"),
-            "profit_factor": backtest.get("profit_factor"),
-            "max_drawdown_pct": backtest.get("max_drawdown_pct"),
+            "win_rate_pct": backtest.get("win_rate_pct") if backtest.get("closed_trades", 0) else None,
+            "profit_factor": backtest.get("profit_factor") if backtest.get("closed_trades", 0) else None,
+            "max_drawdown_pct": backtest.get("max_drawdown_pct") if backtest.get("closed_trades", 0) else None,
             "two_r_before_initial_stop": _historical_two_r_outcomes(
                 candles_by_symbol, selected,
                 slippage_per_share=historical_simulation_kwargs().get("slippage_per_share", "0.05")),
