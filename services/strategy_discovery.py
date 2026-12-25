@@ -160,7 +160,10 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
         if len(rows) < 80:
             skipped["INSUFFICIENT_WARMUP"] += 1
             continue
-        tick = dec(tick_sizes.get(symbol, "0"))
+        try:
+            tick = dec(tick_sizes.get(symbol) or "0")
+        except (TypeError, ValueError, ArithmeticError):
+            tick = Decimal(0)
         if tick <= 0:
             skipped["TICK_SIZE_UNAVAILABLE"] += 1
             continue
