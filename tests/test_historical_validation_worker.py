@@ -1,7 +1,7 @@
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
 
-from services.historical_validation_worker import _five_minute_coverage
+from services.historical_validation_worker import _five_minute_coverage, _daily_history_is_ready
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -59,3 +59,28 @@ def test_five_minute_coverage_excludes_holidays_and_uncompleted_current_bars():
     assert result["sessions_expected"] == 1
     assert result["expected_candles"] == 75
     assert result["missing_candles"] == 0
+
+def test_daily_history_requires_the_last_21_completed_nse_sessions():
+    from datetime import timedelta
+
+    holiday = date(2026, 12, 14)
+    as_of = date(2026, 12, 16)
+    days = []
+    day = as_of
+    while len(days) < 21:
+        day -= timedelta(days=1)
+        if day.weekday() < 5 and day != holiday:
+            days.append(day)
+    days.reverse()
+    rows = []
+    for day in days:
+        stamp = int(datetime.combine(day, datetime.min.time(), tzinfo=IST).replace(
+            hour=9, minute=15
+        ).timestamp())
+        rows.append({
+            "timestamp": stamp, "open": "100", "high": "102",
+            "low": "99", "close": "101", "volume": "1000",
+        })
+    assert _daily_history_is_ready(rows, as_of_date=as_of, holidays={holiday.isoformat()})
+    assert not _daily_history_is_ready(rows[:-1], as_of_date=as_of,
+                                       holidays={holiday.isoformat()})
