@@ -404,7 +404,7 @@ def _invoke_fyers_rest(method, args, kwargs, dispatch_timestamp_callback=None):
 def run_fyers_rest_call(
     method: str, *args, timeout: float | None = None,
     rate_limit_wait_seconds: float = 1.5,
-    dispatch_timestamp_callback=None, **kwargs,
+    dispatch_timestamp_callback=None, cancel_check=None, **kwargs,
 ):
     """Dispatch a read-only FYERS REST request through the shared REST budget.
 
@@ -420,9 +420,11 @@ def run_fyers_rest_call(
     )
     wait_budget = max(0.0, float(rate_limit_wait_seconds))
     wait_deadline = time.monotonic() + wait_budget
-    wait_for_fyers_rest_available(max_wait_seconds=wait_budget)
+    wait_for_fyers_rest_available(max_wait_seconds=wait_budget, cancel_check=cancel_check)
     remaining_budget = max(0.0, wait_deadline - time.monotonic())
-    _wait_for_depth_rate_slot(max_wait_seconds=remaining_budget)
+    _wait_for_depth_rate_slot(max_wait_seconds=remaining_budget, cancel_check=cancel_check)
+    if cancel_check is not None:
+        cancel_check()
     wait_seconds = max(0.0, min(1.0, float(timeout or _REST_CALL_TIMEOUT_SECONDS) / 10.0))
     if not _REST_IN_FLIGHT.acquire(timeout=wait_seconds):
         raise TimeoutError("FYERS REST worker capacity is temporarily exhausted.")
