@@ -1439,13 +1439,13 @@ const expectedForTimeframe=(tf)=>{
    const upstream5mPending=/^(WAITING|BUILDING|VALIDATION_PENDING)/i.test(String(fiveStatus));
    if(tf==='15m'&&String(reason).includes('NO_5M_SOURCE_CANDLES')&&upstream5mPending){
     result='WAITING';
-    reason='WAITING_FOR_FIRST_COMMITTED_5M_CANDLE · upstream 5m '+String(workerStatus);
+    reason='WAITING_FOR_FIRST_COMMITTED_5M_CANDLE · upstream 5m '+String(fiveStatus);
    }
    const cell=constructionCell([
     'Observed <b>'+escHtml(observed)+'</b> · Consecutive <b>'+escHtml(diag.consecutive_completed_source_count??'—')+' / '+expected+'</b>',
     'Source times <b>'+escHtml(sourceTimes)+'</b>',
     escHtml(missing),
-    'Builder mode <b>BUCKET BASED</b> · bucket '+fmtTime(bucket.bucket_timestamp??diag.bucket_timestamp),
+    'Builder mode <b>'+escHtml(String(bucketBuild.mode||'BUCKET_BASED').replaceAll('_',' '))+'</b> · bucket '+fmtTime(bucket.bucket_timestamp??diag.bucket_timestamp),
     chainStatus(result),
     escHtml(reason)
    ]);
