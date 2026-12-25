@@ -542,7 +542,6 @@ def _run_job(job_id, symbols):
                     publish_replay(symbol, _audit_replay_worker(task))
                 except Exception as replay_exc:
                     record_replay_failure(symbol, replay_exc)
-                    with _LOCK:
                     completed_symbols.add(symbol)
 
     if _research_window_closed():
