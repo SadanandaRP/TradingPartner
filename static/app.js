@@ -1891,7 +1891,7 @@ function renderHistorical(payload){
     +'<td>'+esc(pct(val.win_rate_pct))+'</td><td>'+esc(val.average_net_r===null||val.average_net_r===undefined?'—':val.average_net_r+' R')+'</td>'
     +'<td>'+esc(pct(hold.win_rate_pct))+'</td><td>'+esc(hold.average_net_r===null||hold.average_net_r===undefined?'—':hold.average_net_r+' R')+'</td>'
     +'<td>'+esc(hold.trades??0)+'</td></tr>';
-  }).join(''):'<tr><td colspan="10" class="empty-cell">'+(discoveryReady?'No candidates met the development sample requirement.':'Waiting for independent strategy discovery.')+'</td></tr>';
+  }).join(''):'<tr><td colspan="11" class="empty-cell">'+(discoveryReady?'No candidates met the development sample requirement.':'Waiting for independent strategy discovery.')+'</td></tr>';
  }
  const haveReconciliation=availableSections.has('scanner_reconciliation')||!result.is_partial;
  const compare=result.paper_comparison||{};
