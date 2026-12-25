@@ -294,7 +294,7 @@ def _run():
                     replay_symbol=info.get("symbol"), replay_symbols_completed=done,
                     replay_symbols_total=total, replay_bars_evaluated=info.get("bars_evaluated", 0))
 
-        # One score-70 pass supplies the baseline (75) and sensitivity (70/75/80).
+        # One score-70 pass supplies the baseline (75) and sensitivity (70/75/80/82).
         # This avoids repeating the expensive prefix replay four times.
         replay_at_70 = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
@@ -392,13 +392,17 @@ def _run():
                      if signal_ts in observed_timestamps(row)
                      and (not row.get("side") or str(row.get("side")).upper() == side)]
             nearby = [row for row in candidates
-                      if any(abs(stamp - signal_ts) <= 900 for stamp in observed_timestamps(row))]
+                      if (not row.get("side") or str(row.get("side")).upper() == side)
+                      and any(abs(stamp - signal_ts) <= 900 for stamp in observed_timestamps(row))]
             if exact:
                 evidence = exact[-1]
                 status = "EXACT_TRIGGER_RECORDED"
                 reason = evidence.get("reason") or evidence.get("status") or "SCANNER_RECORDED_TRIGGER"
             elif nearby:
-                evidence = min(nearby, key=lambda row: abs(int(row.get("trigger_bar_timestamp") or 0)-signal_ts))
+                evidence = min(
+                    nearby,
+                    key=lambda row: min(abs(stamp - signal_ts) for stamp in observed_timestamps(row)),
+                )
                 status = "NEARBY_SCAN_NO_EXACT_TRIGGER"
                 reason = evidence.get("reason") or evidence.get("status") or "DIFFERENT_TRIGGER_TIMESTAMP"
             elif candidates:
@@ -429,6 +433,8 @@ def _run():
         }
         paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
         _check_research_window()
+        _update(symbols_loaded=replay.get("diagnostics", {}).get("symbols_valid", 0),
+                symbols_expected=len(symbols))
         result = {
             "created_at": datetime.now(timezone.utc).isoformat(),
             "universe": symbols,
@@ -461,8 +467,11 @@ def _run():
                     item.get("duplicate_rows_collapsed") is not None
                     for group in history_integrity.values() for item in group.values()
                 ),
-                "status": ("PARTIAL" if history_failures["daily"] or history_failures["intraday_5m"] else
-                           "GAPS_DETECTED" if coverage_gap_symbols else "COMPLETE"),
+                "status": ("PARTIAL" if (
+                               history_failures["daily"] or history_failures["intraday_5m"]
+                               or coverage_gap_symbols or replay.get("diagnostics", {}).get("symbols_skipped")
+                               or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
+                           ) else "COMPLETE"),
             },
             "point_in_time_replay": replay,
             "backtest": backtest,
