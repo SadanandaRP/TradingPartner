@@ -187,7 +187,7 @@ def _run():
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
         history_failures = {"daily": {}, "intraday_5m": {}}
-        history_integrity = {"daily": {}, "intraday_5m": {}}
+        history_integrity = {"daily": {}, "intraday_5m": {}, "index_daily": {}}
         expected = len(symbols) + len(symbols) + 1
         completed_requests = 0
         # Each call can wait for a shared FYERS REST slot. This job deliberately
@@ -291,6 +291,9 @@ def _run():
                 _completed_nse_daily_rows(cached, as_of_date=local_date, holidays=nse_holidays),
                 as_of_date=local_date, holidays=nse_holidays),
             cancel_check=_check_research_window,
+        )
+        history_integrity["index_daily"]["NSE:NIFTY50-INDEX"] = history_diagnostics(
+            "NSE:NIFTY50-INDEX", "D", 35
         )
         index_daily = _completed_nse_daily_rows(
             index_daily_raw, as_of_date=local_date, holidays=nse_holidays
@@ -500,9 +503,16 @@ def _run():
                     int(item.get("duplicate_rows_collapsed") or 0)
                     for group in history_integrity.values() for item in group.values()
                 ),
-                "duplicate_diagnostics_complete": all(
-                    item.get("duplicate_rows_collapsed") is not None
-                    for group in history_integrity.values() for item in group.values()
+                "duplicate_diagnostics_complete": (
+                    all(symbol in history_integrity["daily"] and
+                        history_integrity["daily"][symbol].get("duplicate_rows_collapsed") is not None
+                        for symbol in symbols)
+                    and all(symbol in history_integrity["intraday_5m"] and
+                            history_integrity["intraday_5m"][symbol].get("duplicate_rows_collapsed") is not None
+                            for symbol in symbols if symbol in candles_by_symbol and candles_by_symbol[symbol])
+                    and history_integrity["index_daily"].get("NSE:NIFTY50-INDEX", {}).get(
+                        "duplicate_rows_collapsed"
+                    ) is not None
                 ),
                 "status": ("PARTIAL" if (
                                history_failures["daily"] or history_failures["intraday_5m"]
