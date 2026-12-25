@@ -1240,7 +1240,7 @@ function renderDataFeedQuality(payload){
  });
  const transport=String(transportDiag.status||p.transport_status||'UNKNOWN').replaceAll('_',' ');
  const qualityStatus=String(p.status||p.live_feed_status||'UNKNOWN');
- const scannerQualityStatus=String(p.scanner_feed_status||'UNKNOWN');
+ const scannerQualityStatus=String(p.scanner_pipeline_status||p.scanner_feed_status||'UNKNOWN');
  const startupStatus=String(p.scanner_startup_status||'UNKNOWN');
  set('datafeed-overall-quality',qualityStatus.replaceAll('_',' '));
  set('datafeed-overall-reason',p.reason||'No live feed quality explanation returned.');
