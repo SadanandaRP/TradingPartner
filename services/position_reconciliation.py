@@ -50,6 +50,8 @@ def reconcile_position_books(internal_positions, broker_positions, *, price_tole
             if price_key not in row:
                 price_key = "average_price" if internal else "entry_price"
             average = _decimal(row.get(price_key), "AVERAGE_PRICE")
+            if average <= 0:
+                raise ValueError("AVERAGE_PRICE_INVALID")
             key = (symbol, side)
             if key in result:
                 raise ValueError("DUPLICATE_POSITION_KEY:" + symbol + ":" + side)
