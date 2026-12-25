@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import math
 
+from core.time_utils import normalize_epoch_seconds
+
 
 def _finite_number(value):
     if isinstance(value, bool):
@@ -21,15 +23,7 @@ def _finite_number(value):
 def confirmed_recovery_candidates(provider_timestamps, local_timestamps, attempted_timestamps=()):
     """Return only provider-confirmed intervals absent locally and not already attempted."""
     def normalized(values):
-        result = set()
-        for value in values:
-            if isinstance(value, bool):
-                raise ValueError("candle timestamps must be whole epoch seconds")
-            number = float(value)
-            if not math.isfinite(number) or not number.is_integer():
-                raise ValueError("candle timestamps must be whole epoch seconds")
-            result.add(int(number))
-        return result
+        return {normalize_epoch_seconds(value) for value in values}
 
     provider = normalized(provider_timestamps)
     local = normalized(local_timestamps)
@@ -65,13 +59,7 @@ def classify_candle(row, timeframe_minutes, *, now_epoch, is_index=False,
     reasons = []
     interval = int(timeframe_minutes) * 60
     try:
-        raw_stamp = row["timestamp"]
-        if isinstance(raw_stamp, bool):
-            raise ValueError("boolean candle timestamp")
-        numeric_stamp = float(raw_stamp)
-        if not math.isfinite(numeric_stamp) or not numeric_stamp.is_integer():
-            raise ValueError("candle timestamp must be whole epoch seconds")
-        stamp = int(numeric_stamp)
+        stamp = normalize_epoch_seconds(row["timestamp"])
         aligned = stamp % interval == 0
     except (KeyError, TypeError, ValueError, OverflowError):
         stamp, aligned = None, False
