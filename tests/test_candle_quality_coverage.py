@@ -106,7 +106,7 @@ def test_derived_continuity_requires_observed_complete_source_chain():
         "B": {
             "candles": {"5m": {
                 **_frame(),
-                "latest_quality": {
+                "latest_socket_quality": {
                     "price_quality": "VALID",
                     "coverage_status": "PARTIAL",
                     "source_provenance": "MIXED_OR_UNVERIFIED",
