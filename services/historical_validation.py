@@ -306,6 +306,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 completed_15m = aggregate_15m(prefix[-3:])
                 if completed_15m:
                     prefix15.extend(completed_15m)
+            # Earlier history is indicator/context warm-up only. It must not
+            # generate candidate signals or inflate evaluation diagnostics.
+            if not is_evaluation_bar:
+                continue
             if i < 40:
                 reject_evaluation_bar("INDICATOR_WARMUP")
                 continue
