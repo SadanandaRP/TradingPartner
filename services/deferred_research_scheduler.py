@@ -66,7 +66,7 @@ def research_window_status():
     return {"allowed": allowed, "reason": reason, "timezone": "Asia/Kolkata",
             "historical_validation_allowed": True,
             "historical_validation_policy": "ANYTIME_SHARED_REST_QUOTA_GOVERNED",
-            "missed_trade_audit_policy": "POST_MARKET_OR_NONTRADING_DAY_ONLY",
+            "missed_trade_audit_policy": "ANYTIME_SHARED_REST_QUOTA_GOVERNED",
             "market_activity_start": "09:00", "market_open": "09:15",
             "market_close": "15:30", "post_close_end": "16:00",
             "post_market_start": "16:05",
@@ -74,9 +74,9 @@ def research_window_status():
 
 
 def _job_window(job, now=None):
-    """Apply per-job scheduling: static historical replay may run anytime."""
-    if job == "historical_validation":
-        return True, "HISTORICAL_RESEARCH_ANYTIME"
+    """Both historical replay jobs are market-hours independent and quota governed."""
+    if job in {"historical_validation", "missed_trade_audit"}:
+        return True, f"{job.upper()}_ANYTIME_SHARED_REST_QUOTA_GOVERNED"
     return _research_window(now)
 
 
@@ -141,9 +141,9 @@ def request(job):
         "Historical validation is queued to start without waiting for market close. "
         "It uses the shared FYERS REST quota limiter and yields to live data requests."
         if job == "historical_validation" else
-        "Research request saved. It will run after the NSE cash-market sessions and "
-        "the 5-minute post-close safety buffer (16:05 IST)."
-        if reason == "NSE_MARKET_HOURS" else
+        "Historical missed-pattern replay and scanner-journal reconciliation are queued "
+        "to run without waiting for market close, using the shared FYERS REST quota limiter."
+        if job == "missed_trade_audit" else
         "Research request saved. It will run when the verified NSE calendar confirms a safe window."
     )
     return {"status": queued_status, "job": job, "reason": reason,
