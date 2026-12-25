@@ -551,3 +551,31 @@ def test_structural_stop_beyond_entry_is_rejected_before_minimum_distance_wideni
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size="0.05")
     assert result["valid"] is False
     assert result["failure_reason"] == "STOP_NOT_BEYOND_SETUP_INVALIDATION"
+
+
+def test_stop_policy_rejects_minimum_distance_above_maximum(monkeypatch):
+    from decimal import Decimal
+    from services import paper_risk_config
+    rows, fifteen, signal, reference = _optional_setup_fixture()
+    monkeypatch.setattr(paper_risk_config, "MINIMUM_STOP_DISTANCE_PCT", Decimal("2.0"))
+    monkeypatch.setattr(paper_risk_config, "MAX_STOP_DISTANCE_PCT", Decimal("1.5"))
+    result = validate_setup_decision(
+        signal, rows, candles_15m=fifteen, reference_indicators=reference,
+        minimum_score=75, tick_size="0.05",
+    )
+    assert result["valid"] is False
+    assert result["failure_reason"] == "STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM"
+
+
+def test_stop_policy_rejects_structural_stop_above_maximum_distance(monkeypatch):
+    from decimal import Decimal
+    from services import paper_risk_config
+    rows, fifteen, signal, reference = _optional_setup_fixture()
+    monkeypatch.setattr(paper_risk_config, "MINIMUM_STOP_DISTANCE_PCT", Decimal("0.1"))
+    monkeypatch.setattr(paper_risk_config, "MAX_STOP_DISTANCE_PCT", Decimal("1.0"))
+    result = validate_setup_decision(
+        signal, rows, candles_15m=fifteen, reference_indicators=reference,
+        minimum_score=75, tick_size="0.05",
+    )
+    assert result["valid"] is False
+    assert result["failure_reason"] == "STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM"
