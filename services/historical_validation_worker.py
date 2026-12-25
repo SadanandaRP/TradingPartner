@@ -348,12 +348,27 @@ def _run():
         import json
         trades_for_reconciliation = backtest.get("trades", [])
         scanner_events = []
-        with connect() as db:
-            journal_rows = db.execute(
-                "SELECT event_type, payload, created_at FROM journal "
-                "WHERE event_type IN ('STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION') "
-                "ORDER BY seq"
-            ).fetchall()
+        signal_timestamps = [
+            int(row.get("timestamp") or 0) for row in replay.get("signals", [])
+            if int(row.get("timestamp") or 0) > 0
+        ]
+        journal_rows = []
+        if signal_timestamps:
+            # Scanner evidence is only meaningful near the replay signal dates.
+            # Expand the UTC date bounds by one day to tolerate IST/UTC rollover.
+            journal_start = (
+                datetime.fromtimestamp(min(signal_timestamps), timezone.utc) - timedelta(days=1)
+            ).date().isoformat()
+            journal_end = (
+                datetime.fromtimestamp(max(signal_timestamps), timezone.utc) + timedelta(days=1)
+            ).date().isoformat()
+            with connect() as db:
+                journal_rows = db.execute(
+                    "SELECT event_type, payload, created_at FROM journal "
+                    "WHERE event_type IN ('STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION') "
+                    "AND substr(created_at,1,10) BETWEEN ? AND ? ORDER BY seq",
+                    (journal_start, journal_end),
+                ).fetchall()
         for journal_row in journal_rows:
             _check_research_window()
             try:
@@ -447,7 +462,11 @@ def _run():
                 "intraday_5m_symbols_loaded": intraday_symbols_with_data,
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
                 "symbols_skipped_by_replay": replay.get("diagnostics", {}).get("symbols_skipped", {}),
+                "daily_required_sessions": 21,
+                "intraday_5m_coverage_start": history_start_date.isoformat(),
+                "intraday_5m_coverage_end": local_date.isoformat(),
                 "nifty_daily_context_status": "COMPLETE",
+                "nifty_daily_sessions_available": len(index_daily),
                 "intraday_5m_by_symbol": intraday_5m_coverage,
                 "intraday_5m_gap_symbols": coverage_gap_symbols,
                 "intraday_5m_expected_candles": sum(x["expected_candles"] for x in intraday_5m_coverage.values()),
