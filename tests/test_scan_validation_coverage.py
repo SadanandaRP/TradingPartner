@@ -437,8 +437,11 @@ def test_setup_decision_rejects_independent_setup_and_runway_mutations(mutation,
     elif mutation == "session_range":
         signal["runway_constraints"]["session_high"] = "105.9"
     elif mutation == "stop_mismatch":
+        available = Decimal(signal["runway_r"]) * Decimal(signal["one_r"])
         signal["stop_loss"] = "102.95"
         signal["one_r"] = "3.45"
+        signal["target_price"] = "113.30"
+        signal["runway_r"] = str(available / Decimal("3.45"))
     elif mutation == "runway_short":
         signal["runway_constraints"]["adr_abs"] = "3"
     elif mutation == "runway_report":
@@ -529,14 +532,22 @@ def test_two_r_outcome_rejects_negative_costs_with_positive_risk():
         evaluate_two_r_outcome(signal, [], costs_per_share="-0.01")
 
 
-def test_structural_stop_beyond_entry_is_rejected_before_minimum_distance_widening():
+@pytest.mark.parametrize("side", ["LONG", "SHORT"])
+def test_structural_stop_beyond_entry_is_rejected_before_minimum_distance_widening(side):
     from decimal import Decimal
-    rows, signal = _valid_signal("LONG")
+    rows, signal = _valid_signal(side)
     atr14 = Decimal(signal["runway_constraints"]["atr14"])
     entry = Decimal(signal["entry_reference"])
-    invalid_raw_stop = entry + Decimal("0.5") * atr14 + Decimal("0.10")
-    signal["runway_constraints"]["pullback_low"] = str(invalid_raw_stop + Decimal("0.5") * atr14)
-    signal["runway_constraints"]["pullback_high"] = str(invalid_raw_stop + Decimal("0.5") * atr14 + Decimal("0.50"))
+    if side == "LONG":
+        invalid_raw_stop = entry + Decimal("0.06")
+        pullback_low = invalid_raw_stop + Decimal("0.5") * atr14
+        signal["runway_constraints"]["pullback_low"] = str(pullback_low)
+        signal["runway_constraints"]["pullback_high"] = str(pullback_low + Decimal("0.01"))
+    else:
+        invalid_raw_stop = entry - Decimal("0.06")
+        pullback_high = invalid_raw_stop - Decimal("0.5") * atr14
+        signal["runway_constraints"]["pullback_high"] = str(pullback_high)
+        signal["runway_constraints"]["pullback_low"] = str(pullback_high - Decimal("0.01"))
     result = validate_setup_decision(signal, rows, minimum_score=75, tick_size="0.05")
     assert result["valid"] is False
     assert result["failure_reason"] == "STOP_NOT_BEYOND_SETUP_INVALIDATION"
