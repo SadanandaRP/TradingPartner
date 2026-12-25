@@ -161,3 +161,9 @@ entry-space requirement, not a fixed take-profit.
 The 2R value is a minimum entry-space requirement, not a fixed take-profit.
 The existing cost-adjusted protective-stop ladder and uncapped upside remain
 unchanged. The 10R value remains only the existing trailing-calculation cap.
+
+## Central paper risk configuration
+
+`PAPER_MAX_OPEN_POSITIONS` is read from the local environment by `services/paper_risk_config.py` (default `2`). Only values `1` and `2` are accepted; malformed values and values above the Phase-1 hard ceiling fail configuration loading. The resulting `MAX_OPEN_POSITIONS` constant is the single policy value used by `services/risk.py`, `services/execution_policy.py` and `services/paper_broker.py`. A per-call override is accepted only when it exactly matches the configured value; callers cannot increase or reduce the effective limit. The broker rechecks the configured limit inside its serialized position-open transaction.
+
+Structural stop distance is validated at both preliminary risk evaluation and final broker validation: minimum `max(ATR14, 0.45% of entry)`, maximum `1.50% of entry`. The 1.50% ceiling is symbol-specific stop-distance validation, separate from quantity sizing, cost-inclusive stop-risk, portfolio active-risk and reward/risk checks.
