@@ -24,8 +24,8 @@ def _round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=
     return Decimal(charge["total_charges"]) + fixed + slippage * Decimal(qty), charge
 
 def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
-                    risk_pct=str(RISK_PER_TRADE_PCT), max_slots=MAX_OPEN_POSITIONS,
-                    max_daily_losses=MAX_DAILY_LOSSES,
+                    risk_pct=str(RISK_PER_TRADE_PCT), max_slots=None,
+                    max_daily_losses=None,
                     daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fixed_cost="0",
                     slippage_per_share="0", entry_windows=None,
                     leverage_factor=str(MIS_MAX_LEVERAGE),
@@ -36,6 +36,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         if configured_capital is None:
             raise RuntimeError("Paper capital is not configured. Set PAPER_STARTING_CAPITAL before running a replay.")
         starting_equity = str(configured_capital)
+    # Resolve policy-controlled limits at call time. Function defaults are otherwise
+    # bound at import time and can become stale if paper_risk_config is reloaded.
+    from services import paper_risk_config as current_paper_policy
+    if max_slots is None:
+        max_slots = current_paper_policy.MAX_OPEN_POSITIONS
+    if max_daily_losses is None:
+        max_daily_losses = current_paper_policy.MAX_DAILY_LOSSES
+    current_max_open_positions = current_paper_policy.MAX_OPEN_POSITIONS
+    current_max_daily_losses = current_paper_policy.MAX_DAILY_LOSSES
+
     equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
     fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
     daily_loss_fraction=dec(daily_loss_limit_pct)/100
@@ -59,9 +69,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             or not Decimal(0)<participation_cap<=MAX_PARTICIPATION_PCT):
         raise ValueError("invalid MIS leverage, margin utilization, or participation limit")
     if (isinstance(max_slots,bool) or not isinstance(max_slots,int)
-            or not 1<=max_slots<=MAX_OPEN_POSITIONS
+            or not 1<=max_slots<=current_max_open_positions
             or isinstance(max_daily_losses,bool) or not isinstance(max_daily_losses,int)
-            or not 1<=max_daily_losses<=MAX_DAILY_LOSSES):
+            or not 1<=max_daily_losses<=current_max_daily_losses):
         raise ValueError("slot and daily-loss limits must not exceed the configured paper policy")
     indexes={}
     timeline_set=set()
