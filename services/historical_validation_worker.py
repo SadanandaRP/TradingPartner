@@ -496,6 +496,45 @@ def _run():
             "parameter_sensitivity",
             parameter_sensitivity={**sensitivity, "status": "COMPLETE"},
         )
+        threshold_runs = sensitivity.get("thresholds") or {}
+        baseline_threshold = threshold_runs.get("75") or {}
+        baseline_avg_r = baseline_threshold.get("average_net_r")
+        baseline_win_rate = baseline_threshold.get("win_rate_pct")
+        comparable = [
+            (threshold, row) for threshold, row in threshold_runs.items()
+            if threshold != "75" and int(row.get("closed_trades") or 0) >= 10
+            and row.get("average_net_r") is not None
+        ]
+        comparable.sort(
+            key=lambda item: Decimal(str(item[1].get("average_net_r") or "-999")),
+            reverse=True,
+        )
+        best_threshold, best_threshold_metrics = comparable[0] if comparable else (None, None)
+        existing_strategy_enhancement = {
+            "status": "EXPLORATORY_ONLY" if best_threshold else "INSUFFICIENT_SAMPLE",
+            "baseline_threshold": "75",
+            "baseline": baseline_threshold,
+            "candidate_threshold": best_threshold,
+            "candidate": best_threshold_metrics,
+            "win_rate_delta_percentage_points": (
+                str(Decimal(str(best_threshold_metrics.get("win_rate_pct") or 0))
+                    - Decimal(str(baseline_win_rate or 0)))
+                if best_threshold_metrics and baseline_win_rate is not None
+                and best_threshold_metrics.get("win_rate_pct") is not None else None
+            ),
+            "average_net_r_delta": (
+                str(Decimal(str(best_threshold_metrics.get("average_net_r") or 0))
+                    - Decimal(str(baseline_avg_r or 0)))
+                if best_threshold_metrics and baseline_avg_r is not None else None
+            ),
+            "warning": (
+                "Threshold variants use the same historical sample as the baseline. This is a diagnostic lead only, not an out-of-sample improvement or an adoption recommendation."
+            ),
+        }
+        _publish_partial_result(
+            "existing_strategy_enhancement",
+            existing_strategy_enhancement=existing_strategy_enhancement,
+        )
         # Reconcile each replay entry against contemporaneous scanner-cycle journal evidence.
         # Absence of a detailed cycle/outcome is reported as unknown, never as NO_SIGNAL.
         from core.database import connect
@@ -676,6 +715,7 @@ def _run():
             "strategy_diagnostics": strategy_diagnostics,
             "regime_breakdown": regime,
             "parameter_sensitivity": sensitivity,
+            "existing_strategy_enhancement": existing_strategy_enhancement,
             "strategy_discovery": strategy_discovery,
             "paper_comparison": paper_compare,
             "scanner_reconciliation": scanner_reconciliation,
@@ -768,7 +808,8 @@ def _run():
             )
         result["available_sections"] = [
             "history_loading", "history_coverage", "point_in_time_replay",
-            "trade_simulation", "strategy_discovery", "parameter_sensitivity", "scanner_reconciliation",
+            "trade_simulation", "strategy_discovery", "parameter_sensitivity",
+            "existing_strategy_enhancement", "scanner_reconciliation",
         ]
         result["is_partial"] = False
         _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,
