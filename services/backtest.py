@@ -30,7 +30,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     slippage_per_share="0", entry_windows=None,
                     leverage_factor=str(MIS_MAX_LEVERAGE),
                     cash_utilization_cap=str(CASH_UTILIZATION_CAP),
-                    max_participation_pct=str(MAX_PARTICIPATION_PCT)):
+                    max_participation_pct=str(MAX_PARTICIPATION_PCT),
+                    target_mode="TRAILING_STOP_EOD"):
     if starting_equity is None:
         configured_capital = get_starting_capital()
         if configured_capital is None:
@@ -63,6 +64,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     if (not equity.is_finite() or equity<=0 or not risk_fraction.is_finite()
             or not Decimal(0)<risk_fraction<=Decimal(".05")):
         raise ValueError("equity must be positive and risk_pct must be >0 and <=5%")
+    if target_mode not in {"TRAILING_STOP_EOD", "FIXED_TARGET"}:
+        raise ValueError("target_mode must be TRAILING_STOP_EOD or FIXED_TARGET")
     if (not leverage.is_finite() or not Decimal(1)<=leverage<=MIS_MAX_LEVERAGE
             or not cash_cap.is_finite() or not Decimal(0)<cash_cap<=Decimal(1)
             or not participation_cap.is_finite()
@@ -199,6 +202,22 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
                 open_trades.remove(p)
                 continue
+            if target_mode == "FIXED_TARGET":
+                target_price = dec(p["target"])
+                target_hit = hi >= target_price if p["side"] == "LONG" else lo <= target_price
+                if target_hit:
+                    raw_open = dec(c["open"])
+                    px = max(target_price, raw_open) if p["side"] == "LONG" else min(target_price, raw_open)
+                    gross = (px-dec(p["entry"]))*p["qty"]*(1 if p["side"] == "LONG" else -1)
+                    costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
+                    net = gross-costs;equity += net;daily_net[day] += net
+                    if net < 0:daily_losses[day] += 1
+                    closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":ts,
+                        "gross_pnl":str(gross),"costs":str(costs),
+                        "charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                        "exit_reason":"TARGET"})
+                    open_trades.remove(p)
+                    continue
             entry=dec(p["entry"]);one_r=dec(p["one_r"])
             favorable=hi if p["side"]=="LONG" else lo
             move=favorable-entry if p["side"]=="LONG" else entry-favorable
@@ -395,6 +414,22 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "net_pnl":str(net),"exit_reason":"ENTRY_BAR_STOP"})
                 open_trades.remove(position)
                 continue
+            if target_mode == "FIXED_TARGET":
+                target_price = dec(position["target"])
+                target_hit = entry_bar_high >= target_price if side == "LONG" else entry_bar_low <= target_price
+                if target_hit:
+                    exit_price = target_price
+                    gross = (exit_price-entry)*qty*(1 if side == "LONG" else -1)
+                    costs, charge_breakdown = _round_trip_cost(entry,exit_price,qty,side,fixed,slippage)
+                    net = gross-costs
+                    equity += net;daily_net[day] += net
+                    if net < 0:daily_losses[day] += 1
+                    closed.append({**position,**exit_excursion_metrics(position,net),
+                        "exit":str(exit_price),"exit_timestamp":ts,"gross_pnl":str(gross),
+                        "costs":str(costs),"charge_breakdown":charge_breakdown,
+                        "net_pnl":str(net),"exit_reason":"TARGET"})
+                    open_trades.remove(position)
+                    continue
 
             # Also account for favorable movement on the entry bar when
             # determining whether the trailing stop activates in that bar.
@@ -477,6 +512,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "stop_exits":stop_exits,"trailing_stop_exits":trailing_stop_exits,
       "target_exits":target_exits,"eod_exits":eod_exits,
       "max_drawdown_pct":str(max_dd),"drawdown_basis":"MARK_TO_MARKET_NET_OF_ESTIMATED_EXIT_CHARGES",
+      "target_mode":target_mode,
       "trades":closed,"equity_curve":equity_curve,
       "signal_diagnostics":{
         "generated":sum(1 for x in signals if x.get("status")=="SIGNAL"),
