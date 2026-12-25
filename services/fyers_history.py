@@ -443,6 +443,10 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 cancel_check=cancel_check,
             )
         except Exception as exc:
+            # Preserve the research scheduler's cancellation signal so the worker
+            # pauses and requeues instead of recording a provider failure.
+            if cancel_check is not None:
+                cancel_check()
             record_outcome(request_event_id, "RATE_LIMITED" if any(x in str(exc).lower() for x in ("429", "-360", "rate limit", "too many")) else "ERROR")
             record_fyers_rate_limit({"message": str(exc)})
             raise MarketDataUnavailable(
