@@ -70,7 +70,8 @@ def current_5m_bar_observation(symbol, *, now=None):
         ):
             raise MarketDataUnavailable("CANDLE_STORE_LATEST_COMPLETED_5M_BAR_INVALID")
         volume = Decimal(str(bar.get("volume")))
-        if not volume.is_finite() or volume <= 0:
+        if (not volume.is_finite() or volume <= 0
+                or volume != volume.to_integral_value()):
             raise MarketDataUnavailable("CANDLE_STORE_LATEST_COMPLETED_5M_VOLUME_INVALID")
         return {
             "symbol": canonical,
