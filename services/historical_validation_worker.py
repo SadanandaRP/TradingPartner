@@ -476,6 +476,11 @@ def _run():
             or valid_intraday_symbols != len(symbols)
             or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
         )
+        sensitivity["history_coverage_status"] = "PARTIAL" if coverage_partial else "COMPLETE"
+        if coverage_partial:
+            sensitivity["warning"] += (
+                " This sensitivity is calculated on an incomplete symbol/history subset and is descriptive only."
+            )
         _check_research_window()
         _update(symbols_loaded=replay.get("diagnostics", {}).get("symbols_valid", 0),
                 symbols_expected=len(symbols))
