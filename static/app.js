@@ -1858,16 +1858,20 @@ function renderHistorical(payload){
  if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">Waiting for trade simulation.</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
  const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{};
  if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.profit_factor??'—')+'</td></tr>').join(''): '<tr><td colspan="5" class="empty-cell">'+(result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
+ const haveReconciliation=availableSections.has('scanner_reconciliation')||!result.is_partial;
  const compare=result.paper_comparison||{};
- set('historical-paper-compare','Closed paper trades: '+(compare.paper_closed_trades??0)+' · matched: '+(compare.matched??0)+' · unmatched: '+(compare.unmatched_paper_trades??0));
+ set('historical-paper-compare',haveReconciliation
+  ?'Closed paper trades: '+(compare.paper_closed_trades??0)+' · matched: '+(compare.matched??0)+' · unmatched: '+(compare.unmatched_paper_trades??0)
+  :'Pending scanner and paper-ledger reconciliation');
  const reconciliation=result.scanner_reconciliation||{};
  const scannerRows=Array.isArray(reconciliation.trades)?reconciliation.trades:[];
- set('historical-scanner-summary',
-  'Replay trades checked: '+(reconciliation.trades_checked??0)
-  +' · exact scanner trigger matches: '+(reconciliation.exact_trigger_matches??0)
-  +' · nearby-only evidence: '+(reconciliation.nearby_scan_matches??0)
-  +' · no recorded scanner evidence: '+(reconciliation.without_recorded_evidence??0)
-  +' · status: '+String(reconciliation.status||'NOT AVAILABLE').replaceAll('_',' '));
+ set('historical-scanner-summary',haveReconciliation
+  ?'Replay trades checked: '+(reconciliation.trades_checked??0)
+   +' · exact scanner trigger matches: '+(reconciliation.exact_trigger_matches??0)
+   +' · nearby-only evidence: '+(reconciliation.nearby_scan_matches??0)
+   +' · no recorded scanner evidence: '+(reconciliation.without_recorded_evidence??0)
+   +' · status: '+String(reconciliation.status||'NOT AVAILABLE').replaceAll('_',' ')
+  :'Scanner reconciliation will appear after replay and sensitivity are complete.');
  const scannerBody=$('historical-scanner-trades');
  if(scannerBody){
   scannerBody.innerHTML=scannerRows.length?scannerRows.map(row=>{
@@ -1877,12 +1881,12 @@ function renderHistorical(payload){
     +'<td>'+esc(row.trade_result||'—')+' · '+esc(money(row.net_pnl))+'</td>'
     +'<td><span class="depth-pill '+(row.scanner_status==='EXACT_TRIGGER_RECORDED'?'good':row.scanner_status==='NO_RECORDED_SCANNER_EVIDENCE'?'warn':'bad')+'">'+esc(label)+'</span></td>'
     +'<td>'+esc(row.scanner_reason||'—')+'</td></tr>';
-  }).join(''):'<tr><td colspan="6" class="empty-cell">No closed replay trades to reconcile.</td></tr>';
+  }).join(''):'<tr><td colspan="6" class="empty-cell">'+(haveReconciliation?'No closed replay trades to reconcile.':'Waiting for scanner reconciliation.')+'</td></tr>';
  }
  set('historical-scanner-warning',reconciliation.warning||'Scanner journal evidence is observational. Missing records are unknown, not proof of a missed signal.');
 
  const wf=result.walk_forward||{};
- set('historical-walk-forward','Walk-forward: '+String(wf.status||'NOT RUN').replaceAll('_',' ')+' · '+(wf.total_trades??wf.trades_available??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0)+(wf.locked_holdout?.expectancy_r!==undefined?' · holdout expectancy '+wf.locked_holdout.expectancy_r+' R · PF '+wf.locked_holdout.profit_factor:''));
+ set('historical-walk-forward',result.is_partial&&!haveBacktest?'Pending trade simulation and coverage assessment':'Walk-forward: '+String(wf.status||'NOT RUN').replaceAll('_',' ')+' · '+(wf.total_trades??wf.trades_available??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0)+(wf.locked_holdout?.expectancy_r!==undefined?' · holdout expectancy '+wf.locked_holdout.expectancy_r+' R · PF '+wf.locked_holdout.profit_factor:''));
  const sessionFilter=result.intraday_session_filter||{};
  const excluded=Number(sessionFilter.excluded_non_session_candles||0);
  const filterNote='NSE session data filter: '+String(sessionFilter.accepted_candles??'—')+' accepted · '+excluded+' non-session candles excluded'+(sessionFilter.excluded_by_symbol&&Object.keys(sessionFilter.excluded_by_symbol).length?' · affected symbols: '+Object.keys(sessionFilter.excluded_by_symbol).join(', '):'')+'.';
