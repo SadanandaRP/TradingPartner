@@ -82,7 +82,15 @@ def _candidate_specs():
             "family": "OPENING_RANGE_BREAKOUT",
             "params": {"opening_bars": 3, "rvol_min": rvol_floor},
         })
-    return specs
+    expanded = []
+    for spec in specs:
+        for exit_mode in ("TRAILING_STOP_EOD", "FIXED_TARGET"):
+            expanded.append({
+                "id": spec["id"] + "_" + exit_mode,
+                "family": spec["family"],
+                "params": {**spec["params"], "target_r": 2, "exit_mode": exit_mode},
+            })
+    return expanded
 
 
 def _signal_side(spec, i, rows, f):
@@ -175,7 +183,8 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
                 skipped["STOP_DISTANCE_OVER_1_50_PERCENT"] += 1
                 continue
             stop_raw = close - distance if side == "LONG" else close + distance
-            target_raw = close + distance * 2 if side == "LONG" else close - distance * 2
+            target_r = Decimal(str(spec["params"].get("target_r", 2)))
+            target_raw = close + distance * target_r if side == "LONG" else close - distance * target_r
             stop_round = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
             target_round = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
             stop = (stop_raw / tick).to_integral_value(rounding=stop_round) * tick
@@ -221,12 +230,13 @@ def _metrics(backtest):
     }
 
 
-def _evaluate_period(candles_by_symbol, signals, simulation_kwargs):
+def _evaluate_period(candles_by_symbol, signals, simulation_kwargs, target_mode):
     from services.backtest import simulate_trades
     if not signals:
         return _metrics({}), {"signals": 0, "rejected": 0}
     result = simulate_trades(
         candles_by_symbol, signals, **simulation_kwargs, fixed_cost="0",
+        target_mode=target_mode,
     )
     return _metrics(result), {
         "signals": len(signals),
@@ -316,7 +326,9 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
             }
             signals = [row for row in signals
                        if (row["symbol"], normalize_epoch_seconds(row["timestamp"]) + 300) in available]
-            metrics, counts = _evaluate_period(period_candles, signals, kwargs)
+            metrics, counts = _evaluate_period(
+                period_candles, signals, kwargs, spec["params"]["exit_mode"]
+            )
             period_results[label] = {**metrics, **counts}
         results.append({
             "id": spec["id"], "family": spec["family"], "parameters": spec["params"],
@@ -366,6 +378,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
         "candidate_space": {
             "families": ["EMA_TREND_CROSS", "DONCHIAN_BREAKOUT", "VWAP_RECLAIM",
                          "RSI_MEAN_REVERSION", "OPENING_RANGE_BREAKOUT"],
+            "exit_modes": ["TRAILING_STOP_EOD", "FIXED_TARGET"],
             "parameter_variants": total,
             "selection_metric": "DEVELOPMENT_AVERAGE_NET_R_WITH_PROFIT_FACTOR_AND_DRAWDOWN_TIEBREAK",
         },
