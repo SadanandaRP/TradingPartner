@@ -1818,7 +1818,7 @@ function renderHistorical(payload){
    'historical-paper-compare','historical-scanner-summary','historical-walk-forward'].forEach(id=>set(id,'—'));
   const emptyTables=[
    ['historical-outcomes',2],['historical-regimes',5],['historical-sensitivity',5],
-   ['historical-scanner-trades',6]
+   ['historical-enhancement',6],['strategy-discovery-table',9],['historical-scanner-trades',6]
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
   const limitations=$('historical-limitations');if(limitations)limitations.innerHTML='';
@@ -1858,6 +1858,39 @@ function renderHistorical(payload){
  if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">Waiting for trade simulation.</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
  const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{};
  if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.profit_factor??'—')+'</td></tr>').join(''): '<tr><td colspan="5" class="empty-cell">'+(result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
+ const enhancement=result.existing_strategy_enhancement||{};
+ const enhancementReady=availableSections.has('existing_strategy_enhancement')||!result.is_partial;
+ set('historical-enhancement-summary',enhancementReady
+  ?String(enhancement.status||'NOT AVAILABLE').replaceAll('_',' ')+' · '+String(enhancement.warning||'')
+  :'Existing-strategy enhancement comparison will appear after threshold sensitivity completes.');
+ const enhancementBody=$('historical-enhancement');
+ if(enhancementBody){
+  const base=enhancement.baseline||{},candidate=enhancement.candidate||{};
+  enhancementBody.innerHTML=enhancement.candidate_threshold
+   ?'<tr><td>Score ≥ '+esc(enhancement.baseline_threshold||'75')+'</td><td>'+esc(pct(base.win_rate_pct))+'</td>'
+    +'<td>Score ≥ '+esc(enhancement.candidate_threshold)+'</td><td>'+esc(pct(candidate.win_rate_pct))+'</td>'
+    +'<td>'+esc(enhancement.win_rate_delta_percentage_points??'—')+' pp</td><td>'+esc(enhancement.average_net_r_delta??'—')+' R</td></tr>'
+   :'<tr><td colspan="6" class="empty-cell">'+(enhancementReady?'No alternative threshold met the 10-trade comparison minimum.':'Waiting for sensitivity results.')+'</td></tr>';
+ }
+ const discovery=result.strategy_discovery||{};
+ const discoveryReady=availableSections.has('strategy_discovery')||!result.is_partial;
+ const split=discovery.sessions||{};
+ set('strategy-discovery-summary',discoveryReady
+  ?String(discovery.status||'NOT AVAILABLE').replaceAll('_',' ')+' · '+(discovery.candidates_tested??0)+' candidates · '+(split.development??0)+' development / '+(split.validation??0)+' validation / '+(split.locked_holdout??0)+' locked holdout sessions. '+String(discovery.recommendation||discovery.error||discovery.warning||'')
+  :'Independent discovery is queued after baseline trade simulation.');
+ const discoveryBody=$('strategy-discovery-table');
+ if(discoveryBody){
+  const rows=Array.isArray(discovery.leaderboard)?discovery.leaderboard:[];
+  discoveryBody.innerHTML=rows.length?rows.map(row=>{
+   const dev=row.development||{},val=row.validation||{},hold=row.locked_holdout||{};
+   return '<tr><td>'+esc(row.development_rank??'—')+'</td><td>'+esc(String(row.family||'').replaceAll('_',' '))+'</td>'
+    +'<td class="mono">'+esc(JSON.stringify(row.parameters||{}))+'</td><td>'+esc(dev.trades??0)+'</td>'
+    +'<td>'+esc(pct(dev.win_rate_pct))+'</td><td>'+esc(dev.average_net_r===null||dev.average_net_r===undefined?'—':dev.average_net_r+' R')+'</td>'
+    +'<td>'+esc(val.average_net_r===null||val.average_net_r===undefined?'—':val.average_net_r+' R')+'</td>'
+    +'<td>'+esc(hold.average_net_r===null||hold.average_net_r===undefined?'—':hold.average_net_r+' R')+'</td>'
+    +'<td>'+esc(hold.trades??0)+'</td></tr>';
+  }).join(''):'<tr><td colspan="9" class="empty-cell">'+(discoveryReady?'No candidates met the development sample requirement.':'Waiting for independent strategy discovery.')+'</td></tr>';
+ }
  const haveReconciliation=availableSections.has('scanner_reconciliation')||!result.is_partial;
  const compare=result.paper_comparison||{};
  set('historical-paper-compare',haveReconciliation
