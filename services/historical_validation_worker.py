@@ -836,9 +836,14 @@ def _run():
                 completed_at=None, detail="Research paused for application shutdown; the queued job can resume after restart.",
                 entry_authorized=False, live_orders_enabled=False)
     except Exception as exc:
-        _update(status="ERROR", stage="ERROR", completed_at=datetime.now(timezone.utc).isoformat(),
-                last_error=f"{type(exc).__name__}: {str(exc)[:240]}",
-                detail="Historical validation stopped; no execution was attempted.")
+        failed_stage = snapshot().get("stage") or "UNKNOWN"
+        error_detail = f"{type(exc).__name__}: {str(exc)[:500]}"
+        _update(status="ERROR", stage="ERROR", failed_stage=failed_stage,
+                failed_at=datetime.now(timezone.utc).isoformat(),
+                completed_at=datetime.now(timezone.utc).isoformat(),
+                last_error=error_detail,
+                detail=(f"Historical validation failed during {failed_stage}: "
+                        f"{error_detail}. No execution was attempted."))
 
 
 def _start_now():
