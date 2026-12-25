@@ -302,3 +302,18 @@ def test_positions_dashboard_describes_target_as_non_executable_runway_reference
     assert "2R RUNWAY REF" in js
     assert "2R runway ref" in js
     assert "target is an automatic simulated take-profit trigger" not in html
+
+
+
+def test_data_feed_quality_api_and_dashboard_use_the_same_response_contract():
+    api = (ROOT / "routers" / "api.py").read_text(encoding="utf-8")
+    js = (STATIC / "app.js").read_text(encoding="utf-8")
+    feed_api = api[api.index("def data_feed_quality()"):api.index("@router.post('/data-feed/quality/start')")]
+    assert '"scanner_feed_audit": audit' in feed_api
+    assert '"data_preparation": data_preparation' in feed_api
+    assert '"candle_missing_symbols": candle_missing_symbols' in feed_api
+    assert '"by_timeframe": coverage_by_timeframe' in feed_api
+    assert 'p.scanner_feed_audit||{}' in js
+    assert 'p.candle_missing_symbols||{}' in js
+    assert 'p.data_preparation||{}' in js
+    assert "quality[tf]||{}" in js
