@@ -48,8 +48,11 @@ def run_research(period, progress=None, cancelled=None):
     sessions_target = PERIODS[period]
     now = datetime.now(timezone.utc)
     today = now.astimezone(IST).date()
-    # Calendar-day request is deliberately wider than trading-session count.
-    history_request_days = sessions_target
+    # FYERS request windows are calendar days, while PERIODS are trading
+    # sessions. Include the requested evaluation sessions, 21 daily warm-up
+    # sessions, and a two-week holiday/weekend buffer; never pad missing bars.
+    required_daily_candles = sessions_target + 21
+    history_request_days = ((required_daily_candles * 7) + 4) // 5 + 14
 
     def update(stage, pct, detail):
         if progress:
@@ -190,8 +193,16 @@ def run_research(period, progress=None, cancelled=None):
         slippage_per_share=str(historical_simulation_kwargs().get("slippage_per_share", "0"))
     )
     coverage = {}
-    required_daily_candles = sessions_target + 21
     incomplete_symbols = []
+    from services.exchange_calendar import is_nse_trading_day
+    required_daily_dates = []
+    if evaluation_sessions:
+        cursor = evaluation_sessions[-1]
+        while len(required_daily_dates) < required_daily_candles:
+            if is_nse_trading_day(cursor, holidays):
+                required_daily_dates.append(cursor)
+            cursor -= timedelta(days=1)
+        required_daily_dates.sort()
     for symbol in symbols:
         rows = intraday.get(symbol, [])
         evaluation_rows = [
@@ -199,24 +210,64 @@ def run_research(period, progress=None, cancelled=None):
             if evaluation_start is not None
             and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() >= evaluation_start
         ]
-        symbol_sessions = {
+        evaluation_rows_by_day = {}
+        for row in evaluation_rows:
+            row_day = datetime.fromtimestamp(
+                int(row["timestamp"]), timezone.utc
+            ).astimezone(IST).date()
+            evaluation_rows_by_day.setdefault(row_day, set()).add(
+                int(row["timestamp"])
+            )
+        symbol_sessions = set(evaluation_rows_by_day)
+        daily_dates = {
             datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date()
-            for row in evaluation_rows
+            for row in daily.get(symbol, [])
         }
+        missing_daily_dates = [
+            day.isoformat() for day in required_daily_dates if day not in daily_dates
+        ]
+        missing_5m_candles = 0
+        sessions_with_5m_gaps = []
+        gap_samples = []
+        for session_day in evaluation_sessions:
+            session_start = datetime.combine(session_day, time(9, 15), tzinfo=IST)
+            expected_stamps = {
+                int((session_start + timedelta(minutes=5 * index)).timestamp())
+                for index in range(75)
+            }
+            observed_stamps = evaluation_rows_by_day.get(session_day, set())
+            missing_stamps = sorted(expected_stamps - observed_stamps)
+            if missing_stamps:
+                missing_5m_candles += len(missing_stamps)
+                sessions_with_5m_gaps.append(session_day.isoformat())
+                if len(gap_samples) < 12:
+                    gap_samples.append({
+                        "session_date": session_day.isoformat(),
+                        "missing_count": len(missing_stamps),
+                        "first_missing_timestamp": missing_stamps[0],
+                        "last_missing_timestamp": missing_stamps[-1],
+                    })
         daily_count = len(daily.get(symbol, []))
         symbol_complete = (
             len(symbol_sessions) >= sessions_target
             and daily_count >= required_daily_candles
+            and not missing_daily_dates
+            and missing_5m_candles == 0
         )
         if not symbol_complete:
             incomplete_symbols.append(symbol)
         coverage[symbol] = {
             "daily_candles": daily_count,
             "required_daily_candles": required_daily_candles,
+            "missing_daily_sessions": missing_daily_dates,
             "five_minute_candles": len(rows),
             "evaluation_5m_candles": len(evaluation_rows),
             "evaluation_sessions": len(symbol_sessions),
             "required_evaluation_sessions": sessions_target,
+            "missing_evaluation_5m_candles": missing_5m_candles,
+            "sessions_with_5m_gaps": sessions_with_5m_gaps,
+            "gap_samples": gap_samples,
+            "intraday_continuity": "GAP_FREE" if missing_5m_candles == 0 else "UNRESOLVED_GAPS",
             "first_5m": _iso(rows[0]["timestamp"]) if rows else None,
             "first_evaluation_5m": _iso(evaluation_rows[0]["timestamp"]) if evaluation_rows else None,
             "last_5m": _iso(rows[-1]["timestamp"]) if rows else None,
