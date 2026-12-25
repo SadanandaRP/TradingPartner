@@ -42,6 +42,9 @@ def invalidate_feed_generation(generation: int) -> dict:
     if generation < 0:
         return {"invalidated": False, "reason": "INVALID_FEED_GENERATION"}
     with _LOCK:
+        if _ACTIVE_FEED_GENERATION is not None and generation < _ACTIVE_FEED_GENERATION:
+            return {"invalidated": False, "reason": "STALE_FEED_GENERATION",
+                    "active_feed_generation": _ACTIVE_FEED_GENERATION}
         _ACTIVE_FEED_GENERATION = generation
         removed_quotes, removed_depths = len(_QUOTES), len(_DEPTHS)
         _QUOTES.clear()

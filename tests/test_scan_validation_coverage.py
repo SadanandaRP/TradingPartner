@@ -366,7 +366,7 @@ def _optional_setup_fixture():
             "intraday_obstacle_evidence": reported,
         },
     }
-    reference = {"atr14": "1", "vwap": "104", "adx14_15m": "22"}
+    reference = {"atr14": "1", "vwap": "105", "adx14_15m": "22"}
     return rows, fifteen, signal, reference
 
 
@@ -527,3 +527,16 @@ def test_two_r_outcome_rejects_negative_costs_with_positive_risk():
               "trigger_bar_timestamp": rows[-1]["timestamp"]}
     with pytest.raises(ValueError, match="INVALID_OUTCOME_RISK_OR_COSTS"):
         evaluate_two_r_outcome(signal, [], costs_per_share="-0.01")
+
+
+def test_structural_stop_beyond_entry_is_rejected_before_minimum_distance_widening():
+    from decimal import Decimal
+    rows, signal = _valid_signal("LONG")
+    atr14 = Decimal(signal["runway_constraints"]["atr14"])
+    entry = Decimal(signal["entry_reference"])
+    invalid_raw_stop = entry + Decimal("0.5") * atr14 + Decimal("0.10")
+    signal["runway_constraints"]["pullback_low"] = str(invalid_raw_stop + Decimal("0.5") * atr14)
+    signal["runway_constraints"]["pullback_high"] = str(invalid_raw_stop + Decimal("0.5") * atr14 + Decimal("0.50"))
+    result = validate_setup_decision(signal, rows, minimum_score=75, tick_size="0.05")
+    assert result["valid"] is False
+    assert result["failure_reason"] == "STOP_NOT_BEYOND_SETUP_INVALIDATION"

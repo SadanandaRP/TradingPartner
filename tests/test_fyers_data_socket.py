@@ -1635,3 +1635,16 @@ def test_quote_snapshot_store_rejects_old_generation_observations():
     assert store.read_quotes(["NSE:RELIANCE-EQ"])["NSE:RELIANCE-EQ"]["feed_generation"] == 31
     store.invalidate_feed_generation(32)
     assert store.read_quotes(["NSE:RELIANCE-EQ"]) == {}
+
+
+def test_delayed_generation_invalidation_cannot_move_quote_store_backwards():
+    from services import quote_snapshot_store as store
+    store.invalidate_feed_generation(41)
+    now = time.time()
+    row = {"symbol": "NSE:RELIANCE-EQ", "received_at": now,
+           "source": "FYERS_DATA_SOCKET", "feed_generation": 41}
+    assert store.publish_quote(row) is True
+    stale = store.invalidate_feed_generation(40)
+    assert stale["invalidated"] is False
+    assert stale["reason"] == "STALE_FEED_GENERATION"
+    assert store.read_quotes(["NSE:RELIANCE-EQ"])["NSE:RELIANCE-EQ"]["feed_generation"] == 41

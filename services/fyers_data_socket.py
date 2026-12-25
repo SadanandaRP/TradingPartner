@@ -3805,8 +3805,7 @@ def _on_message(message, *, socket_instance_id=None):
 
         # Serialize only the brief transport-state update against start/stop.
         # This lock is never held by tick parsing, aggregation, or candle storage.
-        if not _CALLBACK_INSTANCE_LOCK.acquire(blocking=False):
-            return
+        _CALLBACK_INSTANCE_LOCK.acquire()
         try:
             if socket_instance_id != _ACTIVE_SOCKET_INSTANCE_ID:
                 return
