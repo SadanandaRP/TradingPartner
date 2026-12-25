@@ -394,19 +394,54 @@ def _run_job(job_id, symbols):
             if symbol not in master.get("tick_sizes", {}):
                 raise ValueError("INSTRUMENT_TICK_SIZE_MISSING")
             now = datetime.now(timezone.utc)
-            daily = fetch_history(symbol, "D", 35, budget_wait_seconds=1.5)
+            # A 1.5-second wait was too short for the shared rolling
+            # 60-second REST window. Wait for the governed slot instead of
+            # turning temporary local-budget contention into a symbol failure.
+            # Retry only that local deferral; authentication/provider failures
+            # are surfaced immediately and are never disguised as quota retries.
+            daily = None
+            for attempt in range(3):
+                try:
+                    daily = fetch_history(
+                        symbol, "D", 35, budget_wait_seconds=65.0
+                    )
+                    break
+                except MarketDataUnavailable as history_exc:
+                    message = str(history_exc).lower()
+                    local_budget_deferred = "local request budget is occupied" in message
+                    if not local_budget_deferred or attempt >= 2:
+                        raise
+                    if _research_window_closed():
+                        return
+                    sleep(1.0 + attempt * 2.0)
+            if daily is None:
+                raise MarketDataUnavailable("DAILY_HISTORY_NOT_AVAILABLE_AFTER_BOUNDED_RETRY")
             intraday = fetch_strategy_history(symbol, "5", 20, now=now, budget_wait_seconds=5.5)
             replay_tasks.append((symbol, daily, intraday, master["tick_sizes"][symbol], now))
         except (MarketDataUnavailable, ValueError, TypeError, KeyError) as exc:
+            reason = str(exc)[:220]
             with _LOCK:
-                _JOB["failures"].append({"symbol": symbol, "reason": str(exc)[:220]})
-                _JOB["symbols_done"] = index + 1
+                _JOB["failures"].append({"symbol": symbol, "reason": reason})
+            # Authentication loss is global to this process. Stop issuing one
+            # doomed REST request per remaining symbol; preserve their status
+            # as unprocessed rather than inflating the failure count.
+            if "authentication is unavailable or expired" in reason.lower():
+                with _LOCK:
+                    _JOB["detail"] = (
+                        "FYERS REST authentication is unavailable or expired. "
+                        "Reconnect FYERS; remaining symbols were not requested."
+                    )
+                break
         except Exception as exc:
             with _LOCK:
                 _JOB["failures"].append({"symbol": symbol, "reason": type(exc).__name__})
         finally:
             with _LOCK:
                 _JOB["history_symbols_done"] = index + 1
+                # Keep the legacy footer counter aligned with the history-stage
+                # counter. Previously it advanced only on failures, so the
+                # progress line and footer disagreed during successful fetches.
+                _JOB["symbols_done"] = index + 1
                 _JOB["stage"] = "HISTORY_FETCH"
                 _JOB["progress_pct"] = round(50 * (index + 1) / max(1, len(symbols)), 1)
                 _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
