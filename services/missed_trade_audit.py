@@ -477,7 +477,6 @@ def _run_job(job_id, symbols):
                 _JOB["results"].append({k: v for k, v in result.items() if k != "potential_setups"})
                 _JOB["potential_setups"].extend(result["potential_setups"])
                 _JOB["replay_symbols_done"] = min(len(replay_tasks), _JOB["replay_symbols_done"] + 1)
-                _JOB["symbols_done"] = _JOB["replay_symbols_done"]
                 _JOB["progress_pct"] = round(50 + 45 * _JOB["replay_symbols_done"] / max(1, len(replay_tasks)), 1)
                 _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
             completed_symbols.add(symbol)
@@ -544,7 +543,6 @@ def _run_job(job_id, symbols):
                 except Exception as replay_exc:
                     record_replay_failure(symbol, replay_exc)
                     with _LOCK:
-                        _JOB["symbols_done"] = min(len(symbols), _JOB["symbols_done"] + 1)
                     completed_symbols.add(symbol)
 
     if _research_window_closed():
