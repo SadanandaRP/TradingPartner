@@ -1214,7 +1214,6 @@ function renderDataFeedQuality(payload){
  state.dataFeedQuality=payload||{};
  const p=payload||{};
  const progress=p.candle_construction_progress||{};
-  const aggregation=progress.aggregation||p.candle_aggregation||p.feed_diagnostics?.candle_aggregation||p.feed_diagnostics?.socket?.candle_aggregation||{};
  const counts=progress.completed_symbols||{};
  const percentages=progress.percentages||{};
  const quality=p.candle_quality_coverage||{};
@@ -1223,7 +1222,7 @@ function renderDataFeedQuality(payload){
  const coverageTotal=Number(progress.coverage_total_symbols??expected);
  const validation=progress.validation||{};
  const validationCounts=validation.timeframe_symbols_checked||{};
- const stage=String(progress.stage||'EVENT_DRIVEN_AGGREGATION');
+ const stage=String(progress.stage||'WAITING_FOR_1M_SOURCE');
   const validationStatus=String(validation.status||'PENDING');
  const transportDiag=p.feed_diagnostics?.transport||{};
  const socket=p.feed_diagnostics?.socket||{};
@@ -1307,13 +1306,13 @@ set('datafeed-scanner-status','GAPS ARE INFORMATIONAL');
   visibleReadyCount+' / '+Number(prep.symbols_expected||prepRows.length||0)+' symbols passed all preparation stages · '+visibleFailureCount+' symbols have incomplete or failed stages');
  const prepTable=$('datafeed-preparation-table');
  if(prepTable)prepTable.innerHTML=prepBody;
- set('candle-build-mode',String(progress.mode||aggregation.mode||'EVENT_DRIVEN'));
-  const aggregationStatus=String(aggregation.status||'STARTING').replaceAll('_',' ');
-  set('candle-build-active',
-   'AGGREGATOR '+aggregationStatus+
-   ' · QUEUE '+Number(aggregation.queue_depth||0)+
-   ' · 5M ACK WAIT '+Number(aggregation.waiting_5m_commit||0)+
-   ' · 15M ACK WAIT '+Number(aggregation.waiting_15m_commit||0));
+ set('candle-build-mode',String(progress.mode||'BUCKET_BASED'));
+ const builderCounts=progress.timeframe_symbols_checked||{};
+ set('candle-build-active',
+  'BUCKET BUILDER '+stage.replaceAll('_',' ')+
+  ' · 1M '+Number(builderCounts['1m']||0)+'/'+(total||'—')+
+  ' · 5M '+Number(builderCounts['5m']||0)+'/'+(total||'—')+
+  ' · 15M '+Number(builderCounts['15m']||0)+'/'+(total||'—'));
   const auditStatus=String(p.candle_missing_symbols_status||'WAITING').replaceAll('_',' ');
  set('candle-build-audit-status',auditStatus);
  const fmtCoverage=tf=>{
@@ -1403,7 +1402,7 @@ const expectedForTimeframe=(tf)=>{
   const continuity=socketSymbol.local_1m_session_continuity||{};
   const pipe=socketSymbol.candle_pipeline||{};
   const builder1=socketSymbol.one_minute_builder_diagnostic||{};
-  const handoff=socketSymbol.aggregation_handoff||{};
+  const bucketBuild=socketSymbol.bucket_construction||{};
   const state1=continuity.recent_status||continuity.status||diag1.status||candle1.status||'WAITING';
   const coverage1='Recent window '+Number(continuity.recent_completed_minutes||0)+' / '+Number(continuity.recent_expected_minutes||0)+' completed · Session '+Number(continuity.completed_minutes||0)+' / '+Number(continuity.expected_minutes_from_capture_start||0)+' completed';
   const builderState1='Builder memory: '+Number(builder1.completed_buckets_in_builder||0)+' completed · '+Number(builder1.forming_buckets_in_builder||0)+' forming · '+Number(builder1.unconfirmed_elapsed_buckets_in_builder||0)+' elapsed unconfirmed';
@@ -1430,31 +1429,23 @@ const expectedForTimeframe=(tf)=>{
    const missing=[['Missing',diag.missing_source_timestamps],['Unconfirmed',diag.unconfirmed_source_timestamps],['Forming',diag.forming_source_timestamps],['Pending',diag.pending_source_timestamps]].filter(([,v])=>Array.isArray(v)&&v.length).map(([k,v])=>k+' '+chainTimeList(v)).join(' · ')||'No reported source blockers';
    const bucket=diag.latest_closed_bucket||{};
    let result=bucket.status||diag.status||candle.status||'WAITING';
-   const workerStatus=diag.worker_status||handoff.five_minute_status||'NOT_REPORTED';
-   const workerAccepted=diag.worker_accepted_1m_count??handoff.accepted_1m_count_for_active_5m;
-   const workerLast=diag.worker_last_1m_timestamp??handoff.last_1m_timestamp;
-   const workerNext=diag.worker_expected_next_timestamp??handoff.five_minute_expected_next_timestamp;
-   const workerBlocker=diag.worker_last_blocker||handoff.five_minute_last_blocker||'';
-   let reason=tf==='5m'
-    ?(workerBlocker||bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'')
-    :(bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'');
+   const fiveDiagnostic=item.candles?.['5m']?.construction_diagnostic||{};
+   const fiveBucket=fiveDiagnostic.latest_closed_bucket||{};
+   const fiveStatus=fiveBucket.status||fiveDiagnostic.status||'WAITING';
+   let reason=bucket.reason||diag.reason||(audit.reasons||[]).join(', ')||publication.store_last_error||'';
    // A missing 5m source is an expected downstream wait while the first 5m
    // bucket is still collecting constituents or awaiting its Store commit.
    // Do not report 15m as BLOCKED until the upstream 5m stage has actually failed.
-   const upstream5mPending=/^(WAITING|BUILDING|QUEUED_WAITING_FOR_STORE_COMMIT)/i.test(String(workerStatus));
+   const upstream5mPending=/^(WAITING|BUILDING|VALIDATION_PENDING)/i.test(String(fiveStatus));
    if(tf==='15m'&&String(reason).includes('NO_5M_SOURCE_CANDLES')&&upstream5mPending){
     result='WAITING';
     reason='WAITING_FOR_FIRST_COMMITTED_5M_CANDLE · upstream 5m '+String(workerStatus);
    }
-   const handoffLine=tf==='5m'
-    ?'Aggregator '+workerStatus+' · accepted '+(workerAccepted??'—')+'/5 · last 1m '+(workerLast?fmtTime(workerLast):'—')+' · expected next '+(workerNext?fmtTime(workerNext):'—')
-    :'';
    const cell=constructionCell([
     'Observed <b>'+escHtml(observed)+'</b> · Consecutive <b>'+escHtml(diag.consecutive_completed_source_count??'—')+' / '+expected+'</b>',
     'Source times <b>'+escHtml(sourceTimes)+'</b>',
     escHtml(missing),
-    handoffLine?escHtml(handoffLine):'',
-    workerBlocker?'<span class="muted">Worker blocker: '+escHtml(workerBlocker)+'</span>':'',
+    'Builder mode <b>BUCKET BASED</b> · bucket '+fmtTime(bucket.bucket_timestamp??diag.bucket_timestamp),
     chainStatus(result),
     escHtml(reason)
    ]);

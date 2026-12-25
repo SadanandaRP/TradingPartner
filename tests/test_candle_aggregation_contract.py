@@ -1,13 +1,13 @@
-"""Contract tests for the current sequential Candle Store aggregation worker.
+"""Contract tests for the active bucket-based 5m/15m candle builder."""
+from __future__ import annotations
 
-The socket adapter owns tick intake and completed 1m source candles. Derived
-5m/15m construction is owned by services.candle_aggregation and is tested
-here rather than through retired socket-cache internals.
-"""
-from services import candle_aggregation as aggregation
+import inspect
+from pathlib import Path
+
+from services import fyers_data_socket as builder
 
 
-def _one_minute_rows(start, generation=7):
+def _one_minute_rows(start: int):
     rows = []
     for index in range(5):
         price = 100 + index
@@ -22,15 +22,15 @@ def _one_minute_rows(start, generation=7):
             "complete": True,
             "minute_coverage_valid": True,
             "source": "FYERS_SOCKET_1M",
-            "feed_generation": generation,
             "timestamp_source": "FYERS_EXCHANGE",
             "timestamp_sources": ["FYERS_EXCHANGE"],
             "volume_baseline_valid": True,
+            "volume_integrity_invalidated": False,
         })
     return rows
 
 
-def _five_minute_rows(start, generation=7):
+def _five_minute_rows(start: int):
     rows = []
     for index in range(3):
         price = 100 + index * 5
@@ -43,8 +43,11 @@ def _five_minute_rows(start, generation=7):
             "volume": 500 + index,
             "ticks": 5,
             "complete": True,
-            "store_ingest_source": "FYERS_SOCKET_CANDLE_BUILDER",
-            "feed_generation": generation,
+            "minute_coverage_valid": True,
+            "source": "LOCAL_1M_AGGREGATION",
+            "source_timeframe": "1m",
+            "constituent_count": 5,
+            "expected_constituent_count": 5,
             "all_constituents_socket_observed": True,
             "volume_baseline_valid": True,
             "volume_integrity_invalidated": False,
@@ -57,94 +60,103 @@ def _five_minute_rows(start, generation=7):
     return rows
 
 
-def test_5m_aggregation_accepts_exact_completed_socket_minute_sequence():
+def test_live_pipeline_uses_bucket_builder_not_event_driven_aggregator():
+    source = "\n".join((
+        inspect.getsource(builder._publish_completed_one_minute_store_rows),
+        inspect.getsource(builder._finalize_due_candles_locked),
+        inspect.getsource(builder._ensure_pipeline_workers),
+        inspect.getsource(builder._validate_completed_candles),
+    ))
+    assert "candle_aggregation" not in source
+    assert "submit_completed_1m" not in source
+    assert "_rebuild_5m_candles_unlocked" in source
+    assert "_rebuild_15m_candles_unlocked" in source
+    assert "read_candles" in inspect.getsource(builder._rebuild_15m_candles_unlocked)
+    assert builder._CANDLE_BUILD_STATE["stage"] != "EVENT_DRIVEN_AGGREGATION"
+    assert not (Path(__file__).parents[1] / "services" / "candle_aggregation.py").exists()
+
+
+def test_5m_bucket_requires_exactly_five_completed_socket_minutes():
     start = 1_800_000_000 - (1_800_000_000 % 300)
     rows = _one_minute_rows(start)
-    state = {
-        "start": start,
-        "rows": rows,
-        "volume_state": {
-            "bucket_timestamp": start,
-            "baseline_valid": True,
-            "integrity_invalidated": False,
-            "volume": 515,
-            "reason": "VALIDATED",
-        },
+    volume_state = {
+        "bucket_timestamp": start,
+        "baseline_valid": True,
+        "integrity_invalidated": False,
+        "volume": 515,
+        "reason": "VALIDATED",
     }
-    aggregation._LAST_5M_TIMESTAMP.pop("NSE:TEST-EQ", None)
 
-    result = aggregation._aggregate_5m("NSE:TEST-EQ", state, 7)
-
-    assert result is not None
-    assert result["timestamp"] == start
-    assert result["open"] == rows[0]["open"]
-    assert result["high"] == max(row["high"] for row in rows)
-    assert result["low"] == min(row["low"] for row in rows)
-    assert result["close"] == rows[-1]["close"]
-    assert result["volume"] == 515
-    assert result["complete"] is True
-    assert result["constituent_count"] == result["expected_constituent_count"] == 5
-    assert result["volume_baseline_valid"] is True
-    assert result["feed_generation"] == 7
-
-
-def test_5m_aggregation_rejects_missing_minute_and_generation_mismatch():
-    start = 1_800_000_000 - (1_800_000_000 % 300)
-    rows = _one_minute_rows(start)
-    state = {"start": start, "rows": rows, "volume_state": {}}
-
-    rows[2] = {**rows[2], "timestamp": rows[2]["timestamp"] + 60}
-    assert aggregation._aggregate_5m("NSE:TEST-EQ", state, 7) is None
-
-    rows = _one_minute_rows(start, generation=6)
-    state["rows"] = rows
-    assert aggregation._aggregate_5m("NSE:TEST-EQ", state, 7) is None
-
-
-def test_15m_aggregation_accepts_three_committed_canonical_5m_rows():
-    start = 1_800_000_000 - (1_800_000_000 % 900)
-    rows = _five_minute_rows(start)
-    aggregation._LAST_15M_TIMESTAMP.pop("NSE:TEST-EQ", None)
-
-    result = aggregation._aggregate_15m(
-        "NSE:TEST-EQ", {"start": start, "rows": rows}, 7
+    result = builder._aggregate_minute_rows(
+        "NSE:TEST-EQ", 5, rows, start + 300,
+        volume_states={start: volume_state},
     )
 
-    assert result is not None
-    assert result["timestamp"] == start
-    assert result["open"] == rows[0]["open"]
-    assert result["high"] == max(row["high"] for row in rows)
-    assert result["low"] == min(row["low"] for row in rows)
-    assert result["close"] == rows[-1]["close"]
-    assert result["volume"] == sum(row["volume"] for row in rows)
-    assert result["complete"] is True
-    assert result["constituent_count"] == result["expected_constituent_count"] == 3
-    assert result["volume_baseline_valid"] is True
-    assert result["feed_generation"] == 7
+    assert result[start]["complete"] is True
+    assert result[start]["open"] == rows[0]["open"]
+    assert result[start]["high"] == max(row["high"] for row in rows)
+    assert result[start]["low"] == min(row["low"] for row in rows)
+    assert result[start]["close"] == rows[-1]["close"]
+    assert result[start]["volume"] == 515
+    assert result[start]["volume_baseline_valid"] is True
+    assert result[start]["constituent_count"] == 5
 
 
-def test_15m_aggregation_rejects_noncanonical_or_unobserved_5m_constituents():
-    start = 1_800_000_000 - (1_800_000_000 % 900)
-    rows = _five_minute_rows(start)
-    rows[1] = {**rows[1], "store_ingest_source": "HISTORY"}
-    assert aggregation._aggregate_15m(
-        "NSE:TEST-EQ", {"start": start, "rows": rows}, 7
-    ) is None
-
-    rows = _five_minute_rows(start)
-    rows[2] = {**rows[2], "all_constituents_socket_observed": False}
-    assert aggregation._aggregate_15m(
-        "NSE:TEST-EQ", {"start": start, "rows": rows}, 7
-    ) is None
-
-
-def test_index_aggregation_does_not_claim_equity_volume_baseline():
+def test_5m_bucket_with_a_missing_minute_is_not_complete_or_synthesized():
     start = 1_800_000_000 - (1_800_000_000 % 300)
     rows = _one_minute_rows(start)
-    state = {"start": start, "rows": rows, "volume_state": {}}
+    rows.pop(2)
 
-    result = aggregation._aggregate_5m("NSE:NIFTY50-INDEX", state, 7)
+    result = builder._aggregate_minute_rows(
+        "NSE:TEST-EQ", 5, rows, start + 300,
+        volume_states={},
+    )
 
-    assert result is not None
-    assert result["volume_baseline_valid"] is False
-    assert result["volume_source"] == "NOT_APPLICABLE_INDEX_NO_VOLUME"
+    assert result[start]["complete"] is False
+    assert result[start]["constituent_count"] == 4
+    assert [row["timestamp"] for row in rows] == [
+        start, start + 60, start + 180, start + 240
+    ]
+
+
+def test_15m_bucket_requires_three_committed_completed_5m_rows():
+    start = 1_800_000_000 - (1_800_000_000 % 900)
+    rows = _five_minute_rows(start)
+
+    result = builder._aggregate_five_minute_rows(
+        "NSE:TEST-EQ", {row["timestamp"]: row for row in rows}, start + 900
+    )
+
+    assert result[start]["complete"] is True
+    assert result[start]["open"] == rows[0]["open"]
+    assert result[start]["high"] == max(row["high"] for row in rows)
+    assert result[start]["low"] == min(row["low"] for row in rows)
+    assert result[start]["close"] == rows[-1]["close"]
+    assert result[start]["volume"] == sum(row["volume"] for row in rows)
+    assert result[start]["constituent_count"] == 3
+
+
+def test_15m_bucket_is_not_built_when_a_5m_constituent_is_missing():
+    start = 1_800_000_000 - (1_800_000_000 % 900)
+    rows = _five_minute_rows(start)
+    rows.pop(1)
+
+    result = builder._aggregate_five_minute_rows(
+        "NSE:TEST-EQ", {row["timestamp"]: row for row in rows}, start + 900
+    )
+
+    assert result == {}
+
+
+def test_index_5m_bucket_does_not_claim_equity_volume_baseline():
+    start = 1_800_000_000 - (1_800_000_000 % 300)
+    rows = _one_minute_rows(start)
+
+    result = builder._aggregate_minute_rows(
+        "NSE:NIFTY50-INDEX", 5, rows, start + 300,
+        volume_states={},
+    )
+
+    assert result[start]["complete"] is True
+    assert result[start]["volume_baseline_valid"] is False
+    assert result[start]["volume_source"] == "NOT_APPLICABLE_INDEX_NO_VOLUME"

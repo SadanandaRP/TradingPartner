@@ -23,21 +23,28 @@ _INDEX_MAX_FEED_AGE_SECONDS = 60
 _INDEX_FUTURE_TOLERANCE_SECONDS = 2
 _SYMBOLS = tuple(WATCHLIST.values()) + _INDEX_SYMBOLS
 _LOCK = threading.RLock()
-# Startup/reset fence only. Derived timeframe aggregation runs in its own service.
+# The bucket builder owns derived-frame passes; socket locks and tick state remain separate.
 _CANDLE_BUILD_LOCK = threading.RLock()
+_SYMBOL_CANDLE_LOCKS = {symbol: threading.RLock() for symbol in _SYMBOLS}
+_CANDLE_PASS_LOCK = threading.Lock()
+_last_finalized_minute_boundary: dict[str, int] = {}
+_DERIVED_CANDLE_RETRY_SCAN_AT = 0.0
 # Fingerprints for completed 1m rows already accepted by the asynchronous store writer.
 _STORE_PUBLISHED_1M = {}
-# Track aggregator acceptance independently from Candle Store queue acceptance.
-_AGGREGATOR_PUBLISHED_1M = {}
 _CANDLE_BUILD_STATE = {
-    "active_symbol": None, "stage": "EVENT_DRIVEN_AGGREGATION",
-    "completed_at": None,
+    "active_symbol": None, "last_symbol": None, "stage": "WAITING_FOR_1M_SOURCE",
+    "started_at": None, "completed_at": None,
     "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
     "initial_15m_construction_complete": False,
+    "initial_15m_construction_completed_at": None,
     "initial_15m_symbols_missing": [],
     "timeframe_symbols_checked": {"1m": 0, "5m": 0, "15m": 0},
+    "initial_pass_started_at": None, "initial_pass_completed_at": None,
     "timeframe_failures": {"1m": 0, "5m": 0, "15m": 0},
     "last_pass_failed_symbols": {"1m": [], "5m": [], "15m": []},
+    "phase_timings": {key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
+    "between_passes_ms": {"1m_to_5m": None, "5m_to_15m": None, "15m_to_validation": None},
+    "cycle_timing": {"started_at": None, "completed_at": None, "duration_ms": None},
 }
 # Read-only candle validation runs independently of live 1m finalization and aggregation.
 # Results are published atomically; snapshots only read this completed audit.
@@ -559,7 +566,7 @@ def _depth_message_queue_worker():
 
 
 def _candle_builder_worker():
-    """Finalize completed 1m rows; 5m/15m run in a dedicated aggregation worker."""
+    """Finalize completed 1m rows and run ordered bucket-based 5m/15m construction."""
     while not _pipeline_stop.is_set():
         _candle_builder_wakeup.wait(timeout=0.25)
         _candle_builder_wakeup.clear()
@@ -579,7 +586,7 @@ def _initial_1m_history_pass_ready() -> bool:
     """Keep live candle construction independent of the optional REST bootstrap.
 
     The canonical live pipeline is built from observed socket ticks. A slow,
-    rate-limited, or retrying history bootstrap must never hold the event-driven
+    rate-limited, or retrying history bootstrap must never hold the bucket-based
     1m -> 5m -> 15m pipeline hostage. Validated provider history remains isolated
     in its own cache and is not required to start the live candle passes.
     """
@@ -620,13 +627,7 @@ def _finalize_completed_one_minute_bars(
 def _publish_completed_one_minute_store_rows(
     now_epoch: float, finalized_rows=(),
 ) -> None:
-    """Publish completed 1m rows through independently retried store and aggregator handoffs.
-
-    A successful Candle Store enqueue does not prove that the separate
-    non-blocking aggregator queue accepted the same row. Keep independent
-    fingerprints so a transient aggregator rejection is retried on the next
-    finalizer pass instead of being permanently hidden by store success.
-    """
+    """Publish completed 1m rows to Candle Store; derived buckets are built separately."""
     pending = {}
     finalized_by_symbol = {}
     for symbol, row in finalized_rows or ():
@@ -649,134 +650,359 @@ def _publish_completed_one_minute_store_rows(
                     and stamp + 60 <= now_epoch
                 ):
                     candidates[stamp] = dict(row)
-
-            store_previous = _STORE_PUBLISHED_1M.get(symbol) or {"fingerprints": {}}
-            store_fingerprints = dict(store_previous.get("fingerprints") or {})
-            aggregator_previous = _AGGREGATOR_PUBLISHED_1M.get(symbol) or {"fingerprints": {}}
-            aggregator_fingerprints = dict(aggregator_previous.get("fingerprints") or {})
-            store_rows = []
-            aggregator_rows = []
-
+            previous = _STORE_PUBLISHED_1M.get(symbol) or {"fingerprints": {}}
+            fingerprints = dict(previous.get("fingerprints") or {})
+            rows_to_publish = []
             for stamp, row in sorted(candidates.items()):
                 bucket = int(stamp) - (int(stamp) % 300)
-                volume_state = dict(_five_minute_volume_buckets.get((symbol, bucket)) or {})
                 published_row = dict(row)
                 published_row["feed_generation"] = feed_generation
-                published_row["five_minute_volume_observation"] = volume_state
-
-                store_fingerprint = tuple(
+                published_row["five_minute_volume_observation"] = dict(
+                    _five_minute_volume_buckets.get((symbol, bucket)) or {}
+                )
+                fingerprint = tuple(
                     str(published_row.get(field)) for field in (
                         "timestamp", "open", "high", "low", "close", "volume",
                         "ticks", "complete", "minute_coverage_valid",
                         "feed_generation", "five_minute_volume_observation",
                     )
                 )
-                if store_fingerprints.get(stamp) != store_fingerprint:
-                    store_rows.append(published_row)
-                    store_fingerprints[stamp] = store_fingerprint
-
-                # Match candle_aggregation._source_fingerprint. Do not include
-                # mutable volume-observation metadata in the event identity.
-                aggregator_fingerprint = tuple(
-                    str(published_row.get(field)) for field in (
-                        "timestamp", "open", "high", "low", "close", "volume",
-                        "ticks", "complete", "minute_coverage_valid",
-                        "timestamp_source", "timestamp_sources",
-                        "volume_baseline_valid", "volume_integrity_invalidated",
-                        "volume_baseline_reason", "volume_source", "completion_reason",
-                    )
-                )
-                if aggregator_fingerprints.get(stamp) != aggregator_fingerprint:
-                    # Retain the candidate fingerprint with the pending event.
-                    # It becomes published only after submit_completed_1m accepts it.
-                    aggregator_fingerprints[stamp] = aggregator_fingerprint
-                    aggregator_rows.append(published_row)
-
-            if len(store_fingerprints) > 1000:
-                store_fingerprints = dict(sorted(store_fingerprints.items())[-1000:])
-            if len(aggregator_fingerprints) > 1000:
-                aggregator_fingerprints = dict(sorted(aggregator_fingerprints.items())[-1000:])
-            if store_rows or aggregator_rows:
-                pending[symbol] = {
-                    "store_rows": store_rows,
-                    "store_fingerprints": store_fingerprints,
-                    "aggregator_rows": aggregator_rows,
-                    "aggregator_fingerprints": aggregator_fingerprints,
-                }
-
+                if fingerprints.get(stamp) != fingerprint:
+                    rows_to_publish.append(published_row)
+                    fingerprints[stamp] = fingerprint
+            if rows_to_publish:
+                if len(fingerprints) > 1000:
+                    fingerprints = dict(sorted(fingerprints.items())[-1000:])
+                pending[symbol] = (rows_to_publish, fingerprints)
     if not pending:
         return
     try:
         from services.candle_store import publish_completed_from_builder
     except Exception:
-        publish_completed_from_builder = None
         _logger.exception("Completed 1m Candle Store publisher is unavailable.")
-    try:
-        from services.candle_aggregation import submit_completed_1m
-    except Exception:
-        submit_completed_1m = None
-        _logger.exception("Event-driven candle aggregation handoff is unavailable.")
-
-    for symbol, handoffs in pending.items():
-        store_queued = False
-        store_rows = handoffs["store_rows"]
-        if store_rows and publish_completed_from_builder is not None:
-            try:
-                store_queued = bool(publish_completed_from_builder(
-                    symbol, 1, store_rows, feed_generation=feed_generation,
-                ))
-            except Exception:
-                _logger.exception("Completed 1m Candle Store publication failed for %s.", symbol)
-
-        if store_queued:
+        return
+    for symbol, (rows, fingerprints) in pending.items():
+        try:
+            queued = publish_completed_from_builder(
+                symbol, 1, rows, feed_generation=feed_generation,
+            )
+        except Exception:
+            queued = False
+            _logger.exception("Completed 1m Candle Store publication failed for %s.", symbol)
+        if queued:
             with _LOCK:
-                _STORE_PUBLISHED_1M[symbol] = {
-                    "fingerprints": handoffs["store_fingerprints"],
-                }
+                _STORE_PUBLISHED_1M[symbol] = {"fingerprints": fingerprints}
 
-        accepted_fingerprints = {}
-        aggregator_rows = handoffs["aggregator_rows"]
-        if aggregator_rows and submit_completed_1m is not None:
-            for row in aggregator_rows:
-                stamp = int(row["timestamp"])
-                try:
-                    accepted = bool(submit_completed_1m(
-                        symbol, row, feed_generation=feed_generation,
-                        volume_state=row.get("five_minute_volume_observation"),
-                    ))
-                except Exception:
-                    accepted = False
-                    _logger.exception("Completed 1m aggregation handoff failed for %s.", symbol)
-                if accepted:
-                    accepted_fingerprints[stamp] = handoffs["aggregator_fingerprints"][stamp]
 
-        if accepted_fingerprints:
-            with _LOCK:
-                previous = _AGGREGATOR_PUBLISHED_1M.get(symbol) or {"fingerprints": {}}
-                fingerprints = dict(previous.get("fingerprints") or {})
-                fingerprints.update(accepted_fingerprints)
-                if len(fingerprints) > 1000:
-                    fingerprints = dict(sorted(fingerprints.items())[-1000:])
-                _AGGREGATOR_PUBLISHED_1M[symbol] = {"fingerprints": fingerprints}
+def _has_ready_derived_candle_work(symbol: str, now_epoch: float) -> bool:
+    """Detect closed, source-complete 5m/15m buckets still needing publication.
 
-    _CANDLE_VALIDATION_WAKEUP.set()
+    This is a retry trigger, not a relaxation of candle validity. It lets the
+    250ms builder clock retry a derived bucket if a prior sequential pass was
+    interrupted or its output was not published, without waiting for another
+    1m boundary or another market tick.
+    """
+    with _LOCK:
+        minute_rows = [
+            dict(row) for row in _candles.get((symbol, 1), {}).values()
+            if row.get("source") == "FYERS_SOCKET_1M"
+        ]
+        five_rows = {
+            int(stamp): dict(row)
+            for stamp, row in _candles.get((symbol, 5), {}).items()
+        }
+        fifteen_rows = dict(_candles.get((symbol, 15), {}))
+
+    minute_groups = {}
+    for row in minute_rows:
+        try:
+            stamp = int(row["timestamp"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        bucket = stamp - (stamp % 300)
+        minute_groups.setdefault(bucket, {})[stamp] = row
+
+    for bucket, constituents in minute_groups.items():
+        expected = list(range(bucket, bucket + 300, 60))
+        if (
+            bucket + 300 <= now_epoch
+            and all(stamp in constituents for stamp in expected)
+            and all(
+                constituents[stamp].get("complete") is True
+                and constituents[stamp].get("minute_coverage_valid") is True
+                for stamp in expected
+            )
+            and not (
+                isinstance(five_rows.get(bucket), dict)
+                and five_rows[bucket].get("complete") is True
+            )
+        ):
+            return True
+
+    fifteen_groups = {}
+    for stamp, row in five_rows.items():
+        if stamp % 300:
+            continue
+        bucket = stamp - (stamp % 900)
+        fifteen_groups.setdefault(bucket, {})[stamp] = row
+
+    for bucket, constituents in fifteen_groups.items():
+        expected = [bucket, bucket + 300, bucket + 600]
+        if (
+            bucket + 900 <= now_epoch
+            and all(stamp in constituents for stamp in expected)
+            and all(constituents[stamp].get("complete") is True for stamp in expected)
+            and not (
+                isinstance(fifteen_rows.get(bucket), dict)
+                and fifteen_rows[bucket].get("complete") is True
+            )
+        ):
+            return True
+    return False
+
+
 
 def _finalize_due_candles():
-    """Finalize completed 1m rows; derived timeframes run in their own worker."""
+    """Run one non-overlapping, universe-wide sequential candle cycle."""
+    with _CANDLE_PASS_LOCK:
+        return _finalize_due_candles_locked()
+
+
+
+def _finalize_due_candles_locked():
+    """Run universe-wide candle passes in strict 1m -> 5m -> 15m order.
+
+    The first audit is deferred until at least one completed 1m bar exists.
+    Thereafter every newly completed 1m boundary triggers a full sequential
+    universe pass. Missing source bars are never synthesized and never block
+    the independent automatic scanner.
+    """
     if _stopping.is_set() or _pipeline_stop.is_set():
         return
+
+    symbols = list(_SYMBOLS)
     now_epoch = time.time()
-    finalized_rows = _finalize_completed_one_minute_bars(
+    # The worker wakes on its short timer. Close elapsed 1m source bars here,
+    # even when no later FYERS tick arrives for that symbol/minute.
+    finalized_one_minute_rows = _finalize_completed_one_minute_bars(
         now_epoch, include_completed_rows=True,
     )
-    _publish_completed_one_minute_store_rows(now_epoch, finalized_rows)
-    if finalized_rows:
-        with _LOCK:
-            _CANDLE_BUILD_STATE.update(
-                active_symbol=None, stage="EVENT_DRIVEN_AGGREGATION",
-                completed_at=now_epoch,
+    _publish_completed_one_minute_store_rows(
+        now_epoch, finalized_one_minute_rows,
+    )
+    with _LOCK:
+        initial_pass = not bool(_CANDLE_BUILD_STATE.get("initial_pass_complete"))
+        due_by_symbol = {}
+        global _DERIVED_CANDLE_RETRY_SCAN_AT
+        retry_scan_due = now_epoch - _DERIVED_CANDLE_RETRY_SCAN_AT >= 5.0
+        if retry_scan_due:
+            _DERIVED_CANDLE_RETRY_SCAN_AT = now_epoch
+        for symbol in symbols:
+            minute_rows = _candles.get((symbol, 1), {})
+            completed_stamps = [
+                int(stamp) for stamp, row in minute_rows.items()
+                if (
+                    int(stamp) + 60 <= now_epoch
+                    and row.get("source") == "FYERS_SOCKET_1M"
+                    and row.get("complete") is True
+                )
+            ]
+            latest_completed = max(completed_stamps) if completed_stamps else None
+            new_minute_boundary = bool(
+                latest_completed is not None
+                and (
+                    initial_pass
+                    or latest_completed > _last_finalized_minute_boundary.get(symbol, 0)
+                )
             )
-            _CANDLE_VALIDATION_STATE["status"] = "STALE"
+            derived_work_ready = bool(
+                retry_scan_due
+                and not new_minute_boundary
+                and _has_ready_derived_candle_work(symbol, now_epoch)
+            )
+            if new_minute_boundary or derived_work_ready:
+                due_by_symbol[symbol] = (
+                    latest_completed
+                    if latest_completed is not None
+                    else _last_finalized_minute_boundary.get(symbol, 0)
+                )
+
+        # Do not mark empty passes complete before the socket has produced
+        # any completed 1m source data. The scanner remains independent.
+        if not due_by_symbol:
+            if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
+                _CANDLE_BUILD_STATE["stage"] = "WAITING_FOR_1M_SOURCE"
+            return
+        # REST history bootstrap is deliberately non-blocking. The live
+        # sequential passes audit only the canonical observed 1m socket rows;
+        # provider history remains separate and cannot delay candle progress.
+
+        _CANDLE_BUILD_STATE["timeframe_symbols_checked"] = {
+            "1m": 0, "5m": 0, "15m": 0,
+        }
+        # Any new construction cycle invalidates the prior audit until all
+        # three build passes and the following validation phase finish.
+        _CANDLE_VALIDATION_STATE.update(status="STALE")
+        # 1m failures are raised by live event workers before this audit starts.
+        # Preserve those observations across the pass reset; 5m/15m failures
+        # are generated synchronously inside their respective builder passes.
+        prior_1m_failures = int(_CANDLE_BUILD_STATE["timeframe_failures"].get("1m", 0))
+        prior_1m_symbols = list(_CANDLE_BUILD_STATE["last_pass_failed_symbols"].get("1m", []))
+        _CANDLE_BUILD_STATE["timeframe_failures"] = {
+            "1m": prior_1m_failures, "5m": 0, "15m": 0,
+        }
+        _CANDLE_BUILD_STATE["last_pass_failed_symbols"] = {
+            "1m": prior_1m_symbols, "5m": [], "15m": [],
+        }
+        if initial_pass and _CANDLE_BUILD_STATE.get("initial_pass_started_at") is None:
+            _CANDLE_BUILD_STATE["initial_pass_started_at"] = now_epoch
+
+    # Only symbols with a newly completed 1m source need derived work.
+    # Keep the three timeframe passes sequential; do not rebuild untouched symbols.
+    build_symbols = [symbol for symbol in symbols if symbol in due_by_symbol]
+    pass_prefix = "BUILDING" if initial_pass else "UPDATING"
+
+    cycle_started_perf = time.perf_counter()
+    cycle_started_at = time.time()
+    with _LOCK:
+        _CANDLE_BUILD_STATE["cycle_timing"] = {
+            "started_at": cycle_started_at, "completed_at": None, "duration_ms": None,
+        }
+
+    def _start_timing_phase(name):
+        started_at = time.time()
+        started_perf = time.perf_counter()
+        with _LOCK:
+            _CANDLE_BUILD_STATE["phase_timings"][name] = {
+                "started_at": started_at, "completed_at": None, "duration_ms": None,
+            }
+        return started_perf
+
+    def _finish_timing_phase(name, started_perf):
+        completed_at = time.time()
+        duration_ms = round(max(0.0, time.perf_counter() - started_perf) * 1000.0, 3)
+        with _LOCK:
+            _CANDLE_BUILD_STATE["phase_timings"][name].update(
+                completed_at=completed_at, duration_ms=duration_ms,
+            )
+        return time.perf_counter()
+
+    def _finish_cycle_timing():
+        completed_at = time.time()
+        with _LOCK:
+            _CANDLE_BUILD_STATE["cycle_timing"].update(
+                completed_at=completed_at,
+                duration_ms=round(max(0.0, time.perf_counter() - cycle_started_perf) * 1000.0, 3),
+            )
+
+    phase_started_perf = _start_timing_phase("1m")
+    # PASS 1: audit every symbol's canonical completed 1m source.
+    # 1m OHLC is created only from observed socket ticks in _update_candles_locked.
+    for index, symbol in enumerate(symbols, start=1):
+        if _pipeline_stop.is_set() or _stopping.is_set():
+            return
+        with _CANDLE_BUILD_LOCK:
+            with _LOCK:
+                _CANDLE_BUILD_STATE.update(
+                    active_symbol=symbol, stage=f"{pass_prefix}_1M",
+                    initial_pass_symbols_checked=index - 1,
+                )
+                boundary = due_by_symbol.get(symbol)
+                if boundary is not None:
+                    _last_finalized_minute_boundary[symbol] = max(
+                        boundary, _last_finalized_minute_boundary.get(symbol, 0)
+                    )
+                _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["1m"] = index
+                _CANDLE_BUILD_STATE.update(
+                    active_symbol=None, last_symbol=symbol,
+                    initial_pass_symbols_checked=index,
+                )
+
+    previous_phase_end_perf = _finish_timing_phase("1m", phase_started_perf)
+    phase_started_perf = _start_timing_phase("5m")
+    with _LOCK:
+        _CANDLE_BUILD_STATE["between_passes_ms"]["1m_to_5m"] = round(max(0.0, phase_started_perf - previous_phase_end_perf) * 1000.0, 3)
+
+    # PASS 2: after the 1m audit, rebuild only symbols with new completed 1m data.
+    for index, symbol in enumerate(build_symbols, start=1):
+        if _pipeline_stop.is_set() or _stopping.is_set():
+            return
+        with _CANDLE_BUILD_LOCK:
+            with _LOCK:
+                _CANDLE_BUILD_STATE.update(
+                    active_symbol=symbol, stage=f"{pass_prefix}_5M"
+                )
+            try:
+                _rebuild_5m_candles_unlocked(symbol)
+            except Exception:
+                with _LOCK:
+                    _CANDLE_BUILD_STATE["timeframe_failures"]["5m"] += 1
+                    _CANDLE_BUILD_STATE["last_pass_failed_symbols"]["5m"].append(symbol)
+                _logger.exception("5m candle construction failed for %s.", symbol)
+            with _LOCK:
+                _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["5m"] = index
+                _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
+
+    previous_phase_end_perf = _finish_timing_phase("5m", phase_started_perf)
+    phase_started_perf = _start_timing_phase("15m")
+    with _LOCK:
+        _CANDLE_BUILD_STATE["between_passes_ms"]["5m_to_15m"] = round(max(0.0, phase_started_perf - previous_phase_end_perf) * 1000.0, 3)
+
+    # PASS 3: only after all eligible 5m work, build 15m for those same symbols.
+    for index, symbol in enumerate(build_symbols, start=1):
+        if _pipeline_stop.is_set() or _stopping.is_set():
+            return
+        with _CANDLE_BUILD_LOCK:
+            with _LOCK:
+                _CANDLE_BUILD_STATE.update(
+                    active_symbol=symbol, stage=f"{pass_prefix}_15M"
+                )
+            try:
+                _rebuild_15m_candles_unlocked(symbol)
+            except Exception:
+                with _LOCK:
+                    _CANDLE_BUILD_STATE["timeframe_failures"]["15m"] += 1
+                    _CANDLE_BUILD_STATE["last_pass_failed_symbols"]["15m"].append(symbol)
+                _logger.exception("15m candle construction failed for %s.", symbol)
+            with _LOCK:
+                _CANDLE_BUILD_STATE["timeframe_symbols_checked"]["15m"] = index
+                _CANDLE_BUILD_STATE.update(active_symbol=None, last_symbol=symbol)
+
+    previous_phase_end_perf = _finish_timing_phase("15m", phase_started_perf)
+    fifteen_minute_symbols_missing = _symbols_missing_usable_15m_candles(
+        symbols, now_epoch=time.time(),
+    )
+    with _LOCK:
+        pass_covered = (
+            bool(build_symbols)
+            and int(_CANDLE_BUILD_STATE["timeframe_symbols_checked"].get("15m") or 0) == len(build_symbols)
+            and int(_CANDLE_BUILD_STATE["timeframe_failures"].get("15m") or 0) == 0
+        )
+        _CANDLE_BUILD_STATE["initial_15m_symbols_missing"] = list(fifteen_minute_symbols_missing)
+        if pass_covered and not fifteen_minute_symbols_missing:
+            _CANDLE_BUILD_STATE.update(
+                initial_15m_construction_complete=True,
+                initial_15m_construction_completed_at=(
+                    _CANDLE_BUILD_STATE.get("initial_15m_construction_completed_at")
+                    or time.time()
+                ),
+            )
+    with _LOCK:
+        completed_at = time.time()
+        _CANDLE_BUILD_STATE["cycle_timing"].update(
+            completed_at=completed_at,
+            duration_ms=round(max(0.0, time.perf_counter() - cycle_started_perf) * 1000.0, 3),
+        )
+        _CANDLE_BUILD_STATE.update(
+            active_symbol=None,
+            stage="VALIDATION_PENDING",
+            initial_pass_symbols_checked=len(symbols),
+            initial_pass_complete=True,
+            completed_at=completed_at,
+            **({"initial_pass_completed_at": completed_at} if initial_pass else {}),
+        )
+    # Validation runs on its own read-only worker after bucket outputs are published.
+    _request_candle_validation()
 
 
 def _validate_completed_candles(symbols, *, now_epoch):
@@ -800,9 +1026,6 @@ def _validate_completed_candles(symbols, *, now_epoch):
             for symbol in symbols
         }
     from services.candle_store import read_candles
-    from services.candle_aggregation import snapshot as aggregation_snapshot
-    aggregation_state_snapshot = aggregation_snapshot()
-    aggregation_symbols = aggregation_state_snapshot.get("symbols") or {}
     for symbol in symbols:
         for minutes in (5, 15):
             stored_rows = read_candles(
@@ -871,30 +1094,19 @@ def _validate_completed_candles(symbols, *, now_epoch):
                 if minutes in (5, 15):
                     source_minutes = 1 if minutes == 5 else 5
                     source_rows = candle_copy.get((symbol, source_minutes), [])
-                    active_bucket = None
                     if minutes == 5:
-                        # Report the constituents actually accepted by the
-                        # sequential 5m worker. Candle Store publication is a
-                        # separate handoff and is reported independently.
-                        worker_symbol_state = aggregation_symbols.get(symbol) or {}
                         source_rows = [
-                            dict(row) for row in (
-                                worker_symbol_state.get("five_minute_source_rows") or []
-                            )
-                            if int(row.get("feed_generation") or 0) == current_feed_generation
+                            dict(row) for row in source_rows
+                            if row.get("source") == "FYERS_SOCKET_1M"
                         ]
-                        active_bucket = worker_symbol_state.get(
-                            "five_minute_bucket_timestamp"
-                        )
-                    elif minutes == 15:
-                        # 15m diagnostics inspect the same committed 5m inputs
-                        # consumed by the 15m state machine.
-                        source_rows = candle_copy.get((symbol, 5), [])
+                        source_observation = "COMPLETED_SOCKET_1M_BUCKETS"
+                    else:
                         source_rows = [
-                            row for row in source_rows
+                            dict(row) for row in source_rows
                             if row.get("complete") is True
                             and row.get("all_constituents_socket_observed") is True
                         ]
+                        source_observation = "COMMITTED_COMPLETED_5M_CANDLE_STORE_ROWS"
                     target_rows = {
                         int(row["timestamp"]): row
                         for row in rows
@@ -902,39 +1114,10 @@ def _validate_completed_candles(symbols, *, now_epoch):
                     }
                     construction_diagnostic = _derived_candle_diagnostic(
                         symbol, minutes, now_epoch=now_epoch,
-                        bucket_timestamp=active_bucket if minutes == 5 else None,
                         source_rows=source_rows, target_rows=target_rows,
                     )
-                    if minutes == 5:
-                        construction_diagnostic["source_observation"] = (
-                            "SEQUENTIAL_AGGREGATOR_ACCEPTED_1M_EVENTS"
-                        )
-                        construction_diagnostic["worker_status"] = (
-                            worker_symbol_state.get("five_minute_status", "WAITING")
-                        )
-                        construction_diagnostic["worker_expected_next_timestamp"] = (
-                            worker_symbol_state.get("five_minute_expected_next")
-                        )
-                        construction_diagnostic["worker_last_1m_timestamp"] = (
-                            worker_symbol_state.get("last_1m_timestamp")
-                        )
-                        construction_diagnostic["worker_last_blocker"] = (
-                            worker_symbol_state.get("five_minute_last_blocker")
-                        )
-                        construction_diagnostic["worker_accepted_1m_count"] = len(source_rows)
-                        if not source_rows:
-                            worker_blocker = worker_symbol_state.get("last_blocker")
-                            if worker_blocker == "WAITING_FOR_FIRST_MINUTE_OF_5M_INTERVAL":
-                                construction_diagnostic["status"] = "WAITING"
-                                construction_diagnostic["reason"] = worker_blocker
-                            elif worker_blocker:
-                                construction_diagnostic["status"] = "BLOCKED"
-                                construction_diagnostic["reason"] = worker_blocker
-                            else:
-                                construction_diagnostic["status"] = "WAITING"
-                                construction_diagnostic["reason"] = (
-                                    "WAITING_FOR_FIRST_VALID_COMPLETED_1M_EVENT"
-                                )
+                    construction_diagnostic["source_observation"] = source_observation
+                    construction_diagnostic["builder_mode"] = "BUCKET_BASED"
                     construction_diagnostic["diagnostic_available"] = True
                     if minutes == 15:
                         construction_diagnostic["required_for_scanner"] = (
@@ -1075,12 +1258,6 @@ def _ensure_pipeline_workers(*, from_watchdog=False):
                 daemon=True,
             )
             _DEPTH_QUEUE_WORKER.start()
-        with _LOCK:
-            current_generation = int(_state.get("feed_generation") or 0)
-        from services.candle_aggregation import start_worker as start_candle_aggregation_worker
-        start_candle_aggregation_worker(
-            _SYMBOLS, current_generation, on_output=_request_candle_validation,
-        )
         if _candle_builder_thread is None or not _candle_builder_thread.is_alive():
             _candle_builder_wakeup.set()
             _candle_builder_thread = threading.Thread(
@@ -1144,6 +1321,497 @@ def _epoch(value):
     except (TypeError, ValueError, OverflowError):
         return None
 
+
+
+
+
+def _aggregate_minute_rows(symbol: str, minutes: int, rows, now_epoch: float, *, volume_states=None) -> dict[int, dict]:
+    """Build OHLC from exact 1m rows; use bucket-scoped cumulative evidence for 5m volume."""
+    interval = minutes * 60
+    grouped = {}
+    for row in rows:
+        try:
+            stamp = int(row["timestamp"])
+            bucket = stamp - (stamp % interval)
+            grouped.setdefault(bucket, {})[stamp] = row
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+
+    result = {}
+    is_index = symbol in _INDEX_SYMBOLS
+    for bucket, constituents in grouped.items():
+        ordered = [constituents[key] for key in sorted(constituents)]
+        if not ordered:
+            continue
+        expected_stamps = list(range(bucket, bucket + interval, 60))
+        actual_stamps = [int(row["timestamp"]) for row in ordered]
+        complete = bool(
+            len(ordered) == minutes
+            and actual_stamps == expected_stamps
+            and all(row.get("complete") is True for row in ordered)
+            and all(row.get("minute_coverage_valid", True) is True for row in ordered)
+            and bucket + interval <= now_epoch
+        )
+        socket_observed = [
+            row for row in ordered
+            if row.get("source") == "FYERS_SOCKET_1M"
+            and isinstance(row.get("ticks"), int)
+            and not isinstance(row.get("ticks"), bool)
+            and row.get("ticks", 0) > 0
+        ]
+        history_seeded = [
+            row for row in ordered
+            if row.get("source") == "FYERS_HISTORY_BOOTSTRAP_1M"
+        ]
+        all_socket_observed = len(socket_observed) == minutes
+        minute_baseline_valid = bool(
+            not is_index
+            and all_socket_observed
+            and len(ordered) == minutes
+            and all(row.get("volume_baseline_valid") is True
+                    and row.get("volume_integrity_invalidated") is not True
+                    for row in ordered)
+        )
+        five_minute_volume_state = (
+            (volume_states or {}).get(bucket)
+            if minutes == 5 and volume_states is not None and not is_index
+            else None
+        )
+        if minutes == 5 and volume_states is not None and not is_index:
+            baseline_valid = bool(
+                complete
+                and all_socket_observed
+                and five_minute_volume_state
+                and int(five_minute_volume_state.get("bucket_timestamp") or 0) == bucket
+                and five_minute_volume_state.get("baseline_valid") is True
+                and five_minute_volume_state.get("integrity_invalidated") is not True
+            )
+            invalidated = bool(
+                five_minute_volume_state
+                and five_minute_volume_state.get("integrity_invalidated") is True
+            )
+            aggregate_volume = int(
+                (five_minute_volume_state or {}).get("volume") or 0
+            )
+        else:
+            baseline_valid = minute_baseline_valid
+            invalidated = any(row.get("volume_integrity_invalidated") is True for row in ordered)
+            aggregate_volume = None
+        timestamp_sources = sorted({
+            str(source)
+            for row in ordered
+            for source in (
+                row.get("timestamp_sources")
+                if isinstance(row.get("timestamp_sources"), (list, tuple))
+                and row.get("timestamp_sources")
+                else [row.get("timestamp_source", "DERIVED_FROM_1M")]
+            )
+            if source
+        })
+        aggregate_timestamp_source = (
+            timestamp_sources[0] if len(timestamp_sources) == 1
+            else "MIXED_1M_TIMESTAMP_SOURCES"
+        )
+        try:
+            prices = [
+                float(row[key])
+                for row in ordered
+                for key in ("open", "high", "low", "close")
+            ]
+            volumes = [int(row.get("volume") or 0) for row in ordered]
+            if not all(math.isfinite(value) and value > 0 for value in prices):
+                continue
+            if any(value < 0 for value in volumes):
+                continue
+            op = float(ordered[0]["open"])
+            close = float(ordered[-1]["close"])
+            high = max(float(row["high"]) for row in ordered)
+            low = min(float(row["low"]) for row in ordered)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        result[bucket] = {
+            "timestamp": bucket,
+            "open": op,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": aggregate_volume if aggregate_volume is not None else sum(volumes),
+            "ticks": sum(int(row.get("ticks") or 0) for row in ordered),
+            "update_count": sum(int(row.get("update_count", row.get("ticks")) or 0) for row in ordered),
+            "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
+            "complete": complete,
+            "contiguous_from_previous": True,
+            "volume_baseline_valid": baseline_valid,
+            "volume_integrity_invalidated": invalidated,
+            "volume_baseline_reason": (
+                (five_minute_volume_state or {}).get("reason") or "FIVE_MINUTE_VOLUME_EVIDENCE_MISSING"
+                if minutes == 5 and volume_states is not None and not is_index
+                else "NOT_APPLICABLE_INDEX" if is_index
+                else "VALIDATED" if baseline_valid
+                else "FIVE_MINUTE_VOLUME_EVIDENCE_MISSING" if minutes == 5 and volume_states is not None
+                else "ONE_OR_MORE_1M_CONSTITUENTS_UNVERIFIED"
+            ),
+            "volume_observation_diagnostic": (
+                dict(five_minute_volume_state or {})
+                if minutes == 5 and volume_states is not None and not is_index else {}
+            ),
+            "volume_source": (
+                "NOT_APPLICABLE_INDEX_NO_VOLUME" if is_index
+                else "FYERS_CUMULATIVE_5M_VOLUME_VERIFIED" if minutes == 5 and volume_states is not None and baseline_valid
+                else "FYERS_CUMULATIVE_5M_VOLUME_INVALIDATED" if minutes == 5 and volume_states is not None and invalidated
+                else "FYERS_CUMULATIVE_5M_VOLUME_PARTIAL" if minutes == 5 and volume_states is not None
+                else "DERIVED_FROM_VALIDATED_1M" if baseline_valid
+                else "DERIVED_FROM_1M_BASELINE_UNVERIFIED"
+            ),
+            "timestamp_source": aggregate_timestamp_source,
+            "timestamp_sources": timestamp_sources,
+            "source": "LOCAL_1M_AGGREGATION",
+            "source_timeframe": "1m",
+            "constituent_count": len(ordered),
+            "expected_constituent_count": minutes,
+            "socket_observed_constituent_count": len(socket_observed),
+            "history_constituent_count": len(history_seeded),
+            "all_constituents_socket_observed": all_socket_observed,
+            "constituent_diagnostics": [
+                {
+                    "timestamp": int(row.get("timestamp", 0)),
+                    "source": row.get("source"),
+                    "update_count": int(row.get("update_count", row.get("ticks")) or 0),
+                    "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
+                    "volume_baseline_valid": row.get("volume_baseline_valid") is True,
+                    "volume_baseline_reason": (
+                        "NOT_APPLICABLE_INDEX" if symbol in _INDEX_SYMBOLS
+                        else str(row.get("volume_baseline_reason") or (
+                            "VALIDATED" if row.get("volume_baseline_valid") is True
+                            else "INTEGRITY_INVALIDATED" if row.get("volume_integrity_invalidated") is True
+                            else row.get("volume_source") or "BASELINE_UNAVAILABLE"
+                        ))
+                    ),
+                    "volume_observation_diagnostic": dict(row.get("volume_observation_diagnostic") or {}),
+                    "volume_integrity_invalidated": row.get("volume_integrity_invalidated") is True,
+                    "volume_source": row.get("volume_source"),
+                    "timestamp_source": row.get("timestamp_source"),
+                }
+                for row in ordered
+            ],
+        }
+    previous = None
+    for stamp in sorted(result):
+        row = result[stamp]
+        row["contiguous_from_previous"] = (
+            previous is None or stamp == previous + interval
+        )
+        previous = stamp
+    return result
+
+
+
+
+def _aggregate_five_minute_rows(symbol: str, rows, now_epoch: float) -> dict[int, dict]:
+    """Build 15m candles strictly from three ordered, completed 5m candles."""
+    interval = 900
+    grouped = {}
+    for row in rows.values() if isinstance(rows, dict) else rows:
+        try:
+            stamp = int(row["timestamp"])
+            if stamp % 300:
+                continue
+            bucket = stamp - (stamp % interval)
+            grouped.setdefault(bucket, {})[stamp] = row
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+
+    result = {}
+    is_index = symbol in _INDEX_SYMBOLS
+    for bucket, constituents in grouped.items():
+        ordered = [constituents[key] for key in sorted(constituents)]
+        expected_stamps = [bucket, bucket + 300, bucket + 600]
+        actual_stamps = [int(row["timestamp"]) for row in ordered]
+        if len(ordered) != 3 or actual_stamps != expected_stamps:
+            continue
+        try:
+            prices = [
+                float(row[key]) for row in ordered
+                for key in ("open", "high", "low", "close")
+            ]
+            volumes = [int(row.get("volume") or 0) for row in ordered]
+            if not all(math.isfinite(value) and value > 0 for value in prices):
+                continue
+            if any(value < 0 for value in volumes):
+                continue
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        timestamp_sources = sorted({
+            str(source)
+            for row in ordered
+            for source in (
+                row.get("timestamp_sources")
+                if isinstance(row.get("timestamp_sources"), (list, tuple))
+                and row.get("timestamp_sources")
+                else [row.get("timestamp_source", "DERIVED_FROM_5M")]
+            )
+            if source
+        })
+        socket_count = sum(int(row.get("socket_observed_constituent_count") or 0) for row in ordered)
+        history_count = sum(int(row.get("history_constituent_count") or 0) for row in ordered)
+        all_socket_observed = all(row.get("all_constituents_socket_observed") is True for row in ordered)
+        baseline_valid = bool(
+            not is_index and all(row.get("volume_baseline_valid") is True
+                                 and row.get("volume_integrity_invalidated") is not True
+                                 for row in ordered)
+        )
+        result[bucket] = {
+            "timestamp": bucket,
+            "open": float(ordered[0]["open"]),
+            "high": max(float(row["high"]) for row in ordered),
+            "low": min(float(row["low"]) for row in ordered),
+            "close": float(ordered[-1]["close"]),
+            "volume": sum(volumes),
+            "ticks": sum(int(row.get("ticks") or 0) for row in ordered),
+            "update_count": sum(int(row.get("update_count", row.get("ticks")) or 0) for row in ordered),
+            "count_semantics": "ACCEPTED_SOCKET_UPDATES_NOT_UNIQUE_TRADES",
+            "complete": bool(
+                all(row.get("complete") is True for row in ordered)
+                and all(row.get("minute_coverage_valid", True) is True for row in ordered)
+                and bucket + interval <= now_epoch
+            ),
+            "contiguous_from_previous": True,
+            "volume_baseline_valid": baseline_valid,
+            "volume_integrity_invalidated": any(
+                row.get("volume_integrity_invalidated") is True for row in ordered
+            ),
+            "volume_source": (
+                "NOT_APPLICABLE_INDEX_NO_VOLUME" if is_index
+                else "DERIVED_FROM_VALIDATED_5M" if baseline_valid
+                else "DERIVED_FROM_5M_BASELINE_UNVERIFIED"
+            ),
+            "timestamp_source": timestamp_sources[0] if len(timestamp_sources) == 1
+                else "MIXED_5M_TIMESTAMP_SOURCES",
+            "timestamp_sources": timestamp_sources,
+            "source": "LOCAL_5M_AGGREGATION",
+            "source_timeframe": "5m",
+            "constituent_count": 3,
+            "expected_constituent_count": 3,
+            "socket_observed_constituent_count": socket_count,
+            "history_constituent_count": history_count,
+            "all_constituents_socket_observed": all_socket_observed,
+            "constituent_diagnostics": [
+                diagnostic
+                for row in ordered
+                for diagnostic in (row.get("constituent_diagnostics") or [])
+            ],
+        }
+    previous = None
+    for stamp in sorted(result):
+        row = result[stamp]
+        row["contiguous_from_previous"] = previous is None or stamp == previous + interval
+        previous = stamp
+    return result
+
+
+
+
+def _store_derived_rows(
+    symbol: str, minutes: int, rows: dict[int, dict], *,
+    replace_buckets: set[int] | None = None,
+) -> None:
+    """Store builder output locally, then publish it through the isolated store queue."""
+    if not rows and not replace_buckets:
+        return
+    with _LOCK:
+        key = (symbol, minutes)
+        previous = _candles.get(key, {})
+        _candle_trace["bars_created"] += sum(
+            1 for stamp in rows if stamp not in previous
+        )
+        merged = dict(previous)
+        for stamp in replace_buckets or ():
+            merged.pop(stamp, None)
+        merged.update(rows)
+        if len(merged) > 1000:
+            keep = sorted(merged)[-1000:]
+            merged = {stamp: merged[stamp] for stamp in keep}
+        _candles[key] = merged
+        feed_generation = int(_state.get("feed_generation") or 0)
+
+    if minutes not in (5, 15):
+        return
+    # Rows are aggregation-owned and are not mutated after this point. The
+    # Candle Store writer takes its own copies; this producer only performs a
+    # bounded put_nowait and never acquires the store lock.
+    try:
+        from services.candle_store import publish_completed_from_builder
+        publish_completed_from_builder(
+            symbol, minutes, tuple(dict(row) for row in rows.values()),
+            feed_generation=feed_generation,
+            replace_buckets=replace_buckets or (),
+        )
+    except Exception:
+        _logger.exception("Candle Store %sm publication failed.", minutes)
+
+
+
+def _rebuild_5m_candles_unlocked(symbol: str) -> None:
+    """Incrementally build 5m buckets from socket-observed 1m candles only."""
+    symbol_lock = _SYMBOL_CANDLE_LOCKS.get(symbol)
+    if symbol_lock is None:
+        return
+    with symbol_lock:
+        with _LOCK:
+            source_rows = [
+                dict(row) for row in _candles.get((symbol, 1), {}).values()
+                if row.get("source") == "FYERS_SOCKET_1M"
+            ]
+            source_buckets = {
+                int(row["timestamp"]) - (int(row["timestamp"]) % 300)
+                for row in source_rows
+            }
+            volume_states = {
+                bucket: dict(_five_minute_volume_buckets[(symbol, bucket)])
+                for bucket in source_buckets
+                if (symbol, bucket) in _five_minute_volume_buckets
+            }
+            existing = dict(_candles.get((symbol, 5), {}))
+        if not source_rows:
+            return
+        now = time.time()
+        interval = 300
+        # Build missing buckets, retry incomplete buckets, and recheck only the
+        # two most recent buckets for late socket observations. Older completed
+        # buckets are immutable and are not repeatedly aggregated.
+        candidate_buckets = {
+            int(row["timestamp"]) - (int(row["timestamp"]) % interval)
+            for row in source_rows
+            if (
+                int(row["timestamp"]) - (int(row["timestamp"]) % interval) not in existing
+                or existing[int(row["timestamp"]) - (int(row["timestamp"]) % interval)].get("complete") is not True
+                or (
+                    int(row["timestamp"]) - (int(row["timestamp"]) % interval)
+                    + interval >= now - (2 * interval)
+                )
+            )
+        }
+        if not candidate_buckets:
+            return
+        candidate_rows = [
+            row for row in source_rows
+            if int(row["timestamp"]) - (int(row["timestamp"]) % interval) in candidate_buckets
+        ]
+        rows = _aggregate_minute_rows(
+            symbol, 5, candidate_rows, now, volume_states=volume_states,
+        )
+        _store_derived_rows(symbol, 5, rows, replace_buckets=candidate_buckets)
+
+
+
+def _symbols_missing_usable_15m_candles(symbols, *, now_epoch=None) -> list[str]:
+    """Return required instruments without a complete, socket-derived 15m candle.
+
+    INDIAVIX is intentionally excluded: scanner configuration requires it on
+    5m only. A usable 15m row must be complete, derived from exactly three
+    completed local 5m constituents, and fully socket-observed. Volume-baseline
+    validity remains a separate candidate-level gate.
+    """
+    now = time.time() if now_epoch is None else float(now_epoch)
+    required = [symbol for symbol in symbols if symbol != "NSE:INDIAVIX-INDEX"]
+    missing = []
+    with _LOCK:
+        for symbol in required:
+            rows = _candles.get((symbol, 15), {}).values()
+            usable = any(
+                isinstance(row, dict)
+                and row.get("complete") is True
+                and int(row.get("timestamp") or 0) + 900 <= now
+                and row.get("source") == "LOCAL_5M_AGGREGATION"
+                and row.get("source_timeframe") == "5m"
+                and row.get("constituent_count") == 3
+                and row.get("expected_constituent_count") == 3
+                and row.get("all_constituents_socket_observed") is True
+                for row in rows
+            )
+            if not usable:
+                missing.append(symbol)
+    return missing
+
+
+
+def _rebuild_15m_candles_unlocked(symbol: str) -> None:
+    """Build 15m candles only from committed, completed canonical 5m store rows.
+
+    The 5m builder publishes asynchronously. Reading its private cache here
+    allowed 15m construction to race the store writer and disagree with the
+    canonical downstream read model. The normal 5-second derived-work retry
+    revisits this stage after the 5m publication has been committed.
+    """
+    symbol_lock = _SYMBOL_CANDLE_LOCKS.get(symbol)
+    if symbol_lock is None:
+        return
+    with symbol_lock:
+        from services.candle_store import read_candles
+        five_minute_rows = {
+            int(row["timestamp"]): dict(row)
+            for row in read_candles(
+                symbol, 5, completed_only=True, now_epoch=time.time(),
+            )
+            if (
+                row.get("store_ingest_source") == "FYERS_SOCKET_CANDLE_BUILDER"
+                and row.get("complete") is True
+                and row.get("all_constituents_socket_observed") is True
+            )
+        }
+        with _LOCK:
+            existing = dict(_candles.get((symbol, 15), {}))
+        if not five_minute_rows:
+            return
+        now = time.time()
+        interval = 900
+        candidate_buckets = {
+            int(row["timestamp"]) - (int(row["timestamp"]) % interval)
+            for row in five_minute_rows.values()
+            if (
+                int(row["timestamp"]) - (int(row["timestamp"]) % interval) not in existing
+                or existing[int(row["timestamp"]) - (int(row["timestamp"]) % interval)].get("complete") is not True
+                or (
+                    int(row["timestamp"]) - (int(row["timestamp"]) % interval)
+                    + interval >= now - (2 * interval)
+                )
+            )
+        }
+        if not candidate_buckets:
+            return
+        candidate_five_minute_rows = {
+            stamp: row for stamp, row in five_minute_rows.items()
+            if stamp - (stamp % interval) in candidate_buckets
+        }
+        rows = _aggregate_five_minute_rows(symbol, candidate_five_minute_rows, now)
+        _store_derived_rows(symbol, 15, rows, replace_buckets=candidate_buckets)
+
+
+
+def _rebuild_derived_candles_unlocked(symbol: str) -> None:
+    """Build one symbol's derived frames in dependency order: 1m -> 5m -> 15m."""
+    _rebuild_5m_candles_unlocked(symbol)
+    _rebuild_15m_candles_unlocked(symbol)
+
+
+
+def _rebuild_derived_candles(symbol: str) -> None:
+    """Build one symbol's derived frames under the single worker's global lock."""
+    with _CANDLE_PASS_LOCK:
+        with _CANDLE_BUILD_LOCK:
+            with _LOCK:
+                _CANDLE_BUILD_STATE.update(
+                    active_symbol=symbol, stage="BUILDING_5M",
+                    started_at=time.time(),
+                )
+            try:
+                _rebuild_derived_candles_unlocked(symbol)
+            finally:
+                with _LOCK:
+                    _CANDLE_BUILD_STATE.update(
+                        active_symbol=None, last_symbol=symbol,
+                        stage="IDLE", completed_at=time.time(),
+                    )
 
 
 
@@ -2426,27 +3094,8 @@ def snapshot():
         depth_queue_diagnostics = dict(_DEPTH_QUEUE_DIAGNOSTICS)
     from services.exchange_calendar import load_nse_holidays
     from services.candle_store import diagnostics as candle_store_diagnostics, read_candles
-    from services.candle_aggregation import snapshot as candle_aggregation_snapshot
-    aggregation_state = candle_aggregation_snapshot()
-    aggregation_symbols = aggregation_state.get("symbols") or {}
-    aggregation_checked = {
-        "1m": sum(1 for row in aggregation_symbols.values() if row.get("last_1m_timestamp") is not None),
-        "5m": sum(1 for row in aggregation_symbols.values() if row.get("last_5m_timestamp") is not None),
-        "15m": sum(1 for row in aggregation_symbols.values() if row.get("last_15m_timestamp") is not None),
-    }
-    required_15m_missing = [
-        symbol for symbol in _SYMBOLS
-        if symbol != "NSE:INDIAVIX-INDEX"
-        and (aggregation_symbols.get(symbol) or {}).get("last_15m_timestamp") is None
-    ]
-    candle_build_state.update(
-        stage="EVENT_DRIVEN_AGGREGATION" if aggregation_state.get("worker_alive") else "AGGREGATOR_STOPPED",
-        timeframe_symbols_checked=aggregation_checked,
-        initial_pass_symbols_checked=aggregation_checked["1m"],
-        initial_pass_complete=aggregation_checked["1m"] >= len(_SYMBOLS),
-        initial_15m_construction_complete=not required_15m_missing,
-        initial_15m_symbols_missing=required_15m_missing,
-    )
+    bucket_builder_alive = bool(_candle_builder_thread and _candle_builder_thread.is_alive())
+    validation_worker_alive = bool(_candle_validation_thread and _candle_validation_thread.is_alive())
     nse_calendar = load_nse_holidays()
     store_diagnostics = candle_store_diagnostics(expected_symbols=_SYMBOLS, now_epoch=now)
     store_per_symbol = store_diagnostics.get("per_symbol") or {}
@@ -2695,32 +3344,21 @@ def snapshot():
                 for row in builder_unconfirmed[-10:]
             ],
         }
-        aggregation_symbol = aggregation_symbols.get(symbol) or {}
-        accepted_1m_rows = aggregation_symbol.get("five_minute_source_rows") or []
-        aggregation_handoff = {
-            "worker_alive": bool(aggregation_state.get("worker_alive")),
-            "worker_status": aggregation_state.get("status"),
-            "queue_depth": int(aggregation_state.get("queue_depth") or 0),
-            "last_1m_timestamp": aggregation_symbol.get("last_1m_timestamp"),
-            "last_blocker": aggregation_symbol.get("last_blocker"),
-            "five_minute_last_blocker": aggregation_symbol.get("five_minute_last_blocker"),
-            "fifteen_minute_last_blocker": aggregation_symbol.get("fifteen_minute_last_blocker"),
-            "five_minute_status": aggregation_symbol.get("five_minute_status"),
-            "five_minute_bucket_timestamp": aggregation_symbol.get("five_minute_bucket_timestamp"),
-            "five_minute_expected_next_timestamp": aggregation_symbol.get("five_minute_expected_next"),
-            "accepted_1m_count_for_active_5m": len(accepted_1m_rows),
-            "accepted_1m_timestamps_for_active_5m": [
-                int(row["timestamp"]) for row in accepted_1m_rows
-                if isinstance(row, dict) and row.get("timestamp") is not None
-            ],
-            "processed_1m_total": int(aggregation_state.get("processed_1m") or 0),
-            "dequeued_1m_total": int(aggregation_state.get("dequeued_1m") or 0),
-            "last_error": aggregation_state.get("last_error"),
+        symbol_construction = construction_diagnostics.get(symbol) or {}
+        bucket_construction = {
+            "mode": "BUCKET_BASED",
+            "builder_alive": bucket_builder_alive,
+            "stage": candle_build_state.get("stage"),
+            "last_completed_1m_timestamp": (
+                int(builder_completed[-1]["timestamp"]) if builder_completed else None
+            ),
+            "five_minute": dict(symbol_construction.get("5m") or {}),
+            "fifteen_minute": dict(symbol_construction.get("15m") or {}),
         }
         symbol_health[symbol] = {
             "local_1m_session_continuity": minute_continuity,
             "one_minute_builder_diagnostic": one_minute_builder_diagnostic,
-            "aggregation_handoff": aggregation_handoff,
+            "bucket_construction": bucket_construction,
             "candle_trace": trace,
             "candle_pipeline": {
                 "messages_by_type": dict(trace.get("messages_by_type") or {}),
@@ -2786,10 +3424,11 @@ def snapshot():
         ),
         "candle_build_progress": {
             **dict(candle_build_state),
-            "mode": "EVENT_DRIVEN",
-            "worker_count": 2,
+            "mode": "BUCKET_BASED",
+            "worker_count": 1,
+            "builder_alive": bucket_builder_alive,
+            "validation_worker_alive": validation_worker_alive,
             "symbols_total": len(_SYMBOLS),
-            "aggregation": aggregation_state,
             "validation": {
                 "status": candle_validation_state.get("status", "PENDING"),
                 "generation": candle_validation_state.get("generation", 0),
@@ -2877,9 +3516,8 @@ def snapshot():
             if any(frames.get(f"{minutes}m", {}).get("completed_candles", 0) for minutes in (1, 5, 15))
         ),
         "candle_store": store_diagnostics,
-        "candle_aggregation": aggregation_state,
         "rest_fallback_enabled": True,
-        "note": "FYERS tick processing and 1m construction remain protected. 5m/15m use an isolated event-driven aggregator. Per-symbol feed freshness and candle coverage are diagnostics. Gaps or invalid volume baselines never authorize entries.",
+        "note": "FYERS socket and 1m tick-built candles feed a bucket-based 5m builder; 15m buckets use committed completed 5m Candle Store rows. Per-symbol feed freshness and candle coverage are diagnostics. Gaps or invalid volume baselines never authorize entries.",
     }
 
 
@@ -3285,6 +3923,7 @@ def _reset_active_candle_state_for_startup():
             return _reset_active_candle_state_locked()
 
 def _reset_active_candle_state_locked():
+    global _DERIVED_CANDLE_RETRY_SCAN_AT
     """Start a fresh in-memory candle generation without reading or writing candle files.
 
     Provider history bootstrap is also cleared so the scanner must request a
@@ -3307,12 +3946,19 @@ def _reset_active_candle_state_locked():
             symbols={},
         )
         _CANDLE_BUILD_STATE.update(
-            active_symbol=None, stage="WAITING_FOR_1M_SOURCE",
-            completed_at=None,
+            active_symbol=None, last_symbol=None, stage="WAITING_FOR_1M_SOURCE",
+            started_at=None, completed_at=None,
             initial_pass_complete=False, initial_pass_symbols_checked=0,
             initial_15m_construction_complete=False,
+            initial_15m_construction_completed_at=None,
             initial_15m_symbols_missing=[],
             timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
+            initial_pass_started_at=None, initial_pass_completed_at=None,
+            timeframe_failures={"1m": 0, "5m": 0, "15m": 0},
+            last_pass_failed_symbols={"1m": [], "5m": [], "15m": []},
+            phase_timings={key: {"started_at": None, "completed_at": None, "duration_ms": None} for key in ("1m", "5m", "15m", "validation")},
+            between_passes_ms={"1m_to_5m": None, "5m_to_15m": None, "15m_to_validation": None},
+            cycle_timing={"started_at": None, "completed_at": None, "duration_ms": None},
         )
         # Only a fresh feed generation with a cleared candle cache may clear
         # a previous reconnect gap. SDK auto-reconnect never calls this path.
@@ -3321,7 +3967,8 @@ def _reset_active_candle_state_locked():
                       status="BOOTSTRAPPING", last_error=None,
                       feed_generation=int(_state.get("feed_generation") or 0) + 1)
         _STORE_PUBLISHED_1M.clear()
-        _AGGREGATOR_PUBLISHED_1M.clear()
+        _last_finalized_minute_boundary.clear()
+        _DERIVED_CANDLE_RETRY_SCAN_AT = 0.0
     # A new feed generation starts with empty queues/caches, so old queue-loss
     # latches can be cleared. The socket transport itself is never restarted
     # merely because a local queue overflow occurred.
@@ -3463,11 +4110,6 @@ def _stop_fyers_data_socket():
     _recovery_cancel.set()
     _pipeline_stop.set()
     _CANDLE_VALIDATION_WAKEUP.set()
-    try:
-        from services.candle_aggregation import stop_worker as stop_candle_aggregation_worker
-        stop_candle_aggregation_worker(timeout=0.1)
-    except Exception:
-        _logger.exception("Candle aggregation worker shutdown signal failed.")
     _clear_message_queue()
 
     # Do not let a callback holding the data lock stall FastAPI shutdown.

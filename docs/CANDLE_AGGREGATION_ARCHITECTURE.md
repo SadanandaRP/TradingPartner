@@ -1,50 +1,38 @@
-# Event-driven 5m / 15m candle aggregation
+# Bucket-Based Candle Construction Architecture
 
 ## Ownership
 
-- The existing FYERS socket callback, tick parsing, 1m candle construction, 1m completion rules, and 1m cache remain the source path. This change does not add a socket or alter tick-to-1m construction.
-- `services/candle_aggregation.py` owns all live 5m and 15m aggregation.
-- `services/candle_store.py` remains the canonical committed candle read model for downstream consumers.
-- The existing validation worker is diagnostic-only. It does not build or repair candles.
+`services/fyers_data_socket.py` owns the live candle builder. Socket message callbacks and their bounded message queues remain the transport/ingestion mechanism; they do not enqueue individual 1m candle events into a separate 5m/15m state machine.
 
-## Live flow
+The active candle-construction design is bucket-based. There is no separate event-driven candle aggregation worker or `services/candle_aggregation.py` module.
 
-1. The existing 1m finalizer marks only elapsed, coverage-valid 1m rows complete.
-2. The post-construction handoff copies each completed 1m row, its feed generation, and the associated 5m cumulative-volume evidence.
-3. The 1m row is submitted to Candle Store and independently sent to the bounded aggregation event queue. Both producer operations are non-blocking; neither waits for a Candle Store lock.
-4. One dedicated aggregation worker consumes completed 1m events in per-symbol timestamp order and maintains a small 5m accumulator.
-5. A 5m candle is produced only from the exact five completed, coverage-valid 1m constituents for its exchange-aligned interval. Its output is submitted to Candle Store.
-6. The aggregator waits until that 5m row is visible as a committed Candle Store row before passing it to the 15m accumulator.
-7. A 15m candle is produced only from three consecutive committed, completed, socket-derived 5m rows. It is then submitted to Candle Store.
-8. Rolling indicators, scanner preparation, integrity checks, and other downstream consumers continue to read Candle Store, not the aggregator's in-memory state.
+## Construction sequence
 
-## Validity and failure behavior
+1. FYERS socket ticks update the protected socket-owned 1m candle buckets.
+2. The 1m finalizer marks an elapsed row complete only when its observed source coverage is valid.
+3. The 5m builder groups completed socket 1m rows by their 300-second wall-clock bucket. It requires the exact five expected minute timestamps, completed rows, valid minute coverage, and a closed 5m interval. No missing minute is synthesized.
+4. The 5m builder uses the existing bucket-scoped cumulative-volume observation. Invalid, missing, or reset volume evidence remains explicitly invalid; it is not replaced with a guessed volume.
+5. Completed 5m output is published through the bounded, non-blocking Candle Store writer.
+6. The 15m builder reads committed, completed 5m rows back from Candle Store. It groups by 900-second wall-clock bucket and requires the exact three expected 5m timestamps. It does not construct 15m from an uncommitted private 5m cache.
+7. Completed 15m output is published through the same bounded Candle Store interface.
+8. A separate read-only validation worker checks the resulting 1m/5m/15m source chain after the builder publishes its outputs.
 
-- Interval alignment is still required; repeated scans over all cached rows to discover buckets have been removed. Alignment is used only to initialize and validate each small sequential accumulator.
-- Forming candles are not published as completed candles.
-- Missing, invalid, duplicate-conflicting, or out-of-order constituents block that aggregate. No synthetic candle is created.
-- A repeated identical 1m event is idempotent. A conflicting revision of an already completed 1m timestamp is rejected and reported.
-- The 5m volume evidence collected by the existing socket-side observation logic is carried as detached metadata. The aggregation worker does not read or modify socket volume state.
-- Queue overflow is latched in aggregation diagnostics. Periodic revision-based Candle Store reconciliation recovers missed events from committed 1m rows; unaccepted 1m store submissions are retried by the existing finalizer handoff.
-- The 15m accumulator consumes only committed 5m Candle Store rows; it never reads ticks or reconstructs 5m independently.
-- Candle Store publication is asynchronous. The aggregation worker tracks pending publications and waits for commit visibility before advancing the 5m-to-15m dependency.
-- Feed-generation fencing prevents rows from an earlier socket generation from being combined with the current generation.
+## Retry and correction behavior
 
-## Lock and worker boundaries
+The candle builder runs non-overlapping ordered passes. New completed 1m boundaries trigger a pass; a bounded retry scan revisits closed buckets whose derived output is missing or incomplete. Recent buckets are rechecked to allow late source corrections. Older completed buckets are not repeatedly rescanned without a reason.
 
-- Socket callbacks and the 1m construction path do not acquire the aggregation lock or wait for the Candle Store writer.
-- The aggregation worker owns its own state lock. It may perform short read-only Candle Store reads to confirm 5m commits and reconcile missed 1m events; these operations are isolated from socket callbacks and 1m construction.
-- Candle Store writes remain bounded queue submissions. Its writer owns the store lock and commits independently.
-- Read-only candle validation runs on a separate diagnostic worker. Waiting for store queue drain is confined to that diagnostic worker.
+The 15m builder can only advance after the 5m output is committed in Candle Store. If the asynchronous store writer has not committed a 5m bucket yet, the 15m builder waits; a later bucket retry checks it again.
 
-## Removed legacy construction path
+## Concurrency and safety
 
-The repeated derived-timeframe scan/rebuild path was removed from `services/fyers_data_socket.py`, including the old 5m/15m aggregate-from-cache routines, derived-cache writer, per-symbol rebuild wrappers, and 5-second derived-work retry scan. The read-only source-chain diagnostic remains separate from construction.
+- The FYERS callback remains enqueue-only; price/depth message processing stays isolated from candle construction.
+- The protected socket, tick parsing, tick update path and 1m candle construction are unchanged by this restoration.
+- The bucket builder uses its own pass/build serialization and per-symbol construction locks; it does not add work to the socket callback.
+- Candle Store publication is bounded and non-blocking. The builder does not wait for the store writer or acquire its internal lock.
+- Rolling indicators, scanner preparation, integrity checks and diagnostics consume detached Candle Store reads. They do not mutate the store or access private socket candle state.
+- Forming candles are not published as completed. Gaps remain visible. Synthetic candles are prohibited.
+- A per-symbol bucket failure is diagnostic for that symbol; it does not become a global symbol-count gate.
 
-## Operational diagnostics
+## Diagnostic contract
 
-The socket snapshot now includes `candle_aggregation` with worker health, queue depth, overflow latch, pending publications, 5m/15m committed counts, per-symbol last timestamps, blockers, and the declared dependency sources. The existing Candle Store publication chain remains the authority for confirming that an output was committed.
-
-## Verification status
-
-No test suite or live-market run is performed as part of this change. Runtime validation must confirm worker startup, queue health, exact 1m → committed 5m → committed 15m sequencing, generation fencing, and publication acknowledgements before the new pipeline is considered operationally ready.
+The dashboard reports the builder mode as `BUCKET_BASED`, the current ordered pass stage, per-timeframe symbol progress, the source timestamps observed for each closed bucket, missing/unconfirmed/forming source intervals, and the independent Candle Store publication acknowledgement. It does not report event-queue depth, sequential event acceptance, or event-driven worker state.
