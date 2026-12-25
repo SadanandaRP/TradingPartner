@@ -8,7 +8,7 @@ The strategy engine evaluates market data and proposes research signals. It does
 
 - Configured universe: 1–50 NIFTY 50 equities (default 50), plus NIFTY 50 and India VIX index context.
 - Startup preload supplies fresh 5-minute and daily provider history. Validated 5m history and real 15m aggregates are ingested into Candle Store; the scanner reads intraday candles from its read-only interface and daily context from local persisted history. Historical-candle REST calls do not run inside scanner cycles.
-- Current-session 1-minute candles are built from observed FYERS WebSocket ticks. Completed 1-minute candles feed completed 5-minute candles; completed 5-minute candles feed completed 15-minute candles. No synthetic candles are created.
+- Current-session 1-minute candles are built from observed FYERS WebSocket ticks. The bucket-based builder performs ordered, non-overlapping passes: a closed 5-minute bucket requires exactly five expected, completed 1-minute constituents; a closed 15-minute bucket requires exactly three expected, committed completed 5-minute Candle Store constituents. The 15-minute builder reads committed 5-minute rows back from Candle Store. Forming or incomplete buckets are not published as completed; no synthetic candles are created.
 - Strategy research uses completed 5-minute bars for entry structure and completed 15-minute bars for higher-timeframe confirmation/ADX context. Forming candles are not treated as completed.
 
 ## Indicators
@@ -45,7 +45,7 @@ The indicator worker is asynchronous and reads detached completed rows from Cand
 
 ## Position management and exit behavior
 
-The paper guardian runs on an approximately five-second cycle for open strategy-managed paper positions. It prefers fresh FYERS socket quote/depth data and uses read-only REST quote/depth fallback when needed. Exit decisions use executable-side prices: bid for a long position and ask for a short position. Quote/depth validity is checked before an exit.
+The paper guardian runs on an approximately five-second cycle for open strategy-managed paper positions. Its worker reads detached, freshness-limited L1 quote and L2 depth observations from the read-only Quote Snapshot Store, then passes those observations to the guardian. Routine guardian monitoring does not dispatch FYERS REST quote/depth requests. Exit decisions use executable-side prices: bid for a long position and ask for a short position. Quote/depth validity is checked before an exit.
 
 ### Protective and trailing stop
 
