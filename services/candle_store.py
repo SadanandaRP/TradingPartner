@@ -255,7 +255,10 @@ def _valid_row(source_row: dict, minutes: int, now: float, source: str):
         if (isinstance(raw_stamp, bool)
                 or any(isinstance(value, bool) for value in raw_values)):
             return None
-        stamp = int(raw_stamp)
+        numeric_stamp = float(raw_stamp)
+        if not math.isfinite(numeric_stamp) or not numeric_stamp.is_integer():
+            return None
+        stamp = int(numeric_stamp)
         values = [float(value) for value in raw_values]
         op, high, low, close, volume = values
         if (stamp <= 0 or stamp % (minutes * 60)
