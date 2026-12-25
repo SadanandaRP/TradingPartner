@@ -41,7 +41,7 @@ The indicator worker polls full read-only Candle Store revisions and calculates 
 
 - 5m: EMA20 (SMA seed then EMA recurrence), ATR14 (Wilder smoothing), session-reset VWAP, and RVOL20 (current volume divided by the preceding 20-bar average).
 - 15m: conventional Wilder ADX14 (Wilder-smoothed directional movement and true range, followed by Wilder-smoothed DX).
-- Seed history is read from prior-session history rows in Candle Store; this worker makes no REST or SQLite candle reads.
+- Seed history is read from completed `FYERS_HISTORY_BOOTSTRAP` rows in Candle Store, including completed current-session provider-history rows when available. Live socket-built rows are merged afterward and take precedence at matching timestamps. The worker makes no REST or SQLite candle reads.
 - The store writer serializes deduplication, correction handling and bounded retention. Each symbol's rows retain their active feed-generation provenance; the socket lifecycle invalidates the separate Quote Snapshot Store on generation changes, while scanner and entry consumers reject Candle Store data whose active generation does not match the current socket generation. Rolling indicators poll per-symbol store revisions and rebuild when retained rows change.
 - Candle Store queue overflow/writer failure is latched as DEGRADED and blocks Data Feed Quality; consumers remain read-only.
 - Indicator status is diagnostic. It does not itself authorize an entry or enable live orders.
@@ -58,7 +58,7 @@ The indicator worker polls full read-only Candle Store revisions and calculates 
 
 ## Scanner and paper-entry authority
 
-The scanner produces research signals and per-symbol decisions. It does not directly imply an order. Final symbol-candle evidence is rechecked from the canonical read-only Candle Store (completed 5m trigger plus its five completed live-builder 1m constituents); the final authority must not read socket-private candle caches. The paper broker separately serializes final entry checks in a SQLite write transaction, including paper-only mode, kill switch, quote/source/freshness, exchange session, slot/duplicate and risk checks. Only then can a local simulated position be persisted.
+The scanner produces research signals and per-symbol decisions. It does not directly imply an order. Final symbol-candle evidence is rechecked from the canonical read-only Candle Store: the latest completed current-session 5m trigger and its five completed live-builder 1m constituents; the latest eligible completed 15m bar and its three committed 5m constituents; matching active feed-generation provenance; and a READY, synchronized rolling-indicator snapshot whose 5m/15m timestamps and EMA20, ATR14, VWAP, RVOL20 and ADX14 values match the signal. The final authority must not read socket-private candle caches. The paper broker repeats these candle/generation checks and serializes final entry checks in a SQLite write transaction, including paper-only mode, kill switch, latest quote/depth, exchange session, security-master state, slot/duplicate, participation, margin and risk checks. Only then can a local simulated position be persisted.
 
 Paper guardian failures are isolated so one position's unavailable quote or failed close does not intentionally discard management of unrelated positions. Exit validation is repeated within the serialized database close transaction.
 
