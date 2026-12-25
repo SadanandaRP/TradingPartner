@@ -47,6 +47,8 @@ def normalize_epoch_seconds(value) -> int:
         number /= 1000.0
     if not MIN_EPOCH_SECONDS <= number < MAX_EPOCH_SECONDS:
         raise ValueError("epoch timestamp is outside supported 2000–2100 range")
+    if not number.is_integer():
+        raise ValueError("epoch timestamp must resolve to a whole second")
     return int(number)
 
 def epoch_datetime(value) -> datetime:
