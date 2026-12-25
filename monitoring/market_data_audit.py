@@ -298,21 +298,20 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
         and queue.get("overflow_latched") is not True
     )
     reconnect_gap = snapshot.get("reconnect_gap_detected") is True
-    # Permit isolated stale symbols while retaining a strict universe-wide
-    # quote freshness requirement. A 10% stale share is the maximum tolerated.
-    stale_quote_limit = int(len(expected) * 0.10)
-    quote_stream_valid = len(stale_quotes) <= stale_quote_limit
-    healthy = (
+    # Global feed health is transport health, not a per-symbol freshness
+    # quorum. A stale/missing quote must isolate that symbol at candidate
+    # preparation; it must not disable healthy symbols across the universe.
+    # Keep stale_quotes/fresh_count as diagnostics while evaluating only the
+    # shared socket, recovery, reconnect, and queue state here.
+    quote_stream_valid = (
         snapshot.get("connected") is True
         and snapshot.get("recovery_required") is not True
         and not reconnect_gap
-        and quote_stream_valid
-        and queue_valid
     )
+    healthy = quote_stream_valid and queue_valid
     return {
         "status": "VALID" if healthy else "DEGRADED",
         "quote_stream_status": "VALID" if quote_stream_valid else "DEGRADED",
-        "stale_quote_limit": stale_quote_limit,
         "connected": snapshot.get("connected") is True,
         "recovery_required": snapshot.get("recovery_required") is True,
         "reconnect_gap_detected": reconnect_gap,
