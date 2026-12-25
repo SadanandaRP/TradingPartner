@@ -25,6 +25,47 @@ def _iso(epoch):
     return datetime.fromtimestamp(int(epoch), timezone.utc).astimezone(IST).isoformat()
 
 
+def _replay_reconciliation(replay_diagnostics, symbols, expected_bars_per_symbol):
+    """Require every requested decision bar to have one terminal disposition."""
+    per_symbol = replay_diagnostics.get("per_symbol_evaluation") or {}
+    expected_symbols = set(symbols)
+    if set(per_symbol) != expected_symbols:
+        return False, {
+            "expected_symbols": len(expected_symbols),
+            "accounted_symbols": len(set(per_symbol) & expected_symbols),
+            "missing_symbols": sorted(expected_symbols - set(per_symbol)),
+            "unexpected_symbols": sorted(set(per_symbol) - expected_symbols),
+        }
+    failures = {}
+    for symbol in symbols:
+        item = per_symbol[symbol]
+        seen = int(item.get("evaluation_bars_seen", 0))
+        accounted = int(item.get("accounted", 0))
+        if seen != expected_bars_per_symbol or accounted != seen:
+            failures[symbol] = {
+                "expected_bars": expected_bars_per_symbol,
+                "seen_bars": seen,
+                "accounted_bars": accounted,
+                "unaccounted_bars": seen - accounted,
+            }
+    expected_total = len(symbols) * expected_bars_per_symbol
+    seen_total = int(replay_diagnostics.get("evaluation_bars_seen", 0))
+    accounted_total = int(replay_diagnostics.get("candidate_funnel", {}).get("evaluation_bars_accounted", 0))
+    ok = (
+        not failures
+        and seen_total == expected_total
+        and accounted_total == expected_total
+        and int(replay_diagnostics.get("candidate_funnel", {}).get("evaluation_bars_unaccounted", -1)) == 0
+    )
+    return ok, {
+        "expected_evaluation_bars": expected_total,
+        "evaluation_bars_seen": seen_total,
+        "evaluation_bars_accounted": accounted_total,
+        "evaluation_bars_unaccounted": seen_total - accounted_total,
+        "per_symbol_failures": failures,
+    }
+
+
 def _json_safe(value):
     if isinstance(value, Decimal):
         return str(value)
@@ -337,11 +378,15 @@ def run_research(period, progress=None, cancelled=None):
             },
         }
         replay_diag = replay.get("diagnostics", {})
+        replay_accounting_complete, replay_accounting = _replay_reconciliation(
+            replay_diag, symbols, len(evaluation_sessions) * 75
+        )
         replay_complete = (
             replay_diag.get("symbols_valid") == len(symbols)
             and replay_diag.get("symbols_requested") == len(symbols)
-            and replay_diag.get("evaluation_setup_evaluations", 0) > 0
+            and replay_accounting_complete
         )
+        replay_diag["accounting"] = replay_accounting
         if not replay_complete:
             replay = {**replay, "diagnostics": {
                 **replay_diag,
@@ -394,11 +439,16 @@ def run_research(period, progress=None, cancelled=None):
         sorted_r[len(sorted_r)//2] if len(sorted_r) % 2
         else (sorted_r[len(sorted_r)//2-1] + sorted_r[len(sorted_r)//2]) / 2
     ) if sorted_r else None
+    final_replay_diag = replay.get("diagnostics", {})
+    replay_accounting_complete, replay_accounting = _replay_reconciliation(
+        final_replay_diag, symbols, len(evaluation_sessions) * 75
+    ) if coverage_complete else (False, {})
+    final_replay_diag["accounting"] = replay_accounting
     replay_complete = bool(
         coverage_complete
-        and replay.get("diagnostics", {}).get("status") != "BLOCKED_INCOMPLETE_REPLAY"
-        and replay.get("diagnostics", {}).get("evaluation_setup_evaluations", 0) > 0
-        and replay.get("diagnostics", {}).get("symbols_valid") == len(symbols)
+        and final_replay_diag.get("status") != "BLOCKED_INCOMPLETE_REPLAY"
+        and final_replay_diag.get("symbols_valid") == len(symbols)
+        and replay_accounting_complete
     )
     report_status = "COMPLETE" if coverage_complete and replay_complete else "PARTIAL"
     # Do not present recommendations from tiny samples as statistically supported.
@@ -457,6 +507,15 @@ def run_research(period, progress=None, cancelled=None):
                  },
                  "coverage_note": "A report is COMPLETE only when the verified NSE holiday calendar covers every year in the evaluation window, the expected NSE evaluation sessions are present, every configured symbol has all 75 expected 5m bars in each session, and all required daily warm-up/evaluation sessions are present. Missing intervals are reported as gaps; provider history is never padded or synthesized."},
         "replay": _json_safe(replay.get("diagnostics", {})),
+        "strategy_equivalence": {
+            "status": "PARTIAL_NOT_PRODUCTION_EQUIVALENT",
+            "score_threshold": "75-point baseline; production weak-regime 82-point threshold is not reconstructed",
+            "unavailable_historical_inputs": [
+                "Intraday breadth and India VIX regime/hysteresis",
+                "Point-in-time universe membership and synchronized sector-cap ranking",
+                "Historical bid/ask, depth, executable liquidity and paper-guardian quote loop",
+            ],
+        },
         "signals": _json_safe(signals),
         "trades": _json_safe(trades),
         "rejected_signals": _json_safe(rejected),
