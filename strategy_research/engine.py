@@ -344,7 +344,7 @@ def run_research(period, progress=None, cancelled=None):
         "data": {"coverage_by_symbol": coverage, "history_failures": failures,
                  "history_integrity": integrity, "session_filter": session_filter,
                  "nifty_daily_candles": len(index_daily),
-                 "coverage_note": "A report is COMPLETE only when every configured symbol has the requested evaluation sessions plus 21 daily warm-up candles. Otherwise status is PARTIAL. Provider-returned history is never padded or synthesized."},
+                 "coverage_note": "A report is COMPLETE only when the expected NSE evaluation sessions are present, every configured symbol has all 75 expected 5m bars in each session, and all required daily warm-up/evaluation sessions are present. Missing intervals are reported as gaps; provider history is never padded or synthesized."},
         "replay": _json_safe(replay.get("diagnostics", {})),
         "signals": _json_safe(signals),
         "trades": _json_safe(trades),
