@@ -19,6 +19,8 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from typing import Iterable
 
+from core.time_utils import normalize_epoch_seconds
+
 _logger = logging.getLogger("tradingpartner.candle_store")
 _IST = ZoneInfo("Asia/Kolkata")
 _TIMEFRAMES = (1, 5, 15)
@@ -252,13 +254,9 @@ def _valid_row(source_row: dict, minutes: int, now: float, source: str):
         raw_stamp = source_row["timestamp"]
         raw_values = [source_row[key] for key in
                       ("open", "high", "low", "close", "volume")]
-        if (isinstance(raw_stamp, bool)
-                or any(isinstance(value, bool) for value in raw_values)):
+        if any(isinstance(value, bool) for value in raw_values):
             return None
-        numeric_stamp = float(raw_stamp)
-        if not math.isfinite(numeric_stamp) or not numeric_stamp.is_integer():
-            return None
-        stamp = int(numeric_stamp)
+        stamp = normalize_epoch_seconds(raw_stamp)
         values = [float(value) for value in raw_values]
         op, high, low, close, volume = values
         if (stamp <= 0 or stamp % (minutes * 60)
