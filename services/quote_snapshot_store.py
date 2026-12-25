@@ -24,11 +24,13 @@ _INDEX_SYMBOLS = ("NSE:NIFTY50-INDEX", "NSE:INDIAVIX-INDEX")
 
 
 def _expected_symbols():
-    try:
-        from services.market_data import WATCHLIST
-        equities = list(WATCHLIST.values())
-    except Exception:
-        equities = []
+    """Load the configured equity universe plus the two market indices.
+
+    Let import/configuration failures reach the caller so the worker can retry
+    instead of silently treating an index-only fallback as the full universe.
+    """
+    from services.market_data import WATCHLIST
+    equities = list(WATCHLIST.values())
     return equities + [symbol for symbol in _INDEX_SYMBOLS if symbol not in equities]
 
 
@@ -186,7 +188,14 @@ def read_quotes(symbols: Iterable[str] | None = None, *, max_age_seconds: float 
 
 def snapshot() -> dict:
     """Return compact worker and quote-coverage diagnostics without socket access."""
-    expected = _expected_symbols()
+    try:
+        expected = _expected_symbols()
+        universe_error = None
+    except Exception as exc:
+        # Keep diagnostics available during startup/import failures, but do not
+        # represent the index-only fallback as a successfully loaded universe.
+        expected = list(_INDEX_SYMBOLS)
+        universe_error = "UNIVERSE_LOAD_FAILED:" + type(exc).__name__
     fresh = read_quotes(expected)
     fresh_depth = read_depths(expected)
     now = time.time()
@@ -235,18 +244,29 @@ def snapshot() -> dict:
         "max_quote_age_seconds": _MAX_AGE_SECONDS, "poll_interval_seconds": _POLL_INTERVAL_SECONDS,
         "last_poll_at": state.get("last_poll_at"), "last_new_quote_at": state.get("last_new_quote_at"),
         "poll_count": int(state.get("poll_count") or 0), "new_quote_count": int(state.get("new_quote_count") or 0),
-        "last_error": state.get("last_error"), "read_only": True,
+        "last_error": universe_error or state.get("last_error"), "read_only": True,
+        "universe_loaded": universe_error is None,
         "entry_authorized": False, "live_orders_enabled": False}
 
 
 def _run() -> None:
-    try:
-        symbols = _expected_symbols()
-    except Exception as exc:
-        with _LOCK:
-            _STATE["last_error"] = "UNIVERSE_LOAD_FAILED:" + type(exc).__name__
-        symbols = []
+    symbols: list[str] = []
     while not _STOP.is_set():
+        # Retry universe loading until the configured equity list is available.
+        # This avoids an index-only worker that appears healthy after an import
+        # or startup-order failure.
+        if not symbols:
+            try:
+                symbols = _expected_symbols()
+                if not symbols:
+                    raise RuntimeError("EMPTY_EXPECTED_SYMBOL_UNIVERSE")
+                with _LOCK:
+                    _STATE["last_error"] = None
+            except Exception as exc:
+                with _LOCK:
+                    _STATE["last_error"] = "UNIVERSE_LOAD_FAILED:" + type(exc).__name__
+                _STOP.wait(_POLL_INTERVAL_SECONDS)
+                continue
         try:
             from services.fyers_data_socket import quote_snapshot, depth_snapshot
             cycle_errors = []
@@ -267,9 +287,7 @@ def _run() -> None:
                 _STATE["poll_count"] += 1
                 if cycle_errors:
                     _STATE["last_error"] = "QUOTE_READ_FAILED:" + ",".join(sorted(set(cycle_errors)))
-                elif symbols and not _STOP.is_set():
-                    # A clean completed cycle proves the previous poll/read
-                    # failure has recovered; do not leave a sticky error.
+                elif not _STOP.is_set():
                     _STATE["last_error"] = None
         except Exception as exc:
             with _LOCK:
