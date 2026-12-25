@@ -5,7 +5,12 @@ from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
 from services.strategy_engine import dec,target_stop_r
-from services.paper_risk_config import (get_starting_capital, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT)
+from services.paper_risk_config import (
+    get_starting_capital, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS,
+    MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT,
+    MIS_MAX_LEVERAGE, CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT,
+    MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT,
+)
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
 
@@ -22,7 +27,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     risk_pct=str(RISK_PER_TRADE_PCT), max_slots=MAX_OPEN_POSITIONS,
                     max_daily_losses=MAX_DAILY_LOSSES,
                     daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fixed_cost="0",
-                    slippage_per_share="0", entry_windows=None):
+                    slippage_per_share="0", entry_windows=None,
+                    leverage_factor=str(MIS_MAX_LEVERAGE),
+                    cash_utilization_cap=str(CASH_UTILIZATION_CAP),
+                    max_participation_pct=str(MAX_PARTICIPATION_PCT)):
     if starting_equity is None:
         configured_capital = get_starting_capital()
         if configured_capital is None:
@@ -31,6 +39,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
     fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
     daily_loss_fraction=dec(daily_loss_limit_pct)/100
+    leverage=dec(leverage_factor);cash_cap=dec(cash_utilization_cap)
+    participation_cap=dec(max_participation_pct)
     active_entry_windows = ENTRY_WINDOWS if entry_windows is None else tuple(entry_windows)
     if not active_entry_windows or any(start >= end for start, end in active_entry_windows):
         raise ValueError("entry_windows must contain valid (start, end) time pairs")
@@ -38,6 +48,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         raise ValueError("daily_loss_limit_pct must be >0 and <=10%")
     if equity<=0 or not Decimal(0)<risk_fraction<=Decimal(".05"):
         raise ValueError("equity must be positive and risk_pct must be >0 and <=5%")
+    if (not leverage.is_finite() or not Decimal(1)<=leverage<=MIS_MAX_LEVERAGE
+            or not cash_cap.is_finite() or not Decimal(0)<cash_cap<=Decimal(1)
+            or not participation_cap.is_finite()
+            or not Decimal(0)<participation_cap<=MAX_PARTICIPATION_PCT):
+        raise ValueError("invalid MIS leverage, margin utilization, or participation limit")
     if not 1<=max_slots<=4 or max_daily_losses<1:
         raise ValueError("invalid slot or daily-loss limits")
     indexes={}
@@ -252,6 +267,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if (side=="LONG" and not stop<entry<target) or (side=="SHORT" and not target<entry<stop):
                 reject(signal,"INVALID_STOP_TARGET_DIRECTION")
                 continue
+            stop_distance_pct=abs(entry-stop)/entry*100
+            if (stop_distance_pct<MINIMUM_STOP_DISTANCE_PCT
+                    or stop_distance_pct>MAX_STOP_DISTANCE_PCT):
+                reject(signal,"EXECUTABLE_STOP_DISTANCE_OUTSIDE_POLICY",
+                       stop_distance_pct=str(stop_distance_pct))
+                continue
             if abs(target-entry)/abs(entry-stop)<Decimal("2.0"):
                 reject(signal,"GAP_ERODED_MINIMUM_REWARD_RISK",execution_timestamp=ts,
                        actual_reward_r=str(abs(target-entry)/abs(entry-stop)))
@@ -269,15 +290,31 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 continue
             qty=int((available_risk/cost_inclusive_per_share).to_integral_value(rounding=ROUND_FLOOR))
             committed_notional=sum((dec(position["entry"])*Decimal(position["qty"]) for position in open_trades),Decimal(0))
-            usable_cash=equity*Decimal(".98")
-            remaining_usable_cash=max(Decimal(0),usable_cash-committed_notional)
-            per_slot_cash=usable_cash/Decimal(max_slots)
-            candidate_cash=min(remaining_usable_cash,per_slot_cash)
-            qty=min(qty,int((candidate_cash/entry).to_integral_value(rounding=ROUND_FLOOR)))
+            committed_margin=Decimal(0)
+            for position in open_trades:
+                position_leverage=dec(position.get("mis_leverage_factor", "1"))
+                if not Decimal(1)<=position_leverage<=leverage:
+                    raise ValueError("INVALID_OPEN_POSITION_MIS_LEVERAGE")
+                committed_margin += dec(position["entry"])*Decimal(position["qty"])/position_leverage
+            margin_budget=max(Decimal(0),equity*cash_cap-committed_margin)
+            margin_limited_qty=int((margin_budget*leverage/entry).to_integral_value(rounding=ROUND_FLOOR))
+            trigger_bar=indexes[symbol][signal["_signal_timestamp"]]
+            trigger_volume=dec(trigger_bar.get("volume",0))
+            if (not trigger_volume.is_finite() or trigger_volume<=0
+                    or trigger_volume!=trigger_volume.to_integral_value()):
+                reject(signal,"CURRENT_TRIGGER_BAR_VOLUME_UNAVAILABLE",execution_timestamp=ts)
+                continue
+            participation_limited_qty=int(
+                (trigger_volume*participation_cap/100).to_integral_value(rounding=ROUND_FLOOR)
+            )
+            qty=min(qty,margin_limited_qty,participation_limited_qty)
             if qty<1:
-                reject(signal,"POSITION_SIZE_ZERO_AFTER_RISK_AND_CASH_CAPS",execution_timestamp=ts,
-                       risk_budget=str(risk_budget),cash_equity=str(equity),entry_price=str(entry),
-                       cost_inclusive_per_share=str(cost_inclusive_per_share))
+                reject(signal,"POSITION_SIZE_ZERO_AFTER_RISK_MARGIN_AND_PARTICIPATION_CAPS",
+                       execution_timestamp=ts,risk_budget=str(risk_budget),
+                       margin_budget=str(margin_budget),leverage=str(leverage),
+                       trigger_bar_volume=str(trigger_volume),
+                       participation_cap_pct=str(participation_cap),
+                       entry_price=str(entry),cost_inclusive_per_share=str(cost_inclusive_per_share))
                 continue
             proposed_stop_risk=cost_inclusive_per_share*qty+fixed
             existing_stop_risk=Decimal(0)
@@ -300,6 +337,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
                 "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),"risk_budget":str(risk_budget),
+                "mis_leverage_factor":str(leverage),
+                "margin_reserved":str(entry*qty/leverage),
                 "estimated_stop_risk":str(cost_inclusive_per_share*qty+fixed)}
             open_trades.append(position)
             traded_symbols[day].add(symbol)
