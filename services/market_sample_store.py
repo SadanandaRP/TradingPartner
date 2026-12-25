@@ -97,8 +97,8 @@ def _write_sample(kind: str, payload: dict, *, observed_at=None) -> dict:
                 _SEEN_IDS[path] = existing_ids
             if sample_id in existing_ids:
                 return {"stored": False, "duplicate": True, "sample_id": sample_id, "path": str(path)}
-            # Append one complete record; the process lock prevents duplicate
-            # writes from concurrent scanner history workers.
+            # Append one complete record; the in-process lock prevents
+            # duplicate writes from concurrent scanner history workers.
             with path.open("ab") as stream:
                 stream.write(encoded)
                 stream.flush()
