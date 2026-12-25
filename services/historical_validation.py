@@ -513,18 +513,17 @@ def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share
 
 def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
                           progress_callback=None, replay_at_70=None, entry_windows=None):
-    """Compare 70/75/80 thresholds from one lowest-threshold point-in-time replay.
+    """Compare 70/75/80/82 thresholds from one score-70 point-in-time replay.
 
-    A signal scoring at least 70 is also eligible for the 75 and 80 subsets
-    when its recorded score clears those thresholds. Reusing the same scored
-    signals avoids replaying every candle three additional times.
+    Higher-threshold subsets reuse the same scored signals; 82 is a score-only
+    sensitivity and does not claim to reconstruct the production weak regime.
     """
     from services.backtest import simulate_trades
     from services.paper_risk_config import historical_simulation_kwargs
     def replay_progress(info):
         if progress_callback:
             progress_callback({**info, "threshold": 70, "threshold_index": 1,
-                "thresholds_total": 3,
+                "thresholds_total": 4,
                 "detail": f"Threshold 70 · {info.get('detail', '')}"})
 
     replay = replay_at_70 or generate_point_in_time_signals(
@@ -532,7 +531,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         minimum_score=70, progress_callback=replay_progress)
     base_signals = replay.get("signals", [])
     runs = {}
-    for threshold_index, threshold in enumerate((70, 75, 80), start=1):
+    for threshold_index, threshold in enumerate((70, 75, 80, 82), start=1):
         if progress_callback:
             progress_callback({"stage": "SENSITIVITY_AND_RECONCILIATION",
                 "threshold": threshold, "threshold_index": threshold_index,
@@ -558,7 +557,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         }
     return {"baseline_threshold": "75", "thresholds": runs,
             "replay_passes": 1,
-            "warning": "Sensitivity is diagnostic only. All thresholds use one score-70 point-in-time replay; do not select a threshold from the same sample used to report performance."}
+            "warning": "Sensitivity is diagnostic only. 82 is a score-only threshold, not a reconstructed weak-regime rule. All thresholds use one score-70 point-in-time replay; do not select a threshold from the same sample used to report performance."}
 
 
 def compare_paper_to_backtest(paper_positions, backtest_trades):
