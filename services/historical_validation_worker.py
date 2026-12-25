@@ -62,15 +62,14 @@ def _expected_nse_sessions(end_date, holidays, count):
 
 def _completed_nse_daily_rows(rows, *, as_of_date, holidays):
     holiday_dates = {str(value) for value in (holidays or [])}
-    return [
-        row for row in (rows or [])
-        if (
-            (lambda day: day < as_of_date and day.weekday() < 5
-             and day.isoformat() not in holiday_dates)(
-                datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date()
-            )
-        )
-    ]
+    accepted = []
+    for row in rows or []:
+        day = datetime.fromtimestamp(
+            int(row["timestamp"]), timezone.utc
+        ).astimezone(IST).date()
+        if day < as_of_date and day.weekday() < 5 and day.isoformat() not in holiday_dates:
+            accepted.append(row)
+    return accepted
 
 
 def _daily_history_is_ready(rows, *, as_of_date, holidays, minimum_sessions=21):
