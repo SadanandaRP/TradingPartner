@@ -35,6 +35,7 @@ _CANDLE_BUILD_STATE = {
     "active_symbol": None, "last_symbol": None, "stage": "WAITING_FOR_1M_SOURCE",
     "started_at": None, "completed_at": None,
     "initial_pass_complete": False, "initial_pass_symbols_checked": 0,
+    "initial_15m_builder_pass_complete": False,
     "initial_15m_construction_complete": False,
     "initial_15m_construction_completed_at": None,
     "initial_15m_symbols_missing": [],
@@ -973,14 +974,17 @@ def _finalize_due_candles_locked():
         symbols, now_epoch=time.time(),
     )
     with _LOCK:
-        pass_covered = (
+        initial_builder_pass_covered = (
             bool(build_symbols)
             and int(_CANDLE_BUILD_STATE["timeframe_symbols_checked"].get("15m") or 0) == len(build_symbols)
-            and int(_CANDLE_BUILD_STATE["timeframe_failures"].get("15m") or 0) == 0
         )
         _CANDLE_BUILD_STATE["initial_15m_symbols_missing"] = list(fifteen_minute_symbols_missing)
-        if pass_covered and not fifteen_minute_symbols_missing:
+        # This global milestone means the initial 15m builder pass attempted
+        # every symbol with eligible 1m source data. Missing outputs and
+        # per-symbol failures remain diagnostics and candidate-level gates.
+        if initial_builder_pass_covered:
             _CANDLE_BUILD_STATE.update(
+                initial_15m_builder_pass_complete=True,
                 initial_15m_construction_complete=True,
                 initial_15m_construction_completed_at=(
                     _CANDLE_BUILD_STATE.get("initial_15m_construction_completed_at")
@@ -3949,6 +3953,7 @@ def _reset_active_candle_state_locked():
             active_symbol=None, last_symbol=None, stage="WAITING_FOR_1M_SOURCE",
             started_at=None, completed_at=None,
             initial_pass_complete=False, initial_pass_symbols_checked=0,
+            initial_15m_builder_pass_complete=False,
             initial_15m_construction_complete=False,
             initial_15m_construction_completed_at=None,
             initial_15m_symbols_missing=[],
