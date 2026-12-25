@@ -439,9 +439,9 @@ def test_setup_decision_rejects_independent_setup_and_runway_mutations(mutation,
     elif mutation == "stop_mismatch":
         available = Decimal(signal["runway_r"]) * Decimal(signal["one_r"])
         signal["stop_loss"] = "102.95"
-        signal["one_r"] = "3.45"
-        signal["target_price"] = "113.30"
-        signal["runway_r"] = str(available / Decimal("3.45"))
+        signal["one_r"] = "3.55"
+        signal["target_price"] = "113.60"
+        signal["runway_r"] = str(available / Decimal("3.55"))
     elif mutation == "runway_short":
         signal["runway_constraints"]["adr_abs"] = "3"
     elif mutation == "runway_report":
