@@ -509,7 +509,7 @@ def _run():
                         for symbol in symbols)
                     and all(symbol in history_integrity["intraday_5m"] and
                             history_integrity["intraday_5m"][symbol].get("duplicate_rows_collapsed") is not None
-                            for symbol in symbols if symbol in candles_by_symbol and candles_by_symbol[symbol])
+                            for symbol in symbols)
                     and history_integrity["index_daily"].get("NSE:NIFTY50-INDEX", {}).get(
                         "duplicate_rows_collapsed"
                     ) is not None
