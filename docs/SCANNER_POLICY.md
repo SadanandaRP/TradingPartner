@@ -13,7 +13,7 @@ The scanner is availability-driven. It evaluates configured symbols for which th
 - 5-minute history is checked against the trailing 20 expected NSE sessions. Daily history must include sufficient prior sessions and the latest expected previous session.
 - Validated candles are persisted to local SQLite. The process-start reset clears the prior process's history cache before the new preload.
 - Scanner code reads cached history only. It must not add historical REST calls to the scan loop.
-- Quote/depth REST calls are distinct from historical-candle requests and may still be used for final market-data validation or fallback.
+- Quote/depth REST operations are separate from historical-candle requests and are not part of the scanner scan loop or routine paper-guardian monitoring. The guardian worker reads detached L1/L2 observations from Quote Snapshot Store; any REST use by a separate explicit endpoint must remain separately authorized, quota-governed and outside the protected socket callback.
 
 ## Global readiness versus candidate readiness
 
