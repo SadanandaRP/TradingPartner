@@ -504,6 +504,10 @@ def _run():
             (threshold, row) for threshold, row in threshold_runs.items()
             if threshold != "75" and int(row.get("closed_trades") or 0) >= 10
             and row.get("average_net_r") is not None
+            and row.get("win_rate_pct") is not None
+            and baseline_avg_r is not None and baseline_win_rate is not None
+            and Decimal(str(row["average_net_r"])) > Decimal(str(baseline_avg_r))
+            and Decimal(str(row["win_rate_pct"])) > Decimal(str(baseline_win_rate))
         ]
         comparable.sort(
             key=lambda item: Decimal(str(item[1].get("average_net_r") or "-999")),
