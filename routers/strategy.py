@@ -300,11 +300,20 @@ def _daily_context(daily, current_session_date=None):
     return adr_abs,adr_pct,list(dict.fromkeys(obstacles))
 
 def _research_quote_context(quote,candles):
-    """Use fresh LTP or a completed FYERS candle; never treat fallback as executable."""
+    """Use receive-fresh LTP for research; keep trade-grade quote readiness separate."""
     try:
-        ready=bool(isinstance(quote,dict) and quote.get("quote_valid")
-                   and quote.get("breadth_valid") and quote.get("breadth_fresh"))
-        if ready:
+        breadth_ready=bool(
+            isinstance(quote,dict)
+            and quote.get("breadth_valid")
+            and quote.get("breadth_fresh")
+        )
+        execution_ready=bool(
+            breadth_ready
+            and quote.get("quote_valid")
+            and quote.get("quote_fresh")
+            and quote.get("entry_eligible")
+        )
+        if breadth_ready:
             price=float(quote.get("ltp") or 0)
             opening=float(quote.get("open") or 0)
         else:
@@ -316,12 +325,12 @@ def _research_quote_context(quote,candles):
             opening=float(today[0]["open"])
         if not math.isfinite(price) or not math.isfinite(opening) or price<=0 or opening<=0:
             return None,"POSITIVE_FINITE_RESEARCH_PRICE_OR_SESSION_OPEN_REQUIRED"
-        raw_spread=quote.get("spread_pct") if ready else None
+        raw_spread=quote.get("spread_pct") if breadth_ready else None
         spread=float(raw_spread) if raw_spread is not None else None
         if spread is not None and (not math.isfinite(spread) or spread<0):
             return None,"INVALID_OBSERVED_SPREAD_PERCENT"
         return ({"price":price,"open":opening,"spread_pct":spread,
-                 "execution_quote_ready":bool(ready and spread is not None),
+                 "execution_quote_ready":bool(execution_ready and spread is not None),
                  "spread_basis":"OBSERVED" if spread is not None else "UNAVAILABLE"}, None)
     except (TypeError,ValueError,OverflowError):
         return None,"INVALID_RESEARCH_PRICE_OPEN_OR_SPREAD"
