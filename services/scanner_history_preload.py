@@ -78,6 +78,12 @@ def _error_text(exc):
     return f"{type(exc).__name__}: {str(exc)[:240]}"
 
 
+def _raise_if_stopping():
+    """Abort a preload before dispatch when application shutdown is requested."""
+    if _stop.is_set():
+        raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN")
+
+
 def _request_failure_diagnostics(error):
     """Classify the failed history request without exposing credentials."""
     detail = str(error or "")
@@ -291,7 +297,7 @@ def _fetch_full_intraday(symbol: str, days: int, end_date):
     rows = fetch_history(
         symbol, "5", days, end_date=end_date,
         use_cache=False, budget_wait_seconds=65.0,
-        allow_socket_bootstrap=False,
+        allow_socket_bootstrap=False, cancel_check=_raise_if_stopping,
     )
     try:
         persist_history_cache(symbol, "5", days, end_date, rows)
@@ -323,6 +329,8 @@ def _preload_intraday(symbol: str, days: int, end_date, *, local_date=None):
         fetched_rows = _fetch_full_intraday(symbol, days, end_date)
         provider_rows = len(fetched_rows)
     except Exception as exc:
+        if _stop.is_set():
+            raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN") from exc
         fetch_error = _error_text(exc)
         failure_details = _request_failure_diagnostics(exc)
     fetch_duration = round(time.monotonic() - fetch_started, 3)
@@ -529,6 +537,7 @@ def _preload_daily(symbol: str, local_date):
     fetched = fetch_history(
         symbol, "D", 35, end_date=local_date,
         use_cache=False, budget_wait_seconds=65.0,
+        cancel_check=_raise_if_stopping,
     )
     persist_history_cache(symbol, "D", 35, local_date, fetched)
     rows = read_history_candles(symbol, "D", start_date, local_date)
@@ -650,6 +659,8 @@ def _preload_symbol(symbol: str, *, equity: bool, local_date):
             daily_source=daily_summary["source"], daily_error=None,
         )
     except Exception as exc:
+        if _stop.is_set():
+            raise RuntimeError("HISTORY_PRELOAD_STOPPED_DURING_SHUTDOWN") from exc
         daily_error = _error_text(exc)
         _symbol_update(symbol, daily_status="FAILED", daily_error=daily_error)
 
@@ -854,7 +865,9 @@ def stop_history_preload_worker():
     with _lifecycle_lock:
         thread = _thread
     if thread and thread.is_alive():
-        thread.join(timeout=2.0)
+        # A dispatched FYERS SDK call has a 25-second caller timeout. Give it
+        # enough time to return, while cancellation checks abort REST quota waits.
+        thread.join(timeout=28.0)
     result = snapshot()
     result["worker_alive"] = bool(thread and thread.is_alive())
     return result
