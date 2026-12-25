@@ -317,6 +317,12 @@ def _run():
         if valid_intraday_symbols == 0:
             raise RuntimeError("NO_COMPLETE_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
         _update(symbols_loaded=valid_intraday_symbols)
+        # Define the chronological evaluation window before publishing coverage;
+        # the coverage payload below reports these exact sessions and replay reuses them.
+        evaluation_sessions = _expected_nse_sessions(
+            local_date + timedelta(days=1), nse_holidays, 20
+        )
+        evaluation_session_dates = {day.isoformat() for day in evaluation_sessions}
         _publish_partial_result(
             "history_coverage",
             universe=symbols,
@@ -379,8 +385,6 @@ def _run():
 
         # One score-70 pass supplies the baseline (75) and sensitivity (70/75/80/82).
         # This avoids repeating the expensive prefix replay four times.
-        evaluation_sessions = _expected_nse_sessions(local_date + timedelta(days=1), nse_holidays, 20)
-        evaluation_session_dates = {day.isoformat() for day in evaluation_sessions}
         replay_at_70 = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
             minimum_score=70, progress_callback=replay_progress,
