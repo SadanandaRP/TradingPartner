@@ -11,6 +11,8 @@ import threading
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from core.time_utils import require_aware
+
 _IST = ZoneInfo("Asia/Kolkata")
 
 _LOCK = threading.RLock()
@@ -244,7 +246,7 @@ def _start_history_only():
 
 def _next_five_minute_boundary(now=None):
     """Return the strictly next exchange wall-clock 5-minute boundary in IST."""
-    current = (now or datetime.now(_IST)).astimezone(_IST)
+    current = datetime.now(_IST) if now is None else require_aware(now, field="now").astimezone(_IST)
     minute_floor = current.replace(second=0, microsecond=0)
     minutes = 5 - (current.minute % 5)
     return minute_floor + timedelta(minutes=minutes)
