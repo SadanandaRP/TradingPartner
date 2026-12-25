@@ -250,16 +250,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                                 "exit_reason":"TRAILING_STOP_SAME_BAR"})
                             open_trades.remove(p)
                 if p in open_trades and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
-                entry=dec(p["entry"])
-                px=dec(c["close"])
-                gross=(px-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                costs, charge_breakdown = _round_trip_cost(entry,px,p["qty"],p["side"],fixed,slippage)
-                net=gross-costs;equity+=net;daily_net[day]+=net
-                if net<0:daily_losses[day]+=1
-                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
-                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
-                    "exit_reason":"EOD_SQUARE_OFF"})
-                open_trades.remove(p)
+                    entry=dec(p["entry"])
+                    px=dec(c["close"])
+                    gross=(px-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                    costs, charge_breakdown = _round_trip_cost(entry,px,p["qty"],p["side"],fixed,slippage)
+                    net=gross-costs;equity+=net;daily_net[day]+=net
+                    if net<0:daily_losses[day]+=1
+                    closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
+                        "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                        "exit_reason":"EOD_SQUARE_OFF"})
+                    open_trades.remove(p)
         for signal in by_time.get(ts,[]):
             if unresolved_overnight:
                 reject(signal,"UNRESOLVED_PRIOR_SESSION_POSITION")
