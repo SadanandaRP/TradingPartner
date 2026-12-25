@@ -167,6 +167,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                             "bars_evaluated": sum(x["diagnostics"]["bars_evaluated"] for x in combined),
                             "detail": f"Completed {symbol} ({completed}/{total_symbols})"})
         except Exception as exc:
+            if type(exc).__name__ == "_ResearchWindowClosed":
+                raise
             # Retry the complete replay sequentially; never return a partially
             # merged process-pool result. Preserve the original failure in report
             # diagnostics so Windows spawn/serialization faults remain visible.
