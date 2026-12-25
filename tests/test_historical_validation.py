@@ -119,7 +119,7 @@ def test_parameter_sensitivity_keeps_production_baseline_explicit():
         {"TCS": _intraday()}, {"TCS": _daily()}, {"TCS": ".05"}, _daily(-5)
     )
     assert result["baseline_threshold"] == "75"
-    assert set(result["thresholds"]) == {"70", "75", "80"}
+    assert set(result["thresholds"]) == {"70", "75", "80", "82"}
 
 
 def test_future_candle_does_not_change_prior_historical_decisions():
@@ -162,7 +162,7 @@ def test_parameter_sensitivity_reports_threshold_progress():
         progress_callback=events.append,
     )
     assert set(result["thresholds"]) == {"70", "75", "80"}
-    assert {event["threshold"] for event in events} == {70, 75, 80}
+    assert {event["threshold"] for event in events} == {70, 75, 80, 82}
 
 
 
