@@ -1,5 +1,6 @@
 """Mocked tests for the read-only FYERS streaming adapter."""
 from datetime import datetime
+import copy
 from zoneinfo import ZoneInfo
 import time
 import pytest
@@ -1516,3 +1517,80 @@ def test_snapshot_exposes_15m_source_chain_while_post_build_validation_is_runnin
             stream._CANDLE_VALIDATION_STATE.update(old_validation)
             stream._CANDLE_CONSTRUCTION_DIAGNOSTICS.clear()
             stream._CANDLE_CONSTRUCTION_DIAGNOSTICS.update(old_construction_diagnostics)
+
+
+
+def test_initial_15m_builder_pass_completes_with_symbol_isolated_failure(monkeypatch):
+    symbols = ("NSE:GOOD-EQ", "NSE:FAILED-EQ")
+    now = 1_800_000_000.0
+    saved_build = copy.deepcopy(stream._CANDLE_BUILD_STATE)
+    saved_validation = copy.deepcopy(stream._CANDLE_VALIDATION_STATE)
+    saved_candles = copy.deepcopy(stream._candles)
+    saved_boundaries = dict(stream._last_finalized_minute_boundary)
+    saved_retry_at = stream._DERIVED_CANDLE_RETRY_SCAN_AT
+    stopping_was_set = stream._stopping.is_set()
+    pipeline_was_set = stream._pipeline_stop.is_set()
+    stream._stopping.clear()
+    stream._pipeline_stop.clear()
+    try:
+        monkeypatch.setattr(stream, "_SYMBOLS", symbols)
+        monkeypatch.setattr(stream.time, "time", lambda: now)
+        monkeypatch.setattr(stream, "_finalize_completed_one_minute_bars", lambda *a, **k: [])
+        monkeypatch.setattr(stream, "_publish_completed_one_minute_store_rows", lambda *a, **k: None)
+        monkeypatch.setattr(stream, "_has_ready_derived_candle_work", lambda *a, **k: False)
+        monkeypatch.setattr(stream, "_rebuild_5m_candles_unlocked", lambda symbol: None)
+
+        def rebuild_15m(symbol):
+            if symbol == "NSE:FAILED-EQ":
+                raise RuntimeError("isolated symbol construction failure")
+
+        monkeypatch.setattr(stream, "_rebuild_15m_candles_unlocked", rebuild_15m)
+        monkeypatch.setattr(
+            stream, "_symbols_missing_usable_15m_candles",
+            lambda *a, **k: ["NSE:FAILED-EQ"],
+        )
+        monkeypatch.setattr(stream, "_request_candle_validation", lambda: None)
+        stream._CANDLE_BUILD_STATE.clear()
+        stream._CANDLE_BUILD_STATE.update(copy.deepcopy(saved_build))
+        stream._CANDLE_BUILD_STATE.update(
+            initial_pass_complete=False,
+            initial_15m_builder_pass_complete=False,
+            initial_15m_construction_complete=False,
+            initial_15m_construction_completed_at=None,
+            initial_pass_started_at=None,
+            timeframe_symbols_checked={"1m": 0, "5m": 0, "15m": 0},
+            timeframe_failures={"1m": 0, "5m": 0, "15m": 0},
+            last_pass_failed_symbols={"1m": [], "5m": [], "15m": []},
+        )
+        stream._CANDLE_VALIDATION_STATE.update(status="PENDING")
+        stream._candles.clear()
+        for symbol in symbols:
+            stream._candles[(symbol, 1)] = {
+                1_799_999_880: {
+                    "timestamp": 1_799_999_880,
+                    "source": "FYERS_SOCKET_1M",
+                    "complete": True,
+                }
+            }
+        stream._last_finalized_minute_boundary.clear()
+        stream._finalize_due_candles_locked()
+
+        assert stream._CANDLE_BUILD_STATE["initial_15m_builder_pass_complete"] is True
+        assert stream._CANDLE_BUILD_STATE["initial_15m_construction_complete"] is True
+        assert stream._CANDLE_BUILD_STATE["initial_15m_symbols_missing"] == ["NSE:FAILED-EQ"]
+        assert stream._CANDLE_BUILD_STATE["timeframe_symbols_checked"]["15m"] == 2
+        assert stream._CANDLE_BUILD_STATE["timeframe_failures"]["15m"] == 1
+    finally:
+        stream._CANDLE_BUILD_STATE.clear()
+        stream._CANDLE_BUILD_STATE.update(saved_build)
+        stream._CANDLE_VALIDATION_STATE.clear()
+        stream._CANDLE_VALIDATION_STATE.update(saved_validation)
+        stream._candles.clear()
+        stream._candles.update(saved_candles)
+        stream._last_finalized_minute_boundary.clear()
+        stream._last_finalized_minute_boundary.update(saved_boundaries)
+        stream._DERIVED_CANDLE_RETRY_SCAN_AT = saved_retry_at
+        if stopping_was_set:
+            stream._stopping.set()
+        if pipeline_was_set:
+            stream._pipeline_stop.set()
