@@ -81,8 +81,13 @@ def _job_window(job, now=None):
 
 
 def should_stop_research():
-    """Workers poll this between bounded units of work and yield at market open."""
+    """Current-session audit workers yield when the NSE market window closes."""
     return _WINDOW_CLOSED.is_set()
+
+
+def shutdown_requested():
+    """Tell all research workers to stop cooperatively during app shutdown."""
+    return _STOP.is_set()
 
 
 def queue_snapshot():
