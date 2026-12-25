@@ -15,6 +15,7 @@ def _install_feed_dependencies(monkeypatch, *, audit=None, store=None, quote_sto
             "overflow_latched": False, "last_error": None, "queue_depth": 0,
         },
         "candle_build_progress": {
+            "initial_15m_builder_pass_complete": True,
             "initial_15m_construction_complete": True,
             "initial_15m_construction_completed_at": 1798191000.0,
             "initial_15m_symbols_missing": [],
@@ -99,6 +100,7 @@ def test_data_feed_quality_blocks_until_initial_15m_construction_completes(monke
                 "overflow_latched": False, "last_error": None, "queue_depth": 0,
             },
             "candle_build_progress": {
+                "initial_15m_builder_pass_complete": False,
                 "initial_15m_construction_complete": False,
                 "initial_15m_construction_completed_at": None,
                 "initial_15m_symbols_missing": ["NSE:RELIANCE-EQ"],
@@ -111,6 +113,7 @@ def test_data_feed_quality_blocks_until_initial_15m_construction_completes(monke
     assert result["status"] == "DEGRADED"
     assert result["scanner_feed_status"] == "DEGRADED"
     assert result["live_feed_status"] == "DEGRADED"
+    assert result["initial_15m_builder_pass_complete"] is False
     assert result["initial_15m_construction_complete"] is False
     assert result["initial_15m_symbols_missing"] == ["NSE:RELIANCE-EQ"]
     assert "INITIAL_15M_CANDLE_CONSTRUCTION_NOT_COMPLETE" in result["scanner_feed_reason"]
