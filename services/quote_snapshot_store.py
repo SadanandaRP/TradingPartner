@@ -249,6 +249,7 @@ def _run() -> None:
     while not _STOP.is_set():
         try:
             from services.fyers_data_socket import quote_snapshot, depth_snapshot
+            cycle_errors = []
             for symbol in symbols:
                 if _STOP.is_set():
                     break
@@ -260,13 +261,17 @@ def _run() -> None:
                     if depth:
                         publish_depth(depth)
                 except Exception as exc:
-                    with _LOCK:
-                        _STATE["last_error"] = "QUOTE_READ_FAILED:" + type(exc).__name__
+                    cycle_errors.append(type(exc).__name__)
             with _LOCK:
                 _STATE["last_poll_at"] = time.time()
                 _STATE["poll_count"] += 1
-                if symbols and not str(_STATE.get("last_error") or "").startswith("QUOTE_READ_FAILED"):
-                    _STATE["last_error"] = None
+                if cycle_errors:
+                    _STATE["last_error"] = "QUOTE_READ_FAILED:" + ",".join(sorted(set(cycle_errors)))
+                elif symbols and not _STOP.is_set():
+                    # A clean completed cycle proves the previous per-symbol
+                    # read failure has recovered; do not leave a sticky error.
+                    if str(_STATE.get("last_error") or "").startswith("QUOTE_READ_FAILED"):
+                        _STATE["last_error"] = None
         except Exception as exc:
             with _LOCK:
                 _STATE["last_error"] = "POLL_FAILED:" + type(exc).__name__
