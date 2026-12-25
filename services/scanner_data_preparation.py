@@ -315,7 +315,11 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
     if not five_continuity["valid"] or not fifteen_continuity["valid"]:
         return {
             "status": "CANDLE_GAP_UNRESOLVED",
-            "reason": "CURRENT_SESSION_CANDLE_GAPS_UNRESOLVED",
+            "reason": (
+                "CURRENT_SESSION_CANDLE_GAPS_UNRESOLVED: "
+                f"5m_missing={five_continuity.get('missing_intervals', 0)}; "
+                f"15m_missing={fifteen_continuity.get('missing_intervals', 0)}"
+            ),
             "feed_generation": bundle.get("feed_generation"),
             "five_minute_continuity": five_continuity,
             "fifteen_minute_continuity": fifteen_continuity,
