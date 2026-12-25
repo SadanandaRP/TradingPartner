@@ -148,6 +148,18 @@ def run_research(period, progress=None, cancelled=None):
         daily_coverage_end = today - timedelta(days=1)
         required_daily_candles -= 1
     evaluation_session_set = set(evaluation_sessions)
+    covered_calendar_years = set()
+    if calendar.get("calendar_year") is not None:
+        covered_calendar_years.add(int(calendar["calendar_year"]))
+    covered_calendar_years.update(
+        int(str(day)[:4]) for day in holidays
+        if len(str(day)) >= 4 and str(day)[:4].isdigit()
+    )
+    required_calendar_years = (
+        set(range(evaluation_sessions[0].year, evaluation_sessions[-1].year + 1))
+        if evaluation_sessions else set()
+    )
+    missing_calendar_years = sorted(required_calendar_years - covered_calendar_years)
     observed_evaluation_sessions = [
         day for day in evaluation_sessions if day in set(available_sessions)
     ]
@@ -312,6 +324,7 @@ def run_research(period, progress=None, cancelled=None):
     coverage_complete = (
         len(observed_evaluation_sessions) >= sessions_target
         and not incomplete_symbols and index_daily_complete
+        and not missing_calendar_years
     )
     report_status = "COMPLETE" if coverage_complete else "PARTIAL"
     # Do not present recommendations from tiny samples as statistically supported.
@@ -359,6 +372,12 @@ def run_research(period, progress=None, cancelled=None):
                      "required_daily_candles": required_daily_candles,
                      "missing_sessions": index_daily_missing_dates,
                      "status": "AVAILABLE" if index_daily_complete else "PARTIAL",
+                 },
+                 "exchange_calendar_coverage": {
+                     "required_years": sorted(required_calendar_years),
+                     "covered_years": sorted(covered_calendar_years),
+                     "missing_years": missing_calendar_years,
+                     "status": "AVAILABLE" if not missing_calendar_years else "PARTIAL",
                  },
                  "coverage_note": "A report is COMPLETE only when the expected NSE evaluation sessions are present, every configured symbol has all 75 expected 5m bars in each session, and all required daily warm-up/evaluation sessions are present. Missing intervals are reported as gaps; provider history is never padded or synthesized."},
         "replay": _json_safe(replay.get("diagnostics", {})),
