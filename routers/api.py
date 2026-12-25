@@ -579,6 +579,7 @@ def data_feed_quality():
   from services.scanner_data_preparation import readiness_snapshot
   data_preparation = readiness_snapshot(
    list(WATCHLIST.values()), now_epoch=time.time(),
+   active_feed_generation=active_generation,
   )
  except Exception as exc:
   data_preparation = {
@@ -594,6 +595,8 @@ def data_feed_quality():
  snapshot.update({
   "status": "VALID" if scanner_valid else "DEGRADED",
   "scanner_feed_status": "VALID" if scanner_valid else "DEGRADED",
+  "scanner_pipeline_status": "VALID" if scanner_valid else "DEGRADED",
+  "scanner_feed_scope": "GLOBAL_TRANSPORT_AND_PIPELINE_HEALTH_ONLY",
   "live_feed_status": "VALID" if scanner_valid else "DEGRADED",
   "scanner_feed_reason": None if scanner_valid else "; ".join(reasons or ["CANDLE_STORE_FEED_NOT_READY"]),
   "feed_audit": audit,
