@@ -598,6 +598,21 @@ def _required_stage_statuses(row):
             "PASS" if baseline_status == "VALID" else
             ("FAIL" if baseline_status == "INVALID" else "NOT_CHECKED"),
         ),
+        "historical_session_continuity": explicit(
+            "historical_session_continuity",
+            "PASS" if row.get("history_continuity_status") == "VALID"
+            and row.get("rolling_seed_status") == "READY" else
+            ("FAIL" if row.get("history_continuity_status") in {"INVALID", "UNRESOLVED_GAPS"}
+             or row.get("rolling_seed_status") in {"INSUFFICIENT", "FAILED"} else "WAITING"),
+        ),
+        "rolling_indicator_history_seed": explicit(
+            "rolling_indicator_history_seed",
+            "PASS" if row.get("rolling_history_seed_status") == "READY"
+            and row.get("rolling_sync_status") == "SYNCED"
+            and row.get("rolling_indicator_status") == "READY" else
+            ("FAIL" if row.get("rolling_history_seed_status") in {"INSUFFICIENT", "FAILED"}
+             or row.get("rolling_indicator_status") in {"ERROR", "STORE_DEGRADED"} else "WAITING"),
+        ),
     }
 
 
@@ -622,6 +637,18 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
     now = time.time() if now_epoch is None else float(now_epoch)
     with _CACHE_LOCK:
         cached = {key: deepcopy(value) for key, value in _LATEST_PREPARATION.items()}
+    # Reconcile upstream snapshots at read time so readiness updates when
+    # preload or rolling-indicator work completes after scanner preparation.
+    try:
+        from services.scanner_history_preload import snapshot as history_snapshot
+        history_symbols = history_snapshot().get("symbols") or {}
+    except Exception:
+        history_symbols = {}
+    try:
+        from services.rolling_indicators import snapshot as rolling_snapshot
+        rolling_symbols = rolling_snapshot().get("symbols") or {}
+    except Exception:
+        rolling_symbols = {}
     rows = {}
     ready = []
     failures = {}
@@ -652,6 +679,66 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
         except (KeyError, TypeError, ValueError, OverflowError):
             invalid_timestamp = True
         item = {**row, "age_seconds": round(age, 2) if age is not None else None}
+        history_row = history_symbols.get(key) or {}
+        rolling_row = rolling_symbols.get(key) or {}
+        history_seed_status = str(history_row.get("rolling_seed_status") or "WAITING").upper()
+        history_continuity_status = str(history_row.get("intraday_history_continuity_status") or "NOT_CHECKED").upper()
+        if history_seed_status == "READY" and history_continuity_status == "VALID":
+            history_stage = {"status": "PASS", "reason": "HISTORICAL_SESSION_CONTINUITY_AND_ROLLING_SEED_VALID"}
+        elif history_seed_status in {"FAILED", "INSUFFICIENT"} or history_continuity_status in {"INVALID", "UNRESOLVED_GAPS"}:
+            history_stage = {
+                "status": "FAIL",
+                "reason": str(history_row.get("rolling_seed_error")
+                              or history_row.get("intraday_history_continuity_error")
+                              or "HISTORICAL_SESSION_CONTINUITY_OR_ROLLING_SEED_FAILED"),
+                "rolling_seed_status": history_seed_status,
+                "history_continuity_status": history_continuity_status,
+            }
+        else:
+            history_stage = {
+                "status": "WAITING",
+                "reason": str(history_row.get("rolling_seed_error")
+                              or "WAITING_FOR_HISTORICAL_SESSION_VALIDATION"),
+                "rolling_seed_status": history_seed_status,
+                "history_continuity_status": history_continuity_status,
+            }
+        rolling_history_seed_status = str(rolling_row.get("history_seed_status") or "WAITING").upper()
+        rolling_indicator_status = str(rolling_row.get("status") or "WAITING").upper()
+        rolling_sync_status = str(rolling_row.get("rolling_sync_status") or "NOT_PROCESSED").upper()
+        if (
+            rolling_history_seed_status == "READY"
+            and rolling_indicator_status == "READY"
+            and rolling_sync_status == "SYNCED"
+        ):
+            rolling_stage = {"status": "PASS", "reason": "ROLLING_INDICATORS_READY_AND_SYNCHRONIZED"}
+        elif rolling_history_seed_status in {"FAILED", "INSUFFICIENT"} or rolling_indicator_status in {"ERROR", "STORE_DEGRADED"}:
+            rolling_stage = {
+                "status": "FAIL",
+                "reason": str(rolling_row.get("history_seed_error")
+                              or rolling_row.get("readiness_reason")
+                              or rolling_row.get("last_error")
+                              or "ROLLING_INDICATOR_HISTORY_SEED_FAILED"),
+                "history_seed_status": rolling_history_seed_status,
+                "rolling_indicator_status": rolling_indicator_status,
+                "rolling_sync_status": rolling_sync_status,
+            }
+        else:
+            rolling_stage = {
+                "status": "WAITING",
+                "reason": str(rolling_row.get("readiness_reason")
+                              or "WAITING_FOR_SYNCHRONIZED_ROLLING_INDICATORS"),
+                "history_seed_status": rolling_history_seed_status,
+                "rolling_indicator_status": rolling_indicator_status,
+                "rolling_sync_status": rolling_sync_status,
+            }
+        item["history_continuity_status"] = history_continuity_status
+        item["rolling_seed_status"] = history_seed_status
+        item["rolling_history_seed_status"] = rolling_history_seed_status
+        item["rolling_indicator_status"] = rolling_indicator_status
+        item["rolling_sync_status"] = rolling_sync_status
+        item.setdefault("stages", {})
+        item["stages"]["historical_session_continuity"] = history_stage
+        item["stages"]["rolling_indicator_history_seed"] = rolling_stage
         try:
             row_generation = int(row.get("feed_generation") or 0)
             current_generation = int(active_feed_generation or 0)
