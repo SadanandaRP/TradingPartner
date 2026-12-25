@@ -26,12 +26,13 @@ def _positive_decimal(value, name):
         raise ValueError(f"{name} must be finite and greater than zero")
     return result
 
-def _validate_max_open_positions(value):
-    """Prevent callers from widening the configured Phase 1 two-slot limit."""
-    if (not isinstance(value, int) or isinstance(value, bool)
-            or not 1 <= value <= MAX_OPEN_POSITIONS):
-        raise ValueError(f"max_open_positions must be between 1 and {MAX_OPEN_POSITIONS}")
-    return value
+def _validate_max_open_positions(value=None):
+    """Return the central slot limit; reject caller-supplied overrides."""
+    if value is not None and (
+            not isinstance(value, int) or isinstance(value, bool)
+            or value != MAX_OPEN_POSITIONS):
+        raise ValueError("max_open_positions must match the configured paper position limit")
+    return MAX_OPEN_POSITIONS
 
 def _validate_quantity(value):
     """Validate share quantity shape; sizing and liquidity gates set its limit."""
@@ -123,7 +124,7 @@ def _fresh_open_position_unrealized_pnl(db, *, opened_since=None, quote_rows=Non
 
 def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,session_key=None,
                   tick_size=None,entry_metadata=None,quote_snapshot=None,
-                  require_market_session=False,max_open_positions=2,
+                  require_market_session=False,max_open_positions=None,
                   expected_trigger_bar_timestamp=None,expected_feed_generation=None):
     """Create a paper fill only after a final, serialized safety check.
 
