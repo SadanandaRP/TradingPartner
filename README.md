@@ -79,11 +79,11 @@ Indicator snapshots are diagnostic inputs, not independent entry authorization. 
 - Weekly P&L includes closed net results plus executable-side mark-to-market P&L and estimated exit charges for open positions. The weekly baseline and halt are persisted in SQLite; the 5% threshold warns without reducing risk, and the 8% halt blocks new entries until the next ISO week. Existing positions remain under guardian management.
 - Starting paper capital is read from `PAPER_STARTING_CAPITAL`; it has no silent code default. Configure it in the local `.env`.
 
-- `PAPER_MAX_OPEN_POSITIONS` is the environment-controlled paper slot limit (default 2). It accepts only 1 or 2; values above the Phase-1 hard ceiling or malformed values fail configuration loading. The validated `MAX_OPEN_POSITIONS` constant is the single policy value consumed by the preliminary risk API, strategy entry policy and serialized paper broker. Callers cannot widen or lower the limit with per-call overrides; all layers reject mismatched overrides. Restart the app after changing `.env`.
+- `PAPER_MAX_OPEN_POSITIONS` is the environment-controlled paper slot limit (default 2). It accepts only 1 or 2; values above the Phase-1 hard ceiling or malformed values fail configuration loading. The validated `MAX_OPEN_POSITIONS` constant is the single policy value consumed by the preliminary risk API, strategy entry policy and serialized paper broker. Callers cannot widen or lower the limit with per-call overrides; all layers reject mismatched overrides. The execution-policy rejection retains the stable `MAX_OPEN_POSITIONS_EXCEEDS_CONFIGURED_LIMIT` error identifier. CI includes parser, preliminary-risk, execution-policy and broker regression coverage for this setting. Restart the app after changing `.env`.
 - Structural stop distance is constrained to at least `max(ATR14, 0.45% of entry)` and at most 1.50% of entry. Both preliminary strategy risk validation and final broker validation enforce the symbol-specific distance; cost-inclusive position sizing and portfolio-risk checks remain separate.
 - Paper MIS sizing uses a simulated 4× maximum gross-notional multiplier. The 98% utilization cap applies to reserved margin, not gross notional. Daily security controls are sourced from the FYERS symbol master; broker-specific MIS margin and intraday changes to exchange surveillance/circuit conditions remain unverified.
 
-The paper guardian checks strategy-managed open positions every 5 seconds. It prefers fresh socket quote/depth and may use read-only REST quote/depth fallback when the socket snapshot is inadequate. A missing or invalid exit quote does not get replaced with a synthetic price.
+The paper guardian checks strategy-managed open positions every 5 seconds using detached Quote Snapshot Store observations. Routine guardian monitoring does not dispatch FYERS REST quote/depth requests. A missing or invalid exit quote does not get replaced with a synthetic price; unavailable or insufficient executable depth is handled according to the documented retry/fallback policy.
 
 ## Candle recovery
 
@@ -93,7 +93,11 @@ The paper guardian checks strategy-managed open positions every 5 seconds. It pr
 
 Current entry protections include 2% per-trade risk, 4% combined active stop risk, 6% daily loss, three daily losing trades, three consecutive losing trades, a 5% weekly warning and an 8% weekly new-entry halt. The consecutive-loss count spans sessions; it is separate from the weekly reset. Weekly halts do not liquidate existing positions.
 
-A persistent peak-equity drawdown circuit breaker is implemented in source with a configurable 10% default threshold, MTM/cost-aware equity and a final broker recheck; it remains **NOT RUNTIME-VERIFIED** until authorized tests and operational evidence are collected. The guardian also has an executable-side automatic target-hit close path. See [Strategy engine](docs/STRATEGY_ENGINE.md), [Architecture](docs/ARCHITECTURE.md) and [Paper validation](docs/PAPER_TRADING_VALIDATION.md).
+A persistent peak-equity drawdown circuit breaker is implemented in source with a configurable 10% default threshold, MTM/cost-aware equity and a final broker recheck; it remains **NOT RUNTIME-VERIFIED** until authorized tests and operational evidence are collected. A stored strategy target is a runway reference only; reaching it does not independently close a position. See [Strategy engine](docs/STRATEGY_ENGINE.md), [Architecture](docs/ARCHITECTURE.md) and [Paper validation](docs/PAPER_TRADING_VALIDATION.md).
+
+## Automated regression coverage
+
+The GitHub Actions paper-readiness workflow runs focused paper MIS/execution regressions before the broader test, coverage, scanner-performance and readiness stages. The focused command explicitly includes `tests/test_paper_risk_config.py` and `tests/test_risk_position_limit.py` alongside execution-policy and paper-broker limit tests. A failed focused stage prevents later readiness stages from running; a commit or documentation update is not evidence that CI passed. Check the latest [GitHub Actions run](https://github.com/SadanandaRP/TradingPartner/actions/workflows/tests.yml) for the current result.
 
 ## Evidence and release status
 
