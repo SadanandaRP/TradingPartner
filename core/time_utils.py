@@ -2,7 +2,7 @@
 from __future__ import annotations
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
-import math
+from decimal import Decimal, InvalidOperation
 
 UTC = timezone.utc
 IST = ZoneInfo("Asia/Kolkata")
@@ -38,16 +38,16 @@ def normalize_epoch_seconds(value) -> int:
     if value is None or isinstance(value, bool):
         raise ValueError("epoch timestamp is missing or invalid")
     try:
-        number = float(value)
-    except (TypeError, ValueError, OverflowError) as exc:
+        number = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError) as exc:
         raise ValueError("epoch timestamp must be numeric") from exc
-    if not math.isfinite(number) or number <= 0:
+    if not number.is_finite() or number <= 0:
         raise ValueError("epoch timestamp must be finite and positive")
-    if number > 10_000_000_000:
-        number /= 1000.0
-    if not MIN_EPOCH_SECONDS <= number < MAX_EPOCH_SECONDS:
+    if number > Decimal("10000000000"):
+        number /= Decimal("1000")
+    if not Decimal(MIN_EPOCH_SECONDS) <= number < Decimal(MAX_EPOCH_SECONDS):
         raise ValueError("epoch timestamp is outside supported 2000–2100 range")
-    if not number.is_integer():
+    if number != number.to_integral_value():
         raise ValueError("epoch timestamp must resolve to a whole second")
     return int(number)
 
