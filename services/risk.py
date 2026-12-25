@@ -416,7 +416,7 @@ def active_position_stop_risk(positions, *, include_details=False, quote_rows=No
 
 def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=None,side=None,
                      symbol=None,sector=None,liquidity_positions=None,observed_spread_bps=None,
-                     correlation_matrix=None,max_open_positions=MAX_OPEN_POSITIONS,
+                     correlation_matrix=None,max_open_positions=None,
                      daily_stats_override=None,tick_size=None,atr14=None):
     capital_missing = False
     if equity is not None:
@@ -438,9 +438,12 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     if capital_missing:
         reasons.append("PAPER_CAPITAL_NOT_CONFIGURED")
     if eq<=0 or e<=0 or sl<=0 or q<=0:reasons.append("INVALID_EQUITY_OR_ORDER")
-    if not isinstance(max_open_positions,int) or isinstance(max_open_positions,bool) or not 1<=max_open_positions<=4:
-        raise ValueError("max_open_positions must be between 1 and 4")
-    if len(real_positions)>=max_open_positions:reasons.append("MAX_SLOTS")
+    if (max_open_positions is not None
+            and (not isinstance(max_open_positions, int)
+                 or isinstance(max_open_positions, bool)
+                 or max_open_positions != MAX_OPEN_POSITIONS)):
+        raise ValueError("max_open_positions must match the configured paper position limit")
+    if len(real_positions)>=MAX_OPEN_POSITIONS:reasons.append("MAX_SLOTS")
     concentration=None
     if symbol and side in {"LONG","SHORT"} and eq>0 and q>0 and e>0:
         from risk.concentration_guard import assess_concentration
