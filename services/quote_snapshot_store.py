@@ -229,7 +229,10 @@ def snapshot() -> dict:
             "last_trade_timestamp": row.get("last_trade_timestamp"),
         })
     alive = bool(thread and thread.is_alive())
-    status = "RUNNING" if alive and fresh else "WAITING_FOR_QUOTES" if alive else "STOPPED"
+    if universe_error is not None:
+        status = "DEGRADED"
+    else:
+        status = "RUNNING" if alive and fresh else "WAITING_FOR_QUOTES" if alive else "STOPPED"
     equity_expected = len(expected) - len([x for x in _INDEX_SYMBOLS if x in expected])
     return {"status": status, "source": "FYERS_QUOTE_SNAPSHOT_STORE",
         "active_feed_generation": active_feed_generation,
