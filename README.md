@@ -47,6 +47,8 @@ The read-only API exposes FYERS connection status and quote endpoints under `/ap
 
 Startup preload is asynchronous: the worker is launched before the scanner worker, and symbols can continue warming after scanner startup. Index context and instrument metadata are checked separately from individual equity readiness.
 
+Global Data Feed Quality remains `DEGRADED` until the bucket builder reports `initial_15m_construction_complete=true` for the current feed generation. This is a one-time initial-construction barrier; after it completes, ongoing 5m/15m coverage remains a per-symbol candidate-readiness check and does not become a universe-wide transport gate. The API exposes the completion timestamp and any symbols still missing usable initial 15m construction.
+
 ## Canonical Candle Store
 
 `services/candle_store.py` is the single downstream source for completed 1m, 5m and 15m candles and their rolling indexes.
