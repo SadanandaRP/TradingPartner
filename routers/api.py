@@ -1166,7 +1166,9 @@ def socket_quotes():
    })
   connected=transport.get("connected") is True and store.get("worker_alive") is True
   return {
-   "status":"RUNNING" if connected and items else store.get("status","WAITING_FOR_QUOTES"),
+   "status":("DEGRADED" if store.get("universe_loaded") is not True
+             else "RUNNING" if connected and items
+             else store.get("status","WAITING_FOR_QUOTES")),
    "source":"FYERS_QUOTE_SNAPSHOT_STORE","upstream_source":"FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT",
    "connected":connected,"transport_connected":transport.get("transport_connected"),
    "recovery_required":transport.get("recovery_required"),
