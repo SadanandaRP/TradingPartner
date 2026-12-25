@@ -517,8 +517,8 @@ def assess_new_entry(qty,entry,stop,positions,equity=None,target_price=None,now=
     if active_risk_issues:reasons.append("OPEN_POSITION_RISK_DATA_MISSING")
     if total_active_risk>global_active_risk_cap:reasons.append("GLOBAL_ACTIVE_STOP_RISK_LIMIT")
     if risk_pct>RISK_PER_TRADE_PCT:reasons.append("PHASE_1_RISK_PER_TRADE")
-    # No fixed percentage stop-distance ceiling: position sizing, per-trade
-    # rupee risk, combined active stop-risk and net reward/risk govern eligibility.
+    # Symbol-specific stop distance is constrained above by the ATR/0.45% floor and
+    # configured 1.50% maximum; position sizing and cost-inclusive risk checks apply separately.
     rr=Decimal("0")
     if side is not None and side not in {"LONG","SHORT"}:reasons.append("INVALID_SIDE")
     if target_price is None:reasons.append("TARGET_REQUIRED")
