@@ -203,11 +203,6 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
     if not validation.get("valid"):
         return {"status": "CANDLE_INVALID", "reason": "FIVE_MINUTE_CANDLE_INTEGRITY_FAILED",
                 "validation": validation, "latest_timestamp": rows[-1].get("timestamp") if rows else None}
-    fresh, age = _freshness(rows, 5, observed_at, max_age_seconds)
-    if not fresh:
-        return {"status": "STALE", "reason": "COMPLETED_5M_FEED_STALE",
-                "latest_timestamp": rows[-1].get("timestamp") if rows else None,
-                "latest_age_seconds": age, "checked_at": observed_at.isoformat()}
     try:
         bundle = strategy_candle_bundle(
             symbol, None, now=observed_at, include_volume_diagnostics=True,
@@ -226,19 +221,8 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
         return {"status": "FEED_SYNC_FAILED",
                 "reason": "CANDLE_STORE_AND_SOCKET_FEED_GENERATIONS_DIFFER",
                 "feed_generation": bundle_generation, "feed_sync": bundle}
-    m15 = _completed(bundle.get("candles_15m"), 15, observed_at)
-    m15_fresh, m15_age = _freshness(m15, 15, observed_at, 1200.0)
-    if not m15_fresh:
-        return {
-            "status": "FIFTEEN_MINUTE_STALE",
-            "reason": "COMPLETED_15M_FEED_STALE",
-            "feed_generation": bundle.get("feed_generation"),
-            "latest_15m_timestamp": m15[-1].get("timestamp") if m15 else None,
-            "latest_15m_age_seconds": m15_age,
-            "maximum_age_seconds": 1200.0,
-            "feed_sync": bundle,
-        }
     local_session_date = epoch_ist_date(observed_at.timestamp())
+    m15 = _completed(bundle.get("candles_15m"), 15, observed_at)
     live_5m_rows = [
         row for row in (bundle.get("candles_5m") or [])
         if epoch_ist_date(row.get("timestamp")) == local_session_date
@@ -251,8 +235,47 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
         and row.get("source") == "LOCAL_5M_AGGREGATION"
         and row.get("all_constituents_socket_observed") is True
     ]
-    five_continuity = _observed_series_continuity(live_5m_rows, 5)
-    fifteen_continuity = _observed_series_continuity(live_15m_rows, 15)
+    fresh, age = _freshness(live_5m_rows, 5, observed_at, max_age_seconds)
+    if not fresh:
+        return {
+            "status": "STALE",
+            "reason": "CANONICAL_CURRENT_SESSION_5M_STALE_OR_UNAVAILABLE",
+            "latest_timestamp": live_5m_rows[-1].get("timestamp") if live_5m_rows else None,
+            "latest_age_seconds": age,
+            "checked_at": observed_at.isoformat(),
+            "feed_sync": bundle,
+        }
+    if not live_15m_rows:
+        return {
+            "status": "FIFTEEN_MINUTE_CONSTRUCTION_WAITING",
+            "reason": "NO_CANONICAL_CURRENT_SESSION_15M_CANDLE",
+            "feed_generation": bundle.get("feed_generation"),
+            "latest_15m_timestamp": None,
+            "feed_sync": bundle,
+        }
+    m15_fresh, m15_age = _freshness(live_15m_rows, 15, observed_at, 1200.0)
+    if not m15_fresh:
+        return {
+            "status": "FIFTEEN_MINUTE_STALE",
+            "reason": "CANONICAL_CURRENT_SESSION_15M_STALE",
+            "feed_generation": bundle.get("feed_generation"),
+            "latest_15m_timestamp": live_15m_rows[-1].get("timestamp"),
+            "latest_15m_age_seconds": m15_age,
+            "maximum_age_seconds": 1200.0,
+            "feed_sync": bundle,
+        }
+    # Validate the merged current-session series so the boundary between
+    # provider-history warm-up and socket-built candles cannot hide a gap.
+    current_session_5m_rows = [
+        row for row in (bundle.get("candles_5m") or [])
+        if epoch_ist_date(row.get("timestamp")) == local_session_date
+    ]
+    current_session_15m_rows = [
+        row for row in m15
+        if epoch_ist_date(row.get("timestamp")) == local_session_date
+    ]
+    five_continuity = _observed_series_continuity(current_session_5m_rows, 5)
+    fifteen_continuity = _observed_series_continuity(current_session_15m_rows, 15)
     if not five_continuity["valid"] or not fifteen_continuity["valid"]:
         return {
             "status": "CANDLE_GAP_UNRESOLVED",
