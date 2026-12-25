@@ -66,6 +66,7 @@ _lifecycle_lock = threading.RLock()
 _socket = None
 _thread = None
 _ACTIVE_SOCKET_INSTANCE_ID = 0
+_CALLBACK_INSTANCE_LOCK = threading.Lock()
 _quotes: dict[str, dict] = {}
 _depth_quotes: dict[str, dict] = {}
 _candles: dict[tuple[str, int], dict[int, dict]] = {}
@@ -3802,25 +3803,26 @@ def _on_message(message, *, socket_instance_id=None):
                 or _stopping.is_set() or _pipeline_stop.is_set()):
             return
 
-        callback_at = time.time()
-        # These scalar assignments are intentionally lock-free: the SDK
-        # callback must never wait behind candle construction or validation.
-        # _on_close / terminal worker exit can still supersede this state.
-        _state["last_transport_callback_at"] = callback_at
-        recovering = bool(
-            _state.get("recovery_required") or _state.get("reconnect_gap_detected")
-        )
-        if recovering or _socket_diagnostics.get("last_connect_at") is None:
-            # SDKs may omit an initial or resumed on_connect callback.
-            # Timestamp the first observed transport callback conservatively;
-            # recovery latches remain owned by post-connect setup.
-            _socket_diagnostics["last_connect_at"] = callback_at
-        _state["connected"] = True
-        _state["status"] = "DEGRADED" if recovering else "CONNECTED"
-        if recovering:
-            # Do not perform reset/subscription work in the SDK callback.
-            # The helper coalesces this with a possibly concurrent on_connect.
-            _schedule_post_connect_setup(_socket)
+        # Serialize only the brief transport-state update against start/stop.
+        # This lock is never held by tick parsing, aggregation, or candle storage.
+        if not _CALLBACK_INSTANCE_LOCK.acquire(blocking=False):
+            return
+        try:
+            if socket_instance_id != _ACTIVE_SOCKET_INSTANCE_ID:
+                return
+            callback_at = time.time()
+            _state["last_transport_callback_at"] = callback_at
+            recovering = bool(
+                _state.get("recovery_required") or _state.get("reconnect_gap_detected")
+            )
+            if recovering or _socket_diagnostics.get("last_connect_at") is None:
+                _socket_diagnostics["last_connect_at"] = callback_at
+            _state["connected"] = True
+            _state["status"] = "DEGRADED" if recovering else "CONNECTED"
+            if recovering:
+                _schedule_post_connect_setup(_socket)
+        finally:
+            _CALLBACK_INSTANCE_LOCK.release()
 
         if isinstance(message, dict):
             payload = dict(message)
@@ -4063,8 +4065,9 @@ def _start_fyers_data_socket():
         return snapshot()
     # Fence callbacks from any previously detached SDK object before resetting.
     with _LOCK:
-        _ACTIVE_SOCKET_INSTANCE_ID += 1
-        socket_instance_id = _ACTIVE_SOCKET_INSTANCE_ID
+        with _CALLBACK_INSTANCE_LOCK:
+            _ACTIVE_SOCKET_INSTANCE_ID += 1
+            socket_instance_id = _ACTIVE_SOCKET_INSTANCE_ID
     # Every app/socket start begins a new live-candle generation. Disk rows
     # remain untouched, but only newly observed socket ticks can build local bars.
     _reset_active_candle_state_for_startup()
@@ -4176,7 +4179,8 @@ def _stop_fyers_data_socket():
     # Do not let a callback holding the data lock stall FastAPI shutdown.
     acquired = _LOCK.acquire(timeout=0.05)
     try:
-        _ACTIVE_SOCKET_INSTANCE_ID += 1
+        with _CALLBACK_INSTANCE_LOCK:
+            _ACTIVE_SOCKET_INSTANCE_ID += 1
         socket, worker = _socket, _thread
         _socket = None
         _thread = None
@@ -4190,15 +4194,23 @@ def _stop_fyers_data_socket():
             _last_observation_timestamp.clear()
             _state.update(status="STOPPED", connected=False, symbols_seen=0,
                           recovery_required=False)
+            _state["feed_generation"] = int(_state.get("feed_generation") or 0) + 1
         else:
             # Best-effort scalar status only; leave shared collections for the
             # callback holding the lock rather than mutating them concurrently.
             _state["status"] = "STOPPED"
             _state["connected"] = False
             _state["recovery_required"] = False
+            _state["feed_generation"] = int(_state.get("feed_generation") or 0) + 1
+        disconnected_generation = int(_state.get("feed_generation") or 0)
     finally:
         if acquired:
             _LOCK.release()
+    try:
+        from services.quote_snapshot_store import invalidate_feed_generation
+        invalidate_feed_generation(disconnected_generation)
+    except Exception:
+        _logger.exception("Quote Snapshot Store generation invalidation failed during socket stop.")
 
     if socket is not None:
         def request_socket_close():

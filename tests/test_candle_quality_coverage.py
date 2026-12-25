@@ -4,8 +4,10 @@ from routers.api import _candle_quality_coverage
 def _frame(*, age=30, quality="VALID", coverage="COMPLETE", provenance="OBSERVED"):
     return {
         "completed_candles": 1,
-        "latest_completed_age_seconds": age,
-        "latest_quality": {
+        "socket_completed_candles": 1,
+        "latest_observed_age_seconds": age,
+        "all_constituents_socket_observed": True,
+        "latest_socket_quality": {
             "price_quality": quality,
             "coverage_status": coverage,
             "source_provenance": provenance,
@@ -35,9 +37,9 @@ def test_candle_coverage_separates_presence_recentness_and_continuity():
         },
         "C": {
             "candles": {
-                "1m": {"completed_candles": 0},
-                "5m": {"completed_candles": 0},
-                "15m": {"completed_candles": 0},
+                "1m": {"completed_candles": 0, "socket_completed_candles": 0},
+                "5m": {"completed_candles": 0, "socket_completed_candles": 0},
+                "15m": {"completed_candles": 0, "socket_completed_candles": 0},
             },
             "local_1m_session_continuity": {
                 "recent_expected_minutes": 0, "recent_missing_minutes": 0,
@@ -91,7 +93,7 @@ def test_derived_continuity_requires_observed_complete_source_chain():
         "A": {
             "candles": {"5m": {
                 **_frame(),
-                "latest_quality": {
+                "latest_socket_quality": {
                     "price_quality": "VALID",
                     "coverage_status": "COMPLETE",
                     "source_provenance": "OBSERVED",

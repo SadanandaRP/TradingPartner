@@ -127,7 +127,7 @@ def test_data_feed_quality_blocks_until_initial_15m_construction_completes(monke
     assert result["initial_15m_builder_pass_complete"] is False
     assert result["initial_15m_construction_complete"] is False
     assert result["initial_15m_symbols_missing"] == ["NSE:RELIANCE-EQ"]
-    assert "INITIAL_15M_CANDLE_CONSTRUCTION_NOT_COMPLETE" in result["scanner_feed_reason"]
+    assert "INITIAL_15M_BUILDER_PASS_NOT_COMPLETE" in result["scanner_feed_reason"]
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 

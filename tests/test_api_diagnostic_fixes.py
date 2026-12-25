@@ -10,13 +10,13 @@ def test_data_preparation_cache_is_invalidated_when_candle_store_generation_chan
     from services import scanner_data_preparation as preparation
     from services import candle_store
 
-    preparation._CURRENT_FEED_GENERATION = "generation-a"
+    preparation._CURRENT_FEED_GENERATION = "1"
     preparation._PREPARED.clear()
     preparation._VOLUME_BASELINE_CACHE.clear()
-    preparation._PREPARED[("NSE:RELIANCE-EQ", "100", "generation-a", (), None)] = {
+    preparation._PREPARED[("NSE:RELIANCE-EQ", "100", "1", (), None)] = {
         "status": "VALID",
     }
-    preparation._VOLUME_BASELINE_CACHE[("NSE:RELIANCE-EQ", "generation-a")] = {
+    preparation._VOLUME_BASELINE_CACHE[("NSE:RELIANCE-EQ", "1")] = {
         "status": "VALID",
     }
     monkeypatch.setattr(candle_store, "read_bundle", lambda *args, **kwargs: {
@@ -27,12 +27,12 @@ def test_data_preparation_cache_is_invalidated_when_candle_store_generation_chan
 
     result = preparation._prepare_intraday_feed(
         "NSE:RELIANCE-EQ", [], datetime.now(timezone.utc),
-        feed_generation="generation-b",
+        feed_generation=2,
     )
 
     assert result["status"] == "FEED_SYNC_FAILED"
     assert result["reason"] == "CANDLE_STORE_NOT_RUNNING"
-    assert preparation._CURRENT_FEED_GENERATION == "generation-b"
+    assert preparation._CURRENT_FEED_GENERATION == "2"
     assert preparation._PREPARED == {}
     assert preparation._VOLUME_BASELINE_CACHE == {}
 

@@ -489,6 +489,9 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
                     else pullback_high + D("0.5") * atr14)
         stop_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
         expected_stop = (raw_stop / tick).to_integral_value(rounding=stop_rounding) * tick
+        if ((side == "LONG" and expected_stop >= entry)
+                or (side == "SHORT" and expected_stop <= entry) or expected_stop <= 0):
+            raise ValueError("STOP_NOT_BEYOND_SETUP_INVALIDATION")
         from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
         minimum_stop_distance = max(
             atr14,
