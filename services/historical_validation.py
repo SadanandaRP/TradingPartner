@@ -120,6 +120,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "bars_seen": 0, "bars_evaluated": 0,
                    "evaluation_bars_seen": 0, "evaluation_setup_evaluations": 0,
                    "setup_status_counts": {}, "setup_failure_counts": {},
+                   "prefilter_rejections": {}, "evaluation_dispositions": {},
                    "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "PER_SIGNAL_POINT_IN_TIME",
                    "regime_proxy_method": "PREVIOUS_COMPLETED_NSE_DAILY_SESSIONS_ONLY"}
@@ -169,7 +170,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             diagnostics["symbols_valid"] += diag["symbols_valid"]
             for key in ("bars_seen", "evaluation_bars_seen", "evaluation_setup_evaluations"):
                 diagnostics[key] += diag.get(key, 0)
-            for key in ("setup_status_counts", "setup_failure_counts"):
+            for key in ("setup_status_counts", "setup_failure_counts", "prefilter_rejections", "evaluation_dispositions"):
                 for label, count in diag.get(key, {}).items():
                     diagnostics[key][label] = diagnostics[key].get(label, 0) + count
             diagnostics["bars_evaluated"] += diag["bars_evaluated"]
@@ -184,6 +185,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "signals_scoring_80": sum(1 for row in signals if dec(row.get("score", 0)) >= 80),
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
+            "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
+            "evaluation_dispositions": dict(diagnostics["evaluation_dispositions"]),
+            "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
+            "evaluation_bars_unaccounted": diagnostics["evaluation_bars_seen"] - sum(diagnostics["evaluation_dispositions"].values()),
         }
         if progress_callback:
             progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": None,
@@ -231,6 +236,14 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         prefix15 = []
         session_rows = []
         active_session = None
+        def reject_evaluation_bar(reason):
+            if is_evaluation_bar:
+                diagnostics["prefilter_rejections"][reason] = (
+                    diagnostics["prefilter_rejections"].get(reason, 0) + 1
+                )
+                diagnostics["evaluation_dispositions"][reason] = (
+                    diagnostics["evaluation_dispositions"].get(reason, 0) + 1
+                )
         session_high = None
         session_low = None
         for i, candle in enumerate(rows):
@@ -256,7 +269,11 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 completed_15m = aggregate_15m(prefix[-3:])
                 if completed_15m:
                     prefix15.extend(completed_15m)
-            if i < 40 or len(session_rows) < 5:
+            if i < 40:
+                reject_evaluation_bar("INDICATOR_WARMUP")
+                continue
+            if len(session_rows) < 5:
+                reject_evaluation_bar("SESSION_WARMUP")
                 continue
             context = session_context[session_date]
             if context is None:
@@ -264,6 +281,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 daily_context = _daily_context(prior_daily, session_date)
                 if daily_context is None:
                     session_context[session_date] = False
+                    reject_evaluation_bar("DAILY_CONTEXT_UNAVAILABLE")
                     continue
                 adr_abs, obstacles = daily_context
                 index_asof = _daily_before(index_daily, session_date)
@@ -272,6 +290,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 rs5 = relative_strength_score(prior_daily, index_asof, 5)
                 if rs20 is None or rs5 is None:
                     session_context[session_date] = False
+                    reject_evaluation_bar("RELATIVE_STRENGTH_UNAVAILABLE")
                     continue
                 adr_pct = sum(((dec(x["high"]) - dec(x["low"])) / dec(x["close"]) * 100
                                for x in prior_daily[-14:]), Decimal(0)) / Decimal(14)
@@ -289,21 +308,28 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 }
                 session_context[session_date] = context
             if context is False:
+                reject_evaluation_bar("DAILY_SESSION_CONTEXT_REJECTED")
                 continue
             if len(prefix15) < 30:
+                reject_evaluation_bar("15M_CONTEXT_WARMUP")
                 continue
             current_close = dec(candle["close"])
             day_range = session_high - session_low
             if not Decimal("150") <= current_close <= Decimal("3500"):
+                reject_evaluation_bar("PRICE_OUTSIDE_150_3500")
                 continue
             if context["average_turnover"] < Decimal("50000000"):
+                reject_evaluation_bar("AVERAGE_TURNOVER_BELOW_5CR")
                 continue
             if context["adr_pct"] < Decimal("1.5"):
+                reject_evaluation_bar("ADR_BELOW_1_5_PERCENT")
                 continue
             if context["gap_pct"] > max(Decimal("3.5"), Decimal("2") * context["adr_pct"]):
+                reject_evaluation_bar("OPENING_GAP_EXCEEDS_LIMIT")
                 continue
             tod_rvol = time_of_day_relative_volume(prefix, lookback=20)
             if tod_rvol is None:
+                reject_evaluation_bar("TIME_OF_DAY_RVOL_UNAVAILABLE")
                 continue
             spread = Decimal(".08")
             turnover_component = min(Decimal(100), context["average_turnover"] / Decimal("50000000") * 100)
@@ -311,6 +337,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             liquidity = turnover_component * Decimal(".70") + spread_component * Decimal(".30")
             if is_evaluation_bar:
                 diagnostics["evaluation_setup_evaluations"] += 1
+                diagnostics["evaluation_dispositions"]["SETUP_EVALUATED"] = (
+                    diagnostics["evaluation_dispositions"].get("SETUP_EVALUATED", 0) + 1
+                )
             result = evaluate_setup(
                 symbol, prefix, prefix15, tick_size=tick, obstacles=context["obstacles"],
                 adr_abs=context["adr_abs"], day_range=day_range, day_open=context["day_open"],
