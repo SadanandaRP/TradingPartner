@@ -457,7 +457,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                                 "costs":str(costs),"charge_breakdown":charge_breakdown,
                                 "net_pnl":str(net),"exit_reason":"TRAILING_STOP_SAME_BAR"})
                             open_trades.remove(position)
-            open_unrealized = unrealized_net_pnl()
+        open_unrealized = unrealized_net_pnl()
         marked_equity = equity + open_unrealized
         equity_curve.append({"timestamp":ts,"bar_end_timestamp":int(bar_end.timestamp()),
             "equity":str(marked_equity),"realized_equity":str(equity),
