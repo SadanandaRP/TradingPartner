@@ -130,7 +130,7 @@ The final serialized broker transaction independently rechecks the latest socket
 
 The layer review is a source-level inspection, not an end-to-end runtime certification. The active live candle-construction design is bucket-based: the protected socket-owned 1m rows are grouped into exact closed 5m buckets, then committed 5m Candle Store rows are grouped into exact closed 15m buckets. Socket callback/message queues remain for transport ingestion; they are not the removed event-driven 5m/15m aggregation architecture. The separate event-driven candle aggregation worker is not part of the active architecture. Rolling indicators poll Candle Store rather than receiving builder snapshots. Socket callbacks, tick parsing/processing and 1m construction remain protected.
 
-Known release limitations remain explicit: peak-equity drawdown and target-hit exit controls are now present in source but still require authorized regression tests and operational evidence. Automatic-paper depth/quote behavior also needs runtime reconciliation. Source presence is not release verification.
+Known release limitations remain explicit: the peak-equity drawdown control is present in source but still requires authorized regression tests and operational evidence. There is no target-hit exit control: a stored reference target does not close a position; the 2R requirement is entry runway only. Automatic-paper depth/quote behavior also needs runtime reconciliation. Source presence is not release verification.
 
 
 ## 2R runway and executable-price contract
