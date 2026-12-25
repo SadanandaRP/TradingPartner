@@ -48,6 +48,21 @@ def _update(**values):
         _STATE["heartbeat_at"] = datetime.now(timezone.utc).isoformat()
 
 
+def _publish_partial_result(section, **values):
+    """Atomically publish completed research sections without completing the run."""
+    with _LOCK:
+        partial = dict(_STATE.get("result") or {})
+        partial.update(values)
+        sections = list(partial.get("available_sections") or [])
+        if section not in sections:
+            sections.append(section)
+        partial["available_sections"] = sections
+        partial["is_partial"] = True
+        partial.setdefault("created_at", datetime.now(timezone.utc).isoformat())
+        _STATE["result"] = partial
+        _STATE["heartbeat_at"] = datetime.now(timezone.utc).isoformat()
+
+
 
 def _expected_nse_sessions(end_date, holidays, count):
     holiday_dates = {str(value) for value in (holidays or [])}
@@ -217,6 +232,17 @@ def _run():
                 history_failures["daily"][symbol] = str(exc)[:240]
                 daily_by_symbol[symbol] = []
             completed_requests += 1
+            _publish_partial_result(
+                "history_loading",
+                history_progress={
+                    "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
+                    "daily_symbols_expected": len(symbols),
+                    "intraday_symbols_loaded": sum(bool(value) for value in candles_by_symbol.values()),
+                    "intraday_symbols_expected": len(symbols),
+                    "daily_failures": dict(history_failures["daily"]),
+                    "intraday_5m_failures": dict(history_failures["intraday_5m"]),
+                },
+            )
         for symbol in symbols:
             _check_research_window()
             _update(stage="INTRADAY_HISTORY", progress=int(completed_requests / expected * 70),
@@ -247,6 +273,17 @@ def _run():
                 candles_by_symbol[symbol] = []
             completed_requests += 1
             _update(symbols_loaded=sum(bool(value) for value in candles_by_symbol.values()))
+            _publish_partial_result(
+                "history_loading",
+                history_progress={
+                    "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
+                    "daily_symbols_expected": len(symbols),
+                    "intraday_symbols_loaded": sum(bool(value) for value in candles_by_symbol.values()),
+                    "intraday_symbols_expected": len(symbols),
+                    "daily_failures": dict(history_failures["daily"]),
+                    "intraday_5m_failures": dict(history_failures["intraday_5m"]),
+                },
+            )
         candles_by_symbol, candle_session_diagnostics = filter_nse_session_candles(
             {symbol: rows for symbol, rows in candles_by_symbol.items() if rows}, nse_holidays
         )
@@ -280,6 +317,26 @@ def _run():
         if valid_intraday_symbols == 0:
             raise RuntimeError("NO_COMPLETE_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
         _update(symbols_loaded=valid_intraday_symbols)
+        _publish_partial_result(
+            "history_coverage",
+            universe=symbols,
+            history_coverage={
+                "symbols_expected": len(symbols),
+                "daily_symbols_loaded": sum(_daily_history_is_ready(
+                    value, as_of_date=local_date, holidays=nse_holidays
+                ) for value in daily_by_symbol.values()),
+                "intraday_5m_symbols_loaded": intraday_symbols_with_data,
+                "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
+                "intraday_5m_coverage_start": history_start_date.isoformat(),
+                "intraday_5m_coverage_end": local_date.isoformat(),
+                "intraday_5m_by_symbol": intraday_5m_coverage,
+                "intraday_5m_gap_symbols": coverage_gap_symbols,
+                "daily_failures": dict(history_failures["daily"]),
+                "intraday_5m_failures": dict(history_failures["intraday_5m"]),
+                "status": "PARTIAL" if history_failures["daily"] or history_failures["intraday_5m"] or coverage_gap_symbols else "IN_PROGRESS",
+            },
+            intraday_session_filter=candle_session_diagnostics,
+        )
         _check_research_window()
         _update(stage="INDEX_CONTEXT", progress=72,
                 detail=("Loading completed NIFTY daily context · excluded "
@@ -333,6 +390,16 @@ def _run():
             "diagnostics": {**replay_at_70["diagnostics"], "signals": len(baseline_signals),
                             "sensitivity_replay_passes": 1},
         }
+        _publish_partial_result(
+            "point_in_time_replay",
+            point_in_time_replay={
+                "method": replay.get("method"),
+                "diagnostics": replay.get("diagnostics", {}),
+                "limitations": replay.get("limitations", []),
+                "signal_count": len(replay.get("signals", [])),
+                "signal_samples": replay.get("signals", [])[:50],
+            },
+        )
         _check_research_window()
         _update(stage="TRADE_SIMULATION", progress=86,
                 detail="Simulating next-bar entries, costs, stop/target and EOD exits")
@@ -353,6 +420,13 @@ def _run():
         strategy_diagnostics = run_strategy_diagnostics(
             candles_by_symbol, baseline_signals, baseline_result=backtest
         )
+        _publish_partial_result(
+            "trade_simulation",
+            backtest={key: value for key, value in backtest.items()
+                      if key not in {"trades", "equity_curve"}},
+            regime_breakdown=regime,
+            strategy_diagnostics=strategy_diagnostics,
+        )
         _check_research_window()
         _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=93,
                 detail="Running score-threshold sensitivity and paper-ledger comparison")
@@ -360,6 +434,16 @@ def _run():
             _check_research_window()
             threshold_index = int(info.get("threshold_index", 1))
             progress = 93 + int(min(1.0, max(0.0, (threshold_index - 1) / 3)) * 5)
+            if info.get("threshold_results") is not None:
+                _publish_partial_result(
+                    "parameter_sensitivity",
+                    parameter_sensitivity={
+                        "baseline_threshold": "75",
+                        "thresholds": info["threshold_results"],
+                        "replay_passes": 1,
+                        "status": "IN_PROGRESS",
+                    },
+                )
             _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=progress,
                     detail=info.get("detail") or "Calculating score-threshold sensitivity",
                     sensitivity_threshold=info.get("threshold"),
@@ -370,6 +454,10 @@ def _run():
         sensitivity = parameter_sensitivity(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
             progress_callback=sensitivity_progress, replay_at_70=replay_at_70
+        )
+        _publish_partial_result(
+            "parameter_sensitivity",
+            parameter_sensitivity={**sensitivity, "status": "COMPLETE"},
         )
         # Reconcile each replay entry against contemporaneous scanner-cycle journal evidence.
         # Absence of a detailed cycle/outcome is reported as unknown, never as NO_SIGNAL.
@@ -476,6 +564,11 @@ def _run():
             "warning": "Scanner journal evidence is observational. Missing historical records are UNKNOWN, not proof the scanner failed. Development versions and configuration may differ from the replay.",
         }
         paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
+        _publish_partial_result(
+            "scanner_reconciliation",
+            scanner_reconciliation=scanner_reconciliation,
+            paper_comparison=paper_compare,
+        )
         replay_skipped_symbols = replay.get("diagnostics", {}).get("symbols_skipped", {})
         coverage_partial = bool(
             history_failures["daily"] or history_failures["intraday_5m"]
@@ -635,6 +728,11 @@ def _run():
                 " REPLAY SYMBOLS SKIPPED: see history_coverage.symbols_skipped_by_replay; "
                 "the overall result is PARTIAL and must not be interpreted as full-universe validation."
             )
+        result["available_sections"] = [
+            "history_loading", "history_coverage", "point_in_time_replay",
+            "trade_simulation", "parameter_sensitivity", "scanner_reconciliation",
+        ]
+        result["is_partial"] = False
         _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,
                 stage="PARTIAL" if coverage_partial else "COMPLETE",
                 completed_at=datetime.now(timezone.utc).isoformat(),
