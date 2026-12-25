@@ -779,6 +779,8 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
         if is_ready:
             ready.append(key)
         else:
+            if item.get("status") == "READY" and stage_failures:
+                item["status"] = "NOT_READY"
             if generation_unavailable:
                 reason = "ACTIVE_FEED_GENERATION_UNAVAILABLE"
             elif generation_mismatch:
