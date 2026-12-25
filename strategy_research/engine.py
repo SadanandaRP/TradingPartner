@@ -357,6 +357,8 @@ def run_research(period, progress=None, cancelled=None):
         backtest = {"net_pnl_total": "0"}
         two_r_summary = {"status": "NOT_RUN_INCOMPLETE_HISTORY"}
 
+    replay_at_70 = replay
+    research_entry_windows = ((time(9, 45), time(14, 45)),)
     wins = [trade for trade in trades if Decimal(str(trade.get("net_pnl", 0))) > 0]
     net_rs = [Decimal(str(trade.get("realised_r", 0))) for trade in trades]
     total_net = Decimal(str(backtest.get("net_pnl_total", "0")))
@@ -443,10 +445,15 @@ def run_research(period, progress=None, cancelled=None):
         "regimes": _json_safe(regime_breakdown(trades)),
         "two_r_before_initial_stop": _json_safe(two_r_summary),
         
-        "sensitivity": _json_safe(parameter_sensitivity(
-            intraday, daily, master["tick_sizes"], index_daily,
-            replay_at_70=replay_at_70, entry_windows=research_entry_windows,
-        )),
+        "sensitivity": _json_safe(
+            parameter_sensitivity(
+                intraday, daily, master["tick_sizes"], index_daily,
+                replay_at_70=replay_at_70, entry_windows=research_entry_windows,
+            ) if coverage_complete else {
+                "status": "NOT_RUN_INCOMPLETE_HISTORY",
+                "reason": "Parameter sensitivity is disabled until required history coverage is complete.",
+            }
+        ),
         "execution_diagnostics": _json_safe({
             "open_at_end": backtest.get("open_at_end"),
             "unresolved_overnight": backtest.get("unresolved_overnight"),
@@ -473,5 +480,9 @@ def run_research(period, progress=None, cancelled=None):
         },
         "generated_at": datetime.now(IST).isoformat(),
     }
-    update("COMPLETE", 100, "Research completed; see coverage and methodology limitations")
+    update(
+        "COMPLETE", 100,
+        "Research completed with full coverage." if coverage_complete
+        else "Coverage report completed; replay and sensitivity were blocked because history is incomplete.",
+    )
     return _json_safe(result)
