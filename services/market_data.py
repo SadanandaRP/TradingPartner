@@ -452,11 +452,17 @@ def validate_executable_exit_quote(snapshot: dict, *, symbol: str, side: str,
                 parsed = []
                 for level in levels:
                     try:
-                        size = int(level.get("size") or 0)
-                    except (AttributeError, TypeError, ValueError, OverflowError):
-                        reasons.append("EXIT_DEPTH_LEVEL_INVALID")
-                        continue
-                    if size < 0:
+                        raw_size = level.get("size")
+                        if raw_size is None:
+                            raw_size = level.get("volume")
+                        if isinstance(raw_size, bool):
+                            raise ValueError("boolean depth size")
+                        size_decimal = Decimal(str(raw_size if raw_size is not None else 0))
+                        if (not size_decimal.is_finite() or size_decimal < 0
+                                or size_decimal != size_decimal.to_integral_value()):
+                            raise ValueError("depth size must be a non-negative whole number")
+                        size = int(size_decimal)
+                    except (AttributeError, InvalidOperation, TypeError, ValueError, OverflowError):
                         reasons.append("EXIT_DEPTH_LEVEL_INVALID")
                         continue
                     if size == 0:
@@ -886,16 +892,21 @@ def attach_market_depth(quote: dict, depth: dict) -> dict:
     price_changed = ((quote_bid is not None and quote_bid != depth_bid)
                      or (quote_ask is not None and quote_ask != depth_ask))
     ltp = positive_number(quote.get("ltp")) or positive_number(depth.get("ltp"))
-    try:
-        volume = int(quote.get("volume")) if int(quote.get("volume") or 0) > 0 else None
-    except (TypeError, ValueError, OverflowError):
-        volume = None
-    if volume is None:
+    def whole_positive_volume(value):
+        if isinstance(value, bool) or value is None:
+            return None
         try:
-            depth_volume = int(depth.get("volume") or 0)
-            volume = depth_volume if depth_volume > 0 else 0
-        except (TypeError, ValueError, OverflowError):
-            volume = 0
+            parsed = Decimal(str(value))
+        except (InvalidOperation, TypeError, ValueError):
+            return None
+        if (not parsed.is_finite() or parsed <= 0
+                or parsed != parsed.to_integral_value()):
+            return None
+        return int(parsed)
+
+    volume = whole_positive_volume(quote.get("volume"))
+    if volume is None:
+        volume = whole_positive_volume(depth.get("volume")) or 0
 
     now = datetime.now(timezone.utc)
     check = validate_quote(
