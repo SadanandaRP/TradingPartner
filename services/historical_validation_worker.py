@@ -268,9 +268,10 @@ def _run():
         # Quarantine only symbols whose requested replay range has missing expected
         # NSE bars. Peers with complete history remain eligible for replay.
         for symbol in coverage_gap_symbols:
-            history_failures["intraday_5m"][symbol] = (
+            history_failures["intraday_5m"].setdefault(
+                symbol,
                 f"INCOMPLETE_5M_HISTORY: {coverage_gap_symbols[symbol]['missing_candles']} "
-                "expected NSE session bars are missing in the requested replay range"
+                "expected NSE session bars are missing in the requested replay range",
             )
             candles_by_symbol.pop(symbol, None)
         valid_intraday_symbols = sum(bool(rows) for rows in candles_by_symbol.values())
