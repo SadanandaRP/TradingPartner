@@ -21,7 +21,7 @@ Global Data Feed Quality represents shared transport/feed health; it is not a pr
 
 ## Candle and recovery policy
 
-Current-session candles are constructed from observed FYERS WebSocket ticks in the sequential 1m -> 5m -> 15m pipeline. Historical provider candles remain provenance-separated. No synthetic candles are permitted. The candle recovery coordinator is opt-in and disabled by default (`FYERS_CANDLE_RECOVERY_ENABLED=false`); reconnect does not mean automatic history repair.
+Current-session candles are constructed from observed FYERS WebSocket ticks using the bucket-based 1m -> 5m -> 15m pipeline. The 5m builder requires five completed 1m constituents; the 15m builder requires three committed completed 5m constituents from Candle Store. Historical provider candles remain provenance-separated. No synthetic candles are permitted. The candle recovery coordinator is opt-in and disabled by default (`FYERS_CANDLE_RECOVERY_ENABLED=false`); reconnect does not mean automatic history repair.
 
 ## Market regime and hysteresis
 
