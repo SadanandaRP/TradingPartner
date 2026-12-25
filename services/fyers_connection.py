@@ -426,11 +426,20 @@ def run_fyers_rest_call(
     if cancel_check is not None:
         cancel_check()
     wait_seconds = max(0.0, min(1.0, float(timeout or _REST_CALL_TIMEOUT_SECONDS) / 10.0))
-    if not _REST_IN_FLIGHT.acquire(timeout=wait_seconds):
-        raise TimeoutError("FYERS REST worker capacity is temporarily exhausted.")
+    inflight_deadline = time.monotonic() + wait_seconds
+    while True:
+        if cancel_check is not None:
+            cancel_check()
+        remaining = max(0.0, inflight_deadline - time.monotonic())
+        if _REST_IN_FLIGHT.acquire(timeout=min(0.1, remaining)):
+            break
+        if remaining <= 0:
+            raise TimeoutError("FYERS REST worker capacity is temporarily exhausted.")
     global _REST_EXECUTOR
     try:
         with _REST_EXECUTOR_LOCK:
+            if cancel_check is not None:
+                cancel_check()
             if _REST_EXECUTOR is None:
                 _REST_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="TradingPartnerFyersREST")
             future = _REST_EXECUTOR.submit(_invoke_fyers_rest, method, args, kwargs, dispatch_timestamp_callback)
