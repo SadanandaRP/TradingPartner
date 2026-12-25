@@ -1868,9 +1868,11 @@ function renderHistorical(payload){
   const base=enhancement.baseline||{},candidate=enhancement.candidate||{};
   enhancementBody.innerHTML=enhancement.candidate_threshold
    ?'<tr><td>Score ≥ '+esc(enhancement.baseline_threshold||'75')+'</td><td>'+esc(pct(base.win_rate_pct))+'</td>'
+    +'<td>'+esc(base.average_net_r===null||base.average_net_r===undefined?'—':base.average_net_r+' R')+'</td>'
     +'<td>Score ≥ '+esc(enhancement.candidate_threshold)+'</td><td>'+esc(pct(candidate.win_rate_pct))+'</td>'
+    +'<td>'+esc(candidate.average_net_r===null||candidate.average_net_r===undefined?'—':candidate.average_net_r+' R')+'</td>'
     +'<td>'+esc(enhancement.win_rate_delta_percentage_points??'—')+' pp</td><td>'+esc(enhancement.average_net_r_delta??'—')+' R</td></tr>'
-   :'<tr><td colspan="6" class="empty-cell">'+(enhancementReady?'No alternative threshold met the 10-trade comparison minimum.':'Waiting for sensitivity results.')+'</td></tr>';
+   :'<tr><td colspan="8" class="empty-cell">'+(enhancementReady?'No alternative threshold met the 10-trade comparison minimum.':'Waiting for sensitivity results.')+'</td></tr>';
  }
  const discovery=result.strategy_discovery||{};
  const discoveryReady=availableSections.has('strategy_discovery')||!result.is_partial;
