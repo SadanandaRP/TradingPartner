@@ -1811,9 +1811,22 @@ function renderHistorical(payload){
  set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
  set('historical-detail',payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.');
  const bar=$('historical-progress-bar');if(bar){bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
- const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Validation running…':windowBlocked?'Research window closed':'Run historical validation ↗';historicalButton.title=windowBlocked?'Research is available after 15:35 IST or on non-trading days.': '';}
+ const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Validation running…':windowBlocked?'Research window closed':'Run historical validation ↗';historicalButton.title=windowBlocked?'Research is available after 16:05 IST or on non-trading days.': '';}
  const result=payload?.result;
- if(!result){if(payload?.last_error)set('historical-warning',payload.last_error);return;}
+ if(!result){
+  ['historical-signals','historical-trades','historical-pnl','historical-drawdown','historical-journal',
+   'historical-paper-compare','historical-scanner-summary','historical-walk-forward'].forEach(id=>set(id,'—'));
+  const emptyTables=[
+   ['historical-outcomes',2],['historical-regimes',5],['historical-sensitivity',5],
+   ['historical-scanner-trades',6]
+  ];
+  emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
+  const limitations=$('historical-limitations');if(limitations)limitations.innerHTML='';
+  set('historical-warning',payload?.last_error||(['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase())
+   ?'A new validation run is in progress. Previous report values have been cleared.'
+   :'No completed historical validation report is available.'));
+  return;
+ }
  const replay=result.point_in_time_replay||{},bt=result.backtest||{},diag=replay.diagnostics||{};
  set('historical-signals',compact(diag.signals??replay.signals?.length??0));
  set('historical-trades',compact(bt.closed_trades??0));
@@ -1871,8 +1884,12 @@ function renderHistorical(payload){
  const excluded=Number(sessionFilter.excluded_non_session_candles||0);
  const filterNote='NSE session data filter: '+String(sessionFilter.accepted_candles??'—')+' accepted · '+excluded+' non-session candles excluded'+(sessionFilter.excluded_by_symbol&&Object.keys(sessionFilter.excluded_by_symbol).length?' · affected symbols: '+Object.keys(sessionFilter.excluded_by_symbol).join(', '):'')+'.';
  const coverage=result.history_coverage||{};
- const coverageNote=coverage.status?('History coverage: '+coverage.intraday_5m_symbols_loaded+'/'+coverage.symbols_expected+' intraday symbols · '+coverage.daily_symbols_loaded+'/'+coverage.symbols_expected+' daily symbols · '+String(coverage.status)):'';
- const failureNote=Object.entries(coverage.intraday_5m_failures||{}).map(([symbol,reason])=>symbol+': '+reason).join(' · ');
+ const coverageNote=coverage.status?('History coverage (full requested range): '+coverage.intraday_5m_symbols_replay_eligible+'/'+coverage.symbols_expected+' replay-eligible intraday symbols · '+coverage.daily_symbols_loaded+'/'+coverage.symbols_expected+' complete daily histories · '+String(coverage.status)):'';
+ const failureNote=[
+  ...Object.entries(coverage.daily_failures||{}).map(([symbol,reason])=>'DAILY '+symbol+': '+reason),
+  ...Object.entries(coverage.intraday_5m_failures||{}).map(([symbol,reason])=>'5M '+symbol+': '+reason),
+  ...Object.entries(coverage.symbols_skipped_by_replay||{}).map(([symbol,reason])=>'REPLAY '+symbol+': '+reason)
+ ].join(' · ');
  const duplicateNote='Duplicate FYERS candle rows collapsed: '+(coverage.duplicate_diagnostics_complete?String(coverage.duplicate_rows_collapsed??0):String(coverage.duplicate_rows_collapsed??0)+' confirmed; cached series have no original provider duplicate count')+'.';
  const limits=[filterNote,coverageNote,duplicateNote,failureNote,...(replay.limitations||[]),result.paper_comparison?.warning||'',result.outcome_validation?.warning||'',result.research_warning||''];
  const list=$('historical-limitations');if(list)list.innerHTML=limits.filter(Boolean).map(x=>'<li>'+esc(x)+'</li>').join('');
