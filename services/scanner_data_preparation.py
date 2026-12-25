@@ -48,8 +48,10 @@ def _freshness(candles, minutes: int, now, max_age_seconds: float):
     except (KeyError, TypeError, ValueError, OverflowError):
         return False, None
 
-def _observed_series_continuity(candles, minutes: int) -> dict:
-    """Report missing buckets between observed current-session constructed candles."""
+def _observed_series_continuity(
+    candles, minutes: int, *, require_session_open: bool = False,
+) -> dict:
+    """Report missing buckets in the integrated current-session candle series."""
     interval = int(minutes) * 60
     ordered = []
     for row in candles or []:
@@ -77,16 +79,46 @@ def _observed_series_continuity(candles, minutes: int) -> dict:
         }
     gaps = []
     missing_count = 0
+    missing_stamps = set()
+    if require_session_open and ordered:
+        session_start = datetime.fromtimestamp(ordered[0], timezone.utc).astimezone().replace(
+            hour=9, minute=15, second=0, microsecond=0,
+        )
+        missing_stamps.update(
+            stamp for stamp in range(
+                int(session_start.timestamp()), ordered[-1] + interval, interval,
+            )
+            if stamp not in set(ordered)
+        )
     for left, right in zip(ordered, ordered[1:]):
         missing = max(0, (right - left) // interval - 1)
         if missing:
-            missing_count += missing
-            if len(gaps) < 10:
-                gaps.append({
-                    "previous_timestamp": left,
-                    "next_timestamp": right,
-                    "missing_intervals": missing,
-                })
+            missing_stamps.update(range(left + interval, right, interval))
+    missing_count = len(missing_stamps)
+    if missing_stamps:
+        ordered_missing = sorted(missing_stamps)
+        runs = []
+        for stamp in ordered_missing:
+            if not runs or stamp != runs[-1][-1] + interval:
+                runs.append([stamp])
+            else:
+                runs[-1].append(stamp)
+        for run in runs[:10]:
+            first, last = run[0], run[-1]
+            previous = max((stamp for stamp in ordered if stamp < first), default=None)
+            following = min((stamp for stamp in ordered if stamp > last), default=None)
+            gaps.append({
+                "previous_timestamp": previous,
+                "next_timestamp": following,
+                "first_missing_timestamp": first,
+                "last_missing_timestamp": last,
+                "missing_intervals": len(run),
+                "gap_position": (
+                    "SESSION_OPEN" if previous is None
+                    else "INTRASESSION" if following is not None
+                    else "SESSION_CLOSE",
+                ),
+            })
     return {
         "valid": missing_count == 0,
         "status": "VALID" if missing_count == 0 else "UNRESOLVED_GAPS",
@@ -274,8 +306,12 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
         row for row in m15
         if epoch_ist_date(row.get("timestamp")) == local_session_date
     ]
-    five_continuity = _observed_series_continuity(current_session_5m_rows, 5)
-    fifteen_continuity = _observed_series_continuity(current_session_15m_rows, 15)
+    five_continuity = _observed_series_continuity(
+        current_session_5m_rows, 5, require_session_open=True,
+    )
+    fifteen_continuity = _observed_series_continuity(
+        current_session_15m_rows, 15, require_session_open=True,
+    )
     if not five_continuity["valid"] or not fifteen_continuity["valid"]:
         return {
             "status": "CANDLE_GAP_UNRESOLVED",
