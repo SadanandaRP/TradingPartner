@@ -22,6 +22,9 @@ from services.exchange_calendar import load_nse_holidays
 IST = ZoneInfo("Asia/Kolkata")
 _LOCK = threading.RLock()
 _THREAD = None
+_WINDOW_CHECK_LOCK = threading.Lock()
+_LAST_WINDOW_CHECK_MONOTONIC = 0.0
+_LAST_WINDOW_ALLOWED = True
 _STATE = {
     "status": "IDLE", "progress": 0, "stage": "NOT_STARTED",
     "started_at": None, "completed_at": None, "symbols_loaded": 0,
@@ -141,9 +144,18 @@ class _ResearchWindowClosed(Exception):
 
 
 def _check_research_window():
-    from services.deferred_research_scheduler import should_stop_research
+    global _LAST_WINDOW_CHECK_MONOTONIC, _LAST_WINDOW_ALLOWED
+    from services.deferred_research_scheduler import should_stop_research, research_window_status
     if should_stop_research():
         raise _ResearchWindowClosed("NSE_MARKET_OPEN_RESEARCH_PAUSED")
+    now = time.monotonic()
+    with _WINDOW_CHECK_LOCK:
+        if now - _LAST_WINDOW_CHECK_MONOTONIC >= 1.0:
+            _LAST_WINDOW_ALLOWED = bool(research_window_status().get("allowed"))
+            _LAST_WINDOW_CHECK_MONOTONIC = now
+        allowed = _LAST_WINDOW_ALLOWED
+    if not allowed:
+        raise _ResearchWindowClosed("NSE_MARKET_WINDOW_CLOSED_RESEARCH_PAUSED")
 
 
 def _run():
