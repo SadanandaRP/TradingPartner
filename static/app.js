@@ -512,7 +512,7 @@ function renderMissedAudit(v){
  const bars=results.reduce((n,x)=>n+(Number(x.bars_evaluated)||0),0);
  const eligible=setups.filter(x=>x.classification==='CLOCK_ELIGIBLE_PATTERN_ONLY').length;
  const outside=setups.filter(x=>x.classification==='OUTSIDE_ENTRY_WINDOW').length;
- const runButton=$('run-missed-audit');if(runButton){const active=status==='RUNNING'||queued;const windowBlocked=v?.research_scheduler?.market_window?.allowed===false;runButton.disabled=active||windowBlocked;runButton.textContent=active?'Audit running…':windowBlocked?'Research window closed':'Run missed trade audit ↗';runButton.title=windowBlocked?'Research is available after 15:35 IST or on non-trading days.':'';}
+ const runButton=$('run-missed-audit');if(runButton){const active=status==='RUNNING'||queued;const windowBlocked=v?.research_scheduler?.market_window?.allowed===false;runButton.disabled=active||windowBlocked;runButton.textContent=active?'Audit running…':windowBlocked?'Research window closed':'Run missed trade audit ↗';runButton.title=windowBlocked?'Research is available after 16:05 IST or on non-trading days.':'';}
  set('missed-audit-status',status);
  const historyDone=Number(v?.history_symbols_done)||0,replayDone=Number(v?.replay_symbols_done)||done;
  const progressPct=status==='COMPLETE'||status==='PARTIAL'?100:Math.max(0,Math.min(100,Number(v?.progress_pct)||0));
