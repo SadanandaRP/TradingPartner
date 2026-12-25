@@ -487,7 +487,6 @@ def _run_job(job_id, symbols):
                     "reason": (str(exc)[:220] if isinstance(exc, (MarketDataUnavailable, ValueError, TypeError, KeyError))
                                else type(exc).__name__)})
                 _JOB["replay_symbols_done"] = min(len(replay_tasks), _JOB["replay_symbols_done"] + 1)
-                _JOB["symbols_done"] = _JOB["replay_symbols_done"]
                 _JOB["progress_pct"] = round(50 + 45 * _JOB["replay_symbols_done"] / max(1, len(replay_tasks)), 1)
                 _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
 
