@@ -850,7 +850,7 @@ def _start_now():
     """Start historical replay independently of the NSE market-hours window."""
     global _THREAD
     with _LOCK:
-        if _STATE["status"] in {"QUEUED", "RUNNING"}:
+        if _THREAD and _THREAD.is_alive():
             return {"status": _STATE["status"], "message": "Historical validation is already active."}
         _STATE.update(status="QUEUED", progress=0, stage="QUEUED",
                       started_at=datetime.now(timezone.utc).isoformat(),
