@@ -568,7 +568,8 @@ def _run():
         ]
         result["outcome_validation"] = (
             {"status": "BLOCKED_INCOMPLETE_HISTORY", "trades": len(r_multiples),
-             "reason": "Outcome inference is blocked because the replay did not have complete symbol and history coverage."}
+             "reason": "Outcome inference is blocked because the replay did not have complete symbol and history coverage.",
+             "warning": "No bootstrap confidence interval or expected-shortfall inference is presented for incomplete history."}
             if coverage_partial else
             validate_outcomes(r_multiples, bootstrap_samples=1000)
             if len(r_multiples) >= 30 else {
