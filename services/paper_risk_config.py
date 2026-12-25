@@ -14,7 +14,17 @@ WEEKLY_LOSS_LIMIT_PCT = Decimal("8.00")
 MAX_PEAK_DRAWDOWN_PCT = Decimal(os.getenv("PAPER_MAX_PEAK_DRAWDOWN_PCT", "10.00"))
 if not MAX_PEAK_DRAWDOWN_PCT.is_finite() or not Decimal("1") <= MAX_PEAK_DRAWDOWN_PCT <= Decimal("50"):
     raise RuntimeError("PAPER_MAX_PEAK_DRAWDOWN_PCT must be between 1 and 50.")
-MAX_OPEN_POSITIONS = 2
+def _parse_max_open_positions(raw):
+    """Parse the environment-controlled paper slot limit within the Phase 1 ceiling."""
+    value = str(raw).strip()
+    if value not in {"1", "2"}:
+        raise RuntimeError("PAPER_MAX_OPEN_POSITIONS must be either 1 or 2.")
+    return int(value)
+
+
+MAX_OPEN_POSITIONS = _parse_max_open_positions(
+    os.getenv("PAPER_MAX_OPEN_POSITIONS", "2")
+)
 MAX_DAILY_LOSSES = 3
 GLOBAL_ACTIVE_STOP_RISK_PCT = Decimal("4.00")
 # Structural stops must be at least max(ATR14, 0.45% of entry) and no wider than 1.50%.
