@@ -974,28 +974,39 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, includ
         # polls the socket's existing read-only quote accessor.
         from services.quote_snapshot_store import read_quotes
         quote_rows = read_quotes(requested)
-        for symbol in requested:
-            item = quote_rows.get(symbol)
-            if not item:
-                continue
+    except Exception:
+        # A store/import failure leaves every requested symbol eligible for the
+        # existing optional REST fallback; it does not abort fallback processing.
+        quote_rows = {}
+
+    for symbol in requested:
+        item = quote_rows.get(symbol)
+        if not item:
+            continue
+        try:
             check = validate_quote(
                 bid=item.get("bid"), ask=item.get("ask"), ltp=item.get("ltp"),
                 volume=item.get("volume"), timestamp=item.get("last_trade_timestamp"),
                 received_at=item.get("received_at"),
             )
-            # Index feeds do not publish a last-trade timestamp or executable
-            # bid/ask. Their exchange-feed observation timestamp is authoritative
-            # for breadth/context only; never promote an index to an entry quote.
             ltp_value = float(item.get("ltp") or 0)
+            if not math.isfinite(ltp_value) or ltp_value <= 0:
+                continue
+
             is_index = symbol.endswith("-INDEX")
             if is_index:
+                # Index feeds have no executable quote or last-trade contract.
+                # Their exchange observation and receive timestamps govern
+                # context/breadth only; index rows can never authorize entries.
                 observation_age = quote_age_seconds(
                     item.get("observation_timestamp") or item.get("exchange_feed_time")
                 )
                 snapshot_age = quote_age_seconds(item.get("received_at"))
-                index_fresh = (observation_age is not None and 0 <= observation_age <= 15
-                    and snapshot_age is not None and 0 <= snapshot_age <= 15)
-                if not index_fresh or not math.isfinite(ltp_value) or ltp_value <= 0:
+                index_fresh = (
+                    observation_age is not None and 0 <= observation_age <= MAX_QUOTE_AGE_SECONDS
+                    and snapshot_age is not None and 0 <= snapshot_age <= MAX_QUOTE_AGE_SECONDS
+                )
+                if not index_fresh:
                     continue
                 stream_rows[symbol] = {
                     "symbol": display_symbol(symbol), "fyers_symbol": symbol,
@@ -1016,11 +1027,18 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, includ
                     "entry_rejection_reasons": ["INDEX_NOT_EXECUTABLE"], "score": None,
                 }
                 continue
-            # Breadth needs a fresh traded price, not a two-sided executable
-            # quote. Missing bid/ask must not erase a valid equity LTP observation
-            # or trigger per-symbol REST depth fallbacks during every strategy scan.
-            if not check["quote_fresh"] or not math.isfinite(ltp_value) or ltp_value <= 0:
+
+            # Breadth is based on a positive LTP in a recently received
+            # snapshot. Last-trade freshness and two-sided quote validity remain
+            # independent, stricter requirements for paper-entry eligibility.
+            snapshot_age = check["snapshot_age_seconds"]
+            breadth_fresh = (
+                snapshot_age is not None
+                and 0 <= snapshot_age <= MAX_QUOTE_AGE_SECONDS
+            )
+            if not breadth_fresh:
                 continue
+
             reasons = list(check["entry_rejection_reasons"])
             stream_rows[symbol] = {
                 "symbol": display_symbol(symbol), "fyers_symbol": symbol,
@@ -1033,24 +1051,22 @@ def fetch_live_quotes_with_depth(symbols: Iterable[str] | None = None, *, includ
                 "last_trade_age_seconds": check["last_trade_age_seconds"],
                 "quote_age_seconds": check["last_trade_age_seconds"],
                 "snapshot_received_at": item.get("received_at"),
-                "snapshot_age_seconds": check["snapshot_age_seconds"],
+                "snapshot_age_seconds": snapshot_age,
                 "quote_fresh": check["quote_fresh"], "quote_valid": check["quote_valid"],
-                # Quote Snapshot Store has already enforced a <=15s receive age.
-                # Breadth uses the freshness of the received LTP update, while
-                # trade-time freshness remains separately visible for entries.
                 "breadth_valid": True, "breadth_fresh": True,
-                "entry_eligible": bool(check["entry_eligible"]), "depth_valid": False, "depth_fresh": False,
+                "entry_eligible": bool(check["entry_eligible"]),
+                "depth_valid": False, "depth_fresh": False,
                 "depth_source": None, "source": "FYERS_QUOTE_SNAPSHOT_STORE",
                 "upstream_source": "FYERS_DATA_SOCKET",
                 "quality_reasons": check["quality_reasons"],
                 "entry_rejection_reasons": list(dict.fromkeys(reasons)),
                 "score": None,
             }
-    except Exception:
-        # Preserve stream rows already collected. A single symbol/cache
-        # exception must not erase clean observations for other symbols;
-        # only symbols without a usable stream row enter REST fallback.
-        pass
+        except Exception:
+            # Bad data or conversion failure is isolated to this symbol. The
+            # symbol remains eligible for the unchanged optional REST fallback,
+            # and later symbols are still evaluated.
+            continue
 
     # Avoid spending REST quota on symbols that already have a fresh,
     # structurally valid stream observation.
