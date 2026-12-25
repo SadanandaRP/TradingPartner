@@ -116,7 +116,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     signals = []
     diagnostics = {"symbols_requested": len(candles_by_symbol), "symbols_valid": 0,
                    "bars_evaluated": 0, "signals": 0, "symbols_skipped": {},
-                   "regime_proxy": _classify_daily_regime(index_daily)}
+                   "regime_proxy": "PER_SIGNAL_POINT_IN_TIME",
+                   "regime_proxy_method": "PREVIOUS_COMPLETED_NSE_DAILY_SESSIONS_ONLY"}
     from services.market_data import WATCHLIST
     max_symbols = len(WATCHLIST)
     if len(candles_by_symbol) > max_symbols:
@@ -243,6 +244,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     continue
                 adr_abs, obstacles = daily_context
                 index_asof = _daily_before(index_daily, session_date)
+                regime_proxy = _classify_daily_regime(index_asof)
                 rs20 = relative_strength_score(prior_daily, index_asof, 20)
                 rs5 = relative_strength_score(prior_daily, index_asof, 5)
                 if rs20 is None or rs5 is None:
@@ -260,6 +262,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "relative_strength": (rs20 + rs5) / Decimal(2),
                     "adr_pct": adr_pct, "average_turnover": avg_turnover,
                     "gap_pct": gap_pct, "day_open": day_open,
+                    "regime_proxy": regime_proxy,
                 }
                 session_context[session_date] = context
             if context is False:
@@ -305,7 +308,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "timestamp": signal_ts, "entry": result["entry_reference"],
                 "stop": result["stop_loss"], "target": result["target_price"],
                 "score": result.get("score"), "runway_r": result.get("runway_r"),
-                "regime_proxy": diagnostics["regime_proxy"],
+                "regime_proxy": context["regime_proxy"],
                 "signal_reason": "POINT_IN_TIME_STRATEGY_ENGINE_REPLAY",
             })
     signals.sort(key=lambda x: (x["timestamp"], x["symbol"]))
