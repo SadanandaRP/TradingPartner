@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from core.time_utils import candle_is_complete
 from services.exchange_calendar import load_nse_holidays
-from services.fyers_history import fetch_history, history_diagnostics
+from strategy_research.history_provider import fetch_research_history
 from services.historical_validation import (
     filter_nse_session_candles, generate_point_in_time_signals,
     regime_breakdown, parameter_sensitivity, _historical_two_r_outcomes,
@@ -88,9 +88,10 @@ def run_research(period, progress=None, cancelled=None):
         update("DAILY_HISTORY", 3 + int(done / total_requests * 45),
                f"Loading daily candles: {symbol}")
         try:
-            rows = fetch_history(symbol, "D", history_request_days, use_cache=True,
-                                 budget_wait_seconds=65)
-            integrity["daily"][symbol] = history_diagnostics(symbol, "D", history_request_days)
+            rows, integrity["daily"][symbol] = fetch_research_history(
+                symbol, "D", history_request_days, use_cache=True,
+                budget_wait_seconds=65,
+            )
             daily[symbol] = [
                 row for row in rows
                 if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() < today
@@ -107,9 +108,10 @@ def run_research(period, progress=None, cancelled=None):
         update("INTRADAY_HISTORY", 48 + int(done / total_requests * 38),
                f"Loading completed 5-minute candles: {symbol}")
         try:
-            rows = fetch_history(symbol, "5", history_request_days, use_cache=True,
-                                 budget_wait_seconds=65)
-            integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", history_request_days)
+            rows, integrity["intraday_5m"][symbol] = fetch_research_history(
+                symbol, "5", history_request_days, use_cache=True,
+                budget_wait_seconds=65,
+            )
             intraday[symbol] = [
                 row for row in rows
                 if candle_is_complete(row["timestamp"], 300, now=now)
@@ -166,69 +168,24 @@ def run_research(period, progress=None, cancelled=None):
     evaluation_start = evaluation_sessions[0] if evaluation_sessions else None
     # Keep pre-window candles as indicator/context warm-up. Only score signals
     # whose trigger timestamps fall inside the selected evaluation window.
-    if not any(intraday.values()):
-        raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_RESEARCH")
-
     update("INDEX_CONTEXT", 88, "Loading NIFTY50 completed daily context")
     try:
-        index_raw = fetch_history("NSE:NIFTY50-INDEX", "D", history_request_days,
-                                  use_cache=True, budget_wait_seconds=65)
+        index_raw, index_history_integrity = fetch_research_history(
+            "NSE:NIFTY50-INDEX", "D", history_request_days,
+            use_cache=True, budget_wait_seconds=65,
+        )
         index_daily = [
             row for row in index_raw
             if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() < today
         ]
     except MarketDataUnavailable as exc:
-        raise RuntimeError("NIFTY50_DAILY_CONTEXT_UNAVAILABLE: " + str(exc)[:250]) from exc
+        index_daily = []
+        index_history_integrity = {
+            "source": "UNAVAILABLE",
+            "failure": str(exc)[:250],
+        }
 
     check_cancel()
-    update("POINT_IN_TIME_REPLAY", 90, "Evaluating completed candles with prefix-only historical inputs")
-    replay = generate_point_in_time_signals(
-        intraday, daily, master["tick_sizes"], index_daily, minimum_score=70
-    )
-    evaluation_replay_signals = [
-        row for row in replay.get("signals", [])
-        if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date()
-        in evaluation_session_set
-    ]
-    score_threshold_counts = {
-        str(threshold): sum(
-            1 for row in evaluation_replay_signals
-            if Decimal(str(row.get("score", 0))) >= Decimal(str(threshold))
-        )
-        for threshold in (70, 75, 80)
-    }
-    replay_at_70 = {**replay, "signals": evaluation_replay_signals,
-                    "diagnostics": {**replay.get("diagnostics", {}),
-                                    "signals": len(evaluation_replay_signals),
-                                    "score_threshold_counts": score_threshold_counts}}
-    signals = [row for row in evaluation_replay_signals
-               if Decimal(str(row.get("score", 0))) >= Decimal("75")]
-    replay = {**replay_at_70, "signals": signals,
-              "diagnostics": {**replay_at_70.get("diagnostics", {}), "signals": len(signals),
-                              "baseline_score": 75,
-              "score_threshold_counts": score_threshold_counts}}
-
-    check_cancel()
-    update("TRADE_SIMULATION", 95, "Applying configured paper sizing, costs and historical exit model")
-    research_entry_windows = ((time(9, 45), time(14, 45)),)
-    backtest = simulate_trades(
-        intraday, signals, **historical_simulation_kwargs(), fixed_cost="0",
-        entry_windows=research_entry_windows,
-    )
-    trades = backtest.get("trades", [])
-    rejected = backtest.get("rejected_signals", [])
-    wins = [t for t in trades if Decimal(str(t.get("net_pnl", 0))) > 0]
-    net_rs = [Decimal(str(t.get("realised_r", 0))) for t in trades]
-    total_net = Decimal(str(backtest.get("net_pnl_total", "0")))
-    gross_values = [Decimal(str(t.get("gross_pnl", 0))) for t in trades]
-    average_r = sum(net_rs, Decimal(0)) / len(net_rs) if net_rs else None
-    sorted_r = sorted(net_rs)
-    median_r = (sorted_r[len(sorted_r)//2] if len(sorted_r) % 2 else
-                (sorted_r[len(sorted_r)//2-1] + sorted_r[len(sorted_r)//2]) / 2) if sorted_r else None
-    two_r_summary = _historical_two_r_outcomes(
-        intraday, signals,
-        slippage_per_share=str(historical_simulation_kwargs().get("slippage_per_share", "0"))
-    )
     coverage = {}
     incomplete_symbols = []
     required_daily_dates = []
@@ -326,6 +283,90 @@ def run_research(period, progress=None, cancelled=None):
         and not incomplete_symbols and index_daily_complete
         and not missing_calendar_years
     )
+    # Replay is permitted only after the complete requested data set has
+    # passed coverage validation. Partial input produces a coverage report,
+    # never misleading zero-trade strategy conclusions.
+    if coverage_complete:
+        check_cancel()
+        update("POINT_IN_TIME_REPLAY", 90,
+               "Evaluating completed candles with prefix-only historical inputs")
+        replay = generate_point_in_time_signals(
+            intraday, daily, master["tick_sizes"], index_daily, minimum_score=70
+        )
+        evaluation_replay_signals = [
+            row for row in replay.get("signals", [])
+            if datetime.fromtimestamp(
+                int(row["timestamp"]), timezone.utc
+            ).astimezone(IST).date() in evaluation_session_set
+        ]
+        score_threshold_counts = {
+            str(threshold): sum(
+                1 for row in evaluation_replay_signals
+                if Decimal(str(row.get("score", 0))) >= Decimal(str(threshold))
+            )
+            for threshold in (70, 75, 80)
+        }
+        replay_at_70 = {
+            **replay,
+            "signals": evaluation_replay_signals,
+            "diagnostics": {
+                **replay.get("diagnostics", {}),
+                "signals": len(evaluation_replay_signals),
+                "score_threshold_counts": score_threshold_counts,
+            },
+        }
+        signals = [
+            row for row in evaluation_replay_signals
+            if Decimal(str(row.get("score", 0))) >= Decimal("75")
+        ]
+        replay = {
+            **replay_at_70,
+            "signals": signals,
+            "diagnostics": {
+                **replay_at_70.get("diagnostics", {}),
+                "signals": len(signals),
+                "baseline_score": 75,
+                "score_threshold_counts": score_threshold_counts,
+            },
+        }
+        check_cancel()
+        update("TRADE_SIMULATION", 95,
+               "Applying configured paper sizing, costs and historical exit model")
+        research_entry_windows = ((time(9, 45), time(14, 45)),)
+        backtest = simulate_trades(
+            intraday, signals, **historical_simulation_kwargs(), fixed_cost="0",
+            entry_windows=research_entry_windows,
+        )
+        trades = backtest.get("trades", [])
+        rejected = backtest.get("rejected_signals", [])
+        two_r_summary = _historical_two_r_outcomes(
+            intraday, signals,
+            slippage_per_share=str(
+                historical_simulation_kwargs().get("slippage_per_share", "0")
+            ),
+        )
+    else:
+        replay = {"diagnostics": {
+            "status": "BLOCKED_INCOMPLETE_HISTORY",
+            "signals": 0,
+            "reason": "Required daily/5m/index coverage is incomplete; replay was not run.",
+        }}
+        signals = []
+        trades = []
+        rejected = []
+        backtest = {"net_pnl_total": "0"}
+        two_r_summary = {"status": "NOT_RUN_INCOMPLETE_HISTORY"}
+
+    wins = [trade for trade in trades if Decimal(str(trade.get("net_pnl", 0))) > 0]
+    net_rs = [Decimal(str(trade.get("realised_r", 0))) for trade in trades]
+    total_net = Decimal(str(backtest.get("net_pnl_total", "0")))
+    gross_values = [Decimal(str(trade.get("gross_pnl", 0))) for trade in trades]
+    average_r = sum(net_rs, Decimal(0)) / len(net_rs) if net_rs else None
+    sorted_r = sorted(net_rs)
+    median_r = (
+        sorted_r[len(sorted_r)//2] if len(sorted_r) % 2
+        else (sorted_r[len(sorted_r)//2-1] + sorted_r[len(sorted_r)//2]) / 2
+    ) if sorted_r else None
     report_status = "COMPLETE" if coverage_complete else "PARTIAL"
     # Do not present recommendations from tiny samples as statistically supported.
     evidence_status = "INSUFFICIENT_EVIDENCE" if len(trades) < 30 else "REQUIRES_OUT_OF_SAMPLE_REVIEW"
@@ -368,6 +409,7 @@ def run_research(period, progress=None, cancelled=None):
         "data": {"coverage_by_symbol": coverage, "history_failures": failures,
                  "history_integrity": integrity, "session_filter": session_filter,
                  "nifty_daily_candles": len(index_daily),
+                 "nifty_daily_history_integrity": index_history_integrity,
                  "nifty_daily_coverage": {
                      "required_daily_candles": required_daily_candles,
                      "missing_sessions": index_daily_missing_dates,
