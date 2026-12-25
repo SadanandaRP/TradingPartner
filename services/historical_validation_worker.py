@@ -251,7 +251,7 @@ def _run():
                 # Reuse validated same-day disk/memory history cache. Forcing a REST
                 # download bypassed both caches and queued unnecessary per-symbol REST requests
                 # behind the shared FYERS quota limiter.
-                history_start = local_date - timedelta(days=40)
+                history_start = local_date - timedelta(days=72)
                 def intraday_cache_is_complete(cached):
                     completed = [x for x in cached if candle_is_complete(x["timestamp"], 300, now=now)]
                     filtered, _ = filter_nse_session_candles({symbol: completed}, nse_holidays)
@@ -260,11 +260,11 @@ def _run():
                         end_date=local_date, holidays=nse_holidays, now=now,
                     )["status"] == "COMPLETE"
                 rows = fetch_history(
-                    symbol, "5", 20, use_cache=True, budget_wait_seconds=65,
+                    symbol, "5", 36, use_cache=True, budget_wait_seconds=65,
                     cache_validator=intraday_cache_is_complete,
                     cancel_check=_check_research_window,
                 )
-                history_integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", 20)
+                history_integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", 36)
                 candles_by_symbol[symbol] = [
                     x for x in rows if candle_is_complete(x["timestamp"], 300, now=now)
                 ]
@@ -288,8 +288,8 @@ def _run():
             {symbol: rows for symbol, rows in candles_by_symbol.items() if rows}, nse_holidays
         )
         intraday_symbols_with_data = sum(bool(rows) for rows in candles_by_symbol.values())
-        # fetch_history(days=20) requests a 40-calendar-day provider range.
-        history_start_date = local_date - timedelta(days=40)
+        # fetch_history(days=36) requests a 72-calendar-day provider range.
+        history_start_date = local_date - timedelta(days=72)
         intraday_5m_coverage = {
             symbol: _five_minute_coverage(
                 candles_by_symbol.get(symbol, []),
@@ -329,6 +329,9 @@ def _run():
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
                 "intraday_5m_coverage_end": local_date.isoformat(),
+                "evaluation_session_days": len(evaluation_sessions),
+                "evaluation_session_start": evaluation_sessions[0].isoformat(),
+                "evaluation_session_end": evaluation_sessions[-1].isoformat(),
                 "intraday_5m_by_symbol": intraday_5m_coverage,
                 "intraday_5m_gap_symbols": coverage_gap_symbols,
                 "daily_failures": dict(history_failures["daily"]),
@@ -375,9 +378,12 @@ def _run():
 
         # One score-70 pass supplies the baseline (75) and sensitivity (70/75/80/82).
         # This avoids repeating the expensive prefix replay four times.
+        evaluation_sessions = _expected_nse_sessions(local_date, nse_holidays, 20)
+        evaluation_session_dates = {day.isoformat() for day in evaluation_sessions}
         replay_at_70 = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
             minimum_score=70, progress_callback=replay_progress,
+            evaluation_session_dates=evaluation_session_dates,
             holidays=nse_holidays,
         )
         baseline_signals = [
