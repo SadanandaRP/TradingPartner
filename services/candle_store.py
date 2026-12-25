@@ -222,9 +222,10 @@ def _publish(
 
 def _price_is_valid(row: dict) -> bool:
     try:
-        op, high, low, close = [
-            float(row[field]) for field in ("open", "high", "low", "close")
-        ]
+        raw_prices = [row[field] for field in ("open", "high", "low", "close")]
+        if any(isinstance(value, bool) for value in raw_prices):
+            return False
+        op, high, low, close = [float(value) for value in raw_prices]
         return (
             all(math.isfinite(value) for value in (op, high, low, close))
             and min(op, high, low, close) > 0
@@ -248,9 +249,14 @@ def _same_candle_payload(left: dict, right: dict) -> bool:
 
 def _valid_row(source_row: dict, minutes: int, now: float, source: str):
     try:
-        stamp = int(source_row["timestamp"])
-        values = [float(source_row[key]) for key in
-                  ("open", "high", "low", "close", "volume")]
+        raw_stamp = source_row["timestamp"]
+        raw_values = [source_row[key] for key in
+                      ("open", "high", "low", "close", "volume")]
+        if (isinstance(raw_stamp, bool)
+                or any(isinstance(value, bool) for value in raw_values)):
+            return None
+        stamp = int(raw_stamp)
+        values = [float(value) for value in raw_values]
         op, high, low, close, volume = values
         if (stamp <= 0 or stamp % (minutes * 60)
                 or stamp + minutes * 60 > now
