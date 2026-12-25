@@ -131,7 +131,7 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
               "runway_r": str(runway_r), "score": "100",
               "runway_constraints": {"pullback_low": str(pullback_low),
                   "pullback_high": str(pullback_low + Decimal("0.50")), "atr14": str(atr14),
-                  "adr_abs": "20.00", "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00",
+                  "adr_abs": "20.00", "day_open": "107.50", "session_high": "108.00", "session_low": "104.00", "spread_pct": "0.00",
                   "obstacles": structure_obstacles,
                   "intraday_obstacle_evidence": structure_evidence},
               "module_scores": modules}
@@ -301,7 +301,7 @@ def test_independent_runway_validation_rejects_falsified_runway_r():
         "runway_constraints": {
             "pullback_low": str(pullback_low), "pullback_high": str(pullback_low + Decimal("0.5")),
             "atr14": str(atr14), "adr_abs": "20.00",
-            "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00",
+            "day_open": "107.50", "session_high": "108.00", "session_low": "104.00", "spread_pct": "0.00",
             "obstacles": structure_obstacles,
             "intraday_obstacle_evidence": structure_evidence,
         },
@@ -338,7 +338,7 @@ def test_independent_runway_validation_rejects_target_beyond_obstacle():
         "runway_constraints": {
             "pullback_low": str(pullback_low), "pullback_high": str(pullback_low + Decimal("0.5")),
             "atr14": str(atr14), "adr_abs": "20.00",
-            "day_open": "107.50", "session_high": "108.00", "session_low": "99.00", "spread_pct": "0.00",
+            "day_open": "107.50", "session_high": "108.00", "session_low": "104.00", "spread_pct": "0.00",
             "obstacles": structure_obstacles,
             "intraday_obstacle_evidence": structure_evidence,
         },

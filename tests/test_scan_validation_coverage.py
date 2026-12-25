@@ -129,7 +129,7 @@ def _structure_evidence(rows):
 def _valid_signal(side="LONG"):
     rows = series(60)
     for index, row in enumerate(rows):
-        base = (Decimal("106.50") if side == "LONG" else Decimal("101.50")) + Decimal(index) * Decimal("0.01")
+        base = (Decimal("106.50") if side == "LONG" else Decimal("103.00")) + Decimal(index) * Decimal("0.01")
         row.update({"open": str(base), "high": str(base + Decimal("0.20")),
                     "low": str(base - Decimal("0.20")), "close": str(base + Decimal("0.10"))})
     if side == "LONG":
@@ -324,7 +324,7 @@ def _optional_setup_fixture():
         candle(base + 300, o="105.9", h="106.2", low="105.2", c="106.1"),
         candle(base + 600, o="106.1", h="106.4", low="104.8", c="106.3"),
         candle(base + 900, o="106.3", h="106.4", low="105.7", c="106.0"),
-        candle(base + 1200, o="106.0", h="106.5", low="105.9", c="106.4"),
+        candle(base + 1200, o="106.0", h="106.6", low="105.9", c="106.5"),
     ]
     fifteen_base = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
     fifteen = [
@@ -341,7 +341,7 @@ def _optional_setup_fixture():
     obstacles = [str(price) for _tf, _kind, _stamp, price in evidence]
     pullback_low, pullback_high = Decimal("105.7"), Decimal("106.4")
     atr = Decimal("1")
-    entry, stop, target = Decimal("106.4"), Decimal("105.2"), Decimal("108.8")
+    entry, stop, target = Decimal("106.5"), Decimal("105.2"), Decimal("109.1")
     one_r = entry - stop
     session_high = max(Decimal(row["high"]) for row in rows)
     session_low = min(Decimal(row["low"]) for row in rows)
