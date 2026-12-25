@@ -428,6 +428,43 @@ def _run():
             strategy_diagnostics=strategy_diagnostics,
         )
         _check_research_window()
+        _update(stage="INDEPENDENT_STRATEGY_DISCOVERY", progress=90,
+                detail="Exploring independent entry and exit strategy families on chronological data")
+        strategy_discovery = None
+        try:
+            from services.strategy_discovery import discover_strategies
+            def discovery_progress(info):
+                _check_research_window()
+                done = int(info.get("candidate_index", 0))
+                total = max(1, int(info.get("candidates_total", 1)))
+                _update(
+                    stage="INDEPENDENT_STRATEGY_DISCOVERY",
+                    progress=90 + int(min(1.0, done / total) * 2),
+                    detail=info.get("detail") or "Evaluating independent strategy candidates",
+                    discovery_candidate=info.get("candidate"),
+                    discovery_candidates_completed=done,
+                    discovery_candidates_total=total,
+                )
+            strategy_discovery = discover_strategies(
+                candles_by_symbol, master["tick_sizes"],
+                simulation_kwargs=historical_simulation_kwargs(),
+                progress_callback=discovery_progress,
+            )
+        except _ResearchWindowClosed:
+            raise
+        except Exception as discovery_exc:
+            # Discovery is an optional research track. A candidate-search failure
+            # must not erase a valid baseline replay or block scanner/paper work.
+            strategy_discovery = {
+                "status": "ERROR",
+                "error": f"{type(discovery_exc).__name__}: {str(discovery_exc)[:240]}",
+                "entry_authorized": False, "live_orders_enabled": False,
+            }
+        _publish_partial_result(
+            "strategy_discovery",
+            strategy_discovery=strategy_discovery,
+        )
+        _check_research_window()
         _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=93,
                 detail="Running score-threshold sensitivity and paper-ledger comparison")
         def sensitivity_progress(info):
@@ -639,6 +676,7 @@ def _run():
             "strategy_diagnostics": strategy_diagnostics,
             "regime_breakdown": regime,
             "parameter_sensitivity": sensitivity,
+            "strategy_discovery": strategy_discovery,
             "paper_comparison": paper_compare,
             "scanner_reconciliation": scanner_reconciliation,
             "walk_forward": {
@@ -730,7 +768,7 @@ def _run():
             )
         result["available_sections"] = [
             "history_loading", "history_coverage", "point_in_time_replay",
-            "trade_simulation", "parameter_sensitivity", "scanner_reconciliation",
+            "trade_simulation", "strategy_discovery", "parameter_sensitivity", "scanner_reconciliation",
         ]
         result["is_partial"] = False
         _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,
