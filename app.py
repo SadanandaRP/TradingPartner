@@ -60,13 +60,15 @@ async def lifespan(app: FastAPI):
         defer_history_preload_until_auth()
         start_research_scanner()
         start_premarket_worker()
-        # Heavy historical research remains queued until the verified NSE post-market window.
+        # Historical replay and missed-pattern research are market-hours independent.
         start_scheduler()
         yield
     finally:
         still_running = []
         if workers_may_have_started:
-            still_running = await _stop_background_services()
+            # Keep the ASGI event loop responsive while bounded worker joins run.
+            import asyncio
+            still_running = await asyncio.to_thread(_stop_background_services)
         # If a worker did not stop, retain the OS lock until this process exits.
         # A second process must never reset the DB while an old daemon worker writes.
         if not still_running:
@@ -138,10 +140,9 @@ async def _stop_background_services():
         threads.append(thread)
         thread.start()
 
-    # Stop callbacks run concurrently. Allow the scanner to finish its current
-    # bounded research cycle and give the other services time to join without
-    # blocking shutdown indefinitely. launch_pc_app.py allows 30 seconds.
-    deadline = time.monotonic() + 22.0
+    # Stop callbacks run concurrently. The deadline accommodates the startup
+    # history worker's bounded 28-second join and other bounded service stops.
+    deadline = time.monotonic() + 34.0
     for thread in threads:
         thread.join(timeout=max(0.0, deadline - time.monotonic()))
 
