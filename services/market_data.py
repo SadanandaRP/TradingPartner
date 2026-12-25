@@ -329,9 +329,15 @@ def validate_quote(*, bid, ask, ltp, volume, timestamp, received_at=None,
     """
     reasons = []
     try:
+        raw_values = (bid, ask, ltp, volume)
+        if any(isinstance(value, bool) for value in raw_values):
+            raise ValueError("boolean quote field")
         bid_value, ask_value, ltp_value = float(bid or 0), float(ask or 0), float(ltp or 0)
-        volume_value = int(volume or 0)
-    except (TypeError, ValueError, OverflowError):
+        volume_decimal = Decimal(str(volume if volume is not None and volume != "" else 0))
+        if not volume_decimal.is_finite() or volume_decimal != volume_decimal.to_integral_value():
+            raise ValueError("volume must be a finite integer")
+        volume_value = int(volume_decimal)
+    except (InvalidOperation, TypeError, ValueError, OverflowError):
         bid_value = ask_value = ltp_value = 0.0
         volume_value = 0
         reasons.append("NON_NUMERIC_QUOTE_FIELD")
