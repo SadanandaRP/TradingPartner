@@ -187,7 +187,8 @@ def _run():
             {symbol: rows for symbol, rows in candles_by_symbol.items() if rows}, nse_holidays
         )
         valid_intraday_symbols = len(candles_by_symbol)
-        history_start_date = local_date - timedelta(days=40)
+        # Match the diagnostic window to the 20-calendar-day 5m provider request.
+        history_start_date = local_date - timedelta(days=20)
         intraday_5m_coverage = {
             symbol: _five_minute_coverage(
                 candles_by_symbol.get(symbol, []),
