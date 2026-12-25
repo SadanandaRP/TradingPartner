@@ -507,8 +507,15 @@ def data_feed_quality():
   reasons.append("CANDLE_STORE_BACKLOG_EXCESSIVE")
  missing_5m = list(audit.get("symbols_missing_live_5m") or [])
  missing_15m = list(audit.get("symbols_missing_15m") or [])
- # Candle coverage is intentionally per-symbol, not a universe-wide transport
- # gate. Candidate admission still requires that symbol's own 5m/15m readiness.
+ candle_build_progress = (
+  feed.get("candle_build_progress")
+  if isinstance(feed.get("candle_build_progress"), dict) else {}
+ )
+ initial_15m_complete = candle_build_progress.get("initial_15m_construction_complete") is True
+ if not initial_15m_complete:
+  reasons.append("INITIAL_15M_CANDLE_CONSTRUCTION_NOT_COMPLETE")
+ # Ongoing per-symbol candle coverage remains isolated to candidate readiness.
+ # The initial 15m builder pass is a separate global startup-readiness barrier.
  store_ok = (
   store.get("status") == "RUNNING"
   and store.get("worker_alive") is True
@@ -522,7 +529,12 @@ def data_feed_quality():
  )
  if not quote_store_ok:
   reasons.append("QUOTE_SNAPSHOT_STORE_NOT_READY")
- scanner_valid = audit.get("status") == "VALID" and store_ok and quote_store_ok
+ scanner_valid = (
+  audit.get("status") == "VALID"
+  and store_ok
+  and quote_store_ok
+  and initial_15m_complete
+ )
  snapshot.update({
   "status": "VALID" if scanner_valid else "DEGRADED",
   "scanner_feed_status": "VALID" if scanner_valid else "DEGRADED",
@@ -534,6 +546,9 @@ def data_feed_quality():
   "rolling_indicator_universe": rolling_universe,
   "rolling_history_preload": rolling_history_preload,
   "quote_snapshot_store": quote_snapshot_store,
+  "initial_15m_construction_complete": initial_15m_complete,
+  "initial_15m_construction_completed_at": candle_build_progress.get("initial_15m_construction_completed_at"),
+  "initial_15m_symbols_missing": list(candle_build_progress.get("initial_15m_symbols_missing") or []),
   "candle_quality_coverage": {
    "symbols_expected": len(expected),
    "symbols_with_live_5m": len(expected) - len(missing_5m),
