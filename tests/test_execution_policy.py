@@ -98,6 +98,6 @@ def test_entry_policy_rejects_position_limit_override_above_or_below_config(monk
         try:
             evaluate_entry_policy(**common, max_open_positions=override)
         except ValueError as exc:
-            assert "MAX_OPEN_POSITIONS_MUST_MATCH_CONFIGURED_LIMIT" in str(exc)
+            assert "MAX_OPEN_POSITIONS_EXCEEDS_CONFIGURED_LIMIT" in str(exc)
         else:
             raise AssertionError(f"position limit override {override} was accepted")
