@@ -107,7 +107,7 @@ def test_valid_long_signal_passes_independent_trigger_score_and_risk_checks():
     from decimal import Decimal, ROUND_FLOOR
     rows = bars(60)
     for index, row in enumerate(rows):
-        base = Decimal("100") + Decimal(index) * Decimal("0.1")
+        base = Decimal("106.50") + Decimal(index) * Decimal("0.01")
         row.update({"open": str(base), "high": str(base + Decimal("0.20")),
                     "low": str(base - Decimal("0.20")), "close": str(base + Decimal("0.10"))})
     rows[-1] = {**rows[-1], "open": "105.50", "high": "108.00",
@@ -281,7 +281,7 @@ def test_independent_runway_validation_rejects_falsified_runway_r():
     from decimal import Decimal
     rows = bars(60)
     for index, row in enumerate(rows):
-        base = Decimal("100") + Decimal(index) * Decimal("0.1")
+        base = Decimal("106.50") + Decimal(index) * Decimal("0.01")
         row.update({"open": str(base), "high": str(base + Decimal("0.20")),
                     "low": str(base - Decimal("0.20")), "close": str(base + Decimal("0.10"))})
     rows[-1] = {**rows[-1], "open": "105.50", "high": "108.00",
@@ -318,7 +318,7 @@ def test_independent_runway_validation_rejects_target_beyond_obstacle():
     from decimal import Decimal
     rows = bars(60)
     for index, row in enumerate(rows):
-        base = Decimal("100") + Decimal(index) * Decimal("0.1")
+        base = Decimal("106.50") + Decimal(index) * Decimal("0.01")
         row.update({"open": str(base), "high": str(base + Decimal("0.20")),
                     "low": str(base - Decimal("0.20")), "close": str(base + Decimal("0.10"))})
     rows[-1] = {**rows[-1], "open": "105.50", "high": "108.00",

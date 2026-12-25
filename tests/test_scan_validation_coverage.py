@@ -129,7 +129,7 @@ def _structure_evidence(rows):
 def _valid_signal(side="LONG"):
     rows = series(60)
     for index, row in enumerate(rows):
-        base = Decimal("100") + Decimal(index) * Decimal("0.1")
+        base = (Decimal("106.50") if side == "LONG" else Decimal("101.50")) + Decimal(index) * Decimal("0.01")
         row.update({"open": str(base), "high": str(base + Decimal("0.20")),
                     "low": str(base - Decimal("0.20")), "close": str(base + Decimal("0.10"))})
     if side == "LONG":
@@ -438,7 +438,7 @@ def test_setup_decision_rejects_independent_setup_and_runway_mutations(mutation,
         signal["runway_constraints"]["session_high"] = "105.9"
     elif mutation == "stop_mismatch":
         signal["stop_loss"] = "102.95"
-        signal["one_r"] = "2.85"
+        signal["one_r"] = "3.45"
     elif mutation == "runway_short":
         signal["runway_constraints"]["adr_abs"] = "3"
     elif mutation == "runway_report":
