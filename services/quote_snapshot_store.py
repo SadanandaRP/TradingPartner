@@ -72,10 +72,11 @@ def publish_quote(row: dict) -> bool:
         return False
     if row.get("source") != "FYERS_DATA_SOCKET":
         return False
-    try:
-        row_generation = int(row.get("feed_generation"))
-    except (TypeError, ValueError, OverflowError):
-        row_generation = None
+    raw_generation = row.get("feed_generation")
+    if (not isinstance(raw_generation, int) or isinstance(raw_generation, bool)
+            or raw_generation <= 0):
+        return False
+    row_generation = raw_generation
     fields = ("symbol", "ltp", "bid", "ask", "volume", "last_trade_timestamp",
         "observation_timestamp", "timestamp_source", "received_at", "exchange_feed_time",
         "open", "high", "low", "previous_close", "change", "change_pct", "source",
@@ -108,10 +109,11 @@ def publish_depth(row: dict) -> bool:
         return False
     if not symbol or not math.isfinite(received_at) or received_at <= 0:
         return False
-    try:
-        row_generation = int(row.get("feed_generation"))
-    except (TypeError, ValueError, OverflowError):
-        row_generation = None
+    raw_generation = row.get("feed_generation")
+    if (not isinstance(raw_generation, int) or isinstance(raw_generation, bool)
+            or raw_generation <= 0):
+        return False
+    row_generation = raw_generation
     bids, asks = row.get("bids"), row.get("asks")
     if not isinstance(bids, list) or not isinstance(asks, list):
         return False
