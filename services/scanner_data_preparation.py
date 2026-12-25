@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import math
 import threading
 import time
 from typing import Any
@@ -487,13 +488,17 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
             continue
         age = None
         future_timestamp = False
+        invalid_timestamp = False
         try:
             checked_at_epoch = float(row["checked_at_epoch"])
-            raw_age = now - checked_at_epoch
-            future_timestamp = raw_age < -_MAX_FUTURE_CLOCK_SKEW_SECONDS
-            age = 0.0 if raw_age < 0 and not future_timestamp else raw_age
+            if not math.isfinite(checked_at_epoch):
+                invalid_timestamp = True
+            else:
+                raw_age = now - checked_at_epoch
+                future_timestamp = raw_age < -_MAX_FUTURE_CLOCK_SKEW_SECONDS
+                age = 0.0 if raw_age < 0 and not future_timestamp else raw_age
         except (KeyError, TypeError, ValueError, OverflowError):
-            pass
+            invalid_timestamp = True
         item = {**row, "age_seconds": round(age, 2) if age is not None else None}
         try:
             row_generation = int(row.get("feed_generation") or 0)
@@ -509,6 +514,9 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
         elif generation_mismatch:
             item["status"] = "STALE"
             item["reason"] = "PREPARATION_FEED_GENERATION_MISMATCH"
+        elif invalid_timestamp:
+            item["status"] = "STALE"
+            item["reason"] = "PREPARATION_TIMESTAMP_INVALID"
         elif future_timestamp:
             item["status"] = "STALE"
             item["reason"] = "PREPARATION_TIMESTAMP_IN_FUTURE"
@@ -519,6 +527,7 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
         is_fresh = (
             age is not None
             and age <= float(max_age_seconds)
+            and not invalid_timestamp
             and not future_timestamp
             and not generation_mismatch
             and not generation_unavailable
@@ -535,6 +544,8 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
                 reason = "ACTIVE_FEED_GENERATION_UNAVAILABLE"
             elif generation_mismatch:
                 reason = "PREPARATION_FEED_GENERATION_MISMATCH"
+            elif invalid_timestamp:
+                reason = "PREPARATION_TIMESTAMP_INVALID"
             elif future_timestamp:
                 reason = "PREPARATION_TIMESTAMP_IN_FUTURE"
             elif not is_fresh:
@@ -555,8 +566,10 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
         "symbols_volume_provenance_valid": sum(
             1 for row in rows.values()
             if row.get("current_session_cumulative_volume_valid") is True
+            and row.get("status") == "READY"
             and row.get("age_seconds") is not None
-            and row.get("age_seconds") <= float(max_age_seconds)
+            and math.isfinite(float(row.get("age_seconds")))
+            and 0.0 <= float(row.get("age_seconds")) <= float(max_age_seconds)
         ),
         "symbols_ready": ready,
         "symbols_with_stage_failures": failures,
