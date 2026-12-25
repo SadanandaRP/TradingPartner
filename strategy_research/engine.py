@@ -139,6 +139,14 @@ def run_research(period, progress=None, cancelled=None):
             evaluation_sessions.append(cursor)
         cursor -= timedelta(days=1)
     evaluation_sessions.sort()
+    # Daily candles for the current session are intentionally excluded from
+    # the point-in-time daily input. If today's intraday session is evaluated,
+    # only the previous target-1 evaluation sessions plus 21 warm-up sessions
+    # can be required from the daily provider.
+    daily_coverage_end = evaluation_sessions[-1] if evaluation_sessions else today - timedelta(days=1)
+    if evaluation_sessions and daily_coverage_end == today:
+        daily_coverage_end = today - timedelta(days=1)
+        required_daily_candles -= 1
     evaluation_session_set = set(evaluation_sessions)
     observed_evaluation_sessions = [
         day for day in evaluation_sessions if day in set(available_sessions)
@@ -214,7 +222,7 @@ def run_research(period, progress=None, cancelled=None):
     from services.exchange_calendar import is_nse_trading_day
     required_daily_dates = []
     if evaluation_sessions:
-        cursor = evaluation_sessions[-1]
+        cursor = daily_coverage_end
         while len(required_daily_dates) < required_daily_candles:
             if is_nse_trading_day(cursor, holidays):
                 required_daily_dates.append(cursor)
