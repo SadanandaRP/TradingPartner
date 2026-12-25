@@ -11,6 +11,7 @@ import json
 import os
 import uuid
 from datetime import datetime, timezone
+from core.time_utils import require_aware
 from pathlib import Path
 from typing import Any
 
@@ -276,7 +277,7 @@ def get_active_paper_release(conn, *, evidence_root: str | Path | None,
         if not evidence_root:
             raise ValueError("paper-release evidence root is not configured")
         _validate_artifacts(evidence, evidence_root)
-        current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        current = datetime.now(timezone.utc) if now is None else require_aware(now, field="now").astimezone(timezone.utc)
         if current >= _utc(row["expires_at"], "approval.expires_at") or current >= _utc(evidence["expires_at"], "evidence.expires_at"):
             raise ValueError("paper-release approval expired")
         valid, fingerprint = _verify(row["reviewer_id"], approval_message(
