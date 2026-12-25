@@ -421,9 +421,17 @@ def _writer_worker() -> None:
                     default=None,
                 )
                 if submitted.get("publication_id") == publication_id:
+                    if stale_socket_generation:
+                        receipt_status = "STALE_GENERATION"
+                    elif rejected and not (inserted or corrected or duplicates or replacements):
+                        receipt_status = "REJECTED"
+                    elif rejected:
+                        receipt_status = "PARTIAL"
+                    else:
+                        receipt_status = "STORED"
                     _PUBLICATION_PROCESSED[receipt_key] = {
                         **submitted,
-                        "status": "STALE_GENERATION" if stale_socket_generation else "STORED",
+                        "status": receipt_status,
                         "processed_at": now,
                         "stored_output_timestamp": stored_output_timestamp,
                         "inserted_rows": inserted,
