@@ -1252,11 +1252,11 @@ function renderDataFeedQuality(payload){
  const globalAudit=p.scanner_feed_audit||{};
  const connected=p.transport_connected===true;
  const recoveryClear=p.recovery_required!==true&&p.reconnect_gap_detected!==true;
- const quoteState=String(globalAudit.quote_stream_status||'DEGRADED');
+ const quoteState=String(globalAudit.transport_status||globalAudit.quote_stream_status||'DEGRADED');
  const queueState=String(globalAudit.queue_status||'DEGRADED');
  set('datafeed-global-socket',connected?'CONNECTED':'DISCONNECTED');
  set('datafeed-global-recovery',recoveryClear?'CLEAR':'UNRESOLVED');
- set('datafeed-global-quotes',quoteState+' · '+Number(globalAudit.fresh_quotes||0)+'/'+Number(globalAudit.expected_symbols||0));
+ set('datafeed-global-quotes','TRANSPORT '+quoteState+' · fresh symbol quotes '+Number(globalAudit.fresh_quotes||0)+'/'+Number(globalAudit.expected_symbols||0)+' (per-symbol)');
  set('datafeed-global-queue',queueState+' · '+(globalAudit.queue_pending===null||globalAudit.queue_pending===undefined?'—':globalAudit.queue_pending+' pending'));
  const flag=(value)=>value===true?'YES':value===false?'NO':'—';
  set('datafeed-socket-detail','Connected '+flag(transportDiag.connected??p.transport_connected)+' · recovery '+flag(transportDiag.recovery_required??p.recovery_required)+' · reconnect gap '+flag(transportDiag.reconnect_gap_detected??p.reconnect_gap_detected));
