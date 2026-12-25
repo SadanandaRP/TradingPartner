@@ -30,7 +30,9 @@ def _expected_symbols():
     instead of silently treating an index-only fallback as the full universe.
     """
     from services.market_data import WATCHLIST
-    equities = list(WATCHLIST.values())
+    equities = [symbol for symbol in WATCHLIST.values() if symbol]
+    if not equities:
+        raise RuntimeError("EMPTY_CONFIGURED_EQUITY_UNIVERSE")
     return equities + [symbol for symbol in _INDEX_SYMBOLS if symbol not in equities]
 
 
