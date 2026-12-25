@@ -1244,7 +1244,10 @@ function renderDataFeedQuality(payload){
  const startupStatus=String(p.scanner_startup_status||'UNKNOWN');
  set('datafeed-overall-quality',qualityStatus.replaceAll('_',' '));
  set('datafeed-overall-reason',p.reason||'No live feed quality explanation returned.');
- set('datafeed-scanner-quality',scannerQualityStatus.replaceAll('_',' '));
+ const preparation=p.data_preparation||{};
+ const preparedReady=Number(preparation.symbols_prepared??(preparation.symbols_ready||[]).length??0);
+ const preparedExpected=Number(preparation.symbols_expected??p.scanner_expected_symbols??0);
+ set('datafeed-scanner-quality','PIPELINE HEALTH · '+scannerQualityStatus.replaceAll('_',' ')+' · SYMBOL READINESS '+preparedReady+'/'+preparedExpected);
  set('datafeed-scanner-quality-reason',p.scanner_feed_reason||'No scanner feed quality explanation returned.');
  set('datafeed-startup-gate',startupStatus.replaceAll('_',' '));
  set('datafeed-startup-reason',p.scanner_startup_reason||'No scanner startup readiness explanation returned.');
