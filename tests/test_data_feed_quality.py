@@ -41,6 +41,7 @@ def _install_feed_dependencies(monkeypatch, *, audit=None, store=None, quote_sto
     })
     if store is not None:
         feed["candle_store"] = store
+    return feed
 
 
 def test_data_feed_quality_uses_transport_candle_and_quote_store_gates(monkeypatch):
@@ -135,3 +136,67 @@ def test_data_feed_quality_does_not_dispatch_rest_and_requires_quote_store(monke
     assert "QUOTE_SNAPSHOT_STORE_NOT_READY" in result["scanner_feed_reason"]
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
+
+
+
+def test_data_feed_quality_uses_builder_pass_not_universe_wide_15m_coverage(monkeypatch):
+    feed = _install_feed_dependencies(monkeypatch)
+    symbol = next(iter(api.WATCHLIST.values()))
+    feed["candle_build_progress"].update(
+        initial_15m_builder_pass_complete=True,
+        initial_15m_construction_complete=False,
+        initial_15m_symbols_missing=[symbol],
+    )
+
+    result = api.data_feed_quality()
+
+    assert result["scanner_feed_status"] == "VALID"
+    assert result["initial_15m_builder_pass_complete"] is True
+    assert result["initial_15m_construction_complete"] is False
+    assert result["initial_15m_symbols_missing"] == [symbol]
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+def test_data_feed_quality_publishes_dashboard_compatible_diagnostics(monkeypatch):
+    from services import scanner_data_preparation
+
+    feed = _install_feed_dependencies(monkeypatch)
+    symbol = next(iter(api.WATCHLIST.values()))
+    valid_frame = {
+        "completed_candles": 1,
+        "socket_latest_completed_age_seconds": 1.0,
+        "latest_quality": {
+            "price_quality": "VALID",
+            "coverage_status": "COMPLETE",
+            "freshness": "FRESH",
+            "source_provenance": "OBSERVED",
+        },
+        "latest_ingest_source": "FYERS_SOCKET_CANDLE_BUILDER",
+        "construction_diagnostic": {"status": "READY"},
+    }
+    feed["symbol_health"] = {
+        symbol: {"candles": {tf: dict(valid_frame) for tf in ("1m", "5m", "15m")}}
+    }
+    preparation = {
+        "status": "DEGRADED",
+        "symbols_expected": len(api.WATCHLIST),
+        "symbols_prepared": 1,
+        "symbols_ready": [symbol],
+        "symbols_with_stage_failures": {},
+        "per_symbol": {symbol: {"status": "READY", "required_stage_statuses": {}}},
+        "global_gate": False,
+    }
+    monkeypatch.setattr(
+        scanner_data_preparation, "readiness_snapshot",
+        lambda *args, **kwargs: preparation,
+    )
+
+    result = api.data_feed_quality()
+
+    assert result["scanner_feed_audit"] == result["feed_audit"]
+    assert result["candle_quality_coverage"]["1m"]["symbols_with_any_completed_candle"] == 1
+    assert result["candle_quality_coverage"]["5m"]["symbols_with_source_valid_candle"] == 1
+    assert symbol not in result["candle_missing_symbols"]["15m"]
+    assert result["data_preparation"]["per_symbol"][symbol]["status"] == "READY"
+    assert result["data_preparation"]["global_gate"] is False
