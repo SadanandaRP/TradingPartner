@@ -147,7 +147,7 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now):
         "sessions_with_gaps": sum(item["missing_candles"] > 0 for item in sessions),
         "sessions": sessions,
         "gap_samples": gap_samples,
-        "policy": "DIAGNOSTIC_ONLY_NO_SYNTHETIC_CANDLES_OR_GLOBAL_BLOCK",
+        "policy": "NO_SYNTHETIC_CANDLES_AFFECTED_SYMBOLS_QUARANTINED",
     }
 
 
