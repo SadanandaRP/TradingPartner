@@ -332,6 +332,16 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                 quote_snapshot,depth,side=side,quantity=qty,max_age_seconds=15)
             if not depth_check.get("valid"):
                 raise ValueError("FINAL_ENTRY_DEPTH_SIZE_NOT_VERIFIED:"+",".join(depth_check.get("reasons",[])))
+        else:
+            # Manual entries use the explicit REST quote/depth preflight, but
+            # the broker must independently revalidate the detached L2 book
+            # immediately before commit. Never treat preflight approval alone
+            # as proof that the depth snapshot is still fresh or sufficient.
+            from services.market_data import validate_rest_entry_depth
+            depth_check=validate_rest_entry_depth(
+                quote_snapshot,symbol=symbol,side=side,quantity=qty,max_age_seconds=15)
+            if not depth_check.get("valid"):
+                raise ValueError("FINAL_MANUAL_ENTRY_DEPTH_NOT_VERIFIED:"+",".join(depth_check.get("reasons",[])))
         if Decimal(str(quote_snapshot.get("bid")))!=bid_d or Decimal(str(quote_snapshot.get("ask")))!=ask_d:
             raise ValueError("FINAL_FYERS_QUOTE_CHANGED_BEFORE_PAPER_COMMIT")
         from services.market_session import market_session_status
