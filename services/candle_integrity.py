@@ -9,6 +9,8 @@ import math
 
 
 def _finite_number(value):
+    if isinstance(value, bool):
+        return None
     try:
         number = float(value)
         return number if math.isfinite(number) else None
@@ -18,9 +20,20 @@ def _finite_number(value):
 
 def confirmed_recovery_candidates(provider_timestamps, local_timestamps, attempted_timestamps=()):
     """Return only provider-confirmed intervals absent locally and not already attempted."""
-    provider = {int(value) for value in provider_timestamps}
-    local = {int(value) for value in local_timestamps}
-    attempted = {int(value) for value in attempted_timestamps}
+    def normalized(values):
+        result = set()
+        for value in values:
+            if isinstance(value, bool):
+                raise ValueError("candle timestamps must be whole epoch seconds")
+            number = float(value)
+            if not math.isfinite(number) or not number.is_integer():
+                raise ValueError("candle timestamps must be whole epoch seconds")
+            result.add(int(number))
+        return result
+
+    provider = normalized(provider_timestamps)
+    local = normalized(local_timestamps)
+    attempted = normalized(attempted_timestamps)
     return sorted(provider - local - attempted)
 
 
@@ -36,7 +49,12 @@ def classify_interval_gap(*, no_trade_confirmed=False, known_feed_loss=False):
 def classify_candle(row, timeframe_minutes, *, now_epoch, is_index=False,
                     max_age_seconds=None):
     """Classify a candle without coupling price validity to volume confidence."""
-    if not isinstance(row, dict) or timeframe_minutes not in (1, 5, 15):
+    if (
+        not isinstance(row, dict)
+        or isinstance(timeframe_minutes, bool)
+        or not isinstance(timeframe_minutes, int)
+        or timeframe_minutes not in (1, 5, 15)
+    ):
         return {
             "price_quality": "UNKNOWN", "volume_quality": "UNKNOWN",
             "coverage_status": "UNKNOWN", "freshness": "UNKNOWN",
@@ -47,7 +65,13 @@ def classify_candle(row, timeframe_minutes, *, now_epoch, is_index=False,
     reasons = []
     interval = int(timeframe_minutes) * 60
     try:
-        stamp = int(row["timestamp"])
+        raw_stamp = row["timestamp"]
+        if isinstance(raw_stamp, bool):
+            raise ValueError("boolean candle timestamp")
+        numeric_stamp = float(raw_stamp)
+        if not math.isfinite(numeric_stamp) or not numeric_stamp.is_integer():
+            raise ValueError("candle timestamp must be whole epoch seconds")
+        stamp = int(numeric_stamp)
         aligned = stamp % interval == 0
     except (KeyError, TypeError, ValueError, OverflowError):
         stamp, aligned = None, False
