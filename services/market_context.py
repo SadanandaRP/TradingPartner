@@ -202,7 +202,9 @@ def time_of_day_relative_volume_diagnostic(
                         return None, {"reason": "GAP_IN_SESSION_PREFIX", "observed_bars": index,
                                       "expected_bars": expected, "expected_timestamp": expected_stamp,
                                       "observed_timestamp": stamp, "first_missing_timestamp": expected_stamp}
-                    volume = Decimal(raw_volume)
+                    if isinstance(raw_volume, bool):
+                        return None, {"reason": "INVALID_SESSION_VOLUME", "timestamp": stamp}
+                    volume = Decimal(str(raw_volume))
                     if not volume.is_finite() or volume < 0 or volume != volume.to_integral_value():
                         return None, {"reason": "INVALID_SESSION_VOLUME", "timestamp": stamp}
                     cumulative += volume
