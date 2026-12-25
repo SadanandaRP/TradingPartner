@@ -311,6 +311,8 @@ def audit_socket_feed(snapshot: dict, *, expected_symbols: list[str] | tuple[str
     healthy = quote_stream_valid and queue_valid
     return {
         "status": "VALID" if healthy else "DEGRADED",
+        "transport_status": "VALID" if quote_stream_valid else "DEGRADED",
+        # Backward-compatible alias; this reports shared transport only, not quote coverage.
         "quote_stream_status": "VALID" if quote_stream_valid else "DEGRADED",
         "connected": snapshot.get("connected") is True,
         "recovery_required": snapshot.get("recovery_required") is True,
