@@ -3,7 +3,7 @@ import logging
 import threading
 import time
 
-from services.paper_broker import positions
+from services.paper_broker import positions, _validate_quantity
 from services.market_data import MarketDataUnavailable
 from services.paper_guardian import manage_strategy_positions
 
@@ -161,7 +161,7 @@ def _build_position_quote_map(active):
             # independent L2 attempt and clearly labelled L1 fallback.
             check = validate_l1_executable_exit_quote(
                 quote, symbol=symbol, side=position["side"],
-                quantity=int(position["quantity"]), max_age_seconds=15,
+                quantity=_validate_quantity(position["quantity"]), max_age_seconds=15,
             )
             if check["valid"]:
                 mapping[position["symbol"]] = attach_quote_store_depth_snapshot(
