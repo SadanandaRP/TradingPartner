@@ -553,6 +553,15 @@ def validate_entry_top_of_book_depth(quote: dict, depth: dict | None, *, side: s
         return {"valid": False, "reasons": ["ENTRY_QUOTE_SNAPSHOT_PROVENANCE_INVALID"]}
     if not isinstance(depth, dict) or depth.get("valid") is not True or depth.get("source") != "FYERS_DEPTH_SOCKET":
         return {"valid": False, "reasons": ["ENTRY_SOCKET_DEPTH_UNAVAILABLE"]}
+    quote_generation = quote.get("feed_generation")
+    depth_generation = depth.get("feed_generation")
+    if (not isinstance(quote_generation, int) or isinstance(quote_generation, bool)
+            or quote_generation <= 0
+            or not isinstance(depth_generation, int) or isinstance(depth_generation, bool)
+            or depth_generation <= 0):
+        reasons.append("ENTRY_FEED_GENERATION_INVALID")
+    elif quote_generation != depth_generation:
+        reasons.append("ENTRY_FEED_GENERATION_MISMATCH")
     age = quote_age_seconds(depth.get("received_at"))
     if age is None or age < 0 or age > max_age_seconds:
         reasons.append("ENTRY_SOCKET_DEPTH_STALE")
