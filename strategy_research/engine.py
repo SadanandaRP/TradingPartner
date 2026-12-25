@@ -125,7 +125,24 @@ def run_research(period, progress=None, cancelled=None):
         datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date()
         for rows in intraday.values() for row in rows
     })
-    evaluation_sessions = available_sessions[-sessions_target:]
+    from services.exchange_calendar import is_nse_trading_day
+    local_now = now.astimezone(IST)
+    latest_expected_session = (
+        today if is_nse_trading_day(today, holidays)
+        and local_now.time().replace(tzinfo=None) >= time(15, 30)
+        else today - timedelta(days=1)
+    )
+    evaluation_sessions = []
+    cursor = latest_expected_session
+    while len(evaluation_sessions) < sessions_target:
+        if is_nse_trading_day(cursor, holidays):
+            evaluation_sessions.append(cursor)
+        cursor -= timedelta(days=1)
+    evaluation_sessions.sort()
+    evaluation_session_set = set(evaluation_sessions)
+    observed_evaluation_sessions = [
+        day for day in evaluation_sessions if day in set(available_sessions)
+    ]
     evaluation_start = evaluation_sessions[0] if evaluation_sessions else None
     # Keep pre-window candles as indicator/context warm-up. Only score signals
     # whose trigger timestamps fall inside the selected evaluation window.
@@ -150,8 +167,8 @@ def run_research(period, progress=None, cancelled=None):
     )
     evaluation_replay_signals = [
         row for row in replay.get("signals", [])
-        if evaluation_start is not None
-        and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() >= evaluation_start
+        if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date()
+        in evaluation_session_set
     ]
     score_threshold_counts = {
         str(threshold): sum(
@@ -207,8 +224,8 @@ def run_research(period, progress=None, cancelled=None):
         rows = intraday.get(symbol, [])
         evaluation_rows = [
             row for row in rows
-            if evaluation_start is not None
-            and datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date() >= evaluation_start
+            if datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date()
+            in evaluation_session_set
         ]
         evaluation_rows_by_day = {}
         for row in evaluation_rows:
@@ -276,7 +293,7 @@ def run_research(period, progress=None, cancelled=None):
             "intraday_failure": failures["intraday_5m"].get(symbol),
         }
     coverage_complete = (
-        len(evaluation_sessions) >= sessions_target and not incomplete_symbols
+        len(observed_evaluation_sessions) >= sessions_target and not incomplete_symbols
     )
     report_status = "COMPLETE" if coverage_complete else "PARTIAL"
     # Do not present recommendations from tiny samples as statistically supported.
@@ -303,13 +320,14 @@ def run_research(period, progress=None, cancelled=None):
         "status": report_status,
         "coverage_status": report_status,
         "coverage_complete": coverage_complete,
-        "coverage_shortfall_sessions": max(0, sessions_target - len(evaluation_sessions)),
+        "coverage_shortfall_sessions": max(0, sessions_target - len(observed_evaluation_sessions)),
         "incomplete_symbols": incomplete_symbols,
         "period": period,
         "requested_trading_sessions": sessions_target,
         "history_request_days": history_request_days,
         "available_session_days": len(available_sessions),
-        "evaluation_session_days": len(evaluation_sessions),
+        "evaluation_session_days": len(observed_evaluation_sessions),
+        "expected_evaluation_session_days": len(evaluation_sessions),
         "evaluation_start_date": evaluation_start.isoformat() if evaluation_start else None,
         "evaluation_end_date": evaluation_sessions[-1].isoformat() if evaluation_sessions else None,
         "measurement_start": evaluation_start.isoformat() if evaluation_start else None,
