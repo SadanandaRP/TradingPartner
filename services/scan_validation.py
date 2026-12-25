@@ -218,7 +218,9 @@ def _reference_vwap(candles):
 
 def _reference_adx(candles, period=14):
     """Independent Wilder ADX reference using recursive smoothed DM/TR sums."""
-    if period < 1 or len(candles) < period * 2 + 1:
+    # ADX needs 2 * period completed candles: period directional-movement
+    # observations to seed Wilder DM/TR, then period DX observations to seed ADX.
+    if period < 1 or len(candles) < period * 2:
         return None
 
     directional = []
