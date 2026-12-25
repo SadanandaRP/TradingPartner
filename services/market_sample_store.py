@@ -10,11 +10,13 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+from zoneinfo import ZoneInfo
 import threading
 
 _LOCK = threading.RLock()
 _SEEN_IDS = {}
 _DEFAULT_ROOT = Path("data") / "market_samples"
+_IST = ZoneInfo("Asia/Kolkata")
 
 
 def _root() -> Path:
@@ -38,8 +40,12 @@ def _json_value(value):
         if value != value or value in (float("inf"), float("-inf")):
             raise ValueError("non-finite sample number")
         return value
-    # Decimal and other numeric-like values are preserved exactly as strings.
+    # Decimal and other numeric-like values are preserved exactly as strings,
+    # but non-finite Decimal values must not be hidden inside JSON strings.
     if hasattr(value, "as_tuple"):
+        is_finite = getattr(value, "is_finite", None)
+        if callable(is_finite) and not is_finite():
+            raise ValueError("non-finite sample number")
         return str(value)
     raise TypeError(f"unsupported sample value: {type(value).__name__}")
 
@@ -64,7 +70,7 @@ def _write_sample(kind: str, payload: dict, *, observed_at=None) -> dict:
     canonical = json.dumps(identity_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     sample_id = sha256((kind + "\n" + canonical).encode("utf-8")).hexdigest()
     captured_at = observed.astimezone(timezone.utc).isoformat()
-    day = observed.astimezone(timezone.utc).date().isoformat()
+    day = observed.astimezone(_IST).date().isoformat()
     path = _root() / kind / f"{day}.jsonl"
     record = {
         "schema_version": 1,
@@ -113,15 +119,21 @@ def capture_history_sample(symbol: str, resolution: str, candles: list[dict], *,
         raise ValueError("unsupported history resolution")
     if not isinstance(candles, list) or not candles:
         return {"stored": False, "duplicate": False, "reason": "EMPTY_CANDLES"}
-    return _write_sample("history", {
-        "symbol": symbol.strip().upper(),
-        "resolution": resolution,
-        "source": str(source),
-        "requested_days": requested_days,
-        "candles": candles,
-    }, observed_at=observed_at)
+    try:
+        return _write_sample("history", {
+            "symbol": symbol.strip().upper(),
+            "resolution": resolution,
+            "source": str(source),
+            "requested_days": requested_days,
+            "candles": candles,
+        }, observed_at=observed_at)
+    except Exception as exc:
+        return {"stored": False, "duplicate": False, "error": type(exc).__name__}
 
 
 def capture_scan_sample(snapshot: dict, *, observed_at: datetime | None = None) -> dict:
     """Store a curated scan input/output snapshot once by content hash."""
-    return _write_sample("scans", snapshot, observed_at=observed_at)
+    try:
+        return _write_sample("scans", snapshot, observed_at=observed_at)
+    except Exception as exc:
+        return {"stored": False, "duplicate": False, "error": type(exc).__name__}
