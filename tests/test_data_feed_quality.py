@@ -14,6 +14,11 @@ def _install_feed_dependencies(monkeypatch, *, audit=None, store=None, quote_sto
             "status": "RUNNING", "worker_alive": True,
             "overflow_latched": False, "last_error": None, "queue_depth": 0,
         },
+        "candle_build_progress": {
+            "initial_15m_construction_complete": True,
+            "initial_15m_construction_completed_at": 1798191000.0,
+            "initial_15m_symbols_missing": [],
+        },
     }
     monkeypatch.setattr(api, "_socket_diagnostics_snapshot", lambda: {
         "connected": True, "feed_diagnostics": {"socket": feed},
@@ -63,17 +68,52 @@ def test_data_feed_quality_fails_closed_on_candle_store_overflow(monkeypatch):
     assert result["entry_authorized"] is False
 
 
-def test_data_feed_quality_keeps_candle_coverage_per_symbol_not_global(monkeypatch):
+def test_data_feed_quality_keeps_ongoing_candle_coverage_per_symbol(monkeypatch):
     _install_feed_dependencies(monkeypatch, audit={
         "status": "VALID", "symbols_missing_live_5m": ["NSE:INFY-EQ"],
         "symbols_missing_15m": ["NSE:RELIANCE-EQ"],
     })
     result = api.data_feed_quality()
 
+    # Initial 15m construction is complete, so isolated ongoing symbol gaps
+    # remain per-symbol candidate gates rather than global transport blockers.
     assert result["status"] == "VALID"
     assert result["scanner_feed_status"] == "VALID"
     assert result["candle_quality_coverage"]["symbols_missing_live_5m"] == ["NSE:INFY-EQ"]
     assert result["candle_quality_coverage"]["symbols_missing_live_15m"] == ["NSE:RELIANCE-EQ"]
+    assert result["entry_authorized"] is False
+    assert result["live_orders_enabled"] is False
+
+
+def test_data_feed_quality_blocks_until_initial_15m_construction_completes(monkeypatch):
+    _install_feed_dependencies(monkeypatch, audit={
+        "status": "VALID", "symbols_missing_live_5m": [],
+        "symbols_missing_15m": [],
+    })
+    monkeypatch.setattr(api, "_socket_diagnostics_snapshot", lambda: {
+        "connected": True,
+        "feed_diagnostics": {"socket": {
+            "connected": True,
+            "candle_store": {
+                "status": "RUNNING", "worker_alive": True,
+                "overflow_latched": False, "last_error": None, "queue_depth": 0,
+            },
+            "candle_build_progress": {
+                "initial_15m_construction_complete": False,
+                "initial_15m_construction_completed_at": None,
+                "initial_15m_symbols_missing": ["NSE:RELIANCE-EQ"],
+            },
+        }},
+    })
+
+    result = api.data_feed_quality()
+
+    assert result["status"] == "DEGRADED"
+    assert result["scanner_feed_status"] == "DEGRADED"
+    assert result["live_feed_status"] == "DEGRADED"
+    assert result["initial_15m_construction_complete"] is False
+    assert result["initial_15m_symbols_missing"] == ["NSE:RELIANCE-EQ"]
+    assert "INITIAL_15M_CANDLE_CONSTRUCTION_NOT_COMPLETE" in result["scanner_feed_reason"]
     assert result["entry_authorized"] is False
     assert result["live_orders_enabled"] is False
 
