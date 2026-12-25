@@ -7,11 +7,12 @@ then evaluates them with the same conservative portfolio simulator and costs.
 from collections import defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
+from zoneinfo import ZoneInfo
 
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
 from services.strategy_engine import dec, ema, rsi, adx, atr, vwap, relative_volume
 
-IST = epoch_datetime(0).tzinfo
+IST = ZoneInfo("Asia/Kolkata")
 
 
 def _session_time(row):
