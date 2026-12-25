@@ -501,8 +501,12 @@ n    A cached READY row is valid only for the currently active feed generation.
         except (TypeError, ValueError, OverflowError):
             row_generation = 0
             current_generation = 0
+        generation_unavailable = active_feed_generation is not None and current_generation <= 0
         generation_mismatch = current_generation > 0 and row_generation != current_generation
-        if generation_mismatch:
+        if generation_unavailable:
+            item["status"] = "STALE"
+            item["reason"] = "ACTIVE_FEED_GENERATION_UNAVAILABLE"
+        elif generation_mismatch:
             item["status"] = "STALE"
             item["reason"] = "PREPARATION_FEED_GENERATION_MISMATCH"
         elif future_timestamp:
@@ -517,6 +521,7 @@ n    A cached READY row is valid only for the currently active feed generation.
             and age <= float(max_age_seconds)
             and not future_timestamp
             and not generation_mismatch
+            and not generation_unavailable
         )
         is_ready = (
             item.get("status") == "READY"
@@ -526,7 +531,9 @@ n    A cached READY row is valid only for the currently active feed generation.
         if is_ready:
             ready.append(key)
         else:
-            if generation_mismatch:
+            if generation_unavailable:
+                reason = "ACTIVE_FEED_GENERATION_UNAVAILABLE"
+            elif generation_mismatch:
                 reason = "PREPARATION_FEED_GENERATION_MISMATCH"
             elif future_timestamp:
                 reason = "PREPARATION_TIMESTAMP_IN_FUTURE"
