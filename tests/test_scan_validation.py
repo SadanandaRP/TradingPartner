@@ -280,6 +280,10 @@ def test_independent_runway_validation_rejects_falsified_runway_r():
     from services.scan_validation import validate_setup_decision, _reference_atr
     from decimal import Decimal
     rows = bars(60)
+    for index, row in enumerate(rows):
+        base = Decimal("100") + Decimal(index) * Decimal("0.1")
+        row.update({"open": str(base), "high": str(base + Decimal("0.20")),
+                    "low": str(base - Decimal("0.20")), "close": str(base + Decimal("0.10"))})
     rows[-1] = {**rows[-1], "open": "105.50", "high": "108.00",
                 "low": "105.00", "close": "107.50"}
     atr14 = _reference_atr(rows, 14)
@@ -313,6 +317,10 @@ def test_independent_runway_validation_rejects_target_beyond_obstacle():
     from services.scan_validation import validate_setup_decision, _reference_atr
     from decimal import Decimal
     rows = bars(60)
+    for index, row in enumerate(rows):
+        base = Decimal("100") + Decimal(index) * Decimal("0.1")
+        row.update({"open": str(base), "high": str(base + Decimal("0.20")),
+                    "low": str(base - Decimal("0.20")), "close": str(base + Decimal("0.10"))})
     rows[-1] = {**rows[-1], "open": "105.50", "high": "108.00",
                 "low": "105.00", "close": "107.50"}
     atr14 = _reference_atr(rows, 14)

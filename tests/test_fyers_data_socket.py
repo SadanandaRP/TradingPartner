@@ -1625,7 +1625,7 @@ def test_quote_snapshot_store_rejects_old_generation_observations():
     now = time.time()
     stale_quote = {"symbol": "NSE:RELIANCE-EQ", "received_at": now,
         "source": "FYERS_DATA_SOCKET", "feed_generation": 30}
-    current_quote = {**stale_quote, "received_at": now + 1, "feed_generation": 31}
+    current_quote = {**stale_quote, "feed_generation": 31}
     stale_depth = {"symbol": "NSE:RELIANCE-EQ", "received_at": now + 2,
         "source": "FYERS_DEPTH_SOCKET", "feed_generation": 30,
         "bids": [], "asks": [], "valid": True}

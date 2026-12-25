@@ -128,6 +128,10 @@ def _structure_evidence(rows):
 
 def _valid_signal(side="LONG"):
     rows = series(60)
+    for index, row in enumerate(rows):
+        base = Decimal("100") + Decimal(index) * Decimal("0.1")
+        row.update({"open": str(base), "high": str(base + Decimal("0.20")),
+                    "low": str(base - Decimal("0.20")), "close": str(base + Decimal("0.10"))})
     if side == "LONG":
         rows[-2].update({"high":"106","low":"104","close":"105","open":"104.5"})
         rows[-1].update({"open":"105.50","high":"108.00","low":"105.00","close":"107.50"})
@@ -316,11 +320,11 @@ def _optional_setup_fixture():
 
     base = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
     rows = [
-        candle(base, o="100", h="101", low="99", c="100.5"),
-        candle(base + 300, o="100.5", h="103", low="100", c="102"),
-        candle(base + 600, o="102", h="105", low="101", c="104"),
-        candle(base + 900, o="104", h="104.5", low="103.5", c="104"),
-        candle(base + 1200, o="104", h="106", low="103.8", c="105.8"),
+        candle(base, o="105.8", h="106.0", low="105.0", c="105.9"),
+        candle(base + 300, o="105.9", h="106.2", low="105.2", c="106.1"),
+        candle(base + 600, o="106.1", h="106.4", low="104.8", c="106.3"),
+        candle(base + 900, o="106.3", h="106.4", low="105.7", c="106.0"),
+        candle(base + 1200, o="106.0", h="106.5", low="105.9", c="106.4"),
     ]
     fifteen_base = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
     fifteen = [
@@ -335,9 +339,9 @@ def _optional_setup_fixture():
         for tf, kind, stamp, price in evidence
     ]
     obstacles = [str(price) for _tf, _kind, _stamp, price in evidence]
-    pullback_low, pullback_high = Decimal("103.5"), Decimal("104.5")
+    pullback_low, pullback_high = Decimal("105.7"), Decimal("106.4")
     atr = Decimal("1")
-    entry, stop, target = Decimal("105.8"), Decimal("103.0"), Decimal("111.4")
+    entry, stop, target = Decimal("106.4"), Decimal("105.2"), Decimal("108.8")
     one_r = entry - stop
     session_high = max(Decimal(row["high"]) for row in rows)
     session_low = min(Decimal(row["low"]) for row in rows)
@@ -394,7 +398,7 @@ def test_setup_decision_reconstructs_impulse_pullback_15m_and_runway():
     ("obstacle_missing", "INTRADAY_STRUCTURE_MISSING_FROM_RUNWAY_OBSTACLES"),
     ("invalid_runway", "RUNWAY_CONSTRAINT_INPUT_INVALID"),
     ("session_range", "SESSION_RANGE_DOES_NOT_MATCH_COMPLETED_CANDLES"),
-    ("stop_mismatch", "STRUCTURAL_STOP_DOES_NOT_MATCH_PULLBACK_AND_ATR"),
+    ("stop_mismatch", "STRUCTURAL_STOP_DOES_NOT_MATCH_PULLBACK_ATR_AND_MINIMUM_DISTANCE"),
     ("runway_short", "INDEPENDENT_MINIMUM_2R_RUNWAY_FAILED"),
     ("runway_report", "REPORTED_RUNWAY_R_DOES_NOT_MATCH_INDEPENDENT_RECALCULATION"),
     ("target_boundary", "TARGET_OUTSIDE_INDEPENDENT_2R_RUNWAY_BOUNDARY"),
@@ -436,7 +440,7 @@ def test_setup_decision_rejects_independent_setup_and_runway_mutations(mutation,
         signal["stop_loss"] = "102.95"
         signal["one_r"] = "2.85"
     elif mutation == "runway_short":
-        signal["runway_constraints"]["adr_abs"] = "10"
+        signal["runway_constraints"]["adr_abs"] = "3"
     elif mutation == "runway_report":
         signal["runway_r"] = "2.5"
     elif mutation == "target_boundary":
@@ -455,11 +459,11 @@ def _optional_short_setup_fixture():
 
     base = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
     rows = [
-        candle(base, o="110", h="111", low="109", c="109.5"),
-        candle(base + 300, o="109.5", h="110", low="107", c="108"),
-        candle(base + 600, o="108", h="109", low="105", c="106"),
-        candle(base + 900, o="106", h="106.5", low="105.5", c="106.2"),
-        candle(base + 1200, o="106", h="106.2", low="103.8", c="104.2"),
+        candle(base, o="108.0", h="108.2", low="106.5", c="107.5"),
+        candle(base + 300, o="107.5", h="107.7", low="106.0", c="106.5"),
+        candle(base + 600, o="106.5", h="106.7", low="105.5", c="106.0"),
+        candle(base + 900, o="106.0", h="106.2", low="105.6", c="106.0"),
+        candle(base + 1200, o="106.2", h="106.2", low="104.6", c="105.0"),
     ]
     fifteen_base = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
     fifteen = [
@@ -474,9 +478,9 @@ def _optional_short_setup_fixture():
         for tf, kind, stamp, price in evidence
     ]
     obstacles = [str(price) for _tf, _kind, _stamp, price in evidence]
-    pullback_low, pullback_high = Decimal("105.5"), Decimal("106.5")
-    atr = Decimal("1")
-    entry, stop, target = Decimal("104.2"), Decimal("107.0"), Decimal("98.6")
+    pullback_low, pullback_high = Decimal("105.6"), Decimal("106.2")
+    atr = Decimal("0.5")
+    entry, stop, target = Decimal("105.0"), Decimal("106.45"), Decimal("102.1")
     one_r = stop - entry
     session_high = max(Decimal(row["high"]) for row in rows)
     session_low = min(Decimal(row["low"]) for row in rows)
@@ -501,7 +505,7 @@ def _optional_short_setup_fixture():
             "intraday_obstacle_evidence": reported,
         },
     }
-    reference = {"atr14": "1", "vwap": "106", "adx14_15m": "22"}
+    reference = {"atr14": "0.5", "vwap": "106", "adx14_15m": "22"}
     return rows, fifteen, signal, reference
 
 

@@ -494,7 +494,7 @@ def test_shared_preparation_cache_includes_expected_session_window(monkeypatch):
     }]
     bundle = {
         "synchronized": True,
-        "feed_generation": "generation-1",
+        "feed_generation": 1,
         "candles_15m": rows,
         "current_session_cumulative_volume_valid": True,
         "current_session_cumulative_volume": "10000",
@@ -516,7 +516,7 @@ def test_shared_preparation_cache_includes_expected_session_window(monkeypatch):
     monkeypatch.setattr(candle_store, "read_bundle", lambda *args, **kwargs: {
         "store_status": "RUNNING", "store_worker_alive": True,
         "store_queue_depth": 0, "overflow_latched": False,
-        "store_last_error": None, "5m": rows, "15m": rows,
+        "store_last_error": None, "active_feed_generation": 1, "5m": rows, "15m": rows,
     })
 
     def diagnostic(*args, **kwargs):
@@ -533,18 +533,18 @@ def test_shared_preparation_cache_includes_expected_session_window(monkeypatch):
 
     first = preparation.prepare_intraday_feed(
         "NSE:RELIANCE-EQ", rows, observed_at,
-        expected_sessions=first_window, feed_generation="generation-1",
+        expected_sessions=first_window, feed_generation=1,
     )
     # Force a fresh preparation result while retaining the independent
     # baseline cache; identical snapshot inputs must not recalculate RVOL.
     monkeypatch.setattr(preparation, "_PREPARED", {})
     cached = preparation.prepare_intraday_feed(
         "NSE:RELIANCE-EQ", rows, observed_at + timedelta(seconds=1),
-        expected_sessions=first_window, feed_generation="generation-1",
+        expected_sessions=first_window, feed_generation=1,
     )
     changed_window = preparation.prepare_intraday_feed(
         "NSE:RELIANCE-EQ", rows, observed_at + timedelta(seconds=2),
-        expected_sessions=second_window, feed_generation="generation-1",
+        expected_sessions=second_window, feed_generation=1,
     )
 
     assert first["time_of_day_rvol"] == 1.25
