@@ -173,6 +173,33 @@ def _validated_local_candle_evidence(symbol: str, expected_trigger_bar_timestamp
         return {"valid": False, "reason": "CANDLE_STORE_FEED_GENERATION_NOT_CURRENT",
                 "store_feed_generation": active_generation,
                 "active_socket_feed_generation": current_generation}
+
+    # Reconcile the same eight per-symbol readiness stages used by Data Feed
+    # Quality at the final authorization boundary. A scanner candidate must
+    # not outlive its historical continuity, 20-session volume baseline,
+    # session-volume provenance, or synchronized rolling-indicator evidence.
+    try:
+        from services.scanner_data_preparation import readiness_snapshot
+        readiness = readiness_snapshot(
+            [symbol], now_epoch=moment.timestamp(),
+            active_feed_generation=active_generation,
+        )
+        readiness_row = (readiness.get("per_symbol") or {}).get(symbol) or {}
+        stage_statuses = readiness_row.get("required_stage_statuses") or {}
+    except Exception as exc:
+        return {"valid": False,
+                "reason": "FINAL_PER_SYMBOL_READINESS_UNAVAILABLE:" + type(exc).__name__}
+    if readiness_row.get("status") != "READY" or not stage_statuses or any(
+        status != "PASS" for status in stage_statuses.values()
+    ):
+        return {
+            "valid": False,
+            "reason": "FINAL_PER_SYMBOL_READINESS_NOT_READY",
+            "readiness_status": readiness_row.get("status"),
+            "readiness_reason": readiness_row.get("reason"),
+            "required_stage_statuses": stage_statuses,
+        }
+
     five_rows = list(bundle.get("5m") or [])
     today_five = [
         row for row in five_rows
