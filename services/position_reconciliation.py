@@ -32,9 +32,17 @@ def reconcile_position_books(internal_positions, broker_positions, *, price_tole
             symbol = str(row.get("symbol") or "").upper().replace("NSE:", "").replace("-EQ", "")
             if not symbol:
                 raise ValueError("POSITION_SYMBOL_MISSING")
-            quantity = int(row.get("quantity") or 0)
-            if quantity <= 0:
+            raw_quantity = row.get("quantity")
+            if isinstance(raw_quantity, bool):
                 raise ValueError("POSITION_QUANTITY_INVALID")
+            try:
+                numeric_quantity = Decimal(str(raw_quantity))
+            except (InvalidOperation, TypeError, ValueError) as exc:
+                raise ValueError("POSITION_QUANTITY_INVALID") from exc
+            if (not numeric_quantity.is_finite() or numeric_quantity <= 0
+                    or numeric_quantity != numeric_quantity.to_integral_value()):
+                raise ValueError("POSITION_QUANTITY_INVALID")
+            quantity = int(numeric_quantity)
             side = str(row.get("side") or "").upper()
             if side not in {"LONG", "SHORT"}:
                 raise ValueError("POSITION_SIDE_INVALID")
