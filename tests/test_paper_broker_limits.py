@@ -12,12 +12,12 @@ def test_paper_broker_quantity_validation_has_no_fixed_share_ceiling():
             _validate_quantity(value)
 
 
-def test_paper_broker_enforces_configured_two_position_limit():
-    assert MAX_OPEN_POSITIONS == 2
-    assert _validate_max_open_positions(1) == 1
-    assert _validate_max_open_positions(2) == 2
-    for value in (3,4,0,-1,True,2.0,"2"):
-        with pytest.raises(ValueError,match="max_open_positions"):
+def test_paper_broker_enforces_centrally_configured_position_limit():
+    assert MAX_OPEN_POSITIONS in {1, 2}
+    assert _validate_max_open_positions() == MAX_OPEN_POSITIONS
+    assert _validate_max_open_positions(MAX_OPEN_POSITIONS) == MAX_OPEN_POSITIONS
+    for value in ({1, 2} - {MAX_OPEN_POSITIONS}) | {3, 4, 0, -1, True, 2.0, "2"}:
+        with pytest.raises(ValueError, match="max_open_positions"):
             _validate_max_open_positions(value)
 
 
