@@ -521,6 +521,8 @@ def _record_latest_preparation(symbol, result, observed_at):
         "rolling_sync_status": result.get("rolling_sync_status"),
         "five_minute_gaps": deepcopy(result.get("five_minute_gaps") or {}),
         "fifteen_minute_gaps": deepcopy(result.get("fifteen_minute_gaps") or {}),
+        "five_minute_continuity": deepcopy(result.get("five_minute_continuity") or {}),
+        "fifteen_minute_continuity": deepcopy(result.get("fifteen_minute_continuity") or {}),
     }
     with _CACHE_LOCK:
         _LATEST_PREPARATION[str(symbol)] = row
@@ -696,6 +698,10 @@ def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.
                 reason = "PREPARATION_TIMESTAMP_IN_FUTURE"
             elif not is_fresh:
                 reason = "PREPARATION_SNAPSHOT_STALE"
+            elif item.get("status") != "READY" and item.get("reason"):
+                reason = str(item.get("reason"))
+                if stage_failures:
+                    reason += "; " + "; ".join(stage_failures[:4])
             elif stage_failures:
                 reason = "; ".join(stage_failures[:6])
             else:
