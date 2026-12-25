@@ -123,8 +123,19 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
                       and (_CURRENT_FEED_GENERATION is None or key[2] == _CURRENT_FEED_GENERATION)]
         if candidates:
             key, cached = candidates[-1]
-            if cached.get("checked_at_epoch") is not None:
-                age = max(0.0, observed_at.timestamp() - float(cached["checked_at_epoch"]))
+            try:
+                checked_at_epoch = float(cached.get("checked_at_epoch"))
+                raw_age = observed_at.timestamp() - checked_at_epoch
+                cache_timestamp_valid = (
+                    math.isfinite(checked_at_epoch)
+                    and math.isfinite(raw_age)
+                    and raw_age >= -_MAX_FUTURE_CLOCK_SKEW_SECONDS
+                )
+            except (TypeError, ValueError, OverflowError):
+                cache_timestamp_valid = False
+                raw_age = None
+            if cache_timestamp_valid:
+                age = max(0.0, raw_age)
                 if age <= 5.0:
                     cached_result = deepcopy(cached)
                     cached_result["five_minute_candles"] = rows
