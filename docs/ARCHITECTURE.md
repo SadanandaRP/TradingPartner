@@ -15,7 +15,7 @@ TradingPartner is a local-first FastAPI modular monolith:
 
 1. One FYERS read-only Data Socket receives quote/depth updates.
 2. Socket callbacks enqueue messages; the event pipeline updates quote state and observed 1-minute candle state.
-3. A dedicated candle-builder worker performs ordered timeframe passes: complete/validate 1m, build 5m from 1m, then build 15m from 5m.
+3. The bucket-based candle builder performs ordered, non-overlapping passes: complete/validate socket-owned 1m rows, build closed 5m buckets from exactly five completed 1m constituents, then build closed 15m buckets from exactly three committed completed 5m Candle Store rows.
 4. After construction, completed 1m/5m/15m rows are published to the canonical Candle Store through a bounded non-blocking queue. The producer never waits for store processing or acquires the store lock.
 5. Only observed tick data is used for current-session candles. Forming buckets are not published as completed. No synthetic candles are generated.
 6. Provider history is ingested separately by the startup history-preload worker with explicit `FYERS_HISTORY_BOOTSTRAP` provenance. A live builder row takes precedence at the same timestamp. Candle gaps remain visible and do not, by themselves, globally stop scanning.
@@ -44,7 +44,7 @@ The indicator worker polls full read-only Candle Store revisions and calculates 
 
 ## Background workers
 
-- FYERS Data Socket and candle pipeline: market-data ingestion and sequential local candle construction; the only live-candle publisher.
+- FYERS Data Socket and candle pipeline: market-data ingestion and bucket-based local candle construction; the only live-candle publisher.
 - Candle Store writer: canonical completed-candle index, provenance, deduplication, corrections and read-only consumer API.
 - Startup history preload: sole owner of historical candle preload requests and the only history publisher into Candle Store.
 - Rolling indicators: asynchronous polling/calculation from completed Candle Store rows.
@@ -85,7 +85,7 @@ The guardian monitors strategy-managed positions approximately every five second
 
 - It calculates cost-adjusted peak R and applies the profit-lock ladder: below 1.55R no lock; 1.55–2R lock 0R; 2–2.5R lock 1.80R; 2.5–3R lock 2.15R; at/above 3R lock peak R minus 0.45R, with a 2.15R minimum.
 - A hard 2% adverse-price stop is applied. Stop updates are conservative tick-rounded, require at least max(0.25R, ₹0.15) improvement and observe a three-second cooldown. Stops are never loosened.
-- The strategy computes and stores a target price based on available runway. The guardian checks the executable-side mark (bid for long, ask for short) and initiates an `AUTO_TARGET` simulated close when the target is reached. It prefers a fresh five-level socket L2 sweep; a known L2 book that cannot absorb the full position blocks the close rather than fabricating a full-size L1 fill. If L2 is missing or stale, automatic protective/EOD exits may use the explicitly labelled L1 paper fallback.
+- The strategy may calculate and store a reference target from available runway. This target is an entry-eligibility/order-term reference only; reaching it does not trigger a close. The 2R requirement is minimum available runway at entry, not a fixed take-profit. The guardian manages exits through protective/trailing-stop rules, prior-session recovery and end-of-day square-off. Exit pricing uses verified executable-side quote/depth evidence and the documented capacity/fallback rules.
 - At/after 15:12 IST it attempts EOD square-off; prior-session positions are handled as recovery exits when clock health is valid.
 - Invalid/stale quote or depth prevents an exit from being priced; one position's failure is isolated from others.
 - Exit-capacity rule: when a fresh L2 book exists but its cumulative executable-side quantity is below the position size, the guardian records an exit-capacity failure and leaves the position open for retry. L1 fallback is reserved for missing/stale L2 evidence, not a known insufficient book. Routine guardian monitoring reads only the detached quote/depth stores and does not dispatch REST requests.
@@ -128,7 +128,7 @@ The final serialized broker transaction independently rechecks the latest socket
 
 ### Current validation boundary
 
-The layer review is a source-level inspection, not an end-to-end runtime certification. The active live candle-construction design is bucket-based: the protected socket-owned 1m rows are grouped into exact closed 5m buckets, then committed 5m Candle Store rows are grouped into exact closed 15m buckets. The separate event-driven candle aggregation worker is not part of the active architecture. Rolling indicators poll Candle Store rather than receiving builder snapshots. Socket callbacks, tick parsing/processing and 1m construction remain protected.
+The layer review is a source-level inspection, not an end-to-end runtime certification. The active live candle-construction design is bucket-based: the protected socket-owned 1m rows are grouped into exact closed 5m buckets, then committed 5m Candle Store rows are grouped into exact closed 15m buckets. Socket callback/message queues remain for transport ingestion; they are not the removed event-driven 5m/15m aggregation architecture. The separate event-driven candle aggregation worker is not part of the active architecture. Rolling indicators poll Candle Store rather than receiving builder snapshots. Socket callbacks, tick parsing/processing and 1m construction remain protected.
 
 Known release limitations remain explicit: peak-equity drawdown and target-hit exit controls are now present in source but still require authorized regression tests and operational evidence. Automatic-paper depth/quote behavior also needs runtime reconciliation. Source presence is not release verification.
 
