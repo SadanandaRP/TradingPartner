@@ -296,7 +296,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        risk_budget=str(risk_budget),fixed_cost=str(fixed))
                 continue
             qty=int((available_risk/cost_inclusive_per_share).to_integral_value(rounding=ROUND_FLOOR))
-            committed_notional=sum((dec(position["entry"])*Decimal(position["qty"]) for position in open_trades),Decimal(0))
             committed_margin=Decimal(0)
             for position in open_trades:
                 position_leverage=dec(position.get("mis_leverage_factor", "1"))
