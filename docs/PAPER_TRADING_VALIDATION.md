@@ -5,7 +5,7 @@ This plan validates the local paper workflow. It does not enable broker orders, 
 ## Current operational contract
 
 - FYERS is a read-only market-data source.
-- Current-session candles come from the sequential WebSocket 1m -> 5m -> 15m builder; no synthetic candles.
+- Current-session candles come from the bucket-based WebSocket 1m -> 5m -> 15m builder. The 5m builder requires five completed 1m constituents; the 15m builder requires three committed completed 5m constituents from Candle Store. No synthetic candles.
 - Startup history preload owns historical-candle REST requests. Scanner cycles read local cached history and do not issue historical-candle REST calls.
 - The scanner runs every 300 seconds and produces per-symbol research decisions.
 - The paper broker performs a separate serialized final validation before writing a local simulated position.
@@ -28,7 +28,7 @@ Capacity controls already enforced by the paper path are independent: risk-based
 - Initial stop is based on the pullback extreme plus/minus 0.5 × ATR14, subject to the strategy's minimum and maximum stop-distance checks and instrument tick rounding.
 - Guardian profit-lock levels use cost-adjusted peak R: below 1.55R no lock; 1.55–2R lock 0R; 2–2.5R lock 1.80R; 2.5–3R lock 2.15R; at/above 3R lock peak R minus 0.45R, minimum 2.15R.
 - A hard 2% adverse-price stop is applied. Stop improvements require at least max(0.25R, ₹0.15) and a three-second cooldown. Stops are not loosened.
-- Strategy target price is calculated from available runway and stored with the paper position. The guardian initiates an `AUTO_TARGET` simulated close when the executable-side mark reaches the target; the exit remains subject to fresh quote validation and the paper slippage model.
+- A reference target may be calculated from available runway and stored with the paper position. It is used for entry/runway validation only and never triggers an automatic close. The 2R requirement is minimum entry runway, not a fixed take-profit. Guardian exits are governed by protective/trailing stops, prior-session recovery and EOD square-off, subject to executable quote/depth and capacity checks.
 - EOD square-off is attempted from 15:12 IST and prior-session positions are handled as recovery exits when clock health is valid.
 - Exits require fresh, valid FYERS executable quote/depth. A data failure is not replaced with an invented fill.
 
@@ -37,12 +37,12 @@ Capacity controls already enforced by the paper path are independent: risk-based
 | Track | Required evidence |
 |---|---|
 | Startup and restart | Confirm the process lock is acquired; previous ephemeral history cache is cleared; positions, journal, risk state and operator settings remain; fresh preload status/errors are recorded per symbol. |
-| FYERS and candle pipeline | Confirm read-only socket connection, fresh quote/depth, completed-candle timestamps and strict 1m -> 5m -> 15m ordering. Verify no synthetic candles and no scanner history REST dispatch. |
+| FYERS and candle pipeline | Confirm read-only socket connection, fresh quote/depth, completed-candle timestamps, bucket-based construction and exact 5m/15m constituent requirements. Verify no synthetic candles and no scanner history REST dispatch. |
 | Rolling indicators | Compare rolling outputs with batch calculations over the same completed candle set; verify EMA20, ATR14, VWAP, RVOL20 and Wilder ADX14; check warmup, correction rebuild, feed-generation changes and ERROR value clearing. |
 | Scanner | Verify 300-second cadence, single-flight ownership, per-symbol diagnostics and complete all-symbol decision ledger. Confirm scanner consumes Data Feed's candle/session-volume/RVOL preparation without repeating those calculations, performs one final ranking pass and evaluates each ranked candidate once. Missing one symbol must not silently drop other symbols or the missing symbol's ledger row. |
 | Paper-entry authority | Trace signal -> directional market regime and two distinct completed 15m confirmations -> final quote/depth -> session/clock/instrument -> kill switch/journal -> daily/consecutive/weekly/peak-drawdown risk, slots and duplicate checks -> persisted paper position. Confirm the broker independently checks the recorded regime/hysteresis evidence and rejected candidates record explicit reasons. |
 | Weekly risk circuit breaker | Verify the ISO-week baseline is persisted, 5% warning is journaled without reducing sizing, 8% loss latches the entry halt, open-position marks include costs, restart preserves the halt, new ISO week resets it, and guardian exits remain active. |
-| Guardian and exits | Verify initial stop and target are persisted; exercise long/short executable-side stop triggers, each profit-lock threshold, hard-stop behavior, tick rounding, cooldown, EOD/prior-session exits, stale/missing quote and depth, SQLite contention and one-position failure while other positions remain managed. Verify the long/short executable-side `AUTO_TARGET` path, exit quote validation and persisted close reason. |
+| Guardian and exits | Verify initial stop and reference target persistence; exercise long/short executable-side protective/trailing-stop triggers, each profit-lock threshold, hard-stop behavior, tick rounding, cooldown, EOD/prior-session exits, stale/missing quote and depth, SQLite contention and one-position failure while other positions remain managed. Confirm crossing the stored reference target alone does not close the position. |
 | Persistence and shutdown | Verify journal integrity and durable paper state; stop every worker; confirm the process lock remains held if any worker is still alive. |
 | Evidence and reporting | Reconcile closed strategy-managed paper trades, costs, drawdown, R, MAE/MFE and session evidence from persisted records. Preserve zero-trade and insufficient-evidence sessions. |
 
@@ -114,15 +114,15 @@ prices and transaction costs; do not infer profitability from runway pass rate.
 
 ## Layer ownership and unresolved contract checks
 
-Use `docs/LAYER_VALIDATION_2026-12-20.md` as the current source-review snapshot and `docs/ARCHITECTURE.md` as the enduring layer ownership map.
+Use `docs/ARCHITECTURE.md` as the enduring layer ownership map. Superseded historical audit snapshots are not current architecture specifications.
 
 Automatic paper mode is explicitly an uncalibrated research experiment. The central automatic authorization branch bypasses calibration evidence and release approval only; it still evaluates its other operational and risk gates. That helper requires a fresh, valid two-sided L1 quote. Independently, the final serialized paper broker transaction rechecks fresh socket L2 top-of-book displayed size for both automatic and manual entries. Keep the distinction between the authorization helper and final broker commit covered by regression tests.
 
-The current guardian contains an executable-side target-hit close path (`AUTO_TARGET`) for long and short positions. This implementation must still be covered by authorized long/short regression tests and paper-session evidence.
+The current guardian does not close a position merely because the stored reference target is reached. The regression contract must confirm that a position remains open after crossing that reference target unless a protective/trailing-stop, recovery or EOD exit condition independently applies.
 
 A persistent peak-equity drawdown circuit breaker is now implemented in source with a 10% default threshold and final broker recheck. It remains NOT RUNTIME-VERIFIED until tests and operational evidence are collected.
 
-The latest reported CI run for commit `88b0e38e` failed. The source review is not a test pass. Record individual failure names and classify them as product defect, stale test contract, environment issue or protected socket/candle regression before changing code. Do not weaken assertions or alter socket/candle construction as a cleanup shortcut.
+Historical CI failures recorded in older audit notes are superseded by later successful CI evidence. Always consult the current commit's workflow run before reporting test status. A documentation update itself does not establish a new test pass. Do not weaken assertions or alter protected socket/candle construction as a cleanup shortcut.
 
 
 ## 2R runway and executable-price contract
