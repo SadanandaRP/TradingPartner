@@ -1809,7 +1809,9 @@ function renderHistorical(payload){
  set('historical-progress',String(payload?.progress??0)+'%');
  set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??'—'));
  set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
- set('historical-detail',payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.');
+ const runStatus=String(payload?.status||'').toUpperCase();
+ const failedStage=payload?.failed_stage||'UNKNOWN';
+ set('historical-detail',runStatus==='ERROR'?(payload?.detail||('Failed during '+String(failedStage).replaceAll('_',' ').toLowerCase()+': '+(payload?.last_error||'No exception detail was recorded.'))):(payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.'));
  const bar=$('historical-progress-bar');if(bar){bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
  const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Validation running…':windowBlocked?'Research window closed':'Run historical validation ↗';historicalButton.title=windowBlocked?'Research is available after 16:05 IST or on non-trading days.': '';}
  const result=payload?.result;
@@ -1836,7 +1838,7 @@ function renderHistorical(payload){
  set('historical-pnl',haveBacktest?money(net):'—');set('historical-drawdown',haveBacktest?pct(bt.max_drawdown_pct):'—');
  set('historical-journal',result.journal_persisted?'JOURNAL PERSISTED':(result.is_partial?'PENDING':'JOURNAL NOT CONFIRMED'));
  const outcome=$('historical-outcomes');
- if(outcome&&!haveBacktest){outcome.innerHTML='<tr><td colspan="2" class="empty-cell">Trade simulation is still running; metrics will appear when this section is published.</td></tr>';}
+ if(outcome&&!haveBacktest){const terminal=runStatus==='ERROR';const message=terminal?('Trade simulation did not complete. Failed during '+String(failedStage).replaceAll('_',' ').toLowerCase()+': '+(payload?.last_error||'No exception detail was recorded.')):'Trade simulation is still running; metrics will appear when this section is published.';outcome.innerHTML='<tr><td colspan="2" class="empty-cell">'+esc(message)+'</td></tr>';}
  if(outcome&&haveBacktest){const excursion=bt.excursion_summary||{},bucketLabels={'BELOW_MINUS_1R':'< -1R','MINUS_1_TO_0R':'-1 to 0R','0_TO_1R':'0 to 1R','1_TO_2R':'1 to 2R','2_TO_3R':'2 to 3R','3_TO_5R':'3 to 5R','5R_PLUS':'5R+'};
  const bucketText=Object.entries(excursion.time_in_r_buckets_seconds||{}).map(([k,v])=>(bucketLabels[k]||k)+' '+Math.round(Number(v)/60)+'m').join(' · ')||'—';
  const rows=[
@@ -1855,9 +1857,9 @@ function renderHistorical(payload){
   ['Simulated 250-trade ruin probability',pct(result.outcome_validation?.simulated_250_trade_ruin_probability_pct)]
  ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
  const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
- if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">Waiting for trade simulation.</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
+ if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">'+esc(runStatus==='ERROR'?'Not available: historical trade simulation failed.':'Waiting for trade simulation.')+'</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
  const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{};
- if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.profit_factor??'—')+'</td></tr>').join(''): '<tr><td colspan="5" class="empty-cell">'+(result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
+ if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.profit_factor??'—')+'</td></tr>').join(''): '<tr><td colspan="5" class="empty-cell">'+(runStatus==='ERROR'?'Not available: historical validation stopped before sensitivity.':result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
  const enhancement=result.existing_strategy_enhancement||{};
  const enhancementReady=availableSections.has('existing_strategy_enhancement')||!result.is_partial;
  set('historical-enhancement-summary',enhancementReady
