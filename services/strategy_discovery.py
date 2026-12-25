@@ -1,0 +1,376 @@
+"""Independent, research-only strategy discovery over verified historical candles.
+
+This module deliberately does not call the production strategy engine. It builds
+alternative point-in-time signal families from completed 5m OHLCV prefixes,
+then evaluates them with the same conservative portfolio simulator and costs.
+"""
+from collections import defaultdict
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
+
+from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
+from services.strategy_engine import dec, ema, rsi, adx, atr, vwap, relative_volume
+
+IST = epoch_datetime(0).tzinfo
+
+
+def _session_time(row):
+    return epoch_datetime(row["timestamp"]).astimezone(IST).time().replace(tzinfo=None)
+
+
+def _features(rows):
+    closes = [dec(x["close"]) for x in rows]
+    ema9, ema21, ema50 = ema(closes, 9), ema(closes, 21), ema(closes, 50)
+    rsi14, adx14, atr14 = rsi(closes, 14), adx(rows, 14), atr(rows, 14)
+    vwap_values, rvol = vwap(rows), relative_volume(rows, 20)
+    session_vwap = vwap_values
+    prior_high, prior_low, opening_ranges = [], [], []
+    rolling_high, rolling_low = [], []
+    for i, row in enumerate(rows):
+        start = max(0, i - 20)
+        rolling_high.append(max((dec(x["high"]) for x in rows[start:i]), default=None))
+        rolling_low.append(min((dec(x["low"]) for x in rows[start:i]), default=None))
+        day = epoch_ist_date(row["timestamp"])
+        same_day = [x for x in rows[:i] if epoch_ist_date(x["timestamp"]) == day]
+        first_three = same_day[:3]
+        opening_ranges.append((
+            max((dec(x["high"]) for x in first_three), default=None),
+            min((dec(x["low"]) for x in first_three), default=None),
+            len(first_three),
+        ))
+    return {
+        "close": closes, "ema9": ema9, "ema21": ema21, "ema50": ema50,
+        "rsi": rsi14, "adx": adx14, "atr": atr14, "vwap": session_vwap,
+        "rvol": rvol, "prior_high": rolling_high, "prior_low": rolling_low,
+        "opening_range": opening_ranges,
+    }
+
+
+def _candidate_specs():
+    """Small, explicit, auditable discovery space; no arbitrary black-box search."""
+    specs = []
+    for adx_floor in (16, 20, 24):
+        specs.append({
+            "id": f"EMA_TREND_ADX_{adx_floor}",
+            "family": "EMA_TREND_CROSS",
+            "params": {"adx_min": adx_floor, "fast_ema": 9, "slow_ema": 21},
+        })
+    for lookback, rvol_floor in ((12, 1.2), (20, 1.5)):
+        specs.append({
+            "id": f"DONCHIAN_{lookback}_RVOL_{rvol_floor}",
+            "family": "DONCHIAN_BREAKOUT",
+            "params": {"lookback": lookback, "rvol_min": rvol_floor, "adx_min": 16},
+        })
+    for rvol_floor in (1.0, 1.3):
+        specs.append({
+            "id": f"VWAP_RECLAIM_RVOL_{rvol_floor}",
+            "family": "VWAP_RECLAIM",
+            "params": {"rvol_min": rvol_floor},
+        })
+    for rsi_level in (25, 30, 35):
+        specs.append({
+            "id": f"RSI_REVERSAL_{rsi_level}",
+            "family": "RSI_MEAN_REVERSION",
+            "params": {"oversold": rsi_level, "overbought": 100-rsi_level},
+        })
+    for rvol_floor in (1.0, 1.3):
+        specs.append({
+            "id": f"OPENING_RANGE_RVOL_{rvol_floor}",
+            "family": "OPENING_RANGE_BREAKOUT",
+            "params": {"opening_bars": 3, "rvol_min": rvol_floor},
+        })
+    return specs
+
+
+def _signal_side(spec, i, rows, f):
+    if i < 51 or i == 0:
+        return None
+    c, p = f["close"][i], f["close"][i-1]
+    e9, e21, e50 = f["ema9"][i], f["ema21"][i], f["ema50"][i]
+    pe9, pe21 = f["ema9"][i-1], f["ema21"][i-1]
+    rv, ax, rsi_now, rsi_prev = f["rvol"][i], f["adx"][i], f["rsi"][i], f["rsi"][i-1]
+    vw, pvw = f["vwap"][i], f["vwap"][i-1]
+    if any(x is None for x in (e9, e21, e50, rv, ax, rsi_now, rsi_prev, vw, pvw)):
+        return None
+    family, params = spec["family"], spec["params"]
+    if family == "EMA_TREND_CROSS":
+        if ax < Decimal(str(params["adx_min"])):
+            return None
+        if pe9 <= pe21 and e9 > e21 and c > e50 and rsi_now >= 50:
+            return "LONG"
+        if pe9 >= pe21 and e9 < e21 and c < e50 and rsi_now <= 50:
+            return "SHORT"
+    elif family == "DONCHIAN_BREAKOUT":
+        n = int(params["lookback"])
+        prior_high = max(dec(x["high"]) for x in rows[i-n:i])
+        prior_low = min(dec(x["low"]) for x in rows[i-n:i])
+        if rv >= Decimal(str(params["rvol_min"])) and ax >= Decimal(str(params["adx_min"])):
+            if c > prior_high and c > e21:
+                return "LONG"
+            if c < prior_low and c < e21:
+                return "SHORT"
+    elif family == "VWAP_RECLAIM":
+        if rv < Decimal(str(params["rvol_min"])):
+            return None
+        if p <= pvw and c > vw and e9 > e21 and rsi_now >= 48:
+            return "LONG"
+        if p >= pvw and c < vw and e9 < e21 and rsi_now <= 52:
+            return "SHORT"
+    elif family == "RSI_MEAN_REVERSION":
+        oversold = Decimal(str(params["oversold"]))
+        overbought = Decimal(str(params["overbought"]))
+        if rsi_prev < oversold and rsi_now >= oversold and c < e21:
+            return "LONG"
+        if rsi_prev > overbought and rsi_now <= overbought and c > e21:
+            return "SHORT"
+    elif family == "OPENING_RANGE_BREAKOUT":
+        high, low, opening_count = f["opening_range"][i]
+        if opening_count < int(params["opening_bars"]) or rv < Decimal(str(params["rvol_min"])):
+            return None
+        if high is not None and c > high:
+            return "LONG"
+        if low is not None and c < low:
+            return "SHORT"
+    return None
+
+
+def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates):
+    signals = []
+    skipped = defaultdict(int)
+    for symbol, raw_rows in candles_by_symbol.items():
+        rows = sorted(raw_rows, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+        if len(rows) < 80:
+            skipped["INSUFFICIENT_WARMUP"] += 1
+            continue
+        tick = dec(tick_sizes.get(symbol, "0"))
+        if tick <= 0:
+            skipped["TICK_SIZE_UNAVAILABLE"] += 1
+            continue
+        f = _features(rows)
+        for i in range(51, len(rows)-1):
+            row = rows[i]
+            stamp = normalize_epoch_seconds(row["timestamp"])
+            if epoch_ist_date(stamp).isoformat() not in allowed_dates:
+                continue
+            local_time = _session_time(row)
+            if not (datetime.strptime("09:45", "%H:%M").time() <= local_time
+                    < datetime.strptime("14:45", "%H:%M").time()):
+                continue
+            side = _signal_side(spec, i, rows, f)
+            if side is None:
+                continue
+            close, volatility = dec(row["close"]), f["atr"][i]
+            if volatility is None or volatility <= 0:
+                skipped["ATR_UNAVAILABLE"] += 1
+                continue
+            distance = max(volatility * Decimal("1.2"), close * Decimal("0.0045"))
+            if distance > close * Decimal("0.015"):
+                skipped["STOP_DISTANCE_OVER_1_50_PERCENT"] += 1
+                continue
+            stop_raw = close - distance if side == "LONG" else close + distance
+            target_raw = close + distance * 2 if side == "LONG" else close - distance * 2
+            stop_round = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
+            target_round = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
+            stop = (stop_raw / tick).to_integral_value(rounding=stop_round) * tick
+            target = (target_raw / tick).to_integral_value(rounding=target_round) * tick
+            if stop <= 0 or target <= 0:
+                skipped["INVALID_TICK_ROUNDED_LEVELS"] += 1
+                continue
+            signals.append({
+                "symbol": symbol, "status": "SIGNAL", "side": side,
+                "timestamp": stamp, "entry": str(close), "stop": str(stop),
+                "target": str(target), "score": 0, "runway_r": "2.0",
+                "regime_proxy": "DISCOVERY_UNCLASSIFIED",
+                "signal_reason": spec["family"],
+            })
+    signals.sort(key=lambda x: (x["timestamp"], x["symbol"]))
+    return signals, dict(skipped)
+
+
+def _metrics(backtest):
+    trades = list(backtest.get("trades") or [])
+    count = len(trades)
+    if not count:
+        return {
+            "trades": 0, "win_rate_pct": None, "average_net_r": None,
+            "expectancy_net_per_trade": None, "profit_factor": None,
+            "max_drawdown_pct": None, "average_win_r": None, "average_loss_r": None,
+        }
+    r_values = []
+    for trade in trades:
+        risk = dec(trade.get("estimated_stop_risk") or 0)
+        r_values.append(dec(trade.get("net_pnl") or 0) / risk if risk > 0 else Decimal(0))
+    wins = [x for x in r_values if x > 0]
+    losses = [-x for x in r_values if x < 0]
+    return {
+        "trades": count,
+        "win_rate_pct": str(Decimal(len(wins)) * 100 / Decimal(count)),
+        "average_net_r": str(sum(r_values, Decimal(0)) / Decimal(count)),
+        "expectancy_net_per_trade": backtest.get("expectancy_net_per_trade"),
+        "profit_factor": backtest.get("profit_factor"),
+        "max_drawdown_pct": backtest.get("max_drawdown_pct"),
+        "average_win_r": str(sum(wins, Decimal(0)) / Decimal(len(wins))) if wins else None,
+        "average_loss_r": str(sum(losses, Decimal(0)) / Decimal(len(losses))) if losses else None,
+    }
+
+
+def _evaluate_period(candles_by_symbol, signals, simulation_kwargs):
+    from services.backtest import simulate_trades
+    if not signals:
+        return _metrics({}), {"signals": 0, "rejected": 0}
+    result = simulate_trades(
+        candles_by_symbol, signals, **simulation_kwargs, fixed_cost="0",
+    )
+    return _metrics(result), {
+        "signals": len(signals),
+        "rejected": len(result.get("rejected_signals") or []),
+    }
+
+
+def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None,
+                        progress_callback=None):
+    """Rank candidates on development sessions, then report untouched later windows."""
+    from services.paper_risk_config import historical_simulation_kwargs
+    kwargs = dict(simulation_kwargs or historical_simulation_kwargs())
+    kwargs.pop("max_slots", None)
+    kwargs.pop("max_daily_losses", None)
+    kwargs.setdefault("slippage_per_share", "0.05")
+
+    all_dates = sorted({
+        epoch_ist_date(row["timestamp"]).isoformat()
+        for rows in candles_by_symbol.values() for row in rows
+    })
+    if len(all_dates) < 15:
+        return {
+            "status": "INSUFFICIENT_HISTORY",
+            "sessions_available": len(all_dates),
+            "minimum_sessions": 15,
+            "candidates_tested": 0,
+            "warning": "At least 15 distinct NSE sessions are required for chronological discovery.",
+            "entry_authorized": False, "live_orders_enabled": False,
+        }
+    train_end = max(1, int(len(all_dates) * 0.60))
+    validation_end = max(train_end + 1, int(len(all_dates) * 0.80))
+    validation_end = min(validation_end, len(all_dates)-1)
+    train_dates = set(all_dates[:train_end])
+    validation_dates = set(all_dates[train_end:validation_end])
+    holdout_dates = set(all_dates[validation_end:])
+    if not validation_dates or not holdout_dates:
+        return {
+            "status": "INSUFFICIENT_HISTORY", "sessions_available": len(all_dates),
+            "minimum_sessions": 15, "candidates_tested": 0,
+            "warning": "Chronological validation and locked holdout windows could not be formed.",
+            "entry_authorized": False, "live_orders_enabled": False,
+        }
+
+    date_sets = {
+        "development": train_dates,
+        "validation": validation_dates,
+        "locked_holdout": holdout_dates,
+    }
+    partitioned = {
+        label: {
+            symbol: [row for row in rows if epoch_ist_date(row["timestamp"]).isoformat() in dates]
+            for symbol, rows in candles_by_symbol.items()
+        }
+        for label, dates in date_sets.items()
+    }
+    specs = _candidate_specs()
+    results = []
+    total = len(specs)
+    for index, spec in enumerate(specs, start=1):
+        if progress_callback:
+            progress_callback({
+                "candidate_index": index, "candidates_total": total,
+                "candidate": spec["id"],
+                "detail": f"Testing independent candidate {spec['id']} ({index}/{total})",
+            })
+        full_signals, skipped = _build_candidate_signals(
+            candles_by_symbol, tick_sizes, spec, set(all_dates)
+        )
+        period_results = {}
+        for label, allowed in date_sets.items():
+            signals = [row for row in full_signals
+                       if epoch_ist_date(row["timestamp"]).isoformat() in allowed]
+            period_candles = {
+                symbol: rows for symbol, rows in partitioned[label].items() if rows
+            }
+            # Do not allow a signal to execute using a candle outside its own
+            # chronological partition.
+            available = {
+                (symbol, normalize_epoch_seconds(row["timestamp"]))
+                for symbol, rows in period_candles.items() for row in rows
+            }
+            signals = [row for row in signals
+                       if (row["symbol"], normalize_epoch_seconds(row["timestamp"]) + 300) in available]
+            metrics, counts = _evaluate_period(period_candles, signals, kwargs)
+            period_results[label] = {**metrics, **counts}
+        results.append({
+            "id": spec["id"], "family": spec["family"], "parameters": spec["params"],
+            "development": period_results["development"],
+            "validation": period_results["validation"],
+            "locked_holdout": period_results["locked_holdout"],
+            "signal_generation_skips": skipped,
+        })
+
+    # Selection uses development data only. Validation/holdout are evidence,
+    # never ranking inputs. A low sample count cannot produce a recommendation.
+    eligible = [row for row in results
+                if row["development"]["trades"] >= 5
+                and row["development"]["average_net_r"] is not None]
+    eligible.sort(
+        key=lambda row: (
+            Decimal(row["development"]["average_net_r"]),
+            Decimal(str(row["development"]["profit_factor"] or 0)),
+            -Decimal(str(row["development"]["max_drawdown_pct"] or 100)),
+        ),
+        reverse=True,
+    )
+    for rank, row in enumerate(eligible, start=1):
+        row["development_rank"] = rank
+    selected = eligible[0] if eligible else None
+    robust = bool(
+        selected
+        and selected["validation"]["trades"] >= 5
+        and selected["locked_holdout"]["trades"] >= 5
+        and Decimal(str(selected["validation"]["average_net_r"] or "-999")) > 0
+        and Decimal(str(selected["locked_holdout"]["average_net_r"] or "-999")) > 0
+    )
+    return {
+        "status": "ROBUST_CANDIDATE_FOUND" if robust else
+                  "CANDIDATES_FOUND_BUT_NOT_VALIDATED" if selected else "NO_CANDIDATE_WITH_MINIMUM_DEVELOPMENT_SAMPLE",
+        "sessions": {
+            "total": len(all_dates), "development": len(train_dates),
+            "validation": len(validation_dates), "locked_holdout": len(holdout_dates),
+            "development_start": all_dates[0],
+            "development_end": all_dates[train_end-1],
+            "validation_start": all_dates[train_end],
+            "validation_end": all_dates[validation_end-1],
+            "locked_holdout_start": all_dates[validation_end],
+            "locked_holdout_end": all_dates[-1],
+        },
+        "candidates_tested": len(results),
+        "candidate_space": {
+            "families": ["EMA_TREND_CROSS", "DONCHIAN_BREAKOUT", "VWAP_RECLAIM",
+                         "RSI_MEAN_REVERSION", "OPENING_RANGE_BREAKOUT"],
+            "parameter_variants": total,
+            "selection_metric": "DEVELOPMENT_AVERAGE_NET_R_WITH_PROFIT_FACTOR_AND_DRAWDOWN_TIEBREAK",
+        },
+        "selected_candidate": selected,
+        "leaderboard": sorted(results, key=lambda row: row.get("development_rank", 9999))[:10],
+        "recommendation": (
+            "Candidate passed minimum development, validation and locked-holdout sample gates with positive average net R in both later periods."
+            if robust else
+            "No candidate is yet validated for adoption. Treat rankings as exploratory; gather more sessions or broaden the search only with a pre-registered hypothesis."
+        ),
+        "method": "PREFIX_ONLY_COMPLETED_5M_FEATURES_CHRONOLOGICAL_60_20_20",
+        "limitations": [
+            "This is an independent research signal generator, not a replica of the production scanner.",
+            "Only five interpretable intraday strategy families and a small declared parameter grid are searched; it is not an exhaustive search of all possible strategies.",
+            "Historical bid/ask spread, depth, queue position, intraday VIX/breadth, and broker-specific fills are unavailable.",
+            "OHLC ambiguity is handled by the existing conservative backtest simulator; no synthetic candles are used.",
+            "The locked holdout is reported once per run but repeated research runs can eventually overfit it; reserve a newer unseen period for final confirmation.",
+            "At least five trades per split is a preliminary research gate, not strong statistical evidence. Prefer 30+ trades per out-of-sample split and multiple market regimes.",
+        ],
+        "entry_authorized": False, "live_orders_enabled": False,
+    }
