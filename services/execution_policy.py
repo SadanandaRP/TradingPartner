@@ -29,7 +29,7 @@ def evaluate_entry_policy(
             and (not isinstance(max_open_positions, int)
                  or isinstance(max_open_positions, bool)
                  or max_open_positions != MAX_OPEN_POSITIONS)):
-        raise ValueError("MAX_OPEN_POSITIONS_MUST_MATCH_CONFIGURED_LIMIT")
+        raise ValueError("MAX_OPEN_POSITIONS_EXCEEDS_CONFIGURED_LIMIT")
     max_open_positions = MAX_OPEN_POSITIONS
     try:
         requested_risk_pct = Decimal(str(risk_pct))
