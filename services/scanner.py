@@ -101,6 +101,28 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
         return {"valid": False, "reason": "INVALID_OR_INCOMPLETE_EXPECTED_SESSION_LIST",
                 "sessions": selected, "expected_session_count": 20,
                 "observed_session_count": len(observed)}
+    try:
+        if any(datetime.fromisoformat(day).date().isoformat() != day for day in selected):
+            raise ValueError("invalid ISO session date")
+    except (TypeError, ValueError):
+        return {"valid": False, "reason": "INVALID_OR_INCOMPLETE_EXPECTED_SESSION_LIST",
+                "sessions": selected, "expected_session_count": 20,
+                "observed_session_count": len(observed)}
+
+    def strict_whole_number(value, field, *, minimum=None):
+        if isinstance(value, bool):
+            raise ValueError(field + "_INVALID")
+        try:
+            number = Decimal(str(value))
+        except Exception as exc:
+            raise ValueError(field + "_INVALID") from exc
+        if not number.is_finite() or number != number.to_integral_value():
+            raise ValueError(field + "_INVALID")
+        result = int(number)
+        if minimum is not None and result < minimum:
+            raise ValueError(field + "_INVALID")
+        return result
+
     missing_sessions = [day for day in selected if day not in observed]
     rejected = {}
     timestamp_errors = {}
@@ -109,7 +131,17 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
     rejected_session_reasons = {}
     excluded_extended_session_timestamps = {}
     for symbol, per_session in bars_by_symbol.items():
-        symbol_counts = {day: int(per_session.get(day, 0)) for day in selected}
+        try:
+            symbol_counts = {
+                day: strict_whole_number(per_session.get(day, 0), "SESSION_BAR_COUNT", minimum=0)
+                for day in selected
+            }
+        except ValueError as exc:
+            rejected[symbol] = list(selected)
+            rejected_session_reasons[symbol] = {
+                day: str(exc) for day in selected
+            }
+            continue
         session_bar_counts[symbol] = symbol_counts
         missing = [day for day, count in symbol_counts.items() if count < 72]
         reasons = {day: "INSUFFICIENT_SESSION_BARS"
@@ -121,7 +153,10 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
             for day in selected:
                 raw = symbol_times.get(day, [])
                 try:
-                    stamps = [int(x) for x in raw]
+                    stamps = [
+                        strict_whole_number(x, "CANDLE_TIMESTAMP", minimum=1)
+                        for x in raw
+                    ]
                     if stamps != sorted(stamps) or len(stamps) != len(set(stamps)):
                         raise ValueError("OUT_OF_ORDER_OR_DUPLICATE_BAR")
                     regular = []
@@ -141,7 +176,9 @@ def validate_trailing_20_sessions(*, sessions: list[str], bars_by_symbol: dict,
                             raise ValueError("TOO_MANY_EXTENDED_SESSION_BARS")
                         else:
                             raise ValueError("BAR_OUTSIDE_REGULAR_SESSION_NOT_RECOGNIZED_AS_EXTENDED")
-                    raw_count = int(per_session.get(day, 0))
+                    raw_count = strict_whole_number(
+                        per_session.get(day, 0), "SESSION_BAR_COUNT", minimum=0
+                    )
                     if len(stamps) != raw_count:
                         raise ValueError("RAW_BAR_COUNT_MISMATCH")
                     if len(regular) < 72 or len(regular) > 75:
