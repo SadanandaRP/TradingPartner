@@ -47,15 +47,19 @@ def append_event(event_type,payload):
    raise
 
 def verify_chain():
- with connect() as db: rows=db.execute('SELECT * FROM journal ORDER BY seq').fetchall()
- prev=GENESIS;previous_time=None
- for row in rows:
-  try:created=parse_utc_datetime(row['created_at'])
-  except (TypeError,ValueError,OverflowError):
-   return {'valid':False,'checked':row['seq'],'reason':'INVALID_JOURNAL_TIMESTAMP'}
-  if previous_time is not None and created<previous_time:
-   return {'valid':False,'checked':row['seq'],'reason':'JOURNAL_TIMESTAMP_REGRESSION'}
-  digest=hashlib.sha256('|'.join((row['event_id'],row['event_type'],row['payload'],prev,row['created_at'])).encode()).hexdigest()
-  if row['previous_hash']!=prev or row['entry_hash']!=digest:return {'valid':False,'checked':row['seq'],'reason':'HASH_CHAIN_MISMATCH'}
-  previous_time=created;prev=digest
- return {'valid':True,'checked':len(rows),'head':prev,'timestamp_order_valid':True}
+  with connect() as db: rows=db.execute('SELECT * FROM journal ORDER BY seq').fetchall()
+  prev=GENESIS;previous_time=None
+  for row in rows:
+   required_text_fields=('event_id','event_type','payload','previous_hash','entry_hash','created_at')
+   if any(not isinstance(row[field],str) or not row[field] for field in required_text_fields):
+    return {'valid':False,'checked':row['seq'],'reason':'INVALID_JOURNAL_ROW_FIELDS'}
+   try:created=parse_utc_datetime(row['created_at'])
+   except (TypeError,ValueError,OverflowError):
+    return {'valid':False,'checked':row['seq'],'reason':'INVALID_JOURNAL_TIMESTAMP'}
+   if previous_time is not None and created<previous_time:
+    return {'valid':False,'checked':row['seq'],'reason':'JOURNAL_TIMESTAMP_REGRESSION'}
+   digest=hashlib.sha256('|'.join((row['event_id'],row['event_type'],row['payload'],prev,row['created_at'])).encode()).hexdigest()
+   if row['previous_hash']!=prev or row['entry_hash']!=digest:
+    return {'valid':False,'checked':row['seq'],'reason':'HASH_CHAIN_MISMATCH'}
+   previous_time=created;prev=digest
+  return {'valid':True,'checked':len(rows),'head':prev,'timestamp_order_valid':True}
