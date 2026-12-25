@@ -1462,7 +1462,8 @@ def close_trade(pid:str):
    q=attach_market_depth(q,fetch_live_depth(symbol,force_refresh=True))
    q['quote_source']='FYERS_QUOTE_SNAPSHOT_STORE'
    q['upstream_source']='FYERS_DATA_SOCKET_READ_ONLY_SNAPSHOT'
-  check=validate_executable_exit_quote(q,symbol=symbol,side=p['side'],quantity=int(p['quantity']),require_depth=True)
+  from services.paper_broker import _validate_quantity
+  check=validate_executable_exit_quote(q,symbol=symbol,side=p['side'],quantity=_validate_quantity(p['quantity']),require_depth=True)
   if not check.get('valid'):raise MarketDataUnavailable('Executable FYERS exit book invalid: '+','.join(check.get('reasons',[])))
  except (MarketDataUnavailable,ValueError) as exc:
   raise HTTPException(503,str(exc))
