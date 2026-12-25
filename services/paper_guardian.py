@@ -5,7 +5,7 @@ from datetime import datetime,timezone
 from services.clock_health import get_clock_health
 from core.database import connect
 from core.journal import append_event_in_transaction
-from services.paper_broker import close_position
+from services.paper_broker import close_position, _validate_quantity
 from services.trade_excursion_analytics import update_excursion_state
 from zoneinfo import ZoneInfo
 from core.time_utils import parse_utc_datetime
@@ -26,6 +26,7 @@ def _close_with_verified_depth(position,quote,reason):
     """Prefer verified L2; permit a clearly labelled L1 paper fallback for automatic exits."""
     from services.market_data import validate_executable_exit_quote
     symbol=position["symbol"]
+    quantity=_validate_quantity(position["quantity"])
     snapshot = dict(quote)
     l1_bid, l1_ask = snapshot.get("l1_bid"), snapshot.get("l1_ask")
     if l1_bid is None or l1_ask is None:
@@ -39,7 +40,7 @@ def _close_with_verified_depth(position,quote,reason):
     })
     l1 = validate_executable_exit_quote(
         l1_snapshot, symbol=symbol, side=position["side"],
-        quantity=int(position["quantity"]), require_depth=False, max_age_seconds=15,
+        quantity=quantity, require_depth=False, max_age_seconds=15,
     )
     if not l1["valid"]:
         raise ValueError("EXIT_FRESH_FYERS_L1_QUOTE_UNAVAILABLE:" + ",".join(l1["reasons"]))
@@ -47,7 +48,7 @@ def _close_with_verified_depth(position,quote,reason):
     try:
         l2 = validate_executable_exit_quote(
             snapshot, symbol=symbol, side=position["side"],
-            quantity=int(position["quantity"]), require_depth=True, max_age_seconds=15,
+            quantity=quantity, require_depth=True, max_age_seconds=15,
         )
         l2_valid = bool(l2["valid"])
         # A valid live book that cannot absorb the full position is a genuine
@@ -81,6 +82,7 @@ def manage_strategy_positions(quotes_by_symbol):
         rows=[dict(r) for r in db.execute("SELECT * FROM positions WHERE status='OPEN'")]
     for p in rows:
         try:
+            quantity=_validate_quantity(p["quantity"])
             q=quotes_by_symbol.get(p["symbol"])
             if not q:
                 actions.append({"position_id":p["position_id"],"action":"EXIT_DATA_UNAVAILABLE",
@@ -90,7 +92,7 @@ def manage_strategy_positions(quotes_by_symbol):
                 from services.market_data import validate_l1_executable_exit_quote
                 check=validate_l1_executable_exit_quote(
                     q, symbol=p["symbol"], side=p["side"],
-                    quantity=int(p["quantity"]), max_age_seconds=15,
+                    quantity=quantity, max_age_seconds=15,
                 )
                 if not check["valid"]:
                     raise ValueError("POSITION_EXIT_BOOK_STALE_OR_INVALID:" + ",".join(check["reasons"]))
@@ -131,7 +133,7 @@ def manage_strategy_positions(quotes_by_symbol):
             from services.execution_management_policy import evaluate_protective_management
             management=evaluate_protective_management(
                 side=side,entry=entry,initial_stop=initial,current_stop=p["stop_loss"],
-                mark=mark,quantity=p["quantity"],tick_size=p.get("tick_size"),
+                mark=mark,quantity=quantity,tick_size=p.get("tick_size"),
                 prior_peak_r=p["peak_r"] or "0",spread_pct=spread_pct,
             )
             peak=management["peak_r"]
@@ -149,7 +151,7 @@ def manage_strategy_positions(quotes_by_symbol):
             observed_at=datetime.now(timezone.utc).isoformat()
             excursion_state=update_excursion_state(
                 prior_excursion,side=side,entry=entry,initial_stop=initial,
-                quantity=p["quantity"],mark=mark,observed_at=observed_at,
+                quantity=quantity,mark=mark,observed_at=observed_at,
                 interval_cap_seconds=60,
             )
             # Persist the latest observed excursion before evaluating exits, so the
