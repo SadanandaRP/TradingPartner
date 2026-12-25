@@ -657,6 +657,6 @@ def _start_audit_now():
 
 
 def start_audit():
-    """Persist a request; the scheduler starts history retrieval after market close."""
+    """Queue an operator-requested audit; dispatch waits for FYERS REST authentication."""
     from services.deferred_research_scheduler import request
     return request("missed_trade_audit")
