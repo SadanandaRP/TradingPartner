@@ -410,7 +410,7 @@ def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share
 
 
 def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
-                          progress_callback=None, replay_at_70=None):
+                          progress_callback=None, replay_at_70=None, entry_windows=None):
     """Compare 70/75/80 thresholds from one lowest-threshold point-in-time replay.
 
     A signal scoring at least 70 is also eligible for the 75 and 80 subsets
@@ -440,7 +440,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                     if dec(row.get("score", 0)) >= Decimal(threshold)]
         backtest = simulate_trades(
             candles_by_symbol, selected, **historical_simulation_kwargs(),
-            fixed_cost="0")
+            fixed_cost="0", entry_windows=entry_windows)
         runs[str(threshold)] = {
             "signals": len(selected),
             "bars_evaluated": replay["diagnostics"]["bars_evaluated"],
