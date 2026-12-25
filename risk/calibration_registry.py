@@ -12,6 +12,7 @@ import json
 import os
 import uuid
 from datetime import datetime, timezone
+from core.time_utils import require_aware
 from pathlib import Path
 from typing import Any
 
@@ -361,7 +362,7 @@ def get_active_evidence(conn, *, evidence_root: str | Path | None = None,
     """).fetchone()
     if row is None:
         return {"status": "INSUFFICIENT_DATA", "valid": False, "reason": "NO_APPROVED_CALIBRATION_EVIDENCE"}
-    current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    current = datetime.now(timezone.utc) if now is None else require_aware(now, field="now").astimezone(timezone.utc)
     try:
         revocations = conn.execute(
             "SELECT revoked_by,revoked_at,reason,signature_b64,public_key_fingerprint "
