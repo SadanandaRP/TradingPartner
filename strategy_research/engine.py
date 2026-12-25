@@ -219,7 +219,6 @@ def run_research(period, progress=None, cancelled=None):
     )
     coverage = {}
     incomplete_symbols = []
-    from services.exchange_calendar import is_nse_trading_day
     required_daily_dates = []
     if evaluation_sessions:
         cursor = daily_coverage_end
