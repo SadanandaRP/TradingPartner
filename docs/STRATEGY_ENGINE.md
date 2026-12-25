@@ -79,7 +79,7 @@ The strategy calculates and stores a target price when creating a signal/paper p
 - Positions carried from a prior IST session are handled as recovery/prior-session exits when clock health is valid.
 - If clock health or the opening timestamp is invalid, time-based exits are unavailable; protective stop checks remain active.
 - One position's quote or close failure is isolated and should not prevent management of other positions.
-- Exit requires valid FYERS executable quote/depth. If market data is unavailable or invalid, the guardian records an unavailable/error action rather than fabricating an exit price.
+- Every exit requires a fresh, valid original L1 quote. A valid fresh L2 book is used for depth-aware execution; if L2 is missing or stale, the automatic exit reasons (`AUTO_STOP`, `EOD_SQUARE_OFF`, `RECOVERY_PRIOR_SESSION`) may use the explicitly labelled L1 paper fallback. If a fresh L2 book is present but cannot absorb the full position, the guardian blocks the exit and retries. Invalid/stale L1 never produces a fill.
 
 ## Current Phase-1 paper risk limits
 
