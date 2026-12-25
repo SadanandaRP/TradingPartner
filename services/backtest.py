@@ -218,37 +218,39 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                         "exit_reason":"TARGET"})
                     open_trades.remove(p)
                     continue
-            entry=dec(p["entry"]);one_r=dec(p["one_r"])
-            favorable=hi if p["side"]=="LONG" else lo
-            move=favorable-entry if p["side"]=="LONG" else entry-favorable
-            friction=(_round_trip_cost(entry,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
-            net_peak=max(Decimal(0),(move-friction)/one_r)
-            p["peak_r"]=max(dec(p["peak_r"]),net_peak)
-            trailing=target_stop_r(p["peak_r"],entry,one_r,p["side"],friction_per_share=friction)
-            if trailing:
-                candidate=dec(trailing["stop_price"]);old=dec(p["stop"])
-                tightened = candidate>old if p["side"]=="LONG" else candidate<old
-                if tightened:
-                    p["stop"]=str(candidate)
-                    # OHLC bars do not reveal whether the favorable or adverse
-                    # extreme happened first. Use the conservative ordering:
-                    # assume the favorable extreme activates the trail first,
-                    # then test the same bar's adverse extreme against it.
-                    trailing_stop_hit = lo<=candidate if p["side"]=="LONG" else hi>=candidate
-                    if trailing_stop_hit:
-                        # The trailing stop is created only after the bar's
-                        # favorable extreme; the opening price predates that stop.
-                        exit_price = candidate
-                        gross=(exit_price-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                        costs, charge_breakdown = _round_trip_cost(entry,exit_price,p["qty"],p["side"],fixed,slippage)
-                        net=gross-costs;equity+=net;daily_net[day]+=net
-                        if net<0:daily_losses[day]+=1
-                        closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_timestamp":ts,
-                            "gross_pnl":str(gross),"costs":str(costs),
-                            "charge_breakdown":charge_breakdown,"net_pnl":str(net),
-                            "exit_reason":"TRAILING_STOP_SAME_BAR"})
-                        open_trades.remove(p)
-            if p in open_trades and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
+            if target_mode == "TRAILING_STOP_EOD":
+                entry=dec(p["entry"]);one_r=dec(p["one_r"])
+                favorable=hi if p["side"]=="LONG" else lo
+                move=favorable-entry if p["side"]=="LONG" else entry-favorable
+                friction=(_round_trip_cost(entry,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
+                net_peak=max(Decimal(0),(move-friction)/one_r)
+                p["peak_r"]=max(dec(p["peak_r"]),net_peak)
+                trailing=target_stop_r(p["peak_r"],entry,one_r,p["side"],friction_per_share=friction)
+                if trailing:
+                    candidate=dec(trailing["stop_price"]);old=dec(p["stop"])
+                    tightened = candidate>old if p["side"]=="LONG" else candidate<old
+                    if tightened:
+                        p["stop"]=str(candidate)
+                        # OHLC bars do not reveal whether the favorable or adverse
+                        # extreme happened first. Use the conservative ordering:
+                        # assume the favorable extreme activates the trail first,
+                        # then test the same bar's adverse extreme against it.
+                        trailing_stop_hit = lo<=candidate if p["side"]=="LONG" else hi>=candidate
+                        if trailing_stop_hit:
+                            # The trailing stop is created only after the bar's
+                            # favorable extreme; the opening price predates that stop.
+                            exit_price = candidate
+                            gross=(exit_price-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                            costs, charge_breakdown = _round_trip_cost(entry,exit_price,p["qty"],p["side"],fixed,slippage)
+                            net=gross-costs;equity+=net;daily_net[day]+=net
+                            if net<0:daily_losses[day]+=1
+                            closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_timestamp":ts,
+                                "gross_pnl":str(gross),"costs":str(costs),
+                                "charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                                "exit_reason":"TRAILING_STOP_SAME_BAR"})
+                            open_trades.remove(p)
+                if p in open_trades and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
+                entry=dec(p["entry"])
                 px=dec(c["close"])
                 gross=(px-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
                 costs, charge_breakdown = _round_trip_cost(entry,px,p["qty"],p["side"],fixed,slippage)
