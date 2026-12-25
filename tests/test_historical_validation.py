@@ -161,7 +161,7 @@ def test_parameter_sensitivity_reports_threshold_progress():
         {"TCS": _intraday()}, {"TCS": _daily()}, {"TCS": ".05"}, _daily(-5),
         progress_callback=events.append,
     )
-    assert set(result["thresholds"]) == {"70", "75", "80"}
+    assert set(result["thresholds"]) == {"70", "75", "80", "82"}
     assert {event["threshold"] for event in events} == {70, 75, 80, 82}
 
 
