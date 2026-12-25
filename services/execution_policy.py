@@ -18,16 +18,19 @@ from services.paper_risk_config import (
 def evaluate_entry_policy(
     *, signal: dict, quote: dict, equity, positions: list[dict],
     active_bar: dict, sector_map: dict, risk_pct="2.00",
-    minimum_reward_risk="2.00", max_open_positions=2,
+    minimum_reward_risk="2.00", max_open_positions=None,
     participation_cap_pct=MAX_PARTICIPATION_PCT, daily_stats=None,
     security_control=None,
 ) -> dict:
     """Calculate a 4x-capped simulated MIS position using essential trade limits."""
     if not isinstance(positions, list):
         raise ValueError("POSITION_SNAPSHOT_MUST_BE_A_LIST")
-    if (not isinstance(max_open_positions, int) or isinstance(max_open_positions, bool)
-            or not 1 <= max_open_positions <= MAX_OPEN_POSITIONS):
-        raise ValueError("MAX_OPEN_POSITIONS_EXCEEDS_CONFIGURED_LIMIT")
+    if (max_open_positions is not None
+            and (not isinstance(max_open_positions, int)
+                 or isinstance(max_open_positions, bool)
+                 or max_open_positions != MAX_OPEN_POSITIONS)):
+        raise ValueError("MAX_OPEN_POSITIONS_MUST_MATCH_CONFIGURED_LIMIT")
+    max_open_positions = MAX_OPEN_POSITIONS
     try:
         requested_risk_pct = Decimal(str(risk_pct))
         requested_minimum_rr = Decimal(str(minimum_reward_risk))
