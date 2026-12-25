@@ -577,8 +577,18 @@ def validate_entry_top_of_book_depth(quote: dict, depth: dict | None, *, side: s
             reasons.append("ENTRY_DEPTH_LEVELS_MISSING")
             top_price, top_size = None, 0
         else:
+            if not isinstance(levels[0], dict):
+                raise ValueError("top depth level must be an object")
             top_price = Decimal(str(levels[0].get("price")))
-            top_size = int(levels[0].get("size") or 0)
+            raw_top_size = levels[0].get("size")
+            if isinstance(raw_top_size, bool):
+                raise ValueError("top depth size must not be boolean")
+            top_size_decimal = Decimal(str(raw_top_size))
+            if (not top_size_decimal.is_finite()
+                    or top_size_decimal < 0
+                    or top_size_decimal != top_size_decimal.to_integral_value()):
+                raise ValueError("top depth size must be a finite non-negative integer")
+            top_size = int(top_size_decimal)
             expected = ask if side == "LONG" else bid
             if not top_price.is_finite() or top_price != expected:
                 reasons.append("ENTRY_DEPTH_EXECUTABLE_PRICE_MISMATCH")
