@@ -92,4 +92,7 @@ def historical_simulation_kwargs():
         "max_daily_losses": MAX_DAILY_LOSSES,
         "daily_loss_limit_pct": str(DAILY_LOSS_LIMIT_PCT),
         "slippage_per_share": str(HISTORICAL_SLIPPAGE_PER_SHARE),
+        "leverage_factor": str(MIS_MAX_LEVERAGE),
+        "cash_utilization_cap": str(CASH_UTILIZATION_CAP),
+        "max_participation_pct": str(MAX_PARTICIPATION_PCT),
     }
