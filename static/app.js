@@ -1886,7 +1886,7 @@ function renderHistorical(payload){
  const coverage=result.history_coverage||{};
  const coverageRange=coverage.intraday_5m_coverage_start&&coverage.intraday_5m_coverage_end
   ?' · 5M range '+coverage.intraday_5m_coverage_start+' to '+coverage.intraday_5m_coverage_end:'';
- const coverageNote=coverage.status?('History coverage (full requested range): '+coverage.intraday_5m_symbols_replay_eligible+'/'+coverage.symbols_expected+' replay-eligible intraday symbols · '+coverage.daily_symbols_loaded+'/'+coverage.symbols_expected+' complete daily histories · NIFTY daily '+(coverage.nifty_daily_sessions_available??'—')+' sessions · '+String(coverage.status)+coverageRange):'';
+ const coverageNote=coverage.status?('History coverage (full requested range): '+(coverage.intraday_5m_symbols_replay_eligible??'—')+'/'+coverage.symbols_expected+' replay-eligible intraday symbols · '+coverage.daily_symbols_loaded+'/'+coverage.symbols_expected+' complete daily histories · NIFTY daily '+(coverage.nifty_daily_sessions_available??'—')+' sessions · '+String(coverage.status)+coverageRange):'';
  const failureNote=[
   ...Object.entries(coverage.daily_failures||{}).map(([symbol,reason])=>'DAILY '+symbol+': '+reason),
   ...Object.entries(coverage.intraday_5m_failures||{}).map(([symbol,reason])=>'5M '+symbol+': '+reason),
