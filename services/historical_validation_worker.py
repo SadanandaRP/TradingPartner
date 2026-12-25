@@ -336,8 +336,15 @@ def _run():
         _check_research_window()
         _update(stage="TRADE_SIMULATION", progress=86,
                 detail="Simulating next-bar entries, costs, stop/target and EOD exits")
+        simulation_kwargs = historical_simulation_kwargs()
+        # Let simulate_trades apply its own imported paper-policy slot and
+        # daily-loss defaults. Passing a second snapshot of those same limits
+        # can become stale across a module/config reload and fail the policy
+        # consistency check before any replay trade is simulated.
+        simulation_kwargs.pop("max_slots", None)
+        simulation_kwargs.pop("max_daily_losses", None)
         backtest = simulate_trades(
-            candles_by_symbol, replay["signals"], **historical_simulation_kwargs(),
+            candles_by_symbol, replay["signals"], **simulation_kwargs,
             fixed_cost="0",
         )
         _check_research_window()

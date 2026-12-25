@@ -12,7 +12,7 @@ const pages={
  positions:['Positions','Open exposure and completed paper trades'],
  analytics:['Quant analytics','Descriptive realized performance and trade-path metrics'],
  risk:['Risk & controls','Paper risk budgets, account limits and entry-freeze controls'],
- validation:['Research validation','Historical replay, robustness checks and missed-pattern audit'],
+ validation:['Research & Strategy Lab','Historical replay, robustness checks and missed-pattern audit'],
  audit:['Audit journal','Timestamped operational and trading evidence'],
  system:['System health','Application, worker, broker and isolated REST diagnostics']
 };
