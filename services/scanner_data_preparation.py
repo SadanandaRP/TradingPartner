@@ -462,7 +462,7 @@ def _required_stage_failures(row):
 
 def readiness_snapshot(expected_symbols, *, now_epoch=None, max_age_seconds=360.0, active_feed_generation=None):
     """Return cached scanner preparation only; never perform market-data work.
-n    A cached READY row is valid only for the currently active feed generation.
+    A cached READY row is valid only for the currently active feed generation.
     """
     import time
 
