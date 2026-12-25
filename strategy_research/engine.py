@@ -314,7 +314,12 @@ def run_research(period, progress=None, cancelled=None):
                 **replay.get("diagnostics", {}),
                 "signals": len(evaluation_replay_signals),
                 "score_threshold_counts": score_threshold_counts,
-                "candidate_funnel": replay.get("diagnostics", {}).get("candidate_funnel", {}),
+                "candidate_funnel": {
+                    **replay.get("diagnostics", {}).get("candidate_funnel", {}),
+                    "signals_scoring_70": score_threshold_counts["70"],
+                    "signals_scoring_75": score_threshold_counts["75"],
+                    "signals_scoring_80": score_threshold_counts["80"],
+                },
             },
         }
         signals = [
