@@ -45,8 +45,7 @@ def _features(rows):
     return {
         "close": closes, "ema9": ema9, "ema21": ema21, "ema50": ema50,
         "rsi": rsi14, "adx": adx14, "atr": atr14, "vwap": session_vwap,
-        "rvol": rvol, "prior_high": rolling_high, "prior_low": rolling_low,
-        "opening_range": opening_ranges,
+        "rvol": rvol, "opening_range": opening_ranges,
     }
 
 
