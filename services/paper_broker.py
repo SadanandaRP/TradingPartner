@@ -67,7 +67,9 @@ def _validate_paper_participation(quantity, bar_volume):
         cap_pct = Decimal(str(MAX_PARTICIPATION_PCT))
     except (InvalidOperation, TypeError, ValueError) as exc:
         raise ValueError("PAPER_PARTICIPATION_EVIDENCE_INVALID") from exc
-    if not volume.is_finite() or volume <= 0 or not cap_pct.is_finite() or not (0 < cap_pct <= 100):
+    if (not volume.is_finite() or volume <= 0
+            or volume != volume.to_integral_value()
+            or not cap_pct.is_finite() or not (0 < cap_pct <= 100)):
         raise ValueError("PAPER_PARTICIPATION_EVIDENCE_INVALID")
     maximum = volume * cap_pct / Decimal("100")
     if Decimal(quantity) > maximum:
@@ -110,9 +112,19 @@ def _fresh_open_position_unrealized_pnl(db, *, opened_since=None, quote_rows=Non
             quote["bid"] if position["side"] == "LONG" else quote["ask"],
             "open_executable_mark",
         )
-        quantity = int(position["quantity"])
+        raw_quantity = position["quantity"]
+        if isinstance(raw_quantity, bool):
+            raise ValueError("OPEN_POSITION_MARK_FIELDS_INVALID:" + symbol)
+        try:
+            quantity_decimal = Decimal(str(raw_quantity))
+        except (InvalidOperation, TypeError, ValueError) as exc:
+            raise ValueError("OPEN_POSITION_MARK_FIELDS_INVALID:" + symbol) from exc
+        if (not quantity_decimal.is_finite() or quantity_decimal < 1
+                or quantity_decimal != quantity_decimal.to_integral_value()):
+            raise ValueError("OPEN_POSITION_MARK_FIELDS_INVALID:" + symbol)
+        quantity = int(quantity_decimal)
         side = str(position["side"]).upper()
-        if side not in {"LONG", "SHORT"} or quantity < 1:
+        if side not in {"LONG", "SHORT"}:
             raise ValueError("OPEN_POSITION_MARK_FIELDS_INVALID:" + symbol)
         gross = (mark - entry) * quantity * (1 if side == "LONG" else -1)
         charges = calculate_equity_intraday_charges(
@@ -159,9 +171,17 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
         if expected_trigger_bar_timestamp is None:
             raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_TRIGGER_CANDLE_TIMESTAMP")
         try:
-            expected_generation = int(expected_feed_generation)
-            trigger_stamp = int(expected_trigger_bar_timestamp)
-        except (TypeError, ValueError, OverflowError):
+            if isinstance(expected_feed_generation, bool) or isinstance(expected_trigger_bar_timestamp, bool):
+                raise ValueError("boolean candle evidence")
+            generation_decimal = Decimal(str(expected_feed_generation))
+            timestamp_decimal = Decimal(str(expected_trigger_bar_timestamp))
+            if (not generation_decimal.is_finite() or not timestamp_decimal.is_finite()
+                    or generation_decimal != generation_decimal.to_integral_value()
+                    or timestamp_decimal != timestamp_decimal.to_integral_value()):
+                raise ValueError("non-integer candle evidence")
+            expected_generation = int(generation_decimal)
+            trigger_stamp = int(timestamp_decimal)
+        except (InvalidOperation, TypeError, ValueError, OverflowError):
             raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_VALID_CANDLE_GENERATION")
         if expected_generation <= 0 or trigger_stamp <= 0:
             raise ValueError("STRATEGY_MANAGED_ENTRY_REQUIRES_VALID_CANDLE_GENERATION")
