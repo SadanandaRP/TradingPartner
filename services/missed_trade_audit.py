@@ -610,12 +610,17 @@ def _run_job(job_id, symbols):
             _JOB["journal_persisted"] = False
 
 
-def _set_deferred(queued_at=None):
+def _set_deferred(queued_at=None, *, stage="WAITING_FOR_FYERS_AUTH", detail=None):
     with _LOCK:
-        if _JOB.get("status") in {"RUNNING", "QUEUED", "QUEUED_FOR_SAFE_WINDOW"}:
+        if _JOB.get("status") == "RUNNING":
             return
-        _JOB.update({"status": "QUEUED_FOR_SAFE_WINDOW",
-                     "queued_at": queued_at or datetime.now(IST).isoformat(),
+        _JOB.update({"status": "QUEUED",
+                     "stage": stage,
+                     "detail": detail or (
+                         "Waiting for FYERS read-only REST authentication before "
+                         "historical requests are dispatched."
+                     ),
+                     "queued_at": queued_at or _JOB.get("queued_at") or datetime.now(IST).isoformat(),
                      "started_at": None, "completed_at": None,
                      "entry_authorized": False, "live_orders_enabled": False})
 
