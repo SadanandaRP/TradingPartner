@@ -426,9 +426,9 @@ def _run():
                 return values
             exact = [row for row in candidates
                      if signal_ts in observed_timestamps(row)
-                     and (not row.get("side") or str(row.get("side")).upper() == side)]
+                     and str(row.get("side") or "").upper() == side]
             nearby = [row for row in candidates
-                      if (not row.get("side") or str(row.get("side")).upper() == side)
+                      if str(row.get("side") or "").upper() == side
                       and any(abs(stamp - signal_ts) <= 900 for stamp in observed_timestamps(row))]
             if exact:
                 evidence = exact[-1]
