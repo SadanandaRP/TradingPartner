@@ -43,9 +43,8 @@ def fetch_research_history(
     if end > today:
         raise ValueError("Historical end_date cannot be in the future")
 
-    requested_start = end - timedelta(days=days * 2)
-    chunk_days = 182 if resolution == "D" else 49
-    chunk_calendar_days = chunk_days * 2
+    requested_start = end - timedelta(days=days)
+    max_chunk_days = 365 if resolution == "D" else 99
     cursor_end = end
     by_timestamp: dict[int, dict] = {}
     windows = []
@@ -53,8 +52,13 @@ def fetch_research_history(
     while cursor_end >= requested_start:
         chunk_start = max(
             requested_start,
-            cursor_end - timedelta(days=chunk_calendar_days),
+            cursor_end - timedelta(days=max_chunk_days - 1),
         )
+        # fetch_history expands its days argument to a 2*days+1 calendar
+        # range. Choose the smallest value that covers this chunk, then filter
+        # the returned candles back to the exact chunk boundaries.
+        chunk_span_days = (cursor_end - chunk_start).days + 1
+        chunk_days = max(1, (chunk_span_days - 1 + 1) // 2)
         try:
             rows = fetch_history(
                 symbol,
@@ -110,9 +114,10 @@ def fetch_research_history(
     candles = [by_timestamp[key] for key in sorted(by_timestamp)]
     diagnostics = {
         "source": "RESEARCH_CHUNKED_HISTORY",
-        "request_limit_days": 366 if resolution == "D" else 100,
+        "request_limit_days": 365 if resolution == "D" else 99,
         "chunk_count": len(windows),
         "unique_candles": len(candles),
+        "requested_lookback_calendar_days": days,
         "requested_range_from": requested_start.isoformat(),
         "requested_range_to": end.isoformat(),
         "windows": list(reversed(windows)),
