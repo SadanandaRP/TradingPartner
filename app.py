@@ -76,7 +76,7 @@ async def lifespan(app: FastAPI):
             _RUNTIME_PROCESS_LOCK = None
 
 
-async def _stop_background_services():
+def _stop_background_services():
     """Stop background services concurrently with a bounded shutdown."""
     import logging
     import threading
