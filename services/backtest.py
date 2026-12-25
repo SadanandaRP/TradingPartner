@@ -58,8 +58,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             or not participation_cap.is_finite()
             or not Decimal(0)<participation_cap<=MAX_PARTICIPATION_PCT):
         raise ValueError("invalid MIS leverage, margin utilization, or participation limit")
-    if not 1<=max_slots<=4 or max_daily_losses<1:
-        raise ValueError("invalid slot or daily-loss limits")
+    if (isinstance(max_slots,bool) or not isinstance(max_slots,int)
+            or not 1<=max_slots<=MAX_OPEN_POSITIONS
+            or isinstance(max_daily_losses,bool) or not isinstance(max_daily_losses,int)
+            or not 1<=max_daily_losses<=MAX_DAILY_LOSSES):
+        raise ValueError("slot and daily-loss limits must not exceed the configured paper policy")
     indexes={}
     timeline_set=set()
     rejected_signals=[]
