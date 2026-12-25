@@ -117,7 +117,7 @@ _DEPTH_CACHE_TTL_SECONDS = 35.0
 _DEPTH_RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 _DEPTH_ERROR_CACHE_TTL_SECONDS = 5.0
 
-def _wait_for_depth_rate_slot(*, max_wait_seconds: float = 1.5) -> None:
+def _wait_for_depth_rate_slot(*, max_wait_seconds: float = 1.5, cancel_check=None) -> None:
     """Acquire a shared FYERS REST slot without stalling request handlers.
 
     The previous implementation could sleep for the full 60-second quota
@@ -127,6 +127,8 @@ def _wait_for_depth_rate_slot(*, max_wait_seconds: float = 1.5) -> None:
     """
     deadline = time.monotonic() + max(0.0, float(max_wait_seconds))
     while True:
+        if cancel_check is not None:
+            cancel_check()
         with _DEPTH_RATE_LOCK:
             now = time.monotonic()
             while _DEPTH_REQUEST_TIMES and now - _DEPTH_REQUEST_TIMES[0] >= _DEPTH_WINDOW_SECONDS:
@@ -148,7 +150,7 @@ def _wait_for_depth_rate_slot(*, max_wait_seconds: float = 1.5) -> None:
                     "FYERS REST request skipped: the local request budget is occupied. "
                     "The dashboard will retry on its next refresh; entry checks remain blocked."
                 )
-        time.sleep(min(wait_for, remaining))
+        time.sleep(min(wait_for, remaining, 0.1 if cancel_check is not None else remaining))
 
 class MarketDataUnavailable(RuntimeError):
     pass
@@ -228,7 +230,7 @@ def assert_fyers_rest_available() -> None:
             f"for another {int(remaining) + 1} seconds."
         )
 
-def wait_for_fyers_rest_available(*, max_wait_seconds: float = 1.5) -> None:
+def wait_for_fyers_rest_available(*, max_wait_seconds: float = 1.5, cancel_check=None) -> None:
     """Wait for a short provider-directed cooldown within the caller's budget.
 
     A temporary -360/-429 backoff must delay the next REST call, not mark every
@@ -237,6 +239,8 @@ def wait_for_fyers_rest_available(*, max_wait_seconds: float = 1.5) -> None:
     """
     deadline = time.monotonic() + max(0.0, float(max_wait_seconds))
     while True:
+        if cancel_check is not None:
+            cancel_check()
         with _REST_COOLDOWN_LOCK:
             remaining = _REST_COOLDOWN_UNTIL - time.time()
         if remaining <= 0:
@@ -250,7 +254,7 @@ def wait_for_fyers_rest_available(*, max_wait_seconds: float = 1.5) -> None:
                 f"for {int(remaining) + 1} seconds; available wait budget "
                 f"{max(0, int(budget))} seconds."
             )
-        time.sleep(min(remaining, budget))
+        time.sleep(min(remaining, budget, 0.1 if cancel_check is not None else remaining))
 
 
 def fyers_rest_budget_snapshot() -> dict:
