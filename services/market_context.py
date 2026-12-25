@@ -76,7 +76,7 @@ def _session_volume_prefixes(rows):
         for stamp, volume in normalized:
             if previous is not None and stamp - previous != 300:
                 break
-            if not volume.is_finite() or volume < 0:
+            if not volume.is_finite() or volume < 0 or volume != volume.to_integral_value():
                 break
             total += volume
             cumulative.append(total)
@@ -203,7 +203,7 @@ def time_of_day_relative_volume_diagnostic(
                                       "expected_bars": expected, "expected_timestamp": expected_stamp,
                                       "observed_timestamp": stamp, "first_missing_timestamp": expected_stamp}
                     volume = Decimal(raw_volume)
-                    if not volume.is_finite() or volume < 0:
+                    if not volume.is_finite() or volume < 0 or volume != volume.to_integral_value():
                         return None, {"reason": "INVALID_SESSION_VOLUME", "timestamp": stamp}
                     cumulative += volume
                 if len(prefix_stamps) < expected or len(cumulative_prefix) < expected:
@@ -233,7 +233,8 @@ def time_of_day_relative_volume_diagnostic(
                 return {"value": None, "diagnostics": diagnostics}
         else:
             current_volume = Decimal(str(current_cumulative_volume))
-            if not current_volume.is_finite() or current_volume <= 0:
+            if (not current_volume.is_finite() or current_volume <= 0
+                    or current_volume != current_volume.to_integral_value()):
                 diagnostics["reason"] = "INVALID_SOCKET_CUMULATIVE_SESSION_VOLUME"
                 return {"value": None, "diagnostics": diagnostics}
             diagnostics["current_session"] = {
