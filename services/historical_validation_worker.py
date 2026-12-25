@@ -46,11 +46,32 @@ def _update(**values):
 
 
 
+def _expected_nse_sessions(end_date, holidays, count):
+    holiday_dates = {str(value) for value in (holidays or [])}
+    result = []
+    day = end_date
+    while len(result) < count:
+        day -= timedelta(days=1)
+        if day.weekday() < 5 and day.isoformat() not in holiday_dates:
+            result.append(day)
+    return list(reversed(result))
+
+
+def _daily_history_is_ready(rows, *, as_of_date, holidays, minimum_sessions=21):
+    ordered = sorted(rows or [], key=lambda row: int(row["timestamp"]))
+    if len(ordered) < minimum_sessions:
+        return False
+    expected = _expected_nse_sessions(as_of_date, holidays, minimum_sessions)
+    actual = [datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date()
+              for row in ordered[-minimum_sessions:]]
+    return actual == expected
+
+
 def _five_minute_coverage(rows, *, start_date, end_date, holidays, now):
     """Compare observed completed 5m bars with NSE session timestamps.
 
-    This is diagnostic only: missing bars are reported, never synthesized, and
-    do not prevent other symbols from replaying.
+    Missing bars are reported, never synthesized. The caller quarantines
+    affected symbols from replay so gap-crossing decisions cannot be trusted.
     """
     observed_by_day = {}
     for row in rows or []:
@@ -154,13 +175,24 @@ def _run():
             _update(stage="DAILY_HISTORY", progress=int(completed_requests / expected * 70),
                     detail=f"Loading completed daily history for {symbol}")
             try:
-                rows = fetch_history(symbol, "D", 35, use_cache=True, budget_wait_seconds=65)
+                rows = fetch_history(
+                    symbol, "D", 35, use_cache=True, budget_wait_seconds=65,
+                    cache_validator=lambda cached: _daily_history_is_ready(
+                        [x for x in cached if datetime.fromtimestamp(
+                            int(x["timestamp"]), timezone.utc
+                        ).astimezone(IST).date() < local_date],
+                        as_of_date=local_date, holidays=nse_holidays),
+                    cancel_check=_check_research_window,
+                )
                 history_integrity["daily"][symbol] = history_diagnostics(symbol, "D", 35)
                 daily_by_symbol[symbol] = [
                     x for x in rows if datetime.fromtimestamp(
                         int(x["timestamp"]), timezone.utc
                     ).astimezone(IST).date() < local_date
                 ]
+                if not _daily_history_is_ready(daily_by_symbol[symbol],
+                                               as_of_date=local_date, holidays=nse_holidays):
+                    history_failures["daily"][symbol] = "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
             except MarketDataUnavailable as exc:
                 history_failures["daily"][symbol] = str(exc)[:240]
                 daily_by_symbol[symbol] = []
@@ -173,7 +205,19 @@ def _run():
                 # Reuse validated same-day disk/memory history cache. Forcing a REST
                 # download bypassed both caches and queued unnecessary per-symbol REST requests
                 # behind the shared FYERS quota limiter.
-                rows = fetch_history(symbol, "5", 20, use_cache=True, budget_wait_seconds=65)
+                history_start = local_date - timedelta(days=40)
+                def intraday_cache_is_complete(cached):
+                    completed = [x for x in cached if candle_is_complete(x["timestamp"], 300, now=now)]
+                    filtered, _ = filter_nse_session_candles({symbol: completed}, nse_holidays)
+                    return _five_minute_coverage(
+                        filtered.get(symbol, []), start_date=history_start,
+                        end_date=local_date, holidays=nse_holidays, now=now,
+                    )["status"] == "COMPLETE"
+                rows = fetch_history(
+                    symbol, "5", 20, use_cache=True, budget_wait_seconds=65,
+                    cache_validator=intraday_cache_is_complete,
+                    cancel_check=_check_research_window,
+                )
                 history_integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", 20)
                 candles_by_symbol[symbol] = [
                     x for x in rows if candle_is_complete(x["timestamp"], 300, now=now)
@@ -186,9 +230,9 @@ def _run():
         candles_by_symbol, candle_session_diagnostics = filter_nse_session_candles(
             {symbol: rows for symbol, rows in candles_by_symbol.items() if rows}, nse_holidays
         )
-        valid_intraday_symbols = len(candles_by_symbol)
-        # Match the diagnostic window to the 20-calendar-day 5m provider request.
-        history_start_date = local_date - timedelta(days=20)
+        intraday_symbols_with_data = sum(bool(rows) for rows in candles_by_symbol.values())
+        # fetch_history(days=20) requests a 40-calendar-day provider range.
+        history_start_date = local_date - timedelta(days=40)
         intraday_5m_coverage = {
             symbol: _five_minute_coverage(
                 candles_by_symbol.get(symbol, []),
@@ -201,19 +245,40 @@ def _run():
             symbol: item for symbol, item in intraday_5m_coverage.items()
             if item["status"] == "GAPS_DETECTED"
         }
+        # Quarantine only symbols whose requested replay range has missing expected
+        # NSE bars. Peers with complete history remain eligible for replay.
+        for symbol in coverage_gap_symbols:
+            history_failures["intraday_5m"][symbol] = (
+                f"INCOMPLETE_5M_HISTORY: {coverage_gap_symbols[symbol]['missing_candles']} "
+                "expected NSE session bars are missing in the requested replay range"
+            )
+            candles_by_symbol.pop(symbol, None)
+        valid_intraday_symbols = sum(bool(rows) for rows in candles_by_symbol.values())
+        for symbol in symbols:
+            candles_by_symbol.setdefault(symbol, [])
         if valid_intraday_symbols == 0:
-            raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
+            raise RuntimeError("NO_COMPLETE_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
+        _update(symbols_loaded=valid_intraday_symbols)
         _check_research_window()
         _update(stage="INDEX_CONTEXT", progress=72,
                 detail=("Loading completed NIFTY daily context · excluded "
                         f"{candle_session_diagnostics['excluded_non_session_candles']} "
                         "non-session intraday candles"))
         _check_research_window()
-        index_daily_raw = fetch_history("NSE:NIFTY50-INDEX", "D", 35,
-                                        use_cache=True, budget_wait_seconds=65)
+        index_daily_raw = fetch_history(
+            "NSE:NIFTY50-INDEX", "D", 35, use_cache=True, budget_wait_seconds=65,
+            cache_validator=lambda cached: _daily_history_is_ready(
+                [x for x in cached if datetime.fromtimestamp(
+                    int(x["timestamp"]), timezone.utc
+                ).astimezone(IST).date() < local_date],
+                as_of_date=local_date, holidays=nse_holidays),
+            cancel_check=_check_research_window,
+        )
         index_daily = [x for x in index_daily_raw if datetime.fromtimestamp(
             int(x["timestamp"]), timezone.utc
         ).astimezone(IST).date() < local_date]
+        if not _daily_history_is_ready(index_daily, as_of_date=local_date, holidays=nse_holidays):
+            raise RuntimeError("INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_NIFTY_DAILY_HISTORY")
         _check_research_window()
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
                 detail="Replaying each completed 5-minute candle using prefix-only inputs")
@@ -233,7 +298,8 @@ def _run():
         # This avoids repeating the expensive prefix replay four times.
         replay_at_70 = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
-            minimum_score=70, progress_callback=replay_progress
+            minimum_score=70, progress_callback=replay_progress,
+            holidays=nse_holidays,
         )
         baseline_signals = [
             row for row in replay_at_70["signals"]
@@ -369,8 +435,13 @@ def _run():
             "intraday_session_filter": candle_session_diagnostics,
             "history_coverage": {
                 "symbols_expected": len(symbols),
-                "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
-                "intraday_5m_symbols_loaded": valid_intraday_symbols,
+                "daily_symbols_loaded": sum(_daily_history_is_ready(
+                    value, as_of_date=local_date, holidays=nse_holidays
+                ) for value in daily_by_symbol.values()),
+                "intraday_5m_symbols_loaded": intraday_symbols_with_data,
+                "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
+                "symbols_skipped_by_replay": replay.get("diagnostics", {}).get("symbols_skipped", {}),
+                "nifty_daily_context_status": "COMPLETE",
                 "intraday_5m_by_symbol": intraday_5m_coverage,
                 "intraday_5m_gap_symbols": coverage_gap_symbols,
                 "intraday_5m_expected_candles": sum(x["expected_candles"] for x in intraday_5m_coverage.values()),
@@ -465,7 +536,13 @@ def _run():
             key: value for key, value in backtest.items()
             if key not in {"trades", "equity_curve"}
         }
-        coverage_partial = bool(history_failures["daily"] or history_failures["intraday_5m"] or coverage_gap_symbols)
+        replay_skipped_symbols = replay.get("diagnostics", {}).get("symbols_skipped", {})
+        coverage_partial = bool(
+            history_failures["daily"] or history_failures["intraday_5m"]
+            or coverage_gap_symbols or replay_skipped_symbols
+            or valid_intraday_symbols != len(symbols)
+            or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
+        )
         result["research_warning"] += (
             " HISTORY COVERAGE IS PARTIAL: one or more FYERS symbol series failed validation or retrieval; "
             "those symbols were excluded rather than repaired. Review history_coverage before interpreting metrics."
@@ -473,9 +550,13 @@ def _run():
         )
         if coverage_gap_symbols:
             result["research_warning"] += (
-                " 5M CANDLE GAPS DETECTED: missing expected NSE session bars are listed per symbol in "
-                "history_coverage.intraday_5m_by_symbol. Gaps are diagnostic only; no candles were "
-                "synthesized and symbols were not globally blocked."
+                " 5M CANDLE GAPS DETECTED: affected symbols were quarantined from replay; "
+                "no candles were synthesized. Complete-history peers were replayed independently."
+            )
+        if replay_skipped_symbols:
+            result["research_warning"] += (
+                " REPLAY SYMBOLS SKIPPED: see history_coverage.symbols_skipped_by_replay; "
+                "the overall result is PARTIAL and must not be interpreted as full-universe validation."
             )
         _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,
                 stage="PARTIAL" if coverage_partial else "COMPLETE",
