@@ -1875,8 +1875,10 @@ function renderHistorical(payload){
  const discovery=result.strategy_discovery||{};
  const discoveryReady=availableSections.has('strategy_discovery')||!result.is_partial;
  const split=discovery.sessions||{};
+ const selectedDiscovery=discovery.selected_candidate||{};
  set('strategy-discovery-summary',discoveryReady
-  ?String(discovery.status||'NOT AVAILABLE').replaceAll('_',' ')+' · '+(discovery.candidates_tested??0)+' candidates · '+(split.development??0)+' development / '+(split.validation??0)+' validation / '+(split.locked_holdout??0)+' locked holdout sessions. '+String(discovery.recommendation||discovery.error||discovery.warning||'')
+  ?String(discovery.status||'NOT AVAILABLE').replaceAll('_',' ')+' · '+(discovery.candidates_tested??0)+' candidates · '+(split.development??0)+' development / '+(split.validation??0)+' validation / '+(split.locked_holdout??0)+' locked holdout sessions'
+   +(selectedDiscovery.id?' · development leader: '+selectedDiscovery.id:'')+'. '+String(discovery.recommendation||discovery.error||discovery.warning||'')
   :'Independent discovery is queued after baseline trade simulation.');
  const discoveryBody=$('strategy-discovery-table');
  if(discoveryBody){
@@ -1886,10 +1888,10 @@ function renderHistorical(payload){
    return '<tr><td>'+esc(row.development_rank??'—')+'</td><td>'+esc(String(row.family||'').replaceAll('_',' '))+'</td>'
     +'<td class="mono">'+esc(JSON.stringify(row.parameters||{}))+'</td><td>'+esc(dev.trades??0)+'</td>'
     +'<td>'+esc(pct(dev.win_rate_pct))+'</td><td>'+esc(dev.average_net_r===null||dev.average_net_r===undefined?'—':dev.average_net_r+' R')+'</td>'
-    +'<td>'+esc(val.average_net_r===null||val.average_net_r===undefined?'—':val.average_net_r+' R')+'</td>'
-    +'<td>'+esc(hold.average_net_r===null||hold.average_net_r===undefined?'—':hold.average_net_r+' R')+'</td>'
+    +'<td>'+esc(pct(val.win_rate_pct))+'</td><td>'+esc(val.average_net_r===null||val.average_net_r===undefined?'—':val.average_net_r+' R')+'</td>'
+    +'<td>'+esc(pct(hold.win_rate_pct))+'</td><td>'+esc(hold.average_net_r===null||hold.average_net_r===undefined?'—':hold.average_net_r+' R')+'</td>'
     +'<td>'+esc(hold.trades??0)+'</td></tr>';
-  }).join(''):'<tr><td colspan="9" class="empty-cell">'+(discoveryReady?'No candidates met the development sample requirement.':'Waiting for independent strategy discovery.')+'</td></tr>';
+  }).join(''):'<tr><td colspan="10" class="empty-cell">'+(discoveryReady?'No candidates met the development sample requirement.':'Waiting for independent strategy discovery.')+'</td></tr>';
  }
  const haveReconciliation=availableSections.has('scanner_reconciliation')||!result.is_partial;
  const compare=result.paper_comparison||{};
