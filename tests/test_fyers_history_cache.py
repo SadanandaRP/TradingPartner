@@ -248,3 +248,37 @@ def test_startup_reset_clears_only_market_history_and_preserves_durable_records(
         assert history._CACHE == {}
         assert history._HISTORY_DIAGNOSTICS == {}
         assert history._SESSION_PREFIX_DIAGNOSTICS == {}
+
+
+def test_research_cache_validator_refetches_partial_history_window(monkeypatch, tmp_path):
+    monkeypatch.setattr(history, "_DAILY_DISK_CACHE_DIR", tmp_path)
+    today = datetime.now(IST).date()
+    key = ("NSE:RELIANCE-EQ", "5", 20, today.isoformat())
+    row = _current_session_candle()
+    cached = [{
+        "timestamp": row[0], "open": str(row[1]), "high": str(row[2]),
+        "low": str(row[3]), "close": str(row[4]), "volume": str(row[5]),
+    }]
+    history._write_daily_disk_cache(key, cached)
+    with history._CACHE_LOCK:
+        history._CACHE.clear()
+        history._CACHE_KEY_LOCKS.clear()
+
+    older = [row[0] - 300, 99, 101, 98, 100, 4500]
+    calls = []
+
+    def fake_rest_call(method, payload, **kwargs):
+        calls.append(payload)
+        callback = kwargs.get("dispatch_timestamp_callback")
+        if callback is not None:
+            callback(time.time())
+        return {"s": "ok", "candles": [older, row]}
+
+    monkeypatch.setattr(history, "run_fyers_rest_call", fake_rest_call)
+    result = history.fetch_history(
+        "RELIANCE", "5", 20,
+        cache_validator=lambda rows: len(rows) >= 2,
+    )
+
+    assert len(calls) == 1
+    assert len(result) == 2
