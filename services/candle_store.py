@@ -312,6 +312,17 @@ def _writer_worker() -> None:
                 # socket rows for this symbol across 1m/5m/15m in one writer
                 # transaction, while preserving historical warm-up rows.
                 previous_generation = int(_SYMBOL_FEED_GENERATIONS.get(symbol, 0))
+                stale_socket_generation = (
+                    source == "FYERS_SOCKET_CANDLE_BUILDER"
+                    and int(feed_generation) < previous_generation
+                )
+                if stale_socket_generation:
+                    # A delayed publication from a disconnected socket must
+                    # never mutate the active generation's canonical series.
+                    # Reject both rows and bucket replacements atomically.
+                    rejected += len(valid_rows)
+                    valid_rows = []
+                    replacements = ()
                 if (source == "FYERS_SOCKET_CANDLE_BUILDER"
                         and int(feed_generation) > previous_generation):
                     today = datetime.fromtimestamp(now, _IST).date()
@@ -402,7 +413,8 @@ def _writer_worker() -> None:
                 )
                 if submitted.get("publication_id") == publication_id:
                     _PUBLICATION_PROCESSED[receipt_key] = {
-                        **submitted, "status": "STORED",
+                        **submitted,
+                        "status": "STALE_GENERATION" if stale_socket_generation else "STORED",
                         "processed_at": now,
                         "stored_output_timestamp": stored_output_timestamp,
                         "inserted_rows": inserted,
