@@ -48,6 +48,56 @@ def _freshness(candles, minutes: int, now, max_age_seconds: float):
     except (KeyError, TypeError, ValueError, OverflowError):
         return False, None
 
+def _observed_series_continuity(candles, minutes: int) -> dict:
+    """Report missing buckets between observed current-session constructed candles."""
+    interval = int(minutes) * 60
+    ordered = []
+    for row in candles or []:
+        try:
+            stamp = int(row["timestamp"])
+            if stamp % interval:
+                return {
+                    "valid": False, "status": "INVALID_ALIGNMENT",
+                    "missing_intervals": 0, "gap_samples": [],
+                    "reason": "CANDLE_TIMESTAMP_MISALIGNED",
+                }
+            ordered.append(stamp)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return {
+                "valid": False, "status": "INVALID_TIMESTAMP",
+                "missing_intervals": 0, "gap_samples": [],
+                "reason": "CANDLE_TIMESTAMP_INVALID",
+            }
+    ordered.sort()
+    if len(ordered) != len(set(ordered)):
+        return {
+            "valid": False, "status": "DUPLICATE_TIMESTAMP",
+            "missing_intervals": 0, "gap_samples": [],
+            "reason": "CANDLE_TIMESTAMP_DUPLICATE",
+        }
+    gaps = []
+    missing_count = 0
+    for left, right in zip(ordered, ordered[1:]):
+        missing = max(0, (right - left) // interval - 1)
+        if missing:
+            missing_count += missing
+            if len(gaps) < 10:
+                gaps.append({
+                    "previous_timestamp": left,
+                    "next_timestamp": right,
+                    "missing_intervals": missing,
+                })
+    return {
+        "valid": missing_count == 0,
+        "status": "VALID" if missing_count == 0 else "UNRESOLVED_GAPS",
+        "first_timestamp": ordered[0] if ordered else None,
+        "latest_timestamp": ordered[-1] if ordered else None,
+        "candles_checked": len(ordered),
+        "missing_intervals": missing_count,
+        "gap_samples": gaps,
+        "reason": None if missing_count == 0 else "CURRENT_SESSION_CANDLE_GAPS_UNRESOLVED",
+    }
+
 
 def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_seconds=_MAX_5M_AGE_SECONDS, expected_sessions=None, feed_generation=None):
     """Return one reusable immutable-by-copy 5m/15m preparation result per feed generation."""
@@ -188,6 +238,30 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
             "maximum_age_seconds": 1200.0,
             "feed_sync": bundle,
         }
+    local_session_date = epoch_ist_date(observed_at.timestamp())
+    live_5m_rows = [
+        row for row in (bundle.get("candles_5m") or [])
+        if epoch_ist_date(row.get("timestamp")) == local_session_date
+        and row.get("source") == "LOCAL_1M_AGGREGATION"
+        and row.get("all_constituents_socket_observed") is True
+    ]
+    live_15m_rows = [
+        row for row in m15
+        if epoch_ist_date(row.get("timestamp")) == local_session_date
+        and row.get("source") == "LOCAL_5M_AGGREGATION"
+        and row.get("all_constituents_socket_observed") is True
+    ]
+    five_continuity = _observed_series_continuity(live_5m_rows, 5)
+    fifteen_continuity = _observed_series_continuity(live_15m_rows, 15)
+    if not five_continuity["valid"] or not fifteen_continuity["valid"]:
+        return {
+            "status": "CANDLE_GAP_UNRESOLVED",
+            "reason": "CURRENT_SESSION_CANDLE_GAPS_UNRESOLVED",
+            "feed_generation": bundle.get("feed_generation"),
+            "five_minute_continuity": five_continuity,
+            "fifteen_minute_continuity": fifteen_continuity,
+            "feed_sync": bundle,
+        }
     volume_valid = bundle.get("current_session_cumulative_volume_valid") is True
     baseline_check = None
     baseline_diagnostics = {}
@@ -262,6 +336,8 @@ def _prepare_intraday_feed(symbol: str, m5: list[dict], observed_at, *, max_age_
         "fifteen_minute_candles": m15,
         "fifteen_minute_fresh": m15_fresh,
         "fifteen_minute_age_seconds": m15_age,
+        "five_minute_continuity": five_continuity,
+        "fifteen_minute_continuity": fifteen_continuity,
         "feed_sync": bundle,
         "current_5m_volume_verified": bundle.get("current_5m_volume_verified") is True,
         "volume_unverified_timestamps": list(bundle.get("current_5m_volume_unverified_timestamps") or []),
