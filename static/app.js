@@ -1899,8 +1899,12 @@ function renderHistorical(payload){
  const rejectText=Object.entries(rejects).map(([k,v])=>k.replaceAll('_',' ')+' '+v).join(' · ');
  const runActive=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());
  const available=(result.available_sections||[]).map(x=>String(x).replaceAll('_',' '));
+ const hp=result.history_progress||{};
+ const historyLabel=hp.daily_symbols_expected
+  ?'History '+(hp.daily_symbols_loaded??0)+'/'+hp.daily_symbols_expected+' daily · '+(hp.intraday_symbols_loaded??0)+'/'+(hp.intraday_symbols_expected??0)+' 5M'
+  :'';
  set('historical-warning',runActive
-  ?'LIVE PARTIAL REPORT · '+(available.length?'Available: '+available.join(' · '):'Waiting for the first completed section')+' · Remaining sections will appear as each stage finishes. Research only; no execution authority.'
+  ?'LIVE PARTIAL REPORT · '+(historyLabel?historyLabel+' · ':'')+(available.length?'Available: '+available.join(' · '):'Waiting for the first completed section')+' · Remaining sections will appear as each stage finishes. Research only; no execution authority.'
   :(payload?.status==='PARTIAL'?'PARTIAL COVERAGE · ':'Completed ')+time(result.created_at)+' · '+String(replay.method||'')+' · '+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
 }
 let scannerProgressBusy=false;
