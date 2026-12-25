@@ -113,7 +113,8 @@ def _read_daily_disk_cache(key,start,end):
                 return None
             values=[Decimal(str(row.get(k))) for k in ("open","high","low","close","volume")]
             op,hi,lo,cl,vol=values
-            if not all(v.is_finite() for v in values) or min(op,hi,lo,cl)<=0 or vol<0:
+            if (not all(v.is_finite() for v in values) or min(op,hi,lo,cl)<=0
+                    or vol<0 or vol!=vol.to_integral_value()):
                 return None
             if hi<max(op,cl,lo) or lo>min(op,cl,hi):
                 return None
@@ -184,7 +185,8 @@ def _normalize_database_history_rows(rows, resolution, start, end):
         values = [Decimal(str(row.get(field))) for field in ("open", "high", "low", "close", "volume")]
         op, hi, lo, close, volume = values
         if (not all(value.is_finite() for value in values) or min(op, hi, lo, close) <= 0
-                or volume < 0 or hi < max(op, close, lo) or lo > min(op, close, hi)):
+                or volume < 0 or volume != volume.to_integral_value()
+                or hi < max(op, close, lo) or lo > min(op, close, hi)):
             return None
         seen.add(epoch)
         clean.append({"timestamp": epoch, "open": str(op), "high": str(hi),
@@ -481,6 +483,8 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 reason="NON_POSITIVE_OHLC"
             elif vol<0:
                 reason="NEGATIVE_VOLUME"
+            elif vol!=vol.to_integral_value():
+                reason="NON_INTEGER_SHARE_VOLUME"
             elif hi<max(op,cl,lo) or lo>min(op,cl,hi):
                 reason="INCONSISTENT_OHLC"
             else:
