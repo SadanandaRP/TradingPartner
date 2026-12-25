@@ -25,20 +25,23 @@ def _features(rows):
     rsi14, adx14, atr14 = rsi(closes, 14), adx(rows, 14), atr(rows, 14)
     vwap_values, rvol = vwap(rows), relative_volume(rows, 20)
     session_vwap = vwap_values
-    prior_high, prior_low, opening_ranges = [], [], []
-    rolling_high, rolling_low = [], []
-    for i, row in enumerate(rows):
-        start = max(0, i - 20)
-        rolling_high.append(max((dec(x["high"]) for x in rows[start:i]), default=None))
-        rolling_low.append(min((dec(x["low"]) for x in rows[start:i]), default=None))
+    opening_ranges = []
+    active_day = None
+    opening_high = opening_low = None
+    opening_count = 0
+    for row in rows:
         day = epoch_ist_date(row["timestamp"])
-        same_day = [x for x in rows[:i] if epoch_ist_date(x["timestamp"]) == day]
-        first_three = same_day[:3]
-        opening_ranges.append((
-            max((dec(x["high"]) for x in first_three), default=None),
-            min((dec(x["low"]) for x in first_three), default=None),
-            len(first_three),
-        ))
+        if day != active_day:
+            active_day = day
+            opening_high = opening_low = None
+            opening_count = 0
+        # Snapshot only bars already completed before this trigger candle.
+        opening_ranges.append((opening_high, opening_low, opening_count))
+        if opening_count < 3:
+            high, low = dec(row["high"]), dec(row["low"])
+            opening_high = high if opening_high is None else max(opening_high, high)
+            opening_low = low if opening_low is None else min(opening_low, low)
+            opening_count += 1
     return {
         "close": closes, "ema9": ema9, "ema21": ema21, "ema50": ema50,
         "rsi": rsi14, "adx": adx14, "atr": atr14, "vwap": session_vwap,
@@ -135,11 +138,16 @@ def _signal_side(spec, i, rows, f):
     return None
 
 
-def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates):
+def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates, feature_cache=None):
     signals = []
     skipped = defaultdict(int)
     for symbol, raw_rows in candles_by_symbol.items():
-        rows = sorted(raw_rows, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+        cached = (feature_cache or {}).get(symbol)
+        if cached:
+            rows, f = cached
+        else:
+            rows = sorted(raw_rows, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+            f = _features(rows)
         if len(rows) < 80:
             skipped["INSUFFICIENT_WARMUP"] += 1
             continue
@@ -147,7 +155,6 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates)
         if tick <= 0:
             skipped["TICK_SIZE_UNAVAILABLE"] += 1
             continue
-        f = _features(rows)
         for i in range(51, len(rows)-1):
             row = rows[i]
             stamp = normalize_epoch_seconds(row["timestamp"])
@@ -277,6 +284,12 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
         for label, dates in date_sets.items()
     }
     specs = _candidate_specs()
+    # Indicator features are immutable prefix calculations. Compute once per
+    # symbol and reuse across every candidate instead of recalculating 12 times.
+    feature_cache = {}
+    for symbol, raw_rows in candles_by_symbol.items():
+        ordered = sorted(raw_rows, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+        feature_cache[symbol] = (ordered, _features(ordered))
     results = []
     total = len(specs)
     for index, spec in enumerate(specs, start=1):
@@ -287,7 +300,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
                 "detail": f"Testing independent candidate {spec['id']} ({index}/{total})",
             })
         full_signals, skipped = _build_candidate_signals(
-            candles_by_symbol, tick_sizes, spec, set(all_dates)
+            candles_by_symbol, tick_sizes, spec, set(all_dates), feature_cache=feature_cache
         )
         period_results = {}
         for label, allowed in date_sets.items():
@@ -332,8 +345,8 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
     selected = eligible[0] if eligible else None
     robust = bool(
         selected
-        and selected["validation"]["trades"] >= 5
-        and selected["locked_holdout"]["trades"] >= 5
+        and selected["validation"]["trades"] >= 20
+        and selected["locked_holdout"]["trades"] >= 20
         and Decimal(str(selected["validation"]["average_net_r"] or "-999")) > 0
         and Decimal(str(selected["locked_holdout"]["average_net_r"] or "-999")) > 0
     )
@@ -371,7 +384,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
             "Historical bid/ask spread, depth, queue position, intraday VIX/breadth, and broker-specific fills are unavailable.",
             "OHLC ambiguity is handled by the existing conservative backtest simulator; no synthetic candles are used.",
             "The locked holdout is reported once per run but repeated research runs can eventually overfit it; reserve a newer unseen period for final confirmation.",
-            "At least five trades per split is a preliminary research gate, not strong statistical evidence. Prefer 30+ trades per out-of-sample split and multiple market regimes.",
+            "A candidate needs at least 20 trades in each out-of-sample split to pass the preliminary robustness gate; 30+ trades per split and multiple market regimes are preferable.",
         ],
         "entry_authorized": False, "live_orders_enabled": False,
     }
