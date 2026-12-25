@@ -227,6 +227,16 @@ def run_research(period, progress=None, cancelled=None):
                 required_daily_dates.append(cursor)
             cursor -= timedelta(days=1)
         required_daily_dates.sort()
+    index_daily_dates = {
+        datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date()
+        for row in index_daily
+    }
+    index_daily_missing_dates = [
+        day.isoformat() for day in required_daily_dates if day not in index_daily_dates
+    ]
+    index_daily_complete = (
+        len(index_daily) >= required_daily_candles and not index_daily_missing_dates
+    )
     for symbol in symbols:
         rows = intraday.get(symbol, [])
         evaluation_rows = [
@@ -300,7 +310,8 @@ def run_research(period, progress=None, cancelled=None):
             "intraday_failure": failures["intraday_5m"].get(symbol),
         }
     coverage_complete = (
-        len(observed_evaluation_sessions) >= sessions_target and not incomplete_symbols
+        len(observed_evaluation_sessions) >= sessions_target
+        and not incomplete_symbols and index_daily_complete
     )
     report_status = "COMPLETE" if coverage_complete else "PARTIAL"
     # Do not present recommendations from tiny samples as statistically supported.
@@ -344,6 +355,11 @@ def run_research(period, progress=None, cancelled=None):
         "data": {"coverage_by_symbol": coverage, "history_failures": failures,
                  "history_integrity": integrity, "session_filter": session_filter,
                  "nifty_daily_candles": len(index_daily),
+                 "nifty_daily_coverage": {
+                     "required_daily_candles": required_daily_candles,
+                     "missing_sessions": index_daily_missing_dates,
+                     "status": "AVAILABLE" if index_daily_complete else "PARTIAL",
+                 },
                  "coverage_note": "A report is COMPLETE only when the expected NSE evaluation sessions are present, every configured symbol has all 75 expected 5m bars in each session, and all required daily warm-up/evaluation sessions are present. Missing intervals are reported as gaps; provider history is never padded or synthesized."},
         "replay": _json_safe(replay.get("diagnostics", {})),
         "signals": _json_safe(signals),
