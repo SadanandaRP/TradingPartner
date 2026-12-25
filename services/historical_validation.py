@@ -559,6 +559,11 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         backtest = simulate_trades(
             candles_by_symbol, selected, **historical_simulation_kwargs(),
             fixed_cost="0", entry_windows=entry_windows)
+        closed_rows = list(backtest.get("trades") or [])
+        net_r_values = [
+            dec(row.get("net_pnl", 0)) / dec(row.get("estimated_stop_risk", 0))
+            for row in closed_rows if dec(row.get("estimated_stop_risk", 0)) > 0
+        ]
         runs[str(threshold)] = {
             "signals": len(selected),
             "bars_evaluated": replay["diagnostics"]["bars_evaluated"],
@@ -568,6 +573,8 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             "win_rate_pct": backtest.get("win_rate_pct") if backtest.get("closed_trades", 0) else None,
             "profit_factor": backtest.get("profit_factor") if backtest.get("closed_trades", 0) else None,
             "max_drawdown_pct": backtest.get("max_drawdown_pct") if backtest.get("closed_trades", 0) else None,
+            "average_net_r": str(sum(net_r_values, Decimal(0)) / Decimal(len(net_r_values))) if net_r_values else None,
+            "expectancy_net_per_trade": backtest.get("expectancy_net_per_trade") if closed_rows else None,
             "two_r_before_initial_stop": _historical_two_r_outcomes(
                 candles_by_symbol, selected,
                 slippage_per_share=historical_simulation_kwargs().get("slippage_per_share", "0.05")),
