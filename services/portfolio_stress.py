@@ -3,6 +3,9 @@ from decimal import Decimal
 from services.strategy_engine import dec
 
 def historical_portfolio_stress(returns_by_symbol,weights,*,minimum_observations=60):
+    if (isinstance(minimum_observations,bool) or not isinstance(minimum_observations,int)
+            or minimum_observations<2):
+        raise ValueError("minimum_observations must be an integer >= 2")
     symbols=sorted(set(returns_by_symbol)&set(weights))
     if len(symbols)<2:return {"status":"INSUFFICIENT_SYMBOLS","minimum_symbols":2}
     lengths={len(returns_by_symbol[s]) for s in symbols}
@@ -10,8 +13,12 @@ def historical_portfolio_stress(returns_by_symbol,weights,*,minimum_observations
         return {"status":"INSUFFICIENT_HISTORY","minimum_observations":minimum_observations}
     series={s:[dec(x) for x in returns_by_symbol[s]] for s in symbols}
     w={s:dec(weights[s]) for s in symbols}
+    if any(not value.is_finite() for rows in series.values() for value in rows):
+        raise ValueError("portfolio returns must be finite")
+    if any(not value.is_finite() or value<0 for value in w.values()):
+        raise ValueError("portfolio weights must be finite and non-negative")
     total=sum(w.values(),Decimal(0))
-    if total<=0:raise ValueError("portfolio weights must sum to a positive value")
+    if not total.is_finite() or total<=0:raise ValueError("portfolio weights must sum to a positive value")
     w={s:v/total for s,v in w.items()}
     n=next(iter(lengths));portfolio=[sum((w[s]*series[s][i] for s in symbols),Decimal(0)) for i in range(n)]
     ordered=sorted(portfolio)
