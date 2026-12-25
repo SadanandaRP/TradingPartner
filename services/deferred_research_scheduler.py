@@ -97,6 +97,32 @@ def queue_snapshot():
                 "entry_authorized": False, "live_orders_enabled": False}
 
 
+def _fyers_rest_ready():
+    """Return whether the in-memory FYERS REST session is authenticated."""
+    try:
+        from services.fyers_connection import fyers_status
+        status = fyers_status()
+        return bool(status.get("connected")), str(status.get("connection_state") or "UNKNOWN")
+    except Exception as exc:
+        return False, type(exc).__name__
+
+
+def _publish_waiting_for_fyers_auth(job, reason):
+    detail = (
+        "Waiting for FYERS read-only REST authentication before historical "
+        "requests are dispatched. Connect FYERS; no history request has been sent."
+        f" Connection state: {reason}."
+    )
+    if job == "historical_validation":
+        from services.historical_validation_worker import _update, snapshot
+        if snapshot().get("status") != "RUNNING":
+            _update(status="QUEUED", stage="WAITING_FOR_FYERS_AUTH",
+                    detail=detail, entry_authorized=False, live_orders_enabled=False)
+    else:
+        from services.missed_trade_audit import _set_deferred
+        _set_deferred(stage="WAITING_FOR_FYERS_AUTH", detail=detail)
+
+
 def _active_job():
     try:
         from services.historical_validation_worker import snapshot as historical_snapshot
@@ -197,22 +223,32 @@ def _run_scheduler():
             else:
                 _WINDOW_CLOSED.set()
             item = None
+            fyers_ready, fyers_state = _fyers_rest_ready()
             if not _RUNNING:
                 with _LOCK:
                     items = _read_queue()
-                    eligible_index = next(
-                        (index for index, queued in enumerate(items)
-                         if _job_window(queued.get("job"))[0]),
-                        None,
-                    )
-                    if eligible_index is not None:
-                        item = items[eligible_index]
-                        item["status"] = "RUNNING"
-                        item["started_at"] = datetime.now(IST).isoformat()
+                    if not fyers_ready:
+                        for queued in items:
+                            queued["status"] = "WAITING_FOR_FYERS_AUTH"
                         _write_queue(items)
-                        _RUNNING = True
                     else:
-                        item = None
+                        eligible_index = next(
+                            (index for index, queued in enumerate(items)
+                             if _job_window(queued.get("job"))[0]),
+                            None,
+                        )
+                        if eligible_index is not None:
+                            item = items[eligible_index]
+                            item["status"] = "RUNNING"
+                            item["started_at"] = datetime.now(IST).isoformat()
+                            _write_queue(items)
+                            _RUNNING = True
+                        else:
+                            item = None
+                if not fyers_ready:
+                    for queued in items:
+                        if queued.get("job") in _ALLOWED:
+                            _publish_waiting_for_fyers_auth(queued["job"], fyers_state)
                 if item:
                     job = item["job"]
                     completed = False
@@ -279,10 +315,15 @@ def _mark_job_error(job, exc):
 
 
 def start_scheduler():
-    global _THREAD
+    global _THREAD, _RUNNING
     with _LOCK:
         if _THREAD and _THREAD.is_alive():
             return
+        # Research requests are process-scoped operator actions. A queue entry
+        # left by a prior process must never auto-start in a fresh app session;
+        # the operator can explicitly submit it again after reconnecting FYERS.
+        _write_queue([])
+        _RUNNING = False
         _STOP.clear()
         allowed, _ = _research_window()
         if allowed:
@@ -291,9 +332,7 @@ def start_scheduler():
             _WINDOW_CLOSED.set()
         _THREAD = threading.Thread(target=_run_scheduler, name="DeferredResearchScheduler", daemon=True)
         _THREAD.start()
-    # Re-publish persisted requests after process restart so status endpoints remain truthful.
-    for item in _read_queue():
-        _publish_queued_state(item["job"])
+    # No previous-process requests are restored; the queue starts empty.
 
 
 def stop_scheduler():
