@@ -144,7 +144,7 @@ def request(job):
     with _LOCK:
         if _active_job() == job:
             queued = any(item.get("job") == job for item in _read_queue())
-            return {"status": ("QUEUED" if job == "historical_validation" else "QUEUED_FOR_SAFE_WINDOW") if queued else "RUNNING", "job": job,
+            return {"status": "QUEUED" if queued else "RUNNING", "job": job,
                     "reason": reason if not allowed else None,
                     "message": ("This research request is already queued; no duplicate was added."
                                 if queued else
@@ -155,14 +155,13 @@ def request(job):
         if not existing:
             now = datetime.now(IST).isoformat()
             items.append({"job": job, "queued_at": now,
-                          "status": "QUEUED" if job == "historical_validation" else "QUEUED_FOR_SAFE_WINDOW"})
+                          "status": "QUEUED"})
             _write_queue(items)
         else:
-            existing["status"] = ("QUEUED" if job == "historical_validation"
-                                  else "QUEUED_FOR_SAFE_WINDOW")
+            existing["status"] = "QUEUED"
             _write_queue(items)
     _publish_queued_state(job)
-    queued_status = "QUEUED" if job == "historical_validation" else "QUEUED_FOR_SAFE_WINDOW"
+    queued_status = "QUEUED"
     message = (
         "Historical validation is queued to start without waiting for market close. "
         "It uses the shared FYERS REST quota limiter and yields to live data requests."
@@ -181,8 +180,8 @@ def _publish_queued_state(job):
     if job == "historical_validation":
         from services.historical_validation_worker import _update, snapshot
         if snapshot().get("status") not in {"RUNNING", "QUEUED"}:
-            _update(status="QUEUED", stage="WAITING_TO_START",
-                    detail="Queued; historical replay may run during NSE market hours using the shared REST quota limiter.",
+            _update(status="QUEUED", stage="WAITING_FOR_FYERS_AUTH",
+                    detail="Waiting for FYERS read-only REST authentication before historical requests are dispatched.",
                     queued_at=now, entry_authorized=False, live_orders_enabled=False)
     else:
         from services.missed_trade_audit import _set_deferred
