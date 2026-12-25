@@ -166,16 +166,20 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                             "symbols_completed": completed, "symbols_total": total_symbols,
                             "bars_evaluated": sum(x["diagnostics"]["bars_evaluated"] for x in combined),
                             "detail": f"Completed {symbol} ({completed}/{total_symbols})"})
-        except Exception:
-            # Process startup, serialization and worker failures are platform-
-            # dependent (notably Windows spawn); retry the complete replay in
-            # process so no partially merged result escapes.
-            # Fall back to the exact sequential implementation, not a partial result.
-            return generate_point_in_time_signals(
+        except Exception as exc:
+            # Retry the complete replay sequentially; never return a partially
+            # merged process-pool result. Preserve the original failure in report
+            # diagnostics so Windows spawn/serialization faults remain visible.
+            fallback = generate_point_in_time_signals(
                 candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
                 minimum_score=minimum_score, progress_callback=progress_callback,
                 _allow_process_pool=False, evaluation_session_dates=evaluation_dates,
                 holidays=holidays)
+            fallback["diagnostics"]["process_pool_fallback"] = {
+                "used": True, "error_type": type(exc).__name__,
+                "error": str(exc)[:240],
+            }
+            return fallback
         for part in combined:
             signals.extend(part["signals"])
             diag = part["diagnostics"]
