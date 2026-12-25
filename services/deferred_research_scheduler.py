@@ -300,7 +300,13 @@ def _run_scheduler():
             logging.getLogger("tradingpartner.research").exception(
                 "Deferred research scheduler iteration failed"
             )
-        _STOP.wait(20)
+        # Poll quickly while an operator-requested job is waiting for FYERS
+        # authentication; otherwise retain the low-frequency idle poll.
+        try:
+            queued_work = bool(_read_queue())
+        except Exception:
+            queued_work = False
+        _STOP.wait(2 if queued_work else 20)
 
 
 def _mark_job_error(job, exc):
