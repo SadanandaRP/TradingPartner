@@ -2233,8 +2233,10 @@ function renderHistorical(payload){
  const discoveryCaveats=[
   discovery.method?'Method: '+discovery.method.replaceAll('_',' '):'',
   discovery.simulation_assumptions?.interpretation||'',
+  discovery.candidate_space?.selection_metric?'Selection metric: '+discovery.candidate_space.selection_metric.replaceAll('_',' '):'',
+  discovery.candidate_space?.holdout_usage?discovery.candidate_space.holdout_usage.replaceAll('_',' '):'',
   ...(Array.isArray(discovery.limitations)?discovery.limitations:[]),
-  'Development data determines candidate ranking. Validation and locked-holdout metrics are shown as checks, not as selection inputs; repeated runs can overfit the same holdout.'
+  'Development data determines candidate ranking. Validation and locked-holdout results are post-ranking checks; do not choose a different candidate from the displayed holdout results. Repeated runs can overfit the same holdout.'
  ].filter(Boolean);
  set('strategy-discovery-limitations',discoveryReady?discoveryCaveats.join(' '):
   runStatus==='ERROR'?'Discovery limitations are unavailable because the discovery stage did not complete.':'Discovery assumptions will appear after the discovery stage completes.');
