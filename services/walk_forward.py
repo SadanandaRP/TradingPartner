@@ -114,10 +114,11 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
         if len(sample)<WALK_FORWARD_MINIMUM_TRADES_PER_FOLD:
             return {"status":"INSUFFICIENT_FOLD_SAMPLE","trades":len(rows),
                     "fold":i+1,"validation_trades":len(sample),"minimum_required":WALK_FORWARD_MINIMUM_TRADES_PER_FOLD}
-        fold_rows=[row for _,group in fold_groups[i] for row in group]
+        # Report the actual post-embargo sample boundary, not the original
+        # fold window whose first timestamp groups may have been embargoed.
         metrics=validate_outcomes([x["r_multiple"] for x in sample],bootstrap_samples=WALK_FORWARD_FOLD_BOOTSTRAP_SAMPLES)
-        results.append({"fold":i+1,"validation_start":_date(fold_rows[0]),
-          "validation_end":_date(fold_rows[-1]),"embargo_trades_requested":embargo_trades,
+        results.append({"fold":i+1,"validation_start":_date(sample[0]),
+          "validation_end":_date(sample[-1]),"embargo_trades_requested":embargo_trades,
           "embargo_trades_applied":skipped_trades,
           "embargo_timestamp_groups":len(skipped_groups),"validation_trades":len(sample),
           "metrics":metrics})
