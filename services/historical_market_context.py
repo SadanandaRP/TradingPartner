@@ -9,6 +9,7 @@ from decimal import Decimal
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 from services.market_context import market_regime
 from services.strategy_engine import aggregate_15m
+from services.historical_replay_policy import MINIMUM_BREADTH_OBSERVATIONS
 
 _ALLOWED_ENTRY_REGIMES = {
     "STRONG_BULLISH", "WEAK_BULLISH", "STRONG_BEARISH", "WEAK_BEARISH",
@@ -128,7 +129,7 @@ def build_historical_regime_timeline(
 
         vix_bar = vix_by_timestamp.get(timestamp)
         raw = None
-        if vix_bar is not None and breadth_observations:
+        if vix_bar is not None and breadth_observations >= MINIMUM_BREADTH_OBSERVATIONS:
             try:
                 raw = market_regime(
                     index_5m_prefix,
@@ -149,8 +150,14 @@ def build_historical_regime_timeline(
             raw = {
                 "regime": "ABNORMAL_MARKET",
                 "entries_allowed": False,
-                "reason": "HISTORICAL_VIX_OR_BREADTH_UNAVAILABLE",
-                "classification_reasons": ["HISTORICAL_VIX_OR_BREADTH_UNAVAILABLE"],
+                "reason": (
+                    "HISTORICAL_VIX_UNAVAILABLE" if vix_bar is None
+                    else "BREADTH_OBSERVATIONS_BELOW_LIVE_MINIMUM"
+                ),
+                "classification_reasons": [(
+                    "HISTORICAL_VIX_UNAVAILABLE" if vix_bar is None
+                    else "BREADTH_OBSERVATIONS_BELOW_LIVE_MINIMUM"
+                )],
             }
         elif current_15m_timestamp is not None and current_15m_timestamp != last_confirmation_bar:
             raw_regime = raw.get("regime")
