@@ -48,6 +48,23 @@ def _round_historical_entry_price(price, tick_size, side):
     rounding = ROUND_CEILING if side == "LONG" else ROUND_FLOOR
     return (value / tick).to_integral_value(rounding=rounding) * tick
 
+def _historical_stop_risk(entry, stop, qty, side, tick_size, fixed, slippage):
+    """Cost the adverse stop fill, including outward tick rounding."""
+    raw_fill = dec(stop) - dec(slippage) if side == "LONG" else dec(stop) + dec(slippage)
+    stop_fill = _round_historical_protective_stop(raw_fill, tick_size, side)
+    if stop_fill <= 0:
+        raise ValueError("historical stop fill must remain positive")
+    charges = calculate_equity_intraday_charges(
+        entry_price=entry, exit_price=stop_fill, quantity=int(qty), side=side
+    )
+    risk = (
+        abs(dec(entry) - stop_fill) * Decimal(qty)
+        + Decimal(charges["total_charges"])
+        + dec(fixed)
+        + dec(slippage) * Decimal(qty)
+    )
+    return risk, stop_fill, charges
+
 
 def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     risk_pct=str(RISK_PER_TRADE_PCT), max_slots=None,
@@ -407,9 +424,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             qty=0
             while low_qty<=high_qty:
                 candidate_qty=(low_qty+high_qty)//2
-                candidate_stop_risk=(
-                    stop_distance*Decimal(candidate_qty)
-                    +_round_trip_cost(entry,stop,candidate_qty,side,fixed,slippage)[0]
+                candidate_stop_risk, _, _ = _historical_stop_risk(
+                    entry,stop,candidate_qty,side,tick,fixed,slippage
                 )
                 if candidate_stop_risk<=risk_budget:
                     qty=candidate_qty
@@ -447,9 +463,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             # quantity and cost-inclusive stop/target exits. Match that gate
             # using the historical charge + explicit per-side slippage model;
             # historical spread remains unknown and is not fabricated.
-            stop_exit_cost, _ = _round_trip_cost(entry, stop, qty, side, fixed, slippage)
+            net_stop_risk, modeled_stop_fill, _ = _historical_stop_risk(
+                entry,stop,qty,side,tick,fixed,slippage
+            )
             target_exit_cost, _ = _round_trip_cost(entry, target, qty, side, fixed, slippage)
-            net_stop_risk = stop_distance * Decimal(qty) + stop_exit_cost
             net_target_reward = abs(target-entry) * Decimal(qty) - target_exit_cost
             net_reward_risk = (
                 net_target_reward / net_stop_risk
@@ -461,12 +478,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        net_reward_risk=str(net_reward_risk),
                        minimum_reward_risk=str(MINIMUM_REWARD_RISK),
                        net_stop_risk=str(net_stop_risk),
+                       modeled_adverse_stop_fill=str(modeled_stop_fill),
                        net_target_reward=str(net_target_reward),
                        historical_spread_status="UNKNOWN_NOT_MODELED")
                 continue
-            proposed_stop_risk=(
-                stop_distance*Decimal(qty)
-                +_round_trip_cost(entry,stop,qty,side,fixed,slippage)[0]
+            proposed_stop_risk, modeled_stop_fill, _ = _historical_stop_risk(
+                entry,stop,qty,side,tick,fixed,slippage
             )
             risk_budget_utilization_pct = (
                 proposed_stop_risk / risk_budget * Decimal(100) if risk_budget > 0 else Decimal(0)
@@ -488,11 +505,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 effective_risk_stop=(
                     p_entry-residual if position["side"]=="LONG" else p_entry+residual
                 )
-                existing_stop_risk += (
-                    residual*p_qty
-                    +_round_trip_cost(p_entry,effective_risk_stop,int(p_qty),
-                                      position["side"],fixed,slippage)[0]
+                existing_position_risk, _, _ = _historical_stop_risk(
+                    p_entry,effective_risk_stop,int(p_qty),position["side"],
+                    dec(position["tick_size"]),fixed,slippage
                 )
+                existing_stop_risk += existing_position_risk
             active_stop_risk_cap=account_equity*GLOBAL_ACTIVE_STOP_RISK_PCT/100
             if existing_stop_risk+proposed_stop_risk>active_stop_risk_cap:
                 reject(signal,"GLOBAL_ACTIVE_STOP_RISK_LIMIT",execution_timestamp=ts,
@@ -536,7 +553,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "margin_utilization_pct":str(margin_utilization_pct),
                 "existing_active_stop_risk":str(existing_stop_risk),
                 "aggregate_active_stop_risk_cap":str(active_stop_risk_cap),
-                "estimated_stop_risk":str(proposed_stop_risk)}
+                "estimated_stop_risk":str(proposed_stop_risk),
+                "modeled_adverse_stop_fill":str(modeled_stop_fill)}
             open_trades.append(position)
             traded_symbols[day].add(symbol)
             entered_signals+=1
