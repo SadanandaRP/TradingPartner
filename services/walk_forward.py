@@ -116,7 +116,7 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
                     "fold":i+1,"validation_trades":len(sample),"minimum_required":WALK_FORWARD_MINIMUM_TRADES_PER_FOLD}
         fold_rows=[row for _,group in fold_groups[i] for row in group]
         metrics=validate_outcomes([x["r_multiple"] for x in sample],bootstrap_samples=WALK_FORWARD_FOLD_BOOTSTRAP_SAMPLES)
-        results.append({"fold":i+1,"development_start":_date(fold_rows[0]),
+        results.append({"fold":i+1,"validation_start":_date(fold_rows[0]),
           "validation_end":_date(fold_rows[-1]),"embargo_trades_requested":embargo_trades,
           "embargo_trades_applied":skipped_trades,
           "embargo_timestamp_groups":len(skipped_groups),"validation_trades":len(sample),
