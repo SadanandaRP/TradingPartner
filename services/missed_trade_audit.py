@@ -256,6 +256,18 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         # This audit has no archived quote/depth or contemporaneous breadth
         # evidence. Keep unavailable inputs explicit and use neutral context
         # scores; never substitute a fabricated historical spread.
+        tod_rvol = time_of_day_relative_volume(
+            prefix, lookback=TIME_OF_DAY_RVOL_SESSIONS,
+            expected_sessions=reference_days,
+            special_sessions=special_sessions, holidays=holidays,
+        )
+        # The main historical replay requires same-time RVOL. Do not let the
+        # shared setup engine silently fall back to ordinary per-bar RVOL here.
+        if tod_rvol is None:
+            skipped_reasons["TIME_OF_DAY_RVOL_UNAVAILABLE"] = (
+                skipped_reasons.get("TIME_OF_DAY_RVOL_UNAVAILABLE", 0) + 1
+            )
+            continue
         args = {
             "tick_size": str(tick_size),
             "obstacles": obstacles + [day_high, day_low],
@@ -265,11 +277,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             "liquidity": "50",
             "minimum_score": BASELINE_SCORE_THRESHOLD,
             "session_candles": session_prefix,
-            "time_of_day_rvol": time_of_day_relative_volume(
-                prefix, lookback=TIME_OF_DAY_RVOL_SESSIONS,
-                expected_sessions=reference_days,
-                special_sessions=special_sessions, holidays=holidays,
-            ),
+            "time_of_day_rvol": tod_rvol,
             "day_open": session_prefix[0]["open"],
             "spread_pct": None,
         }
