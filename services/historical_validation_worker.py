@@ -48,21 +48,47 @@ def _update(**values):
         _STATE["heartbeat_at"] = datetime.now(timezone.utc).isoformat()
 
 
-def _dashboard_trade_rows(trades):
-    """Return the compact, JSON-safe closed-trade ledger used by the research UI."""
+def _dashboard_trade_rows(trades, candles_by_symbol=None):
+    """Return closed trades with bounded, original 5m candles for their chart."""
     fields = (
         "symbol", "side", "entry_timestamp", "entry", "exit_timestamp", "exit",
         "qty", "initial_stop", "stop", "target", "gross_pnl", "costs",
         "charge_breakdown", "net_pnl", "realised_r", "estimated_stop_risk",
-        "exit_reason",
+        "exit_reason", "stop_history",
     )
-    return [
-        {key: trade.get(key) for key in fields}
-        for trade in (trades or [])
-        if isinstance(trade, dict)
-        and trade.get("exit_timestamp") is not None
-        and trade.get("exit") is not None
-    ]
+    result = []
+    candle_map = candles_by_symbol or {}
+    for trade in trades or []:
+        if (not isinstance(trade, dict) or trade.get("exit_timestamp") is None
+                or trade.get("exit") is None):
+            continue
+        row = {key: trade.get(key) for key in fields}
+        symbol_rows = candle_map.get(trade.get("symbol"), [])
+        try:
+            entry_ts = int(trade["entry_timestamp"])
+            exit_ts = int(trade["exit_timestamp"])
+            ordered = sorted(
+                (candle for candle in symbol_rows if isinstance(candle, dict)),
+                key=lambda candle: int(candle["timestamp"]),
+            )
+            entry_index = next(
+                (index for index, candle in enumerate(ordered)
+                 if int(candle["timestamp"]) >= entry_ts), 0
+            )
+            exit_index = next(
+                (index for index, candle in enumerate(ordered)
+                 if int(candle["timestamp"]) >= exit_ts), len(ordered) - 1
+            )
+            start = max(0, entry_index - 8)
+            end = min(len(ordered), exit_index + 7)
+            row["chart_candles"] = [
+                {key: candle.get(key) for key in ("timestamp", "open", "high", "low", "close", "volume")}
+                for candle in ordered[start:end]
+            ]
+        except (KeyError, TypeError, ValueError, OverflowError):
+            row["chart_candles"] = []
+        result.append(row)
+    return result
 
 
 def _publish_partial_result(section, **values):
@@ -462,7 +488,7 @@ def _run():
             backtest={
                 **{key: value for key, value in backtest.items()
                    if key not in {"trades", "equity_curve"}},
-                "trades": _dashboard_trade_rows(backtest.get("trades", [])),
+                "trades": _dashboard_trade_rows(backtest.get("trades", []), candles_by_symbol),
             },
             regime_breakdown=regime,
         )
@@ -886,7 +912,7 @@ def _run():
                 key: value for key, value in backtest.items()
                 if key not in {"trades", "equity_curve"}
             },
-            "trades": _dashboard_trade_rows(backtest.get("trades", [])),
+            "trades": _dashboard_trade_rows(backtest.get("trades", []), candles_by_symbol),
         }
         result["research_warning"] += (
             " HISTORY COVERAGE IS PARTIAL: one or more FYERS symbol series failed validation or retrieval; "
