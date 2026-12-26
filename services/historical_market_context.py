@@ -81,6 +81,9 @@ def build_historical_regime_timeline(
         "breadth_observations_min": None,
         "breadth_observations_max": 0,
         "breadth_basis": "COMPLETED_5M_CLOSE_VS_PRIOR_COMPLETED_DAILY_CLOSE",
+        "vix_basis": "COMPLETED_5M_CLOSE_NOT_LIVE_LTP",
+        "index_15m_basis": "AGGREGATED_FROM_COMPLETED_5M_WITH_SHARED_AGGREGATOR",
+        "regime_calculation_source": "services.market_context.market_regime_READ_ONLY",
         "quote_data_available": False,
         "hysteresis_required_distinct_15m_bars": REGIME_CONFIRMATION_BARS,
     }
