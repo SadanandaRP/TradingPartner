@@ -253,8 +253,6 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         # This audit has no archived quote/depth or contemporaneous breadth
         # evidence. Keep unavailable inputs explicit and use neutral context
         # scores; never substitute a fabricated historical spread.
-        from services.historical_replay_policy import (
-        )
         args = {
             "tick_size": str(tick_size),
             "obstacles": obstacles + [day_high, day_low],
