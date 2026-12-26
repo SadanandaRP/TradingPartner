@@ -28,6 +28,7 @@ ADR_LOOKBACK_SESSIONS = 14
 MISSED_AUDIT_DAILY_CONTEXT_SESSIONS = 20
 MISSED_AUDIT_INTRADAY_HISTORY_DAYS = 20
 MISSED_AUDIT_SPECIAL_SESSION_ENTRY_BUFFER_MINUTES = 15
+MISSED_AUDIT_NEARBY_SCAN_TOLERANCE_SECONDS = 600
 TURNOVER_LOOKBACK_SESSIONS = 20
 TIME_OF_DAY_RVOL_SESSIONS = 20
 INDICATOR_WARMUP_5M_BARS = 40
@@ -240,6 +241,7 @@ def historical_policy_snapshot():
             "daily_context_sessions": MISSED_AUDIT_DAILY_CONTEXT_SESSIONS,
             "intraday_history_days": MISSED_AUDIT_INTRADAY_HISTORY_DAYS,
             "special_session_entry_buffer_minutes": MISSED_AUDIT_SPECIAL_SESSION_ENTRY_BUFFER_MINUTES,
+            "nearby_scan_tolerance_seconds": MISSED_AUDIT_NEARBY_SCAN_TOLERANCE_SECONDS,
             "adr_lookback_sessions": ADR_LOOKBACK_SESSIONS,
             "time_of_day_rvol_sessions": TIME_OF_DAY_RVOL_SESSIONS,
             "indicator_warmup_5m_bars": INDICATOR_WARMUP_5M_BARS,
