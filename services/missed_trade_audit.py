@@ -153,10 +153,19 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     session_open = datetime.combine(
         target_day, datetime.min.time(), tzinfo=IST
     ).replace(hour=9, minute=15)
-    expected_open_stamp = int(session_open.timestamp())
-    first_session_stamp = normalize_epoch_seconds(session_rows[0]["timestamp"])
-    if first_session_stamp != expected_open_stamp:
+    expected_session_stamps = [
+        int((session_open + timedelta(minutes=5 * index)).timestamp())
+        for index in range(75)
+    ]
+    observed_session_stamps = [
+        normalize_epoch_seconds(row["timestamp"]) for row in session_rows
+    ]
+    if not observed_session_stamps or observed_session_stamps[0] != expected_session_stamps[0]:
         raise ValueError("SESSION_OPENING_CANDLE_MISSING_OR_MISALIGNED")
+    # A contiguous prefix is not a complete session: a truncated tail can
+    # otherwise inflate replay coverage and be labelled COMPLETE.
+    session_schedule_complete = observed_session_stamps == expected_session_stamps
+    expected_stamp_set = set(expected_session_stamps)
     adr_abs, obstacles = _daily_context(daily, target_day)
     found = []
     evaluated = 0
@@ -183,6 +192,9 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     reference_days.reverse()
     for candle in session_rows:
         stamp = normalize_epoch_seconds(candle["timestamp"])
+        if stamp not in expected_stamp_set:
+            session_contiguous = False
+            continue
         prefix.append(candle)
         session_prefix.append(candle)
         if previous_session_stamp is not None and stamp - previous_session_stamp != 300:
@@ -242,8 +254,13 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             "skipped_bars": sum(skipped_reasons.values()),
             "skipped_reasons": dict(sorted(skipped_reasons.items(), key=lambda item: (-item[1], item[0]))),
             "coverage_status": (
-                "EVALUATED" if evaluated and session_contiguous else
+                "EVALUATED" if evaluated and session_contiguous and session_schedule_complete else
                 "PARTIAL_SESSION" if evaluated else "NO_BARS_EVALUATED"
+            ),
+            "session_schedule_complete": session_schedule_complete,
+            "expected_regular_session_bars": len(expected_session_stamps),
+            "observed_regular_session_bars": sum(
+                stamp in expected_stamp_set for stamp in observed_session_stamps
             ),
             "potential_setup_count": len(found),
             "potential_setups": found}
