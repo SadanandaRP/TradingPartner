@@ -1994,6 +1994,7 @@ function renderHistorical(payload){
   state.historicalTradeRows=[];
   const entryEvidence=$('historical-trade-entry-evidence');if(entryEvidence)entryEvidence.textContent='Run a historical replay and select a closed trade to inspect its recorded entry evidence.';
   const tradeOutcome=$('historical-trade-outcome-details');if(tradeOutcome)tradeOutcome.textContent='No trade selected.';
+  set('historical-trade-ledger-summary',runStatus==='ERROR'?'Trade simulation did not complete; no final trade ledger is available.':'Individual closed replay trades will appear after trade simulation completes.');
   const chartHost=$('historical-trade-chart');if(chartHost)chartHost.innerHTML='<div class="empty-cell">Run a historical replay to load individual trade charts.</div>';
   set('historical-trade-chart-title','Select a completed trade');set('historical-trade-chart-meta','Historical 5-minute candles will appear here.');set('historical-trade-chart-status','NO TRADE SELECTED');
   const limitations=$('historical-limitations');if(limitations)limitations.innerHTML='';
@@ -2069,7 +2070,7 @@ function renderHistorical(payload){
   :'<tr><td colspan="8" class="empty-cell">'+(haveBacktest?'No daily marked-equity observations were available for monthly aggregation.':'Waiting for trade simulation.')+'</td></tr>';
  const monthlySummary=$('historical-monthly-summary');
  if(monthlySummary)monthlySummary.textContent=haveBacktest
-  ?String(bt.profitable_months??0)+' profitable month(s) · '+String(bt.losing_months??0)+' losing month(s) · '+String(bt.breakeven_months??0)+' breakeven month(s) · '+monthlyRows.length+' observed month(s). Monthly return uses month-end marked equity; closed-trade net P&L is reported separately by exit month.'
+  ?String(bt.profitable_months??0)+' profitable month(s) · '+String(bt.losing_months??0)+' losing month(s) · '+String(bt.breakeven_months??0)+' breakeven month(s) · '+monthlyRows.length+' observed month(s). Monthly return uses month-end marked equity; closed-trade net P&L is reported separately by exit month. First/last observed months may be partial replay windows.'
   :'Monthly performance will be available after trade simulation completes.';
  const unresolvedRows=Array.isArray(bt.unresolved_positions)?bt.unresolved_positions:(Array.isArray(bt.unresolved_overnight)?bt.unresolved_overnight:[]);
  const rejectedRows=Array.isArray(bt.rejected_signals)?bt.rejected_signals:[];

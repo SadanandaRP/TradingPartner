@@ -93,9 +93,9 @@ def validate_outcomes(r_multiples, *, bootstrap_samples=OUTCOME_BOOTSTRAP_SAMPLE
         "trades": len(values),
         "win_rate_pct": str(win_rate),
         "expectancy_r": str(avg),
-        "profit_factor": str(
-            gross_win / gross_loss if gross_loss else
-            Decimal("Infinity") if gross_win else Decimal(0)
+        "profit_factor": (
+            str(gross_win / gross_loss) if gross_loss else
+            str(Decimal("Infinity")) if gross_win else None
         ),
         "historical_var_97_5_r": str(var),
         "historical_expected_shortfall_97_5_r": str(es),

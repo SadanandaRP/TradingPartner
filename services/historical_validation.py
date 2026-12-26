@@ -643,8 +643,10 @@ def regime_breakdown(trades):
             "trades": len(rows),
             "win_rate_pct": str(Decimal(len(wins)) / len(rows) * 100),
             "net_pnl": str(sum(values, Decimal(0))),
-            "profit_factor": str(sum(wins, Decimal(0)) / sum(losses, Decimal(0))
-                                 if losses else Decimal("Infinity") if wins else Decimal(0)),
+            "profit_factor": (
+                str(sum(wins, Decimal(0)) / sum(losses, Decimal(0))) if losses else
+                str(Decimal("Infinity")) if wins else None
+            ),
         }
     return result
 
