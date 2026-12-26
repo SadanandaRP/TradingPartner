@@ -9,15 +9,16 @@ from services.paper_risk_config import (
     get_starting_capital, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS,
     MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT,
     MIS_MAX_LEVERAGE, CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT,
-    MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT,
+    MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT, MINIMUM_REWARD_RISK,
+)
+from services.historical_replay_policy import (
+    ENTRY_WINDOWS, EOD_CUTOFF, MAX_HISTORICAL_RISK_FRACTION,
+    MAX_HISTORICAL_DAILY_LOSS_FRACTION, RESIDUAL_STOP_RISK_FALLBACK_R,
 )
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
 
 IST=ZoneInfo("Asia/Kolkata")
-ENTRY_WINDOWS=((datetime.strptime("09:45","%H:%M").time(),datetime.strptime("11:30","%H:%M").time()),
-               (datetime.strptime("13:30","%H:%M").time(),datetime.strptime("14:45","%H:%M").time()))
-EOD_CUTOFF=datetime.strptime("15:12","%H:%M").time()
 
 def _round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=Decimal("0")):
     charge = calculate_equity_intraday_charges(entry_price=entry, exit_price=exit_price, quantity=int(qty), side=side)
@@ -60,10 +61,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             or not slippage.is_finite() or slippage < 0):
         raise ValueError("fixed_cost and slippage_per_share must be finite and non-negative")
     if (not daily_loss_fraction.is_finite()
-            or not Decimal(0)<daily_loss_fraction<=Decimal(".10")):
+            or not Decimal(0)<daily_loss_fraction<=MAX_HISTORICAL_DAILY_LOSS_FRACTION):
         raise ValueError("daily_loss_limit_pct must be >0 and <=10%")
     if (not equity.is_finite() or equity<=0 or not risk_fraction.is_finite()
-            or not Decimal(0)<risk_fraction<=Decimal(".05")):
+            or not Decimal(0)<risk_fraction<=MAX_HISTORICAL_RISK_FRACTION):
         raise ValueError("equity must be positive and risk_pct must be >0 and <=5%")
     if target_mode not in {"TRAILING_STOP_EOD", "FIXED_TARGET"}:
         raise ValueError("target_mode must be TRAILING_STOP_EOD or FIXED_TARGET")
@@ -356,7 +357,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 reject(signal,"EXECUTABLE_STOP_DISTANCE_OUTSIDE_POLICY",
                        stop_distance_pct=str(stop_distance_pct))
                 continue
-            if abs(target-entry)/abs(entry-stop)<Decimal("2.0"):
+            if abs(target-entry)/abs(entry-stop)<MINIMUM_REWARD_RISK:
                 reject(signal,"GAP_ERODED_MINIMUM_REWARD_RISK",execution_timestamp=ts,
                        actual_reward_r=str(abs(target-entry)/abs(entry-stop)))
                 continue
@@ -424,7 +425,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 p_qty=Decimal(position["qty"])
                 residual=max(Decimal(0),p_entry-p_stop) if position["side"]=="LONG" else max(Decimal(0),p_stop-p_entry)
                 if residual<=0:
-                    residual=dec(position["one_r"])*Decimal(".35")
+                    residual=dec(position["one_r"])*RESIDUAL_STOP_RISK_FALLBACK_R
                 existing_stop_risk += residual*p_qty+_round_trip_cost(p_entry,p_stop,int(p_qty),position["side"],fixed,slippage)[0]
             active_stop_risk_cap=equity*GLOBAL_ACTIVE_STOP_RISK_PCT/100
             if existing_stop_risk+proposed_stop_risk>active_stop_risk_cap:
