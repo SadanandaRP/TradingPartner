@@ -318,10 +318,13 @@ def _metrics(backtest):
             "expectancy_net_per_trade": None, "profit_factor": None,
             "max_drawdown_pct": None, "average_win_r": None, "average_loss_r": None,
         }
-    r_values = []
-    for trade in trades:
-        risk = dec(trade.get("estimated_stop_risk") or 0)
-        r_values.append(dec(trade.get("net_pnl") or 0) / risk if risk > 0 else Decimal(0))
+    # Keep discovery R consistent with backtest trade-level realised_r:
+    # net P&L divided by original entry-to-initial-stop price risk.
+    # estimated_stop_risk includes cost allowance and is a separate sizing metric.
+    r_values = [
+        dec(trade.get("realised_r") or 0)
+        for trade in trades
+    ]
     wins = [x for x in r_values if x > 0]
     losses = [-x for x in r_values if x < 0]
     return {
