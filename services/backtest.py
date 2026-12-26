@@ -587,14 +587,17 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     raw_stop_exit-slippage if p["side"]=="LONG" else raw_stop_exit+slippage,
                     p.get("tick_size"),p["side"]
                 )
-                gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                costs, charge_breakdown = _round_trip_cost(
+                gross=(raw_stop_exit-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                execution_slippage_cost=abs(raw_stop_exit-px)*Decimal(p["qty"])
+                base_costs, charge_breakdown = _round_trip_cost(
                     dec(p["entry"]),px,p["qty"],p["side"],fixed,Decimal("0")
                 )
+                costs=base_costs+execution_slippage_cost
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
                 closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
-                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
+                    "costs":str(costs),"execution_slippage_cost":str(execution_slippage_cost),
+                    "charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
                 open_trades.remove(p)
                 continue
             if target_mode == "FIXED_TARGET":
@@ -654,14 +657,18 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                                 candidate-slippage if p["side"]=="LONG" else candidate+slippage,
                                 p.get("tick_size"),p["side"]
                             )
-                            gross=(exit_price-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                            costs, charge_breakdown = _round_trip_cost(
+                            raw_trailing_exit=candidate
+                            gross=(raw_trailing_exit-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                            execution_slippage_cost=abs(raw_trailing_exit-exit_price)*Decimal(p["qty"])
+                            base_costs, charge_breakdown = _round_trip_cost(
                                 entry,exit_price,p["qty"],p["side"],fixed,Decimal("0")
                             )
+                            costs=base_costs+execution_slippage_cost
                             net=gross-costs;equity+=net;daily_net[day]+=net
                             if net<0:daily_losses[day]+=1
                             closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
                                 "gross_pnl":str(gross),"costs":str(costs),
+                                "execution_slippage_cost":str(execution_slippage_cost),
                                 "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                                 "exit_reason":"TRAILING_STOP_SAME_BAR"})
                             open_trades.remove(p)
