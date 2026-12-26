@@ -91,10 +91,20 @@ def build_execution_reconciliation(decisions, opened, rejected):
         "counts_by_status": counts, "outcomes": outcomes,
         "entry_authorized": False, "live_orders_enabled": False, "automatic_retry": False}
 
-def _daily_context(daily, target_day):
+def _daily_context(daily, target_day, holidays):
     completed = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
     if len(completed) < 20:
         raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
+    from services.exchange_calendar import previous_nse_session
+    expected_days = []
+    cursor = target_day
+    for _ in range(20):
+        cursor = previous_nse_session(cursor, holidays)
+        expected_days.append(cursor)
+    expected_days.reverse()
+    observed_days = [epoch_ist_date(row["timestamp"]) for row in completed[-20:]]
+    if observed_days != expected_days:
+        raise ValueError("DAILY_HISTORY_MISSING_OR_MISALIGNED_WITH_LAST_20_NSE_SESSIONS")
     recent = completed[-14:]
     adr = sum(float(x["high"]) - float(x["low"]) for x in recent) / len(recent)
     previous = completed[-1]
@@ -162,8 +172,12 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         else:
             raise ValueError("NO_CURRENT_SESSION_5M_CANDLES")
     daily = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
-    if len(daily) < 20:
-        raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
+    from services.exchange_calendar import load_nse_holidays, previous_nse_session
+    calendar = load_nse_holidays()
+    if not calendar.get("available"):
+        raise ValueError("NSE_HOLIDAY_CALENDAR_UNAVAILABLE_FOR_DAILY_HISTORY_VALIDATION")
+    holidays = calendar.get("holidays") or set()
+    adr_abs, obstacles = _daily_context(daily, target_day, holidays)
     session_rows = [x for x in m5 if epoch_ist_date(x["timestamp"]) == target_day]
     if not session_rows:
         raise ValueError("NO_COMPLETED_SESSION_5M_CANDLES")
@@ -183,7 +197,6 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     # otherwise inflate replay coverage and be labelled COMPLETE.
     session_schedule_complete = observed_session_stamps == expected_session_stamps
     expected_stamp_set = set(expected_session_stamps)
-    adr_abs, obstacles = _daily_context(daily, target_day)
     found = []
     evaluated = 0
     decision_reasons = {}
@@ -197,10 +210,6 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     day_high = None
     day_low = None
     previous_session_stamp = None
-    from services.exchange_calendar import load_nse_holidays, previous_nse_session
-    calendar = load_nse_holidays()
-    if not calendar.get("available"):
-        raise ValueError("NSE_HOLIDAY_CALENDAR_UNAVAILABLE_FOR_RVOL_REFERENCE_SESSIONS")
     reference_days = []
     cursor = target_day
     for _ in range(20):
