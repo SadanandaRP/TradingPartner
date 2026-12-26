@@ -151,7 +151,7 @@ def _completed_nse_daily_rows(rows, *, as_of_date, holidays, special_sessions=No
 
 
 def _daily_history_is_ready(rows, *, as_of_date, holidays, special_sessions=None,
-                            minimum_sessions=21):
+                            minimum_sessions=REQUIRED_PRIOR_DAILY_SESSIONS):
     ordered = sorted(rows or [], key=lambda row: int(row["timestamp"]))
     if len(ordered) < minimum_sessions:
         return False
@@ -267,7 +267,7 @@ def _run():
         daily_by_symbol, candles_by_symbol = {}, {}
         history_failures = {"daily": {}, "intraday_5m": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}}
         history_integrity = {"daily": {}, "intraday_5m": {}, "index_daily": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}}
-        expected = len(symbols) + len(symbols) + 1
+        expected = len(symbols) * 2 + 3
         completed_requests = 0
         # Each call can wait for a shared FYERS REST slot. This job deliberately
         # yields to the live scanner and never bypasses the shared quota limiter.
@@ -443,6 +443,7 @@ def _run():
         if not _daily_history_is_ready(index_daily, as_of_date=local_date, holidays=nse_holidays,
                                       special_sessions=nse_special_sessions):
             raise RuntimeError("INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_NIFTY_DAILY_HISTORY")
+        completed_requests += 1
         # Historical intraday index and India VIX are required for the same
         # market-regime calculation used by the live scanner. Missing series
         # are retained as explicit failures; replay must not fall back to the
@@ -478,6 +479,8 @@ def _run():
                     history_failures[failure_key][market_symbol] = "NO_VERIFIED_COMPLETED_INTRADAY_CANDLES"
             except MarketDataUnavailable as exc:
                 history_failures[failure_key][market_symbol] = str(exc)[:240]
+            finally:
+                completed_requests += 1
         index_intraday_coverage = _five_minute_coverage(
             index_intraday_5m,
             start_date=history_start_date, end_date=local_date,
