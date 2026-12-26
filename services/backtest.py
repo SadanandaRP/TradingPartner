@@ -235,7 +235,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         }
 
     for ts in timeline:
-        local_dt=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST)
         bar_end=(datetime.fromtimestamp(ts,timezone.utc)+timedelta(minutes=5)).astimezone(IST)
         day=bar_end.date().isoformat()
         daily_start_equity.setdefault(day,equity)
