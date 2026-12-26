@@ -139,7 +139,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if (ts % FIVE_MINUTE_INTERVAL_SECONDS or schedule is None
                     or not (schedule["open_time"] <= clock < schedule["close_time"])
                     or (clock.hour * 60 + clock.minute
-                        - (schedule["open_time"].hour * 60 + schedule["open_time"].minute)) % 5):
+                        - (schedule["open_time"].hour * 60 + schedule["open_time"].minute)) % FIVE_MINUTE_INTERVAL_MINUTES):
                 raise ValueError(f"Out-of-session or misaligned 5-minute candle for {symbol}: {ts}")
             session_schedules[local.date().isoformat()] = schedule
             o,h,l,cl=[dec(candle[k]) for k in ("open","high","low","close")]
