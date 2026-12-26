@@ -2130,16 +2130,22 @@ function renderHistorical(payload){
  set('historical-walk-forward',result.is_partial&&!haveBacktest?'Pending trade simulation and coverage assessment':'Walk-forward: '+String(wf.status||'NOT RUN').replaceAll('_',' ')+' · '+(wf.total_trades??wf.trades_available??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0)+(wf.locked_holdout?.expectancy_r!==undefined?' · holdout expectancy '+wf.locked_holdout.expectancy_r+' R · PF '+wf.locked_holdout.profit_factor:''));
  const sessionFilter=result.intraday_session_filter||{};
  const excluded=Number(sessionFilter.excluded_non_session_candles||0);
- const filterNote='NSE session data filter: '+String(sessionFilter.accepted_candles??'—')+' accepted · '+excluded+' non-session candles excluded'+(sessionFilter.excluded_by_symbol&&Object.keys(sessionFilter.excluded_by_symbol).length?' · affected symbols: '+Object.keys(sessionFilter.excluded_by_symbol).join(', '):'')+'.';
+ const invalidExcluded=Number(sessionFilter.excluded_invalid_candles||0);
+ const misalignedRows=Object.entries(sessionFilter.misaligned_by_symbol||{}).map(([symbol,count])=>symbol+' '+count).join(', ');
+ const invalidTimestampRows=Object.entries(sessionFilter.invalid_by_symbol||{}).map(([symbol,count])=>symbol+' '+count).join(', ');
+ const filterNote='NSE session data filter: '+String(sessionFilter.accepted_candles??'—')+' accepted · '+excluded+' non-session candles excluded · '+invalidExcluded+' invalid/misaligned timestamp rows excluded'+(misalignedRows?' · misaligned: '+misalignedRows:'')+(invalidTimestampRows?' · invalid timestamps: '+invalidTimestampRows:'')+(sessionFilter.excluded_by_symbol&&Object.keys(sessionFilter.excluded_by_symbol).length?' · affected symbols: '+Object.keys(sessionFilter.excluded_by_symbol).join(', '):'')+'.';
  const coverage=result.history_coverage||{};
  const coverageRange=coverage.intraday_5m_coverage_start&&coverage.intraday_5m_coverage_end
   ?' · 5M range '+coverage.intraday_5m_coverage_start+' to '+coverage.intraday_5m_coverage_end:'';
  const evaluationRange=coverage.evaluation_session_start&&coverage.evaluation_session_end
   ?' · evaluation '+(coverage.evaluation_session_days??'—')+' NSE sessions ('+coverage.evaluation_session_start+' to '+coverage.evaluation_session_end+')':'';
- const coverageNote=coverage.status?('History coverage: '+(coverage.history_request_calendar_days??'—')+' calendar days fetched · '+(coverage.intraday_5m_symbols_replay_eligible??'—')+'/'+coverage.symbols_expected+' replay-eligible intraday symbols · '+coverage.daily_symbols_loaded+'/'+coverage.symbols_expected+' complete daily histories · NIFTY daily '+(coverage.nifty_daily_sessions_available??'—')+' sessions · '+String(coverage.status)+coverageRange+evaluationRange):'';
+ const niftyCoverage=coverage.nifty_intraday_5m_coverage||{},vixCoverage=coverage.india_vix_intraday_5m_coverage||{};
+ const coverageNote=coverage.status?('History coverage: '+(coverage.history_request_calendar_days??'—')+' calendar days fetched · '+(coverage.intraday_5m_symbols_replay_eligible??'—')+'/'+coverage.symbols_expected+' replay-eligible intraday symbols · '+coverage.daily_symbols_loaded+'/'+coverage.symbols_expected+' complete daily histories · NIFTY daily '+(coverage.nifty_daily_sessions_available??'—')+' sessions · NIFTY 5M '+String(coverage.nifty_intraday_5m_status||'UNKNOWN')+' ('+(niftyCoverage.missing_candles??'—')+' missing) · India VIX 5M '+String(coverage.india_vix_intraday_5m_status||'UNKNOWN')+' ('+(vixCoverage.missing_candles??'—')+' missing) · '+String(coverage.status)+coverageRange+evaluationRange):'';
  const failureNote=[
   ...Object.entries(coverage.daily_failures||{}).map(([symbol,reason])=>'DAILY '+symbol+': '+reason),
   ...Object.entries(coverage.intraday_5m_failures||{}).map(([symbol,reason])=>'5M '+symbol+': '+reason),
+  ...Object.entries(coverage.index_intraday_5m_failures||{}).map(([symbol,reason])=>'INDEX 5M '+symbol+': '+reason),
+  ...Object.entries(coverage.vix_intraday_5m_failures||{}).map(([symbol,reason])=>'VIX 5M '+symbol+': '+reason),
   ...Object.entries(coverage.symbols_skipped_by_replay||{}).map(([symbol,reason])=>'REPLAY '+symbol+': '+reason)
  ].join(' · ');
  const duplicateNote='Duplicate FYERS candle rows collapsed: '+(coverage.duplicate_diagnostics_complete?String(coverage.duplicate_rows_collapsed??0):String(coverage.duplicate_rows_collapsed??0)+' confirmed; cached series have no original provider duplicate count')+'.';
