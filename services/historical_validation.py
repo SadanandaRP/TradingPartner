@@ -515,7 +515,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 continue
             independent_decision_validation = validate_setup_decision(
                 result,
-                session_rows,
+                prefix,
                 minimum_score=minimum_score,
                 tick_size=tick,
                 candles_15m=prefix15,
