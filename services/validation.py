@@ -11,6 +11,10 @@ from services.historical_replay_policy import (
     OUTCOME_RUIN_RISK_FRACTION,
     OUTCOME_RUIN_CAPITAL_FLOOR,
     OUTCOME_RUIN_PER_TRADE_FLOOR,
+    OUTCOME_CONFIDENCE_INTERVAL_LOWER_FRACTION,
+    OUTCOME_CONFIDENCE_INTERVAL_UPPER_FRACTION,
+    OUTCOME_VAR_TAIL_FRACTION,
+    OUTCOME_LEGACY_COMPATIBILITY_HORIZON_TRADES,
 )
 
 
@@ -59,7 +63,7 @@ def validate_outcomes(r_multiples, *, bootstrap_samples=OUTCOME_BOOTSTRAP_SAMPLE
     gross_win = sum(wins, Decimal(0))
     gross_loss = -sum(losses, Decimal(0))
     ordered = sorted(values)
-    var_index = max(0, int(len(ordered) * Decimal(".025")) - 1)
+    var_index = max(0, int(len(ordered) * OUTCOME_VAR_TAIL_FRACTION) - 1)
     var = ordered[var_index]
     tail = [x for x in ordered if x <= var]
     es = sum(tail, Decimal(0)) / len(tail) if tail else var
@@ -70,8 +74,8 @@ def validate_outcomes(r_multiples, *, bootstrap_samples=OUTCOME_BOOTSTRAP_SAMPLE
         sample = [values[rng.randrange(len(values))] for _ in values]
         means.append(float(sum(sample, Decimal(0)) / len(sample)))
     means.sort()
-    low = means[int(.025 * len(means))]
-    high = means[min(len(means) - 1, int(.975 * len(means)))]
+    low = means[int(OUTCOME_CONFIDENCE_INTERVAL_LOWER_FRACTION * len(means))]
+    high = means[min(len(means) - 1, int(OUTCOME_CONFIDENCE_INTERVAL_UPPER_FRACTION * len(means)))]
 
     ruin = 0
     for _ in range(bootstrap_samples):
@@ -98,7 +102,7 @@ def validate_outcomes(r_multiples, *, bootstrap_samples=OUTCOME_BOOTSTRAP_SAMPLE
         "bootstrap_expectancy_95pct": [str(low), str(high)],
         "simulated_250_trade_ruin_probability_pct": (
             str(Decimal(ruin) / bootstrap_samples * 100)
-            if ruin_simulation_trades == 250 else None
+            if ruin_simulation_trades == OUTCOME_LEGACY_COMPATIBILITY_HORIZON_TRADES else None
         ),
         "simulated_ruin_probability_pct": str(Decimal(ruin) / bootstrap_samples * 100),
         "ruin_scenario": {
