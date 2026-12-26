@@ -14,6 +14,7 @@ from routers.strategy import router as strategy_router
 from routers.market import router as market_router
 from services.fyers_connection import router as fyers_router
 from routers.premarket import router as premarket_router
+from routers.historical_validation import router as historical_validation_router
 
 BASE = Path(__file__).resolve().parent
 STATIC_DIR = BASE / "static"
@@ -237,6 +238,11 @@ app = FastAPI(
 
 
 app.include_router(router, prefix="/api")
+app.include_router(
+    historical_validation_router,
+    prefix="/api",
+    tags=["Historical Validation"],
+)
 app.include_router(
     strategy_router,
     prefix="/api/strategy",

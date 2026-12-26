@@ -2391,7 +2391,7 @@ const historicalButton=$('run-historical-validation');
 if(historicalButton)historicalButton.addEventListener('click',async()=>{
  historicalButton.disabled=true;
  const selectedPeriod=$('historical-period')?.value||'1M';
- try{const response=await api('/api/strategy/historical-validation/run?period='+encodeURIComponent(selectedPeriod),{method:'POST'},12000);toast(response.message||selectedPeriod+' historical replay queued.');await refreshHistorical();}
+ try{const response=await api('/api/historical-validation/run?period='+encodeURIComponent(selectedPeriod),{method:'POST'},12000);toast(response.message||selectedPeriod+' historical replay queued.');await refreshHistorical();}
  catch(error){toast('Unable to start historical validation: '+error.message);}
  finally{try{await refreshHistorical();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.historical?.status||'').toUpperCase());const blocked=state.historical?.research_scheduler?.market_window?.historical_validation_allowed===false;const periodSelect=$('historical-period');if(periodSelect)periodSelect.disabled=active;historicalButton.disabled=active||blocked;historicalButton.textContent=active?'Replay running…':blocked?'Research unavailable':'Run historical replay ↗';}
 });
