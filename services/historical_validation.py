@@ -19,7 +19,7 @@ from services.scanner import composite_score
 from services.scan_validation import validate_candles, evaluate_two_r_outcome, summarize_two_r_outcomes
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
 from services.historical_replay_policy import (
-    BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
+    BASELINE_SCORE_THRESHOLD, WEAK_REGIME_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
     DAILY_REGIME_PROXY_CHANGE_PCT,
     REQUIRED_PRIOR_DAILY_SESSIONS,
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
@@ -399,7 +399,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 reject_evaluation_bar("HISTORICAL_MARKET_REGIME_BLOCKED:" + str(market_state.get("regime") or "UNKNOWN"))
                 continue
             live_score_threshold = (
-                82 if market_state.get("regime") in {"WEAK_BULLISH", "WEAK_BEARISH"}
+                WEAK_REGIME_SCORE_THRESHOLD
+                if market_state.get("regime") in {"WEAK_BULLISH", "WEAK_BEARISH"}
                 else BASELINE_SCORE_THRESHOLD
             )
             minimum_score_required = max(int(minimum_score), int(live_score_threshold))
