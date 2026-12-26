@@ -559,6 +559,17 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         expected_runway_r = available_runway / one_r
         if abs(runway_r - expected_runway_r) > D("0.00000001"):
             raise ValueError("REPORTED_RUNWAY_R_DOES_NOT_MATCH_INDEPENDENT_RECALCULATION")
+        if historical_runway_policy:
+            # Independently reproduce the strategy's maximum-runway target,
+            # including conservative instrument-tick rounding. Keep this
+            # historical-only so the default/live validation path is unchanged.
+            target_raw = entry + available_runway if side == "LONG" else entry - available_runway
+            target_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
+            expected_target = (
+                (target_raw / tick).to_integral_value(rounding=target_rounding) * tick
+            )
+            if target != expected_target:
+                raise ValueError("TARGET_DOES_NOT_MATCH_TICK_ALIGNED_MAXIMUM_RUNWAY")
         target_distance = abs(target - entry)
         if target_distance < D("2") * one_r or target_distance > available_runway:
             raise ValueError("TARGET_OUTSIDE_INDEPENDENT_2R_RUNWAY_BOUNDARY")
