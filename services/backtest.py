@@ -476,6 +476,17 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "equity":str(marked_equity),"realized_equity":str(equity),
             "unrealized_net_pnl":str(open_unrealized),
             "open_positions":len(open_trades)})
+    # A replay can end before a verified EOD square-off candle exists. Preserve
+    # the last in-sample mark and classify those positions as unresolved rather
+    # than leaving them in the ordinary open-trade bucket.
+    for position in list(open_trades):
+        unresolved_overnight.append({
+            **position,
+            "mark_price": last_close_by_symbol.get(position["symbol"]),
+            "reason": "NO_VERIFIED_EOD_EXIT_CANDLE_AT_END_OF_REPLAY",
+            "mark_basis": "LAST_OBSERVED_CLOSE_IN_REPLAY",
+        })
+        open_trades.remove(position)
     wins=sum(1 for x in closed if dec(x["net_pnl"])>0)
     losses=sum(1 for x in closed if dec(x["net_pnl"])<0)
     gross_profit=sum((dec(x["net_pnl"]) for x in closed if dec(x["net_pnl"])>0),Decimal(0))
