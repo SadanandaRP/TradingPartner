@@ -67,7 +67,8 @@ def _historical_stop_risk(entry, stop, qty, side, tick_size, fixed, slippage):
 
 def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     risk_pct=str(RISK_PER_TRADE_PCT), max_slots=None,
-                    max_daily_losses=None,
+                    max_daily_losses=None, enforce_slot_limit=True,
+                    enforce_daily_loss_count=True,
                     daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fixed_cost="0",
                     slippage_per_share="0", entry_windows=None,
                     leverage_factor=str(MIS_MAX_LEVERAGE),
@@ -82,9 +83,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     # Resolve policy-controlled limits at call time. Function defaults are otherwise
     # bound at import time and can become stale if paper_risk_config is reloaded.
     from services import paper_risk_config as current_paper_policy
-    if max_slots is None:
+    if not isinstance(enforce_slot_limit, bool) or not isinstance(enforce_daily_loss_count, bool):
+        raise ValueError("slot and daily-loss-count enforcement flags must be boolean")
+    if enforce_slot_limit and max_slots is None:
         max_slots = current_paper_policy.MAX_OPEN_POSITIONS
-    if max_daily_losses is None:
+    if enforce_daily_loss_count and max_daily_losses is None:
         max_daily_losses = current_paper_policy.MAX_DAILY_LOSSES
     current_max_open_positions = current_paper_policy.MAX_OPEN_POSITIONS
     current_max_daily_losses = current_paper_policy.MAX_DAILY_LOSSES
@@ -114,11 +117,14 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             or not participation_cap.is_finite()
             or not Decimal(0)<participation_cap<=MAX_PARTICIPATION_PCT):
         raise ValueError("invalid MIS leverage, margin utilization, or participation limit")
-    if (isinstance(max_slots,bool) or not isinstance(max_slots,int)
-            or not 1<=max_slots<=current_max_open_positions
-            or isinstance(max_daily_losses,bool) or not isinstance(max_daily_losses,int)
-            or not 1<=max_daily_losses<=current_max_daily_losses):
-        raise ValueError("slot and daily-loss limits must not exceed the configured paper policy")
+    if (enforce_slot_limit and (
+            isinstance(max_slots,bool) or not isinstance(max_slots,int)
+            or not 1<=max_slots<=current_max_open_positions)):
+        raise ValueError("slot limit must not exceed the configured paper policy")
+    if (enforce_daily_loss_count and (
+            isinstance(max_daily_losses,bool) or not isinstance(max_daily_losses,int)
+            or not 1<=max_daily_losses<=current_max_daily_losses)):
+        raise ValueError("daily-loss count limit must not exceed the configured paper policy")
     from services.exchange_calendar import load_nse_holidays, nse_session_schedule
     exchange_calendar = load_nse_holidays()
     calendar_holidays = exchange_calendar.get("holidays") or set()
@@ -334,10 +340,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        consecutive_losses=governance["consecutive_losses"],
                        limit=MAX_CONSECUTIVE_LOSSES)
                 continue
-            if len(open_trades)>=max_slots:
+            if enforce_slot_limit and len(open_trades)>=max_slots:
                 reject(signal,"MAX_OPEN_POSITIONS")
                 continue
-            if daily_losses[day]>=max_daily_losses:
+            if enforce_daily_loss_count and daily_losses[day]>=max_daily_losses:
                 reject(signal,"MAX_DAILY_LOSSES_REACHED")
                 continue
             session_pnl = daily_net[day] + unrealized_net_pnl(day)
