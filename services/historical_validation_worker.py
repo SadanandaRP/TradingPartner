@@ -424,15 +424,29 @@ def _run():
         )
         _check_research_window()
         regime = regime_breakdown(backtest.get("trades", []))
-        _check_research_window()
-        strategy_diagnostics = run_strategy_diagnostics(
-            candles_by_symbol, baseline_signals, baseline_result=backtest
-        )
+        # Publish the primary replay immediately. Optional diagnostics must not
+        # hide valid baseline trades/P&L if a sensitivity scenario fails.
         _publish_partial_result(
             "trade_simulation",
             backtest={key: value for key, value in backtest.items()
                       if key not in {"trades", "equity_curve"}},
             regime_breakdown=regime,
+        )
+        _check_research_window()
+        try:
+            strategy_diagnostics = run_strategy_diagnostics(
+                candles_by_symbol, baseline_signals, baseline_result=backtest
+            )
+        except _ResearchWindowClosed:
+            raise
+        except Exception as diagnostics_exc:
+            strategy_diagnostics = {
+                "status": "ERROR",
+                "error": f"{type(diagnostics_exc).__name__}: {str(diagnostics_exc)[:240]}",
+                "entry_authorized": False, "live_orders_enabled": False,
+            }
+        _publish_partial_result(
+            "strategy_diagnostics",
             strategy_diagnostics=strategy_diagnostics,
         )
         _check_research_window()
