@@ -331,21 +331,43 @@ def _metrics(backtest):
     # Keep discovery R consistent with backtest trade-level realised_r:
     # net P&L divided by original entry-to-initial-stop price risk.
     # estimated_stop_risk includes cost allowance and is a separate sizing metric.
-    r_values = [
-        dec(trade.get("realised_r") or 0)
-        for trade in trades
-    ]
+    r_values = []
+    missing_realised_r = 0
+    invalid_realised_r = 0
+    for trade in trades:
+        raw_r = trade.get("realised_r")
+        if raw_r is None:
+            missing_realised_r += 1
+            continue
+        try:
+            value = dec(raw_r)
+            if not value.is_finite():
+                invalid_realised_r += 1
+                continue
+            r_values.append(value)
+        except (TypeError, ValueError, ArithmeticError):
+            invalid_realised_r += 1
+    complete_r_coverage = not missing_realised_r and not invalid_realised_r
     wins = [x for x in r_values if x > 0]
     losses = [-x for x in r_values if x < 0]
     return {
         "trades": count,
-        "win_rate_pct": str(Decimal(len(wins)) * 100 / Decimal(count)),
-        "average_net_r": str(sum(r_values, Decimal(0)) / Decimal(count)),
+        "realised_r_coverage_count": len(r_values),
+        "missing_realised_r": missing_realised_r,
+        "invalid_realised_r": invalid_realised_r,
+        "win_rate_pct": (
+            str(Decimal(len(wins)) * 100 / Decimal(count))
+            if complete_r_coverage else None
+        ),
+        "average_net_r": (
+            str(sum(r_values, Decimal(0)) / Decimal(count))
+            if complete_r_coverage else None
+        ),
         "expectancy_net_per_trade": backtest.get("expectancy_net_per_trade"),
         "profit_factor": backtest.get("profit_factor"),
         "max_drawdown_pct": backtest.get("max_drawdown_pct"),
-        "average_win_r": str(sum(wins, Decimal(0)) / Decimal(len(wins))) if wins else None,
-        "average_loss_r": str(sum(losses, Decimal(0)) / Decimal(len(losses))) if losses else None,
+        "average_win_r": str(sum(wins, Decimal(0)) / Decimal(len(wins))) if wins and complete_r_coverage else None,
+        "average_loss_r": str(sum(losses, Decimal(0)) / Decimal(len(losses))) if losses and complete_r_coverage else None,
     }
 
 
@@ -514,6 +536,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
     robust = bool(
         coverage_complete
         and selected
+        and Decimal(str(selected["development"]["average_net_r"])) > 0
         and selected["validation"]["trades"] >= MINIMUM_DISCOVERY_VALIDATION_TRADES
         and selected["locked_holdout"]["trades"] >= MINIMUM_DISCOVERY_HOLDOUT_TRADES
         and selected["validation"]["average_net_r"] is not None
@@ -522,7 +545,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
         and Decimal(str(selected["locked_holdout"]["average_net_r"])) > 0
     )
     discovery_status = (
-        "ROBUST_CANDIDATE_FOUND" if robust else
+        "CANDIDATE_PASSED_BASIC_CHRONOLOGICAL_CHECKS" if robust else
         "CANDIDATE_ON_INCOMPLETE_COVERAGE" if selected and not coverage_complete else
         "CANDIDATES_FOUND_BUT_NOT_VALIDATED" if selected else
         "NO_CANDIDATE_WITH_MINIMUM_DEVELOPMENT_SAMPLE"
@@ -559,11 +582,12 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
             "exit_modes": ["TRAILING_STOP_EOD", "FIXED_TARGET"],
             "parameter_variants": total,
             "selection_metric": "DEVELOPMENT_AVERAGE_NET_R_WITH_PROFIT_FACTOR_AND_DRAWDOWN_TIEBREAK",
+            "holdout_usage": "POST_RANKING_CONFIRMATION; HOLDOUT_METRICS_FOR_ALL_CANDIDATES_ARE_DISPLAYED_FOR_AUDIT_ONLY; DO_NOT_SELECT_FROM_HOLDOUT",
         },
         "selected_candidate": selected,
         "leaderboard": sorted(results, key=lambda row: row.get("development_rank", 9999))[:10],
         "recommendation": (
-            "Candidate passed minimum development, validation and locked-holdout sample gates with positive average net R in both later periods and complete expected-universe history."
+            "Candidate passed minimum sample and positive mean net-R checks in development, validation and locked holdout with complete expected-universe history. This is a screening result only, not proof of robust profitability or deployment readiness."
             if robust else
             "No candidate is validated for adoption. Incomplete or unknown universe coverage prevents a robustness claim; treat subset rankings as exploratory."
         ),
