@@ -2334,9 +2334,12 @@ function renderHistorical(payload){
  const historyLabel=hp.daily_symbols_expected
   ?'History '+(hp.daily_symbols_loaded??0)+'/'+hp.daily_symbols_expected+' daily · '+(hp.intraday_symbols_loaded??0)+'/'+(hp.intraday_symbols_expected??0)+' 5M'
   :'';
+ const reportStatus=String(payload?.status||'').toUpperCase();
+ const reportPrefix=reportStatus==='ERROR'?'ERROR AFTER REPORT PUBLICATION · ':reportStatus==='PARTIAL'?'PARTIAL COVERAGE · ':'Completed ';
+ const reportFailure=reportStatus==='ERROR'?(payload?.last_error||payload?.detail||'A later historical research stage failed.')+' · ':'';
  set('historical-warning',runActive
   ?'LIVE PARTIAL REPORT · '+(historyLabel?historyLabel+' · ':'')+(available.length?'Available: '+available.join(' · '):'Waiting for the first completed section')+' · Remaining sections will appear as each stage finishes. Research only; no execution authority.'
-  :(payload?.status==='PARTIAL'?'PARTIAL COVERAGE · ':'Completed ')+time(result.created_at)+' · '+String(replay.method||'')+' · '+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
+  :reportPrefix+time(result.created_at)+' · '+String(replay.method||'')+' · '+reportFailure+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
 }
 let scannerProgressBusy=false;
 async function refreshScannerProgress(){
