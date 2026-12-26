@@ -1045,6 +1045,7 @@ def _run():
             "exact_trigger_matches": sum(x["scanner_status"] == "EXACT_TRIGGER_RECORDED" for x in reconciliation),
             "nearby_scan_matches": sum(x["scanner_status"] == "NEARBY_SCAN_NO_EXACT_TRIGGER" for x in reconciliation),
             "without_recorded_evidence": sum(x["scanner_status"] == "NO_RECORDED_SCANNER_EVIDENCE" for x in reconciliation),
+            "symbol_scanned_no_matching_trigger": sum(x["scanner_status"] == "SYMBOL_SCANNED_NO_MATCHING_TRIGGER" for x in reconciliation),
             "trades": reconciliation,
             "warning": "Scanner journal evidence is observational. Missing historical records are UNKNOWN, not proof the scanner failed. Development versions and configuration may differ from the replay.",
         }
