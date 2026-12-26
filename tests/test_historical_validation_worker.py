@@ -1,4 +1,4 @@
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from zoneinfo import ZoneInfo
 
 from services.historical_validation_worker import (
@@ -92,7 +92,7 @@ def test_daily_history_requires_the_last_21_completed_nse_sessions():
 def test_active_nse_session_is_excluded_until_scheduled_close():
     session = date(2026, 12, 14)
     before_close = datetime(2026, 12, 14, 12, 0, tzinfo=IST).astimezone(
-        __import__("datetime").timezone.utc
+        timezone.utc
     )
     after_close = datetime(2026, 12, 14, 16, 0, tzinfo=IST).astimezone(
         __import__("datetime").timezone.utc
