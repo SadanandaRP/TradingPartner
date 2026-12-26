@@ -52,7 +52,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     daily_loss_fraction=dec(daily_loss_limit_pct)/100
     leverage=dec(leverage_factor);cash_cap=dec(cash_utilization_cap)
     participation_cap=dec(max_participation_pct)
-    active_entry_windows = ENTRY_WINDOWS if entry_windows is None else tuple(entry_windows)
+    active_entry_windows = None if entry_windows is None else tuple(entry_windows)
     if not active_entry_windows or any(start >= end for start, end in active_entry_windows):
         raise ValueError("entry_windows must contain valid (start, end) time pairs")
     if (not fixed.is_finite() or fixed < 0
@@ -76,7 +76,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             or isinstance(max_daily_losses,bool) or not isinstance(max_daily_losses,int)
             or not 1<=max_daily_losses<=current_max_daily_losses):
         raise ValueError("slot and daily-loss limits must not exceed the configured paper policy")
+    from services.exchange_calendar import load_nse_holidays, nse_session_schedule
+    exchange_calendar = load_nse_holidays()
+    calendar_holidays = exchange_calendar.get("holidays") or set()
+    special_sessions = exchange_calendar.get("special_sessions") or {}
     indexes={}
+    session_schedules={}
     timeline_set=set()
     rejected_signals=[]
     for symbol,rows in candles_by_symbol.items():
@@ -86,8 +91,14 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             except (KeyError,TypeError,ValueError) as exc:raise ValueError(f"Invalid candle timestamp for {symbol}") from exc
             if ts in indexed:raise ValueError(f"Duplicate candle timestamp for {symbol}")
             local=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST)
-            if ts%300 or local.weekday()>=5 or not (datetime.strptime("09:15","%H:%M").time()<=local.time().replace(tzinfo=None)<=datetime.strptime("15:25","%H:%M").time()):
+            schedule = nse_session_schedule(local.date(), calendar_holidays, special_sessions)
+            clock = local.time().replace(tzinfo=None)
+            if (ts % 300 or schedule is None
+                    or not (schedule["open_time"] <= clock < schedule["close_time"])
+                    or (clock.hour * 60 + clock.minute
+                        - (schedule["open_time"].hour * 60 + schedule["open_time"].minute)) % 5):
                 raise ValueError(f"Out-of-session or misaligned 5-minute candle for {symbol}: {ts}")
+            session_schedules[local.date().isoformat()] = schedule
             o,h,l,cl=[dec(candle[k]) for k in ("open","high","low","close")]
             if min(o,h,l,cl)<=0 or h<max(o,cl) or l>min(o,cl) or h<l:
                 raise ValueError(f"Invalid OHLC values for {symbol} at {ts}")
@@ -290,7 +301,18 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        unrealized_net_pnl=str(unrealized_net_pnl(day)))
                 continue
             entry_time=local_dt.time().replace(tzinfo=None)
-            if not any(start<=entry_time<end for start,end in active_entry_windows):
+            if active_entry_windows is None:
+                schedule = session_schedules.get(day)
+                if schedule and schedule.get("kind") != "REGULAR":
+                    session_day = local_dt.date()
+                    window_start = datetime.combine(session_day, schedule["open_time"]) + timedelta(minutes=15)
+                    window_end = datetime.combine(session_day, schedule["close_time"]) - timedelta(minutes=15)
+                    permitted_windows = ((window_start.time(), window_end.time()),)
+                else:
+                    permitted_windows = ENTRY_WINDOWS
+            else:
+                permitted_windows = active_entry_windows
+            if not any(start<=entry_time<end for start,end in permitted_windows):
                 reject(signal,"OUTSIDE_ENTRY_WINDOW",execution_time=entry_time.isoformat())
                 continue
             symbol=signal["symbol"]
