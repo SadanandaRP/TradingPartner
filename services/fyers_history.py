@@ -74,6 +74,36 @@ def reset_history_cache_for_new_process():
         ) from exc
 
 
+def reset_history_cache_for_new_process():
+    """Reset process-local history state while preserving durable validated caches.
+
+    The application acquires its process lock before calling this function, so
+    no prior process can still be writing. SQLite and disk history are durable
+    research inputs and must survive ordinary application restarts.
+    """
+    global _DATABASE_CACHE_LAST_ERROR
+    try:
+        with _CACHE_LOCK:
+            _CACHE.clear()
+            _CACHE_KEY_LOCKS.clear()
+            _HISTORY_DIAGNOSTICS.clear()
+            _SESSION_PREFIX_DIAGNOSTICS.clear()
+            _GAP_RECOVERY_ATTEMPTS.clear()
+            _DATABASE_CACHE_LAST_ERROR = None
+
+        return {
+            "status": "PROCESS_CACHE_RESET",
+            "sqlite_history_windows_preserved": True,
+            "sqlite_history_candles_preserved": True,
+            "disk_history_cache_preserved": True,
+            "disk_cache_files_removed": 0,
+        }
+    except Exception as exc:
+        raise RuntimeError(
+            "STARTUP_MARKET_DATA_CACHE_RESET_FAILED: "
+            f"{type(exc).__name__}: {str(exc)[:200]}"
+        ) from exc
+
 def _daily_cache_path(key):
     symbol,resolution,days,end_iso=key
     safe=re.sub(r"[^A-Z0-9_-]+","_",symbol)
