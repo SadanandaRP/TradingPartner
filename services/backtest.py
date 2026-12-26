@@ -18,6 +18,7 @@ from services.historical_replay_policy import (
 )
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
+from services.portfolio_risk_engine import consecutive_loss_multiplier
 
 IST=ZoneInfo("Asia/Kolkata")
 
@@ -146,6 +147,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     max_peak_drawdown_observed = Decimal(0)
     peak_drawdown_halt_timestamps = []
     consecutive_loss_halt_timestamps = []
+    consecutive_loss_halt_triggered = False
+    peak_drawdown_was_active = False
 
     def exit_excursion_metrics(position, net_pnl):
         return finalize_excursion_metrics(
@@ -310,8 +313,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         )
         max_peak_drawdown_observed = max(max_peak_drawdown_observed, peak_drawdown_pct)
         peak_drawdown_active = peak_drawdown_pct >= MAX_PEAK_DRAWDOWN_PCT
-        if peak_drawdown_active and (not peak_drawdown_halt_timestamps or peak_drawdown_halt_timestamps[-1] != ts):
+        if peak_drawdown_active and not peak_drawdown_was_active:
             peak_drawdown_halt_timestamps.append(ts)
+        peak_drawdown_was_active = peak_drawdown_active
         weekly_realized = sum((
             dec(trade.get("net_pnl", 0))
             for trade in closed
@@ -335,8 +339,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 consecutive_losses += 1
             else:
                 break
-        if consecutive_losses >= 3 and (not consecutive_loss_halt_timestamps or consecutive_loss_halt_timestamps[-1] != ts):
+        streak_policy = consecutive_loss_multiplier(consecutive_losses, "0")
+        if streak_policy["halt"] and not consecutive_loss_halt_triggered:
             consecutive_loss_halt_timestamps.append(ts)
+            consecutive_loss_halt_triggered = True
         # When simultaneous symbols compete for limited portfolio slots,
         # allocate by the point-in-time signal score, not alphabetical symbol order.
         # Symbol is a deterministic tie-breaker when scores are equal/missing.
@@ -360,7 +366,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 reject(signal,"WEEKLY_LOSS_LIMIT_REACHED",
                        weekly_loss_pct=str(weekly_loss_pct), limit_pct=str(WEEKLY_LOSS_LIMIT_PCT))
                 continue
-            if consecutive_losses >= 3:
+            if streak_policy["halt"]:
                 reject(signal,"THREE_CONSECUTIVE_LOSSES",
                        consecutive_losses=consecutive_losses)
                 continue
