@@ -281,9 +281,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             close_move=(close_price-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-close_price)
             close_cost=_round_trip_cost(entry_for_excursion,close_price,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
             close_r=(close_move-close_cost)/risk_for_excursion
-            buckets=p.setdefault("time_in_r_buckets",{})
             bucket=bucket_for_r(close_r)
-            buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
             stop=dec(p["stop"])
             stop_hit=lo<=stop if p["side"]=="LONG" else hi>=stop
             if stop_hit:
@@ -361,6 +359,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                                 "exit_reason":"TRAILING_STOP_SAME_BAR"})
                             open_trades.remove(p)
             if p in open_trades and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
+                buckets=p.setdefault("time_in_r_buckets",{})
+                buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
                 entry=dec(p["entry"])
                 px=dec(c["close"])
                 gross=(px-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
@@ -371,6 +371,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
                     "exit_reason":"EOD_SQUARE_OFF"})
                 open_trades.remove(p)
+            if p in open_trades:
+                buckets=p.setdefault("time_in_r_buckets",{})
+                buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
         governance = update_risk_governance(ts, bar_end)
         # When simultaneous signals compete for limited slots, use the live
         # scanner's final candidate ranking: 60/40 liquidity/ADR, then RVOL,
@@ -627,9 +630,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             entry_close_cost=_round_trip_cost(entry,entry_close,qty,side,fixed,slippage)[0]/Decimal(qty)
             entry_close_r=(entry_close_move-entry_close_cost)/one_r
             entry_bucket=bucket_for_r(entry_close_r)
-            position["time_in_r_buckets"][entry_bucket]=float(FIVE_MINUTE_INTERVAL_SECONDS)
             if entry_stop_hit:
-                exit_price=stop
+                raw_entry_open=dec(candle["open"])
+                exit_price=min(stop,raw_entry_open) if side=="LONG" else max(stop,raw_entry_open)
                 gross=(exit_price-entry)*qty*(1 if side=="LONG" else -1)
                 costs,charge_breakdown=_round_trip_cost(entry,exit_price,qty,side,fixed,slippage)
                 net=gross-costs
@@ -694,6 +697,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                                 "costs":str(costs),"charge_breakdown":charge_breakdown,
                                 "net_pnl":str(net),"exit_reason":"TRAILING_STOP_SAME_BAR"})
                             open_trades.remove(position)
+            if position in open_trades:
+                position["time_in_r_buckets"][entry_bucket]=float(FIVE_MINUTE_INTERVAL_SECONDS)
         open_unrealized = unrealized_net_pnl()
         marked_equity = equity + open_unrealized
         equity_curve.append({"timestamp":ts,"bar_end_timestamp":int(bar_end.timestamp()),
