@@ -19,7 +19,6 @@ SENSITIVITY_SCORE_THRESHOLDS = (70, 75, 80, 82)
 DAILY_REGIME_PROXY_CHANGE_PCT = Decimal("1.5")
 
 # Explicit research assumptions, not observed historical market data.
-HISTORICAL_SPREAD_ASSUMPTION_PCT = Decimal("0.08")
 HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT = Decimal("0.05")
 
 # Replay data sufficiency and warm-up requirements.
@@ -59,8 +58,9 @@ def historical_policy_snapshot():
         "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
         "sensitivity_score_thresholds": list(SENSITIVITY_SCORE_THRESHOLDS),
         "daily_regime_proxy_change_pct": str(DAILY_REGIME_PROXY_CHANGE_PCT),
-        "spread_assumption_pct": str(HISTORICAL_SPREAD_ASSUMPTION_PCT),
+        "spread_assumption_pct": None,
         "spread_is_observed": False,
+        "spread_handling": "UNKNOWN_NEUTRAL_SCORE_ONE_TICK_OBSTACLE_BUFFER",
         "slippage_per_share_default_rupees": str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT),
         "required_prior_daily_sessions": REQUIRED_PRIOR_DAILY_SESSIONS,
         "adr_lookback_sessions": ADR_LOOKBACK_SESSIONS,
