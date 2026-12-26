@@ -24,7 +24,10 @@ from services.historical_replay_policy import (
     REQUIRED_PRIOR_DAILY_SESSIONS,
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
     INDICATOR_WARMUP_5M_BARS, SESSION_WARMUP_5M_BARS,
-    MINIMUM_15M_CONTEXT_BARS, FIVE_MINUTE_BARS_PER_15M, HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
+    MINIMUM_15M_CONTEXT_BARS, FIVE_MINUTE_BARS_PER_15M,
+    FIVE_MINUTE_INTERVAL_SECONDS, RELATIVE_STRENGTH_LONG_LOOKBACK,
+    RELATIVE_STRENGTH_SHORT_LOOKBACK, PROGRESS_BAR_REPORT_INTERVAL,
+    HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
     historical_simulation_kwargs,
 )
 
@@ -405,8 +408,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 adr_abs, obstacles = daily_context
                 index_asof = _daily_before(index_daily, session_date)
                 regime_proxy = _classify_daily_regime(index_asof)
-                rs20 = relative_strength_score(prior_daily, index_asof, 20)
-                rs5 = relative_strength_score(prior_daily, index_asof, 5)
+                rs20 = relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_LONG_LOOKBACK)
+                rs5 = relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_SHORT_LOOKBACK)
                 if rs20 is None or rs5 is None:
                     session_context[session_date] = False
                     reject_evaluation_bar("RELATIVE_STRENGTH_UNAVAILABLE")
@@ -483,7 +486,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     diagnostics["setup_failure_counts"][reason] = diagnostics["setup_failure_counts"].get(reason, 0) + 1
             diagnostics["bars_evaluated"] += 1
             symbol_bars_evaluated += 1
-            if progress_callback and (symbol_bars_evaluated == 1 or symbol_bars_evaluated % 25 == 0):
+            if progress_callback and (symbol_bars_evaluated == 1 or symbol_bars_evaluated % PROGRESS_BAR_REPORT_INTERVAL == 0):
                 progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": symbol,
                     "symbols_completed": symbol_index - 1, "symbols_total": total_symbols,
                     "symbol_bars_evaluated": symbol_bars_evaluated,
@@ -580,7 +583,7 @@ def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share
         by_stamp = {normalize_epoch_seconds(row["timestamp"]): row for row in rows}
         try:
             signal_ts = normalize_epoch_seconds(signal["timestamp"])
-            execution_ts = signal_ts + 300
+            execution_ts = signal_ts + FIVE_MINUTE_INTERVAL_SECONDS
             execution_bar = by_stamp.get(execution_ts)
             if execution_bar is None:
                 skipped["NO_NEXT_BAR_FOR_EXECUTION"] += 1
