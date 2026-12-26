@@ -55,7 +55,7 @@ from functools import lru_cache
 
 
 @lru_cache(maxsize=2048)
-def _session_volume_prefixes(rows):
+def _session_volume_prefixes(rows, session_open_time=time(9, 15)):
     """Cache cumulative volume for a validated, immutable session candle set."""
     try:
         normalized = sorted(
@@ -68,7 +68,7 @@ def _session_volume_prefixes(rows):
         if len(stamps) != len(set(stamps)):
             return (), ()
         first_local = epoch_datetime(stamps[0]).astimezone(IST)
-        if first_local.time().replace(tzinfo=None) != time(9, 15):
+        if first_local.time().replace(tzinfo=None) != session_open_time:
             return (), ()
         cumulative = []
         total = Decimal(0)
@@ -88,7 +88,7 @@ def _session_volume_prefixes(rows):
 
 def time_of_day_relative_volume_diagnostic(
     candles, *, lookback=20, current_cumulative_volume=None, current_timestamp=None,
-    expected_sessions=None,
+    expected_sessions=None, special_sessions=None,
 ):
     """Return strict same-time RVOL using a verified live cumulative-volume anchor.
 
@@ -128,9 +128,18 @@ def time_of_day_relative_volume_diagnostic(
         current_local = epoch_datetime(current_stamp).astimezone(IST)
         current_clock = current_local.time().replace(tzinfo=None)
         current_minutes = current_clock.hour * 60 + current_clock.minute
-        start_minutes = 9 * 60 + 15
+        from services.exchange_calendar import nse_session_schedule
+        current_schedule = nse_session_schedule(
+            current_local.date(), special_sessions=special_sessions
+        ) if special_sessions is not None else None
+        current_open = current_schedule["open_time"] if current_schedule else time(9, 15)
+        current_close = current_schedule["close_time"] if current_schedule else time(15, 30)
+        start_minutes = current_open.hour * 60 + current_open.minute
         if current_minutes < start_minutes or (current_minutes - start_minutes) % 5:
             diagnostics["reason"] = "LATEST_CANDLE_NOT_ON_5M_SESSION_GRID"
+            return {"value": None, "diagnostics": diagnostics}
+        if current_clock >= current_close:
+            diagnostics["reason"] = "LATEST_CANDLE_OUTSIDE_VERIFIED_SESSION"
             return {"value": None, "diagnostics": diagnostics}
         expected = (current_minutes - start_minutes) // 5 + 1
         grouped = {}
@@ -158,12 +167,13 @@ def time_of_day_relative_volume_diagnostic(
                             "reason": "INVALID_REFERENCE_SESSION_BAR_TIMESTAMP",
                             "timestamp": stamp,
                         }
-                    if time(9, 15) <= clock <= time(15, 25):
+                    schedule = nse_session_schedule(day, special_sessions=special_sessions) if special_sessions is not None else None
+                    session_open_time = schedule["open_time"] if schedule else time(9, 15)
+                    session_close_time = schedule["close_time"] if schedule else time(15, 30)
+                    if session_open_time <= clock < session_close_time:
                         regular.append((stamp, raw_volume))
                     elif clock in (time(15, 30), time(15, 35)):
-                        # FYERS history can include the two 5-minute bars after
-                        # the regular NSE session. They are not part of the
-                        # 09:15–15:30 regular-session RVOL baseline.
+                        # FYERS can expose extended bars after the equity cash session.
                         excluded_extended.append(stamp)
                     else:
                         return None, {
@@ -180,16 +190,18 @@ def time_of_day_relative_volume_diagnostic(
                 if not day_stamps:
                     return None, {"reason": "SESSION_MISSING", "observed_bars": 0}
                 first_local = epoch_datetime(day_stamps[0]).astimezone(IST)
-                if first_local.time().replace(tzinfo=None) != time(9, 15):
-                    return None, {"reason": "MISSING_0915_OPENING_BAR", "first_timestamp": day_stamps[0]}
+                if first_local.time().replace(tzinfo=None) != session_open_time:
+                    return None, {"reason": "MISSING_SESSION_OPENING_BAR", "first_timestamp": day_stamps[0]}
                 # Only historical reference sessions must be complete. The
                 # current replay session is intentionally a point-in-time prefix;
                 # requiring 72 bars here suppresses every pre-close RVOL reading.
-                if day != current_day and not 72 <= len(parsed) <= 75:
+                expected_reference_bars = int(schedule["expected_candles"]) if schedule else 75
+                minimum_reference_bars = expected_reference_bars if schedule else 72
+                if day != current_day and not minimum_reference_bars <= len(parsed) <= expected_reference_bars:
                     return None, {
-                        "reason": "REFERENCE_SESSION_REGULAR_BAR_COUNT_OUTSIDE_72_TO_75",
-                        "observed_bars": len(parsed), "minimum_bars": 72,
-                        "maximum_bars": 75,
+                        "reason": "REFERENCE_SESSION_BAR_COUNT_OUTSIDE_VERIFIED_SCHEDULE",
+                        "observed_bars": len(parsed), "minimum_bars": minimum_reference_bars,
+                        "maximum_bars": expected_reference_bars,
                         "excluded_extended_session_timestamps": excluded_extended,
                     }
                 if day == current_day and len(parsed) > expected:
@@ -198,7 +210,7 @@ def time_of_day_relative_volume_diagnostic(
                         "observed_bars": len(parsed), "expected_bars": expected,
                     }
                 # Only regular-session candles feed the immutable prefix cache.
-                prefix_stamps, cumulative_prefix = _session_volume_prefixes(tuple(parsed))
+                prefix_stamps, cumulative_prefix = _session_volume_prefixes(tuple(parsed), session_open_time)
                 cumulative = Decimal(0)
                 for index in range(expected):
                     expected_stamp = day_stamps[0] + 300 * index
@@ -303,7 +315,8 @@ def time_of_day_relative_volume_diagnostic(
 def time_of_day_relative_volume(candles, *, lookback=20, expected_sessions=None):
     """Strict RVOL value wrapper; callers may supply verified NSE sessions."""
     return time_of_day_relative_volume_diagnostic(
-        candles, lookback=lookback, expected_sessions=expected_sessions
+        candles, lookback=lookback, expected_sessions=expected_sessions,
+        special_sessions=special_sessions
     )["value"]
 
 def breadth_percentage(advancers,decliners,observations=None):
