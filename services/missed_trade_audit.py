@@ -263,7 +263,15 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             decision_reasons[reason] = decision_reasons.get(reason, 0) + 1
             continue
         close_time = epoch_datetime(candle["timestamp"]) + timedelta(minutes=5)
-        clock = session_policy(close_time)
+        if target_schedule.get("kind") == "REGULAR":
+            clock = session_policy(close_time)
+            clock_entry_allowed = bool(clock.get("new_entries_allowed_by_clock"))
+        else:
+            session_day = close_time.astimezone(IST).date()
+            entry_window_start = datetime.combine(session_day, target_schedule["open_time"]) + timedelta(minutes=15)
+            entry_window_end = datetime.combine(session_day, target_schedule["close_time"]) - timedelta(minutes=15)
+            entry_clock = close_time.astimezone(IST).time().replace(tzinfo=None)
+            clock_entry_allowed = entry_window_start.time() <= entry_clock < entry_window_end.time()
         found.append({
             "symbol": symbol,
             "side": decision.get("side"),
@@ -274,8 +282,8 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             "stop_loss": decision.get("stop_loss"),
             "target_price": decision.get("target_price"),
             "runway_r": decision.get("runway_r"),
-            "clock_entry_window_open": bool(clock.get("new_entries_allowed_by_clock")),
-            "classification": "CLOCK_ELIGIBLE_PATTERN_ONLY" if clock.get("new_entries_allowed_by_clock")
+            "clock_entry_window_open": clock_entry_allowed,
+            "classification": "CLOCK_ELIGIBLE_PATTERN_ONLY" if clock_entry_allowed
                               else "OUTSIDE_ENTRY_WINDOW",
             "reason": "Historical market regime, live spread/depth, ranking and portfolio risk were not replayed; this is not a confirmed missed paper trade.",
         })
@@ -289,7 +297,9 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
                 "PARTIAL_SESSION" if evaluated else "NO_BARS_EVALUATED"
             ),
             "session_schedule_complete": session_schedule_complete,
+            "expected_session_bars": len(expected_session_stamps),
             "expected_regular_session_bars": len(expected_session_stamps),
+            "session_kind": target_schedule.get("kind"),
             "observed_regular_session_bars": sum(
                 stamp in expected_stamp_set for stamp in observed_session_stamps
             ),
