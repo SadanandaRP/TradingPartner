@@ -550,6 +550,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             signals.append({
                 "symbol": symbol, "status": "SIGNAL", "side": result["side"],
                 "tick_size": str(tick),
+                "atr14": (result.get("indicators") or {}).get("atr14"),
                 "timestamp": signal_ts, "entry": result["entry_reference"],
                 "stop": result["stop_loss"], "target": result["target_price"],
                 "score": result.get("score"), "runway_r": result.get("runway_r"),
