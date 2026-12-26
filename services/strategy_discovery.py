@@ -439,7 +439,6 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
                 "Subset results remain exploratory and cannot be labelled robust."
             ),
         },
-                  "CANDIDATES_FOUND_BUT_NOT_VALIDATED" if selected else "NO_CANDIDATE_WITH_MINIMUM_DEVELOPMENT_SAMPLE",
         "sessions": {
             "total": len(all_dates), "development": len(train_dates),
             "validation": len(validation_dates), "locked_holdout": len(holdout_dates),
