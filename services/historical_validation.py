@@ -315,14 +315,25 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
 
 def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_size,
                                     spread_pct, day_open, adr_abs, session_rows,
-                                    limit=10, failure_only=True):
-    """Capture point-in-time attempts entering structural stop / 2R runway validation."""
+                                    limit=10, failure_only=True,
+                                    baseline_minimum_score=None):
+    """Capture exact point-in-time runway inputs and distinguish research from baseline eligibility."""
     from decimal import ROUND_FLOOR, ROUND_CEILING
 
     samples = []
-    session_high = max((dec(row["high"]) for row in session_rows), default=None)
-    session_low = min((dec(row["low"]) for row in session_rows), default=None)
     trigger_ts = normalize_epoch_seconds(trigger["timestamp"])
+    # Defensively enforce the decision-time boundary even if a caller later
+    # passes a complete session instead of the incremental replay prefix.
+    point_in_time_rows = [
+        row for row in session_rows
+        if normalize_epoch_seconds(row["timestamp"]) <= trigger_ts
+    ]
+    session_high = max((dec(row["high"]) for row in point_in_time_rows), default=None)
+    session_low = min((dec(row["low"]) for row in point_in_time_rows), default=None)
+    last_session_timestamp = (
+        normalize_epoch_seconds(point_in_time_rows[-1]["timestamp"])
+        if point_in_time_rows else None
+    )
     for window in (setup_diagnostics or {}).get("window_records") or []:
         pullback_rows = window.get("pullback_candles") or []
         if not pullback_rows:
@@ -360,17 +371,43 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                 available = max(Decimal(0), min(limits))
                 adr_capacity = dec(inputs.get("adr_capacity") or 0)
                 adr_consumed = dec(inputs.get("adr_consumed_range") or 0)
+                attempt_score = dec(attempt.get("score") or 0)
+                candidate_score_floor = attempt.get("minimum_score")
+                baseline_floor = dec(baseline_minimum_score) if baseline_minimum_score is not None else None
+                directional_travel = (
+                    max(Decimal(0), entry - dec(day_open))
+                    if side == "LONG" and day_open is not None else
+                    max(Decimal(0), dec(day_open) - entry)
+                    if side == "SHORT" and day_open is not None else None
+                )
+                full_session_range = (
+                    session_high - session_low
+                    if session_high is not None and session_low is not None else None
+                )
                 samples.append({
                     "symbol": symbol,
                     "session_date": datetime.fromtimestamp(trigger_ts, timezone.utc).astimezone(IST).date().isoformat(),
                     "trigger_timestamp": trigger_ts, "side": side,
-                    "score": attempt.get("score"), "minimum_score": attempt.get("minimum_score"),
+                    "score": attempt.get("score"),
+                    "minimum_score": candidate_score_floor,
+                    "candidate_generation_score_floor": candidate_score_floor,
+                    "baseline_adaptive_minimum_score": str(baseline_floor) if baseline_floor is not None else None,
+                    "baseline_score_eligible": (
+                        attempt_score >= baseline_floor if baseline_floor is not None else None
+                    ),
                     "entry": str(entry), "structural_stop_reconstructed": str(stop),
                     "one_r_distance": str(one_r), "one_r_pct_of_entry": str(one_r / entry * Decimal(100)),
                     "atr14": str(atr), "pullback_low": str(pullback_low), "pullback_high": str(pullback_high),
                     "session_high_at_trigger": str(session_high) if session_high is not None else None,
                     "session_low_at_trigger": str(session_low) if session_low is not None else None,
                     "day_open": str(day_open) if day_open is not None else inputs.get("day_open"),
+                    "directional_travel_from_day_open_to_entry": (
+                        str(directional_travel) if directional_travel is not None else None
+                    ),
+                    "full_session_high_low_range": (
+                        str(full_session_range) if full_session_range is not None else None
+                    ),
+                    "adr_consumption_basis": inputs.get("adr_consumption_basis"),
                     "adr_14": str(adr_abs), "adr_consumed_range": str(adr_consumed),
                     "adr_capacity_0_85": str(adr_capacity), "adr_boundary_price": inputs.get("adr_boundary_price"),
                     "adr_runway_after_buffer": str(adr_runway),
@@ -386,7 +423,10 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                     "risk_result": dict(actual_levels),
                     "raw_structural_stop_before_minimum_distance_adjustment": str(reconstructed_stop),
                     "risk_inputs": dict(inputs),
-                    "session_candles_used": session_rows,
+                    "session_candle_count_at_decision": len(point_in_time_rows),
+                    "last_session_candle_timestamp_at_decision": last_session_timestamp,
+                    "session_candles_after_decision_excluded": len(session_rows) - len(point_in_time_rows),
+                    "session_candles_used": point_in_time_rows,
                     "pullback_candles": pullback_rows, "trigger_candle": window.get("trigger_candle"),
                     "calculation_note": "Stop/1R and available runway are reconstructed from the recorded attempt inputs for diagnosis; no strategy threshold or decision is changed.",
                 })
@@ -861,6 +901,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                             str(spread) if spread is not None else None,
                             context.get("day_open"), context.get("adr_abs"), session_rows,
                             limit=10 - len(diagnostics["runway_failure_samples"]),
+                            baseline_minimum_score=minimum_score_required,
                         )
                     )
                 if len(diagnostics["runway_validation_samples"]) < 10:
@@ -871,6 +912,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                             context.get("day_open"), context.get("adr_abs"), session_rows,
                             limit=10 - len(diagnostics["runway_validation_samples"]),
                             failure_only=False,
+                            baseline_minimum_score=minimum_score_required,
                         )
                     )
                 adx_value = (stage_diagnostics.get("indicator_values") or {}).get("adx14_15m")
