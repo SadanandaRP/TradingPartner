@@ -19,7 +19,6 @@ from services.historical_replay_policy import (
 )
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
-from services.portfolio_risk_engine import consecutive_loss_multiplier
 
 IST=ZoneInfo("Asia/Kolkata")
 
@@ -147,8 +146,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     peak_equity = dec(starting_equity)
     max_peak_drawdown_observed = Decimal(0)
     peak_drawdown_halt_timestamps = []
-    consecutive_loss_halt_timestamps = []
-    consecutive_loss_halt_triggered = False
     peak_drawdown_was_active = False
 
     def exit_excursion_metrics(position, net_pnl):
@@ -181,7 +178,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
 
     def update_risk_governance(timestamp, bar_end):
         nonlocal peak_equity, max_peak_drawdown_observed
-        nonlocal peak_drawdown_was_active, consecutive_loss_halt_triggered
+        nonlocal peak_drawdown_was_active
         iso_week = bar_end.date().isocalendar()
         week_key = f"{iso_week.year}-W{iso_week.week:02d}"
         weekly_start_equity.setdefault(week_key, equity)
@@ -220,10 +217,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 consecutive_losses += 1
             else:
                 break
-        streak_policy = consecutive_loss_multiplier(consecutive_losses, "0")
-        if streak_policy["halt"] and not consecutive_loss_halt_triggered:
-            consecutive_loss_halt_timestamps.append(timestamp)
-            consecutive_loss_halt_triggered = True
         return {
             "week_key": week_key,
             "peak_equity": peak_equity,
@@ -232,7 +225,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "peak_drawdown_active": peak_drawdown_active,
             "weekly_loss_pct": weekly_loss_pct,
             "consecutive_losses": consecutive_losses,
-            "consecutive_loss_halt": streak_policy["halt"],
         }
 
     for ts in timeline:
@@ -383,10 +375,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 reject(signal,"WEEKLY_LOSS_LIMIT_REACHED",
                        weekly_loss_pct=str(governance["weekly_loss_pct"]),
                        limit_pct=str(WEEKLY_LOSS_LIMIT_PCT))
-                continue
-            if governance["consecutive_loss_halt"]:
-                reject(signal,"THREE_CONSECUTIVE_LOSSES",
-                       consecutive_losses=governance["consecutive_losses"])
                 continue
             if len(open_trades)>=max_slots:
                 reject(signal,"MAX_OPEN_POSITIONS")
@@ -718,7 +706,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "max_peak_drawdown_limit_pct":str(MAX_PEAK_DRAWDOWN_PCT),
         "max_peak_drawdown_observed_pct":str(max_peak_drawdown_observed),
         "peak_drawdown_halt_timestamps":peak_drawdown_halt_timestamps,
-        "consecutive_loss_halt_timestamps":consecutive_loss_halt_timestamps,
+        "consecutive_loss_control": "NOT_APPLIED_NOT_PART_OF_ACTIVE_PAPER_ACCOUNT_POLICY",
       },
       "trades":closed,"equity_curve":equity_curve,
       "signal_diagnostics":{
