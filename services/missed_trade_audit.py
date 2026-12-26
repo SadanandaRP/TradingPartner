@@ -164,6 +164,16 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     day_high = None
     day_low = None
     previous_session_stamp = None
+    from services.exchange_calendar import load_nse_holidays, previous_nse_session
+    calendar = load_nse_holidays()
+    if not calendar.get("available"):
+        raise ValueError("NSE_HOLIDAY_CALENDAR_UNAVAILABLE_FOR_RVOL_REFERENCE_SESSIONS")
+    reference_days = []
+    cursor = target_day
+    for _ in range(20):
+        cursor = previous_nse_session(cursor, calendar.get("holidays") or set())
+        reference_days.append(cursor)
+    reference_days.reverse()
     for candle in session_rows:
         stamp = normalize_epoch_seconds(candle["timestamp"])
         prefix.append(candle)
@@ -184,16 +194,6 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             skipped_reasons["SESSION_CANDLE_GAP_OR_INTEGRITY"] = skipped_reasons.get("SESSION_CANDLE_GAP_OR_INTEGRITY", 0) + 1
             continue
         evaluated += 1
-        from services.exchange_calendar import load_nse_holidays, previous_nse_session
-        calendar = load_nse_holidays()
-        if not calendar.get("available"):
-            raise ValueError("NSE_HOLIDAY_CALENDAR_UNAVAILABLE_FOR_RVOL_REFERENCE_SESSIONS")
-        reference_days = []
-        cursor = target_day
-        for _ in range(20):
-            cursor = previous_nse_session(cursor, calendar.get("holidays") or set())
-            reference_days.append(cursor)
-        reference_days.reverse()
         args = {
             "tick_size": str(tick_size),
             "obstacles": obstacles + [day_high, day_low],
