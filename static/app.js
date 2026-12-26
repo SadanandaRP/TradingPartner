@@ -1848,7 +1848,7 @@ function renderHistoricalTradeChart(trade,index){
  };
  bindControls();
  if(!trade){
-  stopHistoricalTradePlayback();state.selectedHistoricalTrade=null;
+  stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;state.selectedHistoricalTrade=null;
   if(title)title.textContent='Select a completed trade';
   if(meta)meta.textContent='Choose a row in the historical replay ledger.';
   if(badge)badge.textContent='NO TRADE SELECTED';
@@ -1858,7 +1858,7 @@ function renderHistoricalTradeChart(trade,index){
  state.selectedHistoricalTrade=trade;
  const candles=Array.isArray(trade.chart_candles)?trade.chart_candles:[];
  if(!candles.length){
-  stopHistoricalTradePlayback();
+  stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
   if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'');
   if(meta)meta.textContent='The ledger is available, but this report does not contain the candle series required to draw its chart. Run a new historical replay to generate chart data.';
   if(badge)badge.textContent='CANDLE DATA UNAVAILABLE';
@@ -1868,7 +1868,7 @@ function renderHistoricalTradeChart(trade,index){
  const entryTs=Number(trade.entry_timestamp),exitTs=Number(trade.exit_timestamp);
  const points=candles.map((c,i)=>({c,i,ts:Number(c.timestamp),o:Number(c.open),h:Number(c.high),l:Number(c.low),cl:Number(c.close)}))
   .filter(p=>Number.isFinite(p.ts)&&[p.o,p.h,p.l,p.cl].every(Number.isFinite)&&p.h>=Math.max(p.o,p.cl)&&p.l<=Math.min(p.o,p.cl)).sort((a,b)=>a.ts-b.ts);
- if(!points.length){stopHistoricalTradePlayback();host.innerHTML='<div class="empty-cell">No valid OHLC candles are available for this trade.</div>';return;}
+ if(!points.length){stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;host.innerHTML='<div class="empty-cell">No valid OHLC candles are available for this trade.</div>';return;}
  const nearest=ts=>{let best=0,distance=Infinity;points.forEach((p,i)=>{const d=Math.abs(p.ts-ts);if(d<distance){distance=d;best=i;}});return best;};
  const entryIndex=nearest(entryTs),exitIndex=nearest(exitTs);
  const fullMode=state.historicalTradeChartMode!=='playback';
