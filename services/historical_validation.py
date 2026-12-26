@@ -280,13 +280,14 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 minimum = Decimal(str(minimum_score_required))
             except Exception:
                 score = minimum = None
-            if score is not None and minimum is not None and score >= minimum:
+            score_passed = score is not None and minimum is not None and score >= minimum
+            if score_passed:
                 counts["score_passes"] += 1
             rejection_reason = str(attempt.get("rejection_reason") or "")
-            if attempt.get("risk_result"):
+            if score_passed and attempt.get("risk_result"):
                 counts["stop_valid_passes"] += 1
                 counts["runway_passes"] += 1
-            elif rejection_reason == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE":
+            elif score_passed and rejection_reason == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE":
                 counts["stop_valid_passes"] += 1
 
 
