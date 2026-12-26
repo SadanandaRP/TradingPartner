@@ -299,7 +299,7 @@ def _evaluate_period(candles_by_symbol, signals, simulation_kwargs, target_mode)
 
 
 def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None,
-                        progress_callback=None):
+                        progress_callback=None, coverage_context=None):
     """Rank candidates on development sessions, then report untouched later windows."""
     from services.paper_risk_config import historical_simulation_kwargs
     kwargs = dict(simulation_kwargs or historical_simulation_kwargs())
@@ -408,15 +408,37 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
     for rank, row in enumerate(eligible, start=1):
         row["development_rank"] = rank
     selected = eligible[0] if eligible else None
+    coverage_context = dict(coverage_context or {})
+    coverage_complete = coverage_context.get("complete") is True
     robust = bool(
-        selected
+        coverage_complete
+        and selected
         and selected["validation"]["trades"] >= 20
         and selected["locked_holdout"]["trades"] >= 20
         and Decimal(str(selected["validation"]["average_net_r"] or "-999")) > 0
         and Decimal(str(selected["locked_holdout"]["average_net_r"] or "-999")) > 0
     )
+    discovery_status = (
+        "ROBUST_CANDIDATE_FOUND" if robust else
+        "CANDIDATE_ON_INCOMPLETE_COVERAGE" if selected and not coverage_complete else
+        "CANDIDATES_FOUND_BUT_NOT_VALIDATED" if selected else
+        "NO_CANDIDATE_WITH_MINIMUM_DEVELOPMENT_SAMPLE"
+    )
     return {
-        "status": "ROBUST_CANDIDATE_FOUND" if robust else
+        "status": discovery_status,
+        "coverage": {
+            "status": "COMPLETE" if coverage_complete else
+                      str(coverage_context.get("status") or "UNKNOWN"),
+            "complete": coverage_complete,
+            "symbols_expected": coverage_context.get("symbols_expected"),
+            "symbols_with_valid_intraday": coverage_context.get("symbols_with_valid_intraday"),
+            "symbols_with_valid_daily": coverage_context.get("symbols_with_valid_daily"),
+            "symbols_missing_or_invalid": coverage_context.get("symbols_missing_or_invalid") or [],
+            "note": (
+                "Robustness status requires complete expected-universe daily and intraday history. "
+                "Subset results remain exploratory and cannot be labelled robust."
+            ),
+        },
                   "CANDIDATES_FOUND_BUT_NOT_VALIDATED" if selected else "NO_CANDIDATE_WITH_MINIMUM_DEVELOPMENT_SAMPLE",
         "sessions": {
             "total": len(all_dates), "development": len(train_dates),
@@ -439,9 +461,9 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
         "selected_candidate": selected,
         "leaderboard": sorted(results, key=lambda row: row.get("development_rank", 9999))[:10],
         "recommendation": (
-            "Candidate passed minimum development, validation and locked-holdout sample gates with positive average net R in both later periods."
+            "Candidate passed minimum development, validation and locked-holdout sample gates with positive average net R in both later periods and complete expected-universe history."
             if robust else
-            "No candidate is yet validated for adoption. Treat rankings as exploratory; gather more sessions or broaden the search only with a pre-registered hypothesis."
+            "No candidate is validated for adoption. Incomplete or unknown universe coverage prevents a robustness claim; treat subset rankings as exploratory."
         ),
         "method": "PREFIX_ONLY_COMPLETED_5M_FEATURES_CHRONOLOGICAL_60_20_20",
         "limitations": [
