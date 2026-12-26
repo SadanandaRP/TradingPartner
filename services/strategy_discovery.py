@@ -21,7 +21,8 @@ from services.historical_replay_policy import (
     DISCOVERY_MINIMUM_STOP_PCT, DISCOVERY_MAXIMUM_STOP_PCT, DISCOVERY_TARGET_R,
     DISCOVERY_DEFAULT_ADX_FLOOR, DISCOVERY_RSI_TREND_LONG_MIN,
     DISCOVERY_RSI_TREND_SHORT_MAX, DISCOVERY_RSI_VWAP_LONG_MIN,
-    DISCOVERY_RSI_VWAP_SHORT_MAX, DISCOVERY_SCORE_BASE, DISCOVERY_SCORE_MAX,
+    DISCOVERY_RSI_VWAP_SHORT_MAX, DISCOVERY_RSI_SCALE_MAX,
+    DISCOVERY_SPECIAL_SESSION_BUFFER_MINUTES, DISCOVERY_SCORE_BASE, DISCOVERY_SCORE_MAX,
     DISCOVERY_EMA_ADX_CAP, DISCOVERY_EMA_ADX_SCALE,
     DISCOVERY_EMA_ALIGNMENT_CAP, DISCOVERY_EMA_ALIGNMENT_SCALE,
     DISCOVERY_EMA_RSI_CAP, DISCOVERY_EMA_RSI_SCALE,
@@ -35,6 +36,7 @@ from services.historical_replay_policy import (
     DISCOVERY_RSI_PENETRATION_CAP, DISCOVERY_RSI_PENETRATION_SCALE,
     DISCOVERY_OPENING_EXTENSION_CAP, DISCOVERY_OPENING_EXTENSION_SCALE,
     DISCOVERY_OPENING_RVOL_CAP, DISCOVERY_OPENING_RVOL_SCALE,
+    FIVE_MINUTE_INTERVAL_SECONDS,
     DISCOVERY_DEVELOPMENT_FRACTION, DISCOVERY_VALIDATION_END_FRACTION,
     MINIMUM_DISCOVERY_DEVELOPMENT_TRADES, MINIMUM_DISCOVERY_VALIDATION_TRADES,
     MINIMUM_DISCOVERY_HOLDOUT_TRADES,
@@ -102,7 +104,7 @@ def _candidate_specs():
         specs.append({
             "id": f"RSI_REVERSAL_{rsi_level}",
             "family": "RSI_MEAN_REVERSION",
-            "params": {"oversold": rsi_level, "overbought": 100-rsi_level},
+            "params": {"oversold": rsi_level, "overbought": DISCOVERY_RSI_SCALE_MAX-rsi_level},
         })
     for rvol_floor in DISCOVERY_RVOL_FLOORS:
         specs.append({
@@ -187,7 +189,7 @@ def _signal_priority_score(spec, i, rows, f, side):
     score = DISCOVERY_SCORE_BASE
     if family == "EMA_TREND_CROSS":
         alignment = max(Decimal(0), (e9-e21 if side == "LONG" else e21-e9) / volatility)
-        rsi_alignment = max(Decimal(0), (rsi_now-50 if side == "LONG" else 50-rsi_now))
+        rsi_alignment = max(Decimal(0), (rsi_now-DISCOVERY_RSI_TREND_LONG_MIN if side == "LONG" else DISCOVERY_RSI_TREND_SHORT_MAX-rsi_now))
         score += min(DISCOVERY_EMA_ADX_CAP, max(Decimal(0), ax-Decimal(str(params["adx_min"]))) * DISCOVERY_EMA_ADX_SCALE)
         score += min(DISCOVERY_EMA_ALIGNMENT_CAP, alignment * DISCOVERY_EMA_ALIGNMENT_SCALE)
         score += min(DISCOVERY_EMA_RSI_CAP, rsi_alignment * DISCOVERY_EMA_RSI_SCALE)
@@ -266,7 +268,7 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
                 opening = schedule["open_time"]
                 closing = schedule["close_time"]
                 window_open = (datetime.combine(epoch_ist_date(stamp), opening)
-                               + timedelta(minutes=15)).time()
+                               + timedelta(minutes=DISCOVERY_SPECIAL_SESSION_BUFFER_MINUTES)).time()
                 window_close = (datetime.combine(epoch_ist_date(stamp), closing)
                                 - timedelta(minutes=15)).time()
             if not (window_open <= local_time < window_close):
@@ -428,7 +430,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
                 for symbol, rows in period_candles.items() for row in rows
             }
             signals = [row for row in signals
-                       if (row["symbol"], normalize_epoch_seconds(row["timestamp"]) + 300) in available]
+                       if (row["symbol"], normalize_epoch_seconds(row["timestamp"]) + FIVE_MINUTE_INTERVAL_SECONDS) in available]
             metrics, counts = _evaluate_period(
                 period_candles, signals, kwargs, spec["params"]["exit_mode"]
             )
