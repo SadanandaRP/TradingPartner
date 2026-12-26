@@ -567,8 +567,13 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
             # Reserve the execution buffer from the remaining ADR budget too,
             # not only from explicit structural obstacle distances.
             adr_remaining = max(
-                D(0), adr_capacity - session_range_consumed - obstacle_buffer
+                D(0), adr_capacity - expected_consumed - obstacle_buffer
             )
+        reported_adr_buffer = _number(
+            runway_inputs.get("adr_execution_buffer"), "ADR_EXECUTION_BUFFER"
+        )
+        if abs(reported_adr_buffer - obstacle_buffer) > D("0.00000001"):
+            raise ValueError("REPORTED_ADR_EXECUTION_BUFFER_DOES_NOT_MATCH_POLICY")
         forward = ([max(D(0), level - entry - obstacle_buffer) for level in obstacles if level > entry]
                    if side == "LONG" else
                    [max(D(0), entry - level - obstacle_buffer) for level in obstacles if level < entry])
