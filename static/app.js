@@ -1983,6 +1983,7 @@ function renderHistorical(payload){
  const bucketText=Object.entries(excursion.time_in_r_buckets_seconds||{}).map(([k,v])=>(bucketLabels[k]||k)+' '+Math.round(Number(v)/60)+'m').join(' · ')||'—';
  const rows=[
   ['Starting equity',money(bt.starting_equity)],['Ending equity',money(bt.ending_equity)],
+  ['Total estimated costs',money(bt.total_estimated_costs)],['Execution slippage (estimated)',money(bt.total_execution_slippage_cost)],['Itemised charges',money(bt.total_itemised_charges)],
   ['Average MFE / MAE',String(excursion.average_mfe_r??'—')+'R / '+String(excursion.average_mae_r??'—')+'R'],
   ['Average realised R / giveback',String(excursion.average_realised_r??'—')+'R / '+String(excursion.average_profit_given_back_r??'—')+'R'],
   ['Time in R ranges',bucketText],
@@ -2012,7 +2013,12 @@ function renderHistorical(payload){
    const calculatedR=realisedR!==null?realisedR:
     (num(row.estimated_stop_risk)>0&&num(row.net_pnl)!==null?num(row.net_pnl)/num(row.estimated_stop_risk):null);
    const chargeDetail=row.charge_breakdown&&typeof row.charge_breakdown==='object'
-    ?'<details><summary>'+esc(money(row.costs))+'</summary><pre class="mono">'+esc(JSON.stringify(row.charge_breakdown,null,2))+'</pre></details>'
+    ?'<details><summary>'+esc(money(row.costs))+'</summary><pre class="mono">'+esc(JSON.stringify({
+      itemised_charges:row.charge_breakdown,
+      execution_slippage_cost:row.execution_slippage_cost??null,
+      exit_reference_price:row.exit_reference_price??null,
+      actual_exit_price:row.exit??null
+     },null,2))+'</pre></details>'
     :esc(money(row.costs));
    return '<tr data-historical-trade-row="'+tradeRows.indexOf(row)+'"><td><button type="button" class="historical-trade-select" data-historical-trade-index="'+tradeRows.indexOf(row)+'" aria-label="Open '+esc(row.symbol)+' historical trade chart">'+esc(row.symbol)+'</button></td>'
     +'<td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
