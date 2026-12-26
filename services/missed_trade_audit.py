@@ -252,7 +252,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             "session_candles": session_prefix,
             "time_of_day_rvol": time_of_day_relative_volume(
                 prefix, lookback=20, expected_sessions=reference_days,
-                special_sessions=special_sessions,
+                special_sessions=special_sessions, holidays=holidays,
             ),
             "day_open": session_prefix[0]["open"],
             "spread_pct": ".08",
