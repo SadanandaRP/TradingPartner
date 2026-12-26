@@ -1856,7 +1856,7 @@ function renderHistoricalTradeChart(trade,index){
  points.forEach((p,i)=>{
   if(p.ts<entryTs)return;
   stopHistory.forEach(item=>{if(Number(item.timestamp)<=p.ts&&Number.isFinite(Number(item.price)))activeStop=Number(item.price);});
-  stopSegments.push((i===0?'M':'L')+x(i).toFixed(1)+' '+y(activeStop).toFixed(1));
+  stopSegments.push((stopSegments.length===0?'M':'L')+x(i).toFixed(1)+' '+y(activeStop).toFixed(1));
  });
  const stopPath=stopSegments.length?'<path class="historical-chart-stop" d="'+stopSegments.join(' ')+'"/>':'';
  const targetLine=Number.isFinite(target)?'<line class="historical-chart-target" x1="'+left+'" y1="'+y(target).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(target).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(target)-5).toFixed(1)+'">TARGET '+fmt(target)+'</text>':'';
