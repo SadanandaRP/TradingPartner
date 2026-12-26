@@ -1,0 +1,202 @@
+"""Point-in-time historical market regime reconstruction.
+
+This module is historical-only. It reuses the live regime's pure calculation
+function but never reads or writes live quote stores, database state, locks,
+scanner state, or the persisted live regime guard.
+"""
+from collections import Counter
+from decimal import Decimal
+
+from core.time_utils import normalize_epoch_seconds, epoch_ist_date
+from services.market_context import market_regime
+from services.strategy_engine import aggregate_15m
+
+_ALLOWED_ENTRY_REGIMES = {
+    "STRONG_BULLISH", "WEAK_BULLISH", "STRONG_BEARISH", "WEAK_BEARISH",
+}
+
+
+def build_historical_regime_timeline(
+    candles_by_symbol, daily_by_symbol, index_5m, vix_5m
+):
+    """Build regime and two-distinct-15m-bar confirmation at each 5m close.
+
+    Breadth is reconstructed from each symbol's completed 5m close versus its
+    last completed prior-session daily close. The denominator includes every
+    symbol with both observations, including unchanged symbols. This is a
+    documented OHLC proxy for live quote breadth, not a historical quote feed.
+    """
+    index_rows = sorted(
+        list(index_5m or []),
+        key=lambda row: normalize_epoch_seconds(row["timestamp"]),
+    )
+    vix_by_timestamp = {
+        normalize_epoch_seconds(row["timestamp"]): row
+        for row in (vix_5m or [])
+    }
+    symbol_rows_by_timestamp = {}
+    for symbol, rows in (candles_by_symbol or {}).items():
+        symbol_rows_by_timestamp[symbol] = {
+            normalize_epoch_seconds(row["timestamp"]): row for row in rows
+        }
+    daily_rows = {
+        symbol: sorted(rows, key=lambda row: normalize_epoch_seconds(row["timestamp"]))
+        for symbol, rows in (daily_by_symbol or {}).items()
+    }
+    previous_close_cache = {}
+
+    def prior_close(symbol, session_date):
+        key = (symbol, session_date)
+        if key not in previous_close_cache:
+            eligible = [
+                row for row in daily_rows.get(symbol, [])
+                if epoch_ist_date(row["timestamp"]) < session_date
+            ]
+            previous_close_cache[key] = (
+                Decimal(str(eligible[-1]["close"])) if eligible else None
+            )
+        return previous_close_cache[key]
+
+    index_15m_all = aggregate_15m(index_rows) if index_rows else []
+    index_15m_cursor = 0
+    index_15m_prefix = []
+    index_5m_prefix = []
+    timeline = {}
+    diagnostics = {
+        "status": "COMPLETE" if index_rows and vix_by_timestamp else "MISSING_MARKET_HISTORY",
+        "index_5m_rows": len(index_rows),
+        "vix_5m_rows": len(vix_by_timestamp),
+        "timestamps_evaluated": 0,
+        "regime_counts": {},
+        "blocked_reasons": {},
+        "breadth_observations_min": None,
+        "breadth_observations_max": 0,
+        "breadth_basis": "COMPLETED_5M_CLOSE_VS_PRIOR_COMPLETED_DAILY_CLOSE",
+        "quote_data_available": False,
+        "hysteresis_required_distinct_15m_bars": 2,
+    }
+    candidate_regime = None
+    confirmations = 0
+    last_confirmation_bar = None
+    active_session = None
+
+    for index_bar in index_rows:
+        timestamp = normalize_epoch_seconds(index_bar["timestamp"])
+        session_date = epoch_ist_date(timestamp)
+        if session_date != active_session:
+            active_session = session_date
+            candidate_regime = None
+            confirmations = 0
+            last_confirmation_bar = None
+
+        index_5m_prefix.append(index_bar)
+        while index_15m_cursor < len(index_15m_all):
+            completed = index_15m_all[index_15m_cursor]
+            # A 15m candle stamped at its first 5m bucket is complete only
+            # after its third 5m candle has closed.
+            if normalize_epoch_seconds(completed["timestamp"]) + 600 > timestamp:
+                break
+            index_15m_prefix.append(completed)
+            index_15m_cursor += 1
+
+        breadth_up = 0
+        breadth_down = 0
+        breadth_observations = 0
+        for symbol, by_timestamp in symbol_rows_by_timestamp.items():
+            stock_bar = by_timestamp.get(timestamp)
+            if stock_bar is None:
+                continue
+            previous = prior_close(symbol, session_date)
+            if previous is None or previous <= 0:
+                continue
+            close = Decimal(str(stock_bar["close"]))
+            breadth_observations += 1
+            if close > previous:
+                breadth_up += 1
+            elif close < previous:
+                breadth_down += 1
+
+        vix_bar = vix_by_timestamp.get(timestamp)
+        raw = None
+        if vix_bar is not None and breadth_observations:
+            raw = market_regime(
+                index_5m_prefix,
+                index_15m_prefix,
+                vix_bar.get("close"),
+                breadth_up,
+                breadth_down,
+                breadth_observations,
+            )
+
+        current_15m_timestamp = (
+            normalize_epoch_seconds(index_15m_prefix[-1]["timestamp"])
+            if index_15m_prefix else None
+        )
+        if raw is None:
+            raw = {
+                "regime": "ABNORMAL_MARKET",
+                "entries_allowed": False,
+                "reason": "HISTORICAL_VIX_OR_BREADTH_UNAVAILABLE",
+                "classification_reasons": ["HISTORICAL_VIX_OR_BREADTH_UNAVAILABLE"],
+            }
+        elif current_15m_timestamp is not None and current_15m_timestamp != last_confirmation_bar:
+            raw_regime = raw.get("regime")
+            if raw_regime in _ALLOWED_ENTRY_REGIMES and raw.get("entries_allowed") is True:
+                if (
+                    last_confirmation_bar is not None
+                    and current_15m_timestamp - last_confirmation_bar == 900
+                    and candidate_regime == raw_regime
+                ):
+                    confirmations += 1
+                else:
+                    candidate_regime = raw_regime
+                    confirmations = 1
+            else:
+                candidate_regime = None
+                confirmations = 0
+            last_confirmation_bar = current_15m_timestamp
+
+        confirmed = (
+            raw.get("regime") in _ALLOWED_ENTRY_REGIMES
+            and candidate_regime == raw.get("regime")
+            and confirmations >= 2
+        )
+        entry_allowed = raw.get("entries_allowed") is True and confirmed
+        row = {
+            **raw,
+            "timestamp": timestamp,
+            "raw_regime": raw.get("regime"),
+            "confirmed": confirmed,
+            "confirmations": confirmations,
+            "required_confirmations": 2,
+            "entries_allowed": entry_allowed,
+            "breadth_advancers": breadth_up,
+            "breadth_decliners": breadth_down,
+            "breadth_observations": breadth_observations,
+            "vix_observed": vix_bar is not None,
+            "regime_confirmation_bar_timestamp": current_15m_timestamp,
+            "source": "HISTORICAL_COMPLETED_CANDLES",
+        }
+        timeline[timestamp] = row
+        diagnostics["timestamps_evaluated"] += 1
+        regime = str(row.get("regime") or "UNKNOWN")
+        diagnostics["regime_counts"][regime] = diagnostics["regime_counts"].get(regime, 0) + 1
+        if not entry_allowed:
+            reasons = row.get("classification_reasons") or [row.get("reason") or "REGIME_NOT_CONFIRMED"]
+            for reason in reasons:
+                diagnostics["blocked_reasons"][str(reason)] = (
+                    diagnostics["blocked_reasons"].get(str(reason), 0) + 1
+                )
+        diagnostics["breadth_observations_min"] = (
+            breadth_observations if diagnostics["breadth_observations_min"] is None
+            else min(diagnostics["breadth_observations_min"], breadth_observations)
+        )
+        diagnostics["breadth_observations_max"] = max(
+            diagnostics["breadth_observations_max"], breadth_observations
+        )
+
+    if not index_rows or not vix_by_timestamp:
+        diagnostics["status"] = "MISSING_MARKET_HISTORY"
+    elif not timeline:
+        diagnostics["status"] = "EMPTY_MARKET_TIMELINE"
+    return timeline, diagnostics
