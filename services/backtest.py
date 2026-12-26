@@ -530,7 +530,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        proposed_stop_risk=str(proposed_stop_risk),
                        active_stop_risk_cap=str(active_stop_risk_cap))
                 continue
-            position={"symbol":symbol,"side":side,"entry":str(entry),"entry_reference_price":str(raw_open),"entry_execution_slippage_cost":str(abs(entry-raw_open)*Decimal(qty)),"stop":str(stop),
+            position={
+                "symbol":symbol,"side":side,"entry":str(entry),
+                "entry_reference_price":str(raw_open),
+                "entry_execution_slippage_cost":str(abs(entry-raw_open)*Decimal(qty)),
+                "stop":str(stop),
                 "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
                 "tick_size":signal.get("tick_size"),
                 "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
@@ -640,7 +644,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                         "exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
                         "gross_pnl":str(gross),"costs":str(costs),
                         "execution_slippage_cost":str(execution_slippage_cost),
-                    "exit_execution_slippage_cost":str(execution_slippage_cost),
+                        "exit_execution_slippage_cost":str(execution_slippage_cost),
                         "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                         "exit_reason":"TARGET"})
                     open_trades.remove(p)
@@ -698,7 +702,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                             closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_reference_price":str(raw_trailing_exit),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
                                 "gross_pnl":str(gross),"costs":str(costs),
                                 "execution_slippage_cost":str(execution_slippage_cost),
-                    "exit_execution_slippage_cost":str(execution_slippage_cost),
+                                "exit_execution_slippage_cost":str(execution_slippage_cost),
                                 "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                                 "exit_reason":"TRAILING_STOP_SAME_BAR"})
                             open_trades.remove(p)
@@ -816,7 +820,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         (dec(x.get("exit_execution_slippage_cost", x.get("execution_slippage_cost", 0))) for x in closed),
         Decimal(0),
     )
-    total_execution_slippage_cost = total_entry_execution_slippage_cost + total_exit_execution_slippage_cost
+    total_execution_slippage_cost = (
+        total_entry_execution_slippage_cost + total_exit_execution_slippage_cost
+    )
     charge_fields=("brokerage","exchange_transaction_charges","clearing_charges",
                    "sebi_turnover_fee","nse_ipft","stt","stamp_duty","gst")
     charge_breakdown_totals={
