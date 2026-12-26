@@ -14,6 +14,16 @@ from services.strategy_engine import evaluate_setup, aggregate_15m, dec
 from services.market_context import relative_strength_score, time_of_day_relative_volume
 from services.scan_validation import validate_candles, evaluate_two_r_outcome, summarize_two_r_outcomes
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
+from services.historical_replay_policy import (
+    BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
+    DAILY_REGIME_PROXY_CHANGE_PCT, HISTORICAL_SPREAD_ASSUMPTION_PCT,
+    HISTORICAL_TURNOVER_REFERENCE, HISTORICAL_LIQUIDITY_TURNOVER_WEIGHT,
+    HISTORICAL_LIQUIDITY_SPREAD_WEIGHT, REQUIRED_PRIOR_DAILY_SESSIONS,
+    ADR_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
+    INDICATOR_WARMUP_5M_BARS, SESSION_WARMUP_5M_BARS,
+    MINIMUM_15M_CONTEXT_BARS, HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
+    historical_simulation_kwargs,
+)
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -24,12 +34,12 @@ def _daily_before(rows, session_date):
 
 def _daily_context(rows, session_date, holidays=None, special_sessions=None):
     """Return daily context only when the 21 prior NSE sessions are present."""
-    if len(rows) < 21:
+    if len(rows) < REQUIRED_PRIOR_DAILY_SESSIONS:
         return None
     holiday_dates = {str(value) for value in (holidays or set())}
     expected = []
     day = session_date
-    while len(expected) < 21:
+    while len(expected) < REQUIRED_PRIOR_DAILY_SESSIONS:
         day -= timedelta(days=1)
         from services.exchange_calendar import nse_session_schedule
         if nse_session_schedule(day, holidays, special_sessions) is not None:
@@ -38,9 +48,9 @@ def _daily_context(rows, session_date, holidays=None, special_sessions=None):
     actual = [epoch_ist_date(row["timestamp"]) for row in rows[-21:]]
     if actual != expected:
         return None
-    sample = rows[-14:]
+    sample = rows[-ADR_LOOKBACK_SESSIONS:]
     ranges = [dec(x["high"]) - dec(x["low"]) for x in sample]
-    adr = sum(ranges, Decimal(0)) / Decimal(len(ranges))
+    adr = sum(ranges, Decimal(0)) / Decimal(ADR_LOOKBACK_SESSIONS)
     previous = rows[-1]
     return adr, [previous["high"], previous["low"]]
 
@@ -49,7 +59,7 @@ def _same_session(rows, session_date):
     return [x for x in rows if epoch_ist_date(x["timestamp"]) == session_date]
 
 
-def _expected_regular_rvol_sessions(session_date, holidays, special_sessions, count=20):
+def _expected_regular_rvol_sessions(session_date, holidays, special_sessions, count=TIME_OF_DAY_RVOL_SESSIONS):
     """Select comparable regular sessions; special shortened sessions are not RVOL baselines."""
     from services.exchange_calendar import previous_nse_session, nse_session_schedule
     result = []
@@ -115,9 +125,9 @@ def _classify_daily_regime(index_daily):
     old = dec(index_daily[-21]["close"])
     last = dec(index_daily[-1]["close"])
     change = (last / old - 1) * 100 if old > 0 else Decimal(0)
-    if change >= Decimal("1.5"):
+    if change >= DAILY_REGIME_PROXY_CHANGE_PCT:
         return "BULLISH_DAILY_PROXY"
-    if change <= Decimal("-1.5"):
+    if change <= -DAILY_REGIME_PROXY_CHANGE_PCT:
         return "BEARISH_DAILY_PROXY"
     return "SIDEWAYS_DAILY_PROXY"
 
@@ -133,7 +143,7 @@ def _historical_symbol_worker(payload):
 
 
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
-                                   index_daily, *, minimum_score=75, progress_callback=None,
+                                   index_daily, *, minimum_score=BASELINE_SCORE_THRESHOLD, progress_callback=None,
                                    _allow_process_pool=True, evaluation_session_dates=None,
                                    holidays=None, special_sessions=None):
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
@@ -244,7 +254,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         return {"signals": signals, "diagnostics": diagnostics,
                 "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
                 "limitations": [
-                    "Historical bid/ask, L2 depth and executable liquidity are unavailable; the 0.08% maximum spread is used as a conservative score input, not as an observed spread.",
+                    "Historical bid/ask, L2 depth and executable liquidity are unavailable; the configured historical spread assumption is used as a score input, not as an observed spread.",
                     "Historical live breadth, India VIX intraday regime, production regime hysteresis and historical portfolio risk observations are not reconstructed.",
                     "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL filters are evaluated point-in-time, but sector-cap ranking is not replayed as a synchronized cross-sectional rank at every historical bar.",
                     "The replay uses the 75-point baseline threshold; production's weak-regime adaptive 82-point threshold is not historically reconstructed.",
@@ -328,10 +338,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # generate candidate signals or inflate evaluation diagnostics.
             if not is_evaluation_bar:
                 continue
-            if i < 40:
+            if i < INDICATOR_WARMUP_5M_BARS:
                 reject_evaluation_bar("INDICATOR_WARMUP")
                 continue
-            if len(session_rows) < 5:
+            if len(session_rows) < SESSION_WARMUP_5M_BARS:
                 reject_evaluation_bar("SESSION_WARMUP")
                 continue
             context = session_context[session_date]
@@ -370,25 +380,16 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if context is False:
                 reject_evaluation_bar("DAILY_SESSION_CONTEXT_REJECTED")
                 continue
-            if len(prefix15) < 30:
+            if len(prefix15) < MINIMUM_15M_CONTEXT_BARS:
                 reject_evaluation_bar("15M_CONTEXT_WARMUP")
                 continue
             current_close = dec(candle["close"])
             day_range = session_high - session_low
-            if not Decimal("150") <= current_close <= Decimal("3500"):
-                reject_evaluation_bar("PRICE_OUTSIDE_150_3500")
-                continue
-            if context["average_turnover"] < Decimal("50000000"):
-                reject_evaluation_bar("AVERAGE_TURNOVER_BELOW_5CR")
-                continue
-            if context["adr_pct"] < Decimal("1.5"):
-                reject_evaluation_bar("ADR_BELOW_1_5_PERCENT")
-                continue
-            if context["gap_pct"] > max(Decimal("3.5"), Decimal("2") * context["adr_pct"]):
-                reject_evaluation_bar("OPENING_GAP_EXCEEDS_LIMIT")
-                continue
+            # Price, turnover, ADR and opening gap remain point-in-time context.
+            # The live scanner does not apply these four historical-only hard gates;
+            # candidate ranking is reconstructed separately.
             rvol_reference_sessions = _expected_regular_rvol_sessions(
-                session_date, holidays, special_sessions, count=20
+                session_date, holidays, special_sessions, count=TIME_OF_DAY_RVOL_SESSIONS
             )
             tod_rvol = time_of_day_relative_volume(
                 prefix, lookback=20, expected_sessions=rvol_reference_sessions,
@@ -397,10 +398,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if tod_rvol is None:
                 reject_evaluation_bar("TIME_OF_DAY_RVOL_UNAVAILABLE")
                 continue
-            spread = Decimal(".08")
-            turnover_component = min(Decimal(100), context["average_turnover"] / Decimal("50000000") * 100)
-            spread_component = max(Decimal(0), Decimal(100) - spread / Decimal(".08") * 100)
-            liquidity = turnover_component * Decimal(".70") + spread_component * Decimal(".30")
+            spread = HISTORICAL_SPREAD_ASSUMPTION_PCT
+            turnover_component = min(Decimal(100), context["average_turnover"] / HISTORICAL_TURNOVER_REFERENCE * 100)
+            spread_component = max(Decimal(0), Decimal(100) - spread / HISTORICAL_SPREAD_ASSUMPTION_PCT * 100)
+            liquidity = turnover_component * HISTORICAL_LIQUIDITY_TURNOVER_WEIGHT + spread_component * HISTORICAL_LIQUIDITY_SPREAD_WEIGHT
             if is_evaluation_bar:
                 diagnostics["evaluation_setup_evaluations"] += 1
                 diagnostics["evaluation_dispositions"]["SETUP_EVALUATED"] = (
@@ -469,7 +470,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
             "limitations": [
-                "Historical bid/ask, L2 depth and executable liquidity are unavailable; the 0.08% maximum spread is used as a conservative score input, not as an observed spread.",
+                "Historical bid/ask, L2 depth and executable liquidity are unavailable; the configured historical spread assumption is used as a score input, not as an observed spread.",
                 "Historical live breadth, India VIX intraday regime, production regime hysteresis and historical portfolio risk observations are not reconstructed.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL filters are evaluated point-in-time, but sector-cap ranking is not replayed as a synchronized cross-sectional rank at every historical bar.",
                 "The replay uses the 75-point baseline threshold; production's weak-regime adaptive 82-point threshold is not historically reconstructed.",
@@ -497,7 +498,7 @@ def regime_breakdown(trades):
     return result
 
 
-def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share="0.05"):
+def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share=str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT)):
     """Measure +2R-before-initial-stop from next-bar simulated entry, independently of portfolio fills.
 
     Entry is the next completed 5m bar open with adverse entry slippage. The
@@ -565,7 +566,6 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
     sensitivity and does not claim to reconstruct the production weak regime.
     """
     from services.backtest import simulate_trades
-    from services.paper_risk_config import historical_simulation_kwargs
     def replay_progress(info):
         if progress_callback:
             progress_callback({**info, "threshold": 70, "threshold_index": 1,
@@ -574,17 +574,17 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
 
     replay = replay_at_70 or generate_point_in_time_signals(
         candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
-        minimum_score=70, progress_callback=replay_progress)
+        minimum_score=SENSITIVITY_SCORE_THRESHOLDS[0], progress_callback=replay_progress)
     base_signals = replay.get("signals", [])
     runs = {}
-    for threshold_index, threshold in enumerate((70, 75, 80, 82), start=1):
+    for threshold_index, threshold in enumerate(SENSITIVITY_SCORE_THRESHOLDS, start=1):
         if progress_callback:
             progress_callback({"stage": "SENSITIVITY_AND_RECONCILIATION",
                 "threshold": threshold, "threshold_index": threshold_index,
                 "thresholds_total": 4,
                 "detail": f"Simulating threshold {threshold} from cached score results ({threshold_index}/4)"})
         selected = [row for row in base_signals
-                    if dec(row.get("score", 0)) >= Decimal(threshold)]
+                    if dec(row.get("score", 0)) >= Decimal(str(threshold))]
         backtest = simulate_trades(
             candles_by_symbol, selected, **historical_simulation_kwargs(),
             fixed_cost="0", entry_windows=entry_windows)
@@ -617,7 +617,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                 "threshold_results": dict(runs),
                 "detail": f"Completed threshold {threshold} sensitivity ({threshold_index}/4)",
             })
-    return {"baseline_threshold": "75", "thresholds": runs,
+    return {"baseline_threshold": str(BASELINE_SCORE_THRESHOLD), "thresholds": runs,
             "replay_passes": 1,
             "warning": "Sensitivity is diagnostic only. 82 is a score-only threshold, not a reconstructed weak-regime rule. All thresholds use one score-70 point-in-time replay; do not select a threshold from the same sample used to report performance."}
 
