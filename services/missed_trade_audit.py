@@ -152,12 +152,12 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         stamp = normalize_epoch_seconds(row["timestamp"])
         local = epoch_datetime(stamp).astimezone(IST)
         clock = local.time().replace(tzinfo=None)
-        if stamp % 300:
+        if stamp % FIVE_MINUTE_INTERVAL_SECONDS:
             raise ValueError("MISALIGNED_5M_CANDLE_TIMESTAMP")
         schedule = nse_session_schedule(local.date(), holidays, special_sessions)
         if (schedule and schedule["open_time"] <= clock < schedule["close_time"]
                 and (clock.hour * 60 + clock.minute
-                     - (schedule["open_time"].hour * 60 + schedule["open_time"].minute)) % 5 == 0):
+                     - (schedule["open_time"].hour * 60 + schedule["open_time"].minute)) % FIVE_MINUTE_INTERVAL_MINUTES == 0):
             regular_m5.append(row)
         elif clock in {datetime.strptime("15:30", "%H:%M").time(),
                        datetime.strptime("15:35", "%H:%M").time()}:
