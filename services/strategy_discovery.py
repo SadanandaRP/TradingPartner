@@ -194,6 +194,12 @@ def _signal_priority_score(spec, i, rows, f, side):
 
 
 def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates, feature_cache=None):
+    from services.exchange_calendar import load_nse_holidays, nse_session_schedule
+    calendar = load_nse_holidays()
+    if not calendar.get("available"):
+        raise ValueError("VERIFIED_NSE_CALENDAR_REQUIRED_FOR_STRATEGY_DISCOVERY")
+    holidays = calendar.get("holidays") or set()
+    special_sessions = calendar.get("special_sessions") or {}
     signals = []
     skipped = defaultdict(int)
     for symbol, raw_rows in candles_by_symbol.items():
@@ -219,8 +225,23 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
             if epoch_ist_date(stamp).isoformat() not in allowed_dates:
                 continue
             local_time = _session_time(row)
-            if not (datetime.strptime("09:45", "%H:%M").time() <= local_time
-                    < datetime.strptime("14:45", "%H:%M").time()):
+            schedule = nse_session_schedule(epoch_ist_date(stamp), holidays, special_sessions)
+            if schedule is None:
+                skipped["UNVERIFIED_OR_NON_SESSION_DATE"] += 1
+                continue
+            if schedule["kind"] == "REGULAR":
+                window_open = datetime.strptime("09:45", "%H:%M").time()
+                window_close = datetime.strptime("14:45", "%H:%M").time()
+            else:
+                # Short special sessions need a smaller warm-up and end buffer;
+                # keep the first three opening-range bars out of signal generation.
+                opening = schedule["open_time"]
+                closing = schedule["close_time"]
+                window_open = (datetime.combine(epoch_ist_date(stamp), opening)
+                               + __import__("datetime").timedelta(minutes=15)).time()
+                window_close = (datetime.combine(epoch_ist_date(stamp), closing)
+                                - __import__("datetime").timedelta(minutes=15)).time()
+            if not (window_open <= local_time < window_close):
                 continue
             side = _signal_side(spec, i, rows, f)
             if side is None:
