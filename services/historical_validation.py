@@ -66,7 +66,36 @@ def _daily_context(rows, session_date, holidays=None, special_sessions=None):
     ranges = [dec(x["high"]) - dec(x["low"]) for x in sample]
     adr = sum(ranges, Decimal(0)) / Decimal(ADR_LOOKBACK_SESSIONS)
     previous = rows[-1]
-    return adr, [previous["high"], previous["low"]]
+    obstacles = [dec(previous["high"]), dec(previous["low"])]
+    # Mirror the live scanner's confirmed daily swing-level construction.
+    start = max(2, len(rows) - 42)
+    for index in range(start, len(rows) - 2):
+        high = dec(rows[index]["high"])
+        low = dec(rows[index]["low"])
+        left = rows[index - 2:index]
+        right = rows[index + 1:index + 3]
+        if (all(high > dec(item["high"]) for item in left)
+                and all(high >= dec(item["high"]) for item in right)):
+            obstacles.append(high)
+        if (all(low < dec(item["low"]) for item in left)
+                and all(low <= dec(item["low"]) for item in right)):
+            obstacles.append(low)
+    # Only completed weeks before the current session's ISO week are obstacles.
+    current_week = session_date.isocalendar()[:2]
+    weekly = {}
+    for row in rows:
+        row_week = epoch_ist_date(row["timestamp"]).isocalendar()[:2]
+        if row_week >= current_week:
+            continue
+        bucket = weekly.setdefault(row_week, {
+            "high": dec(row["high"]), "low": dec(row["low"]),
+        })
+        bucket["high"] = max(bucket["high"], dec(row["high"]))
+        bucket["low"] = min(bucket["low"], dec(row["low"]))
+    if weekly:
+        completed_week = weekly[max(weekly)]
+        obstacles.extend([completed_week["high"], completed_week["low"]])
+    return adr, list(dict.fromkeys(obstacles))
 
 
 def _same_session(rows, session_date):
@@ -231,6 +260,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "evaluation_bars_seen": 0, "evaluation_setup_evaluations": 0,
                    "setup_status_counts": {}, "setup_failure_counts": {},
                    "independent_validation_failures": {},
+                   "independent_validation_failure_samples": [],
                    "independent_indicator_failures": {},
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
                    "rvol_unavailable_reasons": {},
@@ -527,6 +557,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # the live Candle Store or socket pipeline.
             intraday_obstacle_evidence = confirmed_intraday_structure(prefix, prefix15)
             historical_obstacles = list(context["obstacles"])
+            # The live scanner also includes the current session's completed
+            # high/low. These are derived only from the point-in-time prefix.
+            historical_obstacles.extend([session_high, session_low])
             historical_obstacles.extend(item["price"] for item in intraday_obstacle_evidence)
             result = evaluate_setup(
                 symbol, prefix, prefix15, tick_size=tick, obstacles=historical_obstacles,
@@ -592,6 +625,28 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["independent_validation_failures"][failure_reason] = (
                     diagnostics["independent_validation_failures"].get(failure_reason, 0) + 1
                 )
+                if len(diagnostics["independent_validation_failure_samples"]) < 10:
+                    diagnostics["independent_validation_failure_samples"].append({
+                        "symbol": symbol,
+                        "trigger_timestamp": signal_ts if "signal_ts" in locals() else normalize_epoch_seconds(trigger["timestamp"]),
+                        "failure_reason": failure_reason,
+                        "validator_checks": dict(independent_decision_validation.get("checks") or {}),
+                        "producer_intraday_structure": [
+                            {
+                                "timeframe": str(item.get("timeframe")),
+                                "kind": str(item.get("kind")),
+                                "timestamp": int(item.get("timestamp")),
+                                "price": str(item.get("price")),
+                            }
+                            for item in intraday_obstacle_evidence
+                        ],
+                        "runway_obstacle_prices": [str(value) for value in historical_obstacles],
+                        "reported_runway_constraints": str(result.get("runway_constraints") or {}),
+                        "entry_reference": str(result.get("entry_reference")),
+                        "stop_loss": str(result.get("stop_loss")),
+                        "target_price": str(result.get("target_price")),
+                        "runway_r": str(result.get("runway_r")),
+                    })
                 continue
             signal_ts = normalize_epoch_seconds(trigger["timestamp"])
             signals.append({
@@ -632,6 +687,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "setup_status_counts": dict(diagnostics["setup_status_counts"]),
         "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
         "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
+        "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
         "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
         "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
         "rvol_unavailable_reasons": dict(diagnostics["rvol_unavailable_reasons"]),
