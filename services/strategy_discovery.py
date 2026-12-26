@@ -36,7 +36,8 @@ from services.historical_replay_policy import (
     DISCOVERY_RSI_PENETRATION_CAP, DISCOVERY_RSI_PENETRATION_SCALE,
     DISCOVERY_OPENING_EXTENSION_CAP, DISCOVERY_OPENING_EXTENSION_SCALE,
     DISCOVERY_OPENING_RVOL_CAP, DISCOVERY_OPENING_RVOL_SCALE,
-    FIVE_MINUTE_INTERVAL_SECONDS,
+    FIVE_MINUTE_INTERVAL_SECONDS, DISCOVERY_SPECIAL_SESSION_BUFFER_MINUTES,
+    DISCOVERY_SCORE_QUANTIZATION,
     DISCOVERY_DEVELOPMENT_FRACTION, DISCOVERY_VALIDATION_END_FRACTION,
     MINIMUM_DISCOVERY_DEVELOPMENT_TRADES, MINIMUM_DISCOVERY_VALIDATION_TRADES,
     MINIMUM_DISCOVERY_HOLDOUT_TRADES,
@@ -220,7 +221,7 @@ def _signal_priority_score(spec, i, rows, f, side):
         extension = max(Decimal(0), (close-boundary if side == "LONG" else boundary-close) / volatility)
         score += min(DISCOVERY_OPENING_EXTENSION_CAP, extension * DISCOVERY_OPENING_EXTENSION_SCALE)
         score += min(DISCOVERY_OPENING_RVOL_CAP, rv * DISCOVERY_OPENING_RVOL_SCALE)
-    return max(Decimal(0), min(DISCOVERY_SCORE_MAX, score)).quantize(Decimal(".01"))
+    return max(Decimal(0), min(DISCOVERY_SCORE_MAX, score)).quantize(DISCOVERY_SCORE_QUANTIZATION)
 
 
 def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates, feature_cache=None):
@@ -270,7 +271,7 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
                 window_open = (datetime.combine(epoch_ist_date(stamp), opening)
                                + timedelta(minutes=DISCOVERY_SPECIAL_SESSION_BUFFER_MINUTES)).time()
                 window_close = (datetime.combine(epoch_ist_date(stamp), closing)
-                                - timedelta(minutes=15)).time()
+                                - timedelta(minutes=DISCOVERY_SPECIAL_SESSION_BUFFER_MINUTES)).time()
             if not (window_open <= local_time < window_close):
                 continue
             side = _signal_side(spec, i, rows, f)
