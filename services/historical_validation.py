@@ -398,6 +398,30 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                     session_high - session_low
                     if session_high is not None and session_low is not None else None
                 )
+                # The historical caller supplies the full completed-session
+                # high-low range as the ADR budget consumption measure. The
+                # directional boundary is a separate price limit; do not label
+                # the consumed range as entry-to-boundary distance.
+                adr_boundary_price = inputs.get("adr_boundary_price")
+                adr_consumption_matches_session_range = (
+                    full_session_range is not None and adr_consumed == full_session_range
+                )
+                risk_call_inputs = {
+                    "side": side,
+                    "entry": str(entry),
+                    "pullback_low": str(pullback_low),
+                    "pullback_high": str(pullback_high),
+                    "atr14": str(atr),
+                    "tick_size": str(tick),
+                    "obstacles": [str(value) for value in obstacle_prices],
+                    "adr_abs": str(adr_abs),
+                    "session_range_consumed": (
+                        str(full_session_range) if full_session_range is not None else None
+                    ),
+                    "session_consumed_override": None,
+                    "adr_boundary_override": adr_boundary_price,
+                    "spread_pct": spread_pct,
+                }
                 samples.append({
                     "symbol": symbol,
                     "session_date": datetime.fromtimestamp(trigger_ts, timezone.utc).astimezone(IST).date().isoformat(),
@@ -426,9 +450,13 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                     "full_session_high_low_range": (
                         str(full_session_range) if full_session_range is not None else None
                     ),
-                    "adr_consumption_basis": inputs.get("adr_consumption_basis"),
+                    "adr_consumption_basis": "FULL_SESSION_HIGH_LOW_RANGE",
                     "adr_consumption_measure": "FULL_SESSION_HIGH_LOW_RANGE",
+                    "adr_consumption_matches_session_range": adr_consumption_matches_session_range,
+                    "original_strategy_engine_adr_consumption_label": inputs.get("adr_consumption_basis"),
+                    "adr_boundary_basis": "SESSION_LOW_PLUS_0_85_ADR_FOR_LONG_SESSION_HIGH_MINUS_0_85_ADR_FOR_SHORT",
                     "adr_boundary_calculation": "SESSION_LOW_PLUS_0_85_ADR_FOR_LONG_SESSION_HIGH_MINUS_0_85_ADR_FOR_SHORT",
+                    "risk_call_inputs": risk_call_inputs,
                     "adr_14": str(adr_abs), "adr_consumed_range": str(adr_consumed),
                     "adr_capacity_0_85": str(adr_capacity), "adr_boundary_price": inputs.get("adr_boundary_price"),
                     "adr_runway_after_buffer": str(adr_runway),
@@ -446,8 +474,14 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                     "session_candle_count_at_decision": len(point_in_time_rows),
                     "last_session_candle_timestamp_at_decision": last_session_timestamp,
                     "session_candles_after_decision_excluded": len(session_rows) - len(point_in_time_rows),
-                    "session_candles_used": point_in_time_rows,
-                    "pullback_candles": pullback_rows, "trigger_candle": window.get("trigger_candle"),
+                    # Copy each row so later mutations to source candle
+                    # dictionaries cannot alter already-captured evidence.
+                    "session_candles_used": [dict(row) for row in point_in_time_rows],
+                    "pullback_candles": [dict(row) for row in pullback_rows],
+                    "trigger_candle": (
+                        dict(window["trigger_candle"])
+                        if isinstance(window.get("trigger_candle"), dict) else None
+                    ),
                     "calculation_note": "Stop/1R and available runway are reconstructed from the recorded attempt inputs for diagnosis; no strategy threshold or decision is changed.",
                 })
             except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
