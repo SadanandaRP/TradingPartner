@@ -1140,8 +1140,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "basis":"MONTH_END_MARKED_EQUITY_WITH_CLOSED_TRADE_PNL_SHOWN_SEPARATELY",
         })
         previous_month_end=month_end
-    profitable_months=sum(1 for row in monthly_performance if row["profitable_month"])
-    losing_months=sum(1 for row in monthly_performance if not row["profitable_month"])
+    profitable_months=sum(1 for row in monthly_performance if dec(row["mark_to_market_net_change"])>0)
+    losing_months=sum(1 for row in monthly_performance if dec(row["mark_to_market_net_change"])<0)
+    breakeven_months=sum(1 for row in monthly_performance if dec(row["mark_to_market_net_change"])==0)
 
     generated_signal_count=sum(1 for signal in signals if signal.get("status")=="SIGNAL")
     rejected_signal_count=len(rejected_signals)
@@ -1219,6 +1220,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "monthly_performance":monthly_performance,
       "profitable_months":profitable_months,
       "losing_months":losing_months,
+      "breakeven_months":breakeven_months,
       "risk_adjusted_metrics":{
           "status":risk_adjusted_status,
           "daily_observations":len(daily_returns),

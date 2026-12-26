@@ -2016,7 +2016,7 @@ function renderHistorical(payload){
   ['Time in R ranges',bucketText],
   ['Closed wins / losses / breakeven',String(bt.wins??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)>0).length:0))+' / '+String(bt.losses??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)<0).length:0))+' / '+String(bt.breakeven_trades??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)===0).length:0))],
   ['Mean realised R (complete closed-trade sample)',bt.mean_realised_r===null||bt.mean_realised_r===undefined?'—':Number(bt.mean_realised_r).toFixed(3)+'R'],
-  ['Realised R coverage',String(bt.realised_r_coverage_count??'—')+' / '+String(bt.closed_trades??tradeRows.length)],
+  ['Realised R coverage',String(bt.realised_r_coverage_count??'—')+' / '+String(bt.closed_trades??(Array.isArray(bt.trades)?bt.trades.length:0))],
   ['Average winning / losing R',(bt.average_winning_realised_r==null?'—':Number(bt.average_winning_realised_r).toFixed(3)+'R')+' / '+(bt.average_losing_realised_r==null?'—':Number(bt.average_losing_realised_r).toFixed(3)+'R')],
   ['Payoff ratio (average winning R / absolute losing R)',bt.payoff_ratio_r==null?'—':Number(bt.payoff_ratio_r).toFixed(3)],
   ['Win rate',pct(bt.win_rate_pct)],['Profit factor',String(bt.profit_factor??'—')],
@@ -2059,7 +2059,7 @@ function renderHistorical(payload){
   :'<tr><td colspan="8" class="empty-cell">'+(haveBacktest?'No daily marked-equity observations were available for monthly aggregation.':'Waiting for trade simulation.')+'</td></tr>';
  const monthlySummary=$('historical-monthly-summary');
  if(monthlySummary)monthlySummary.textContent=haveBacktest
-  ?String(bt.profitable_months??0)+' profitable month(s) · '+String(bt.losing_months??0)+' non-profitable month(s) · '+monthlyRows.length+' observed month(s). Monthly return uses month-end marked equity; closed-trade net P&L is reported separately by exit month.'
+  ?String(bt.profitable_months??0)+' profitable month(s) · '+String(bt.losing_months??0)+' losing month(s) · '+String(bt.breakeven_months??0)+' breakeven month(s) · '+monthlyRows.length+' observed month(s). Monthly return uses month-end marked equity; closed-trade net P&L is reported separately by exit month.'
   :'Monthly performance will be available after trade simulation completes.';
  const unresolvedRows=Array.isArray(bt.unresolved_positions)?bt.unresolved_positions:(Array.isArray(bt.unresolved_overnight)?bt.unresolved_overnight:[]);
  const rejectedRows=Array.isArray(bt.rejected_signals)?bt.rejected_signals:[];
