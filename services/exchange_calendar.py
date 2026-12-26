@@ -43,8 +43,9 @@ def _parse_special_sessions(raw):
             open_minutes = opening.hour * 60 + opening.minute
             close_minutes = closing.hour * 60 + closing.minute
             duration = close_minutes - open_minutes
-            if duration <= 0 or duration % BAR_MINUTES:
-                raise ValueError("special session duration must be a positive multiple of five minutes")
+            if (duration <= 0 or duration % BAR_MINUTES
+                    or open_minutes % BAR_MINUTES or close_minutes % BAR_MINUTES):
+                raise ValueError("special session boundaries and duration must align to five-minute bars")
             entry.update({
                 "open_time": opening.isoformat(timespec="minutes"),
                 "close_time": closing.isoformat(timespec="minutes"),
