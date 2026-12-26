@@ -515,6 +515,11 @@ def _run_job(job_id, symbols):
                 raise MarketDataUnavailable("DAILY_HISTORY_NOT_AVAILABLE_AFTER_BOUNDED_RETRY")
             intraday = fetch_strategy_history(symbol, "5", 20, now=now, budget_wait_seconds=5.5)
             replay_tasks.append((symbol, daily, intraday, master["tick_sizes"][symbol], now))
+        except InterruptedError:
+            # The REST adapter's cancellation callback uses this only when
+            # application shutdown is requested; do not misclassify it as a
+            # symbol-level history failure.
+            pass
         except (MarketDataUnavailable, ValueError, TypeError, KeyError) as exc:
             reason = str(exc)[:220]
             with _LOCK:
