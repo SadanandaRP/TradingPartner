@@ -830,6 +830,14 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 session_range_consumed,spread_pct,
                 session_consumed_override=session_consumed_override,
                 adr_boundary_override=adr_boundary_override)
+            adr_capacity_for_attempt = D("0.85") * dec(adr_abs)
+            adr_runway_before_obstacles = (
+                max(D(0), dec(adr_boundary_override) - entry)
+                if adr_boundary_override is not None and side == "LONG" else
+                max(D(0), entry - dec(adr_boundary_override))
+                if adr_boundary_override is not None and side == "SHORT" else
+                max(D(0), adr_capacity_for_attempt - consumed)
+            )
             attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14_value),
                 "stop_distance_policy":"STRUCTURAL_STOP_ATR_FLOOR_0_45_PERCENT_MINIMUM_1_50_PERCENT_MAXIMUM",
                 "day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,
@@ -837,8 +845,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 "session_range_consumed_full":str(session_range_consumed),
                 "adr_consumed_range":str(consumed),
                 "adr_consumption_basis":"ENTRY_TO_DIRECTIONAL_ADR_BOUNDARY" if adr_boundary_override is not None else ("DIRECTIONAL_SESSION_EXTREME_FROM_OPEN" if session_consumed_override is not None else "FULL_SESSION_HIGH_LOW_RANGE"),
-                "adr_capacity":str(D("0.85")*dec(adr_abs)),
-                "adr_runway_before_obstacles":str(max(D(0),D("0.85")*dec(adr_abs)-consumed)),
+                "adr_capacity":str(adr_capacity_for_attempt),
+                "adr_boundary_price":str(adr_boundary_override) if adr_boundary_override is not None else None,
+                "adr_runway_before_obstacles":str(adr_runway_before_obstacles),
                 "adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
             if not levels:
                 attempt["rejection_stage"]="STOP_RUNWAY"; attempt["rejection_reason"]=level_failure
@@ -887,7 +896,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     "obstacles":[str(x) for x in obstacles],
                     "intraday_obstacle_evidence":list(obstacle_evidence or []),
                     "travel_basis":"DIRECTIONAL_FROM_SESSION_OPEN_DIAGNOSTIC_ONLY",
-                    "adr_basis":"14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_MINUS_CURRENT_SESSION_HIGH_LOW",
+                    "adr_basis":"14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_PROJECTED_FROM_SESSION_OPEN_TO_DIRECTIONAL_BOUNDARY",
                     "obstacle_buffer_basis":"MAX_ONE_TICK_OR_OBSERVED_FULL_SPREAD",
                 }})
         diagnostics["window_records"].append(window_record)
