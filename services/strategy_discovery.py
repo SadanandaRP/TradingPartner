@@ -520,7 +520,17 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
             "No candidate is validated for adoption. Incomplete or unknown universe coverage prevents a robustness claim; treat subset rankings as exploratory."
         ),
         "method": "PREFIX_ONLY_COMPLETED_5M_FEATURES_CHRONOLOGICAL_60_20_20",
+        "simulation_assumptions": {
+            "max_concurrent_positions": None,
+            "maximum_daily_losses": None,
+            "portfolio_capacity_governance": "DISABLED_FOR_INDEPENDENT_CANDIDATE_RESEARCH",
+            "interpretation": (
+                "Candidate metrics isolate signal and exit behaviour; they do not "
+                "represent deployable portfolio results under live slot or daily-loss limits."
+            ),
+        },
         "limitations": [
+            "Independent discovery simulations deliberately omit max concurrent positions and maximum daily-loss entry halts. Candidate metrics are not portfolio-capacity or live-governance performance estimates.",
             "This is an independent research signal generator, not a replica of the production scanner.",
             "Only five interpretable intraday strategy families and a small declared parameter grid are searched; it is not an exhaustive search of all possible strategies.",
             "Historical bid/ask spread, depth, queue position, intraday VIX/breadth, and broker-specific fills are unavailable.",
