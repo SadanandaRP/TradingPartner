@@ -488,7 +488,9 @@ def _run():
         )
         baseline_signals = [
             row for row in replay_at_70["signals"]
-            if Decimal(str(row.get("score", 0))) >= Decimal(str(BASELINE_SCORE_THRESHOLD))
+            if Decimal(str(row.get("score", 0))) >= Decimal(
+                str(row.get("minimum_score_required", BASELINE_SCORE_THRESHOLD))
+            )
         ]
         replay = {
             **replay_at_70,
