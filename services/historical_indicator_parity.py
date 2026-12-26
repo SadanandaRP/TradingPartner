@@ -13,9 +13,11 @@ from services.scan_validation import (
     _reference_vwap,
     _reference_adx,
 )
-
-INDICATOR_PARITY_ABSOLUTE_TOLERANCE = Decimal("0.00000001")
-INDICATOR_PARITY_RELATIVE_TOLERANCE = Decimal("0.0000000001")
+from services.historical_replay_policy import (
+    STRATEGY_EMA_PERIOD, STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD,
+    STRATEGY_RVOL_PERIOD, INDICATOR_PARITYINDICATOR_PARITY_ABSOLUTE_TOLERANCE,
+    INDICATOR_PARITYINDICATOR_PARITY_RELATIVE_TOLERANCE,
+)
 
 
 def verify_historical_indicators(candles_5m, candles_15m, strategy_indicators):
