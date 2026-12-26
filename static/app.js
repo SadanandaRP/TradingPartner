@@ -2336,7 +2336,7 @@ function renderHistorical(payload){
  const invalidTimestampRows=Object.entries(sessionFilter.invalid_by_symbol||{}).map(([symbol,count])=>symbol+' '+count).join(', ');
  const filterNote='NSE session data filter (evaluation + warm-up): '+String(sessionFilter.accepted_candles??'—')+' accepted · '+excluded+' non-session candles excluded · '+invalidExcluded+' invalid/misaligned timestamp rows excluded'+(misalignedRows?' · misaligned: '+misalignedRows:'')+(invalidTimestampRows?' · invalid timestamps: '+invalidTimestampRows:'')+(sessionFilter.excluded_by_symbol&&Object.keys(sessionFilter.excluded_by_symbol).length?' · affected symbols: '+Object.keys(sessionFilter.excluded_by_symbol).join(', '):'')+'.';
  const coverage=result.history_coverage||{};
- const niftyCoverage=coverage.nifty_intraday_5m_coverage||{},vixCoverage=coverage.india_vix_intraday_5m_coverage||{};
+ const niftyCoverage=coverage.nifty_intraday_5m_coverage||{},niftyWarmupCoverage=coverage.nifty_intraday_5m_warmup_coverage||{},vixCoverage=coverage.india_vix_intraday_5m_coverage||{};
  const chunkPolicy=coverage.provider_chunk_policy||{};
  const dailyBySymbol=coverage.daily_history_coverage_by_symbol||{};
  const intradayBySymbol=coverage.intraday_5m_by_symbol||{};
@@ -2373,7 +2373,8 @@ function renderHistorical(payload){
  ];
  const marketRows=[
   ['NIFTY daily context',coverage.nifty_daily_context_status||'UNKNOWN',coverage.nifty_daily_sessions_available??'—','Daily context required; failure blocks historical regime context.'],
-  ['NIFTY 5M context',coverage.nifty_intraday_5m_status||'UNKNOWN',niftyCoverage.observed_candles??'—', 'Missing or invalid expected NIFTY timestamps block the replay.'],
+  ['NIFTY 5M warm-up',niftyWarmupCoverage.status||'NOT_REPORTED',niftyWarmupCoverage.observed_candles??'—','Prior NIFTY bars seed regime indicators; incomplete warm-up blocks all regime decisions.'],
+  ['NIFTY 5M evaluation',coverage.nifty_intraday_5m_status||'UNKNOWN',niftyCoverage.observed_candles??'—', 'Missing or invalid expected NIFTY timestamps block the replay.'],
   ['India VIX 5M context',coverage.india_vix_intraday_5m_status||'UNKNOWN',vixCoverage.observed_candles??'—','Unavailable VIX observations fail closed for affected regime decisions; inspect reported failures.']
  ];
  const duplicateKnown=coverage.duplicate_diagnostics_complete===true;
@@ -2396,7 +2397,7 @@ function renderHistorical(payload){
   const rvolReasons=diag.rvol_unavailable_reasons||{};
   const rvolUnavailableCount=hasRvolDiagnostics?Object.values(rvolReasons).reduce((sum,value)=>sum+(Number(value)||0),0):null;
   const rvolReasonText=hasRvolDiagnostics?(Object.entries(rvolReasons).map(([reason,count])=>reason.replaceAll('_',' ')+' '+count).join(' · ')||'No RVOL-unavailable evaluation bars reported.'):'Not recorded by this report version.';
-  const intradayWarmupText='Intraday 5M warm-up fetched: '+intradayWarmupStart+' → '+intradayWarmupEnd+' ('+String(coverage.intraday_5m_warmup_calendar_days??chunkPolicy.intraday_warmup_calendar_days??'—')+' calendar days). RVOL requires '+String(coverage.intraday_rvol_reference_sessions_required??20)+' prior regular sessions; NIFTY regime context requires '+String(coverage.minimum_nifty_15m_context_bars??30)+' completed 15M bars. Warm-up candles initialise indicators only and are excluded from the selected evaluation period. RVOL unavailable: '+(rvolUnavailableCount===null?'—':rvolUnavailableCount)+' bars · '+rvolReasonText;
+  const intradayWarmupText='Intraday 5M warm-up fetched: '+intradayWarmupStart+' → '+intradayWarmupEnd+' ('+String(coverage.intraday_5m_warmup_calendar_days??chunkPolicy.intraday_warmup_calendar_days??'—')+' calendar days). NIFTY warm-up coverage: '+String(niftyWarmupCoverage.status||'NOT_REPORTED')+' · '+String(niftyWarmupCoverage.observed_candles??'—')+'/'+String(niftyWarmupCoverage.expected_candles??'—')+' candles · '+String(niftyWarmupCoverage.missing_candles??'—')+' missing. RVOL requires '+String(coverage.intraday_rvol_reference_sessions_required??20)+' prior regular sessions; NIFTY regime context requires '+String(coverage.minimum_nifty_15m_context_bars??30)+' completed 15M bars. Warm-up candles initialise indicators only and are excluded from the selected evaluation period. RVOL unavailable: '+(rvolUnavailableCount===null?'—':rvolUnavailableCount)+' bars · '+rvolReasonText;
   const failureHtml=failureRows.length?'<div class="table-scroll"><table class="wide-table"><thead><tr><th>SERIES</th><th>SYMBOL</th><th>REASON</th><th>IMPACT</th></tr></thead><tbody>'+failureRows.map(x=>'<tr><td>'+esc(x.kind)+'</td><td>'+esc(x.symbol)+'</td><td>'+esc(x.reason)+'</td><td>'+esc(x.impact)+'</td></tr>').join('')+'</tbody></table></div>':'<p class="scanner-panel-copy">No explicit history retrieval or replay-exclusion failures were reported.</p>';
   const symbolHtml=coverageRows?'<div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>DAILY COVERAGE</th><th>5M COVERAGE</th><th>REPLAY STATUS</th><th>ISSUES</th></tr></thead><tbody>'+coverageRows+'</tbody></table></div>':'<p class="scanner-panel-copy">Per-symbol coverage has not been published.</p>';
   const sampleHtml=(title,rows,render)=>rows.length?'<h4>'+esc(title)+'</h4><ul class="research-limitations">'+rows.map(render).map(x=>'<li>'+x+'</li>').join('')+'</ul>':'';
