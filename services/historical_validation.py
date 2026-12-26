@@ -135,7 +135,7 @@ def _historical_symbol_worker(payload):
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
                                    index_daily, *, minimum_score=75, progress_callback=None,
                                    _allow_process_pool=True, evaluation_session_dates=None,
-                                   holidays=None):
+                                   holidays=None, special_sessions=None):
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
 
     Historical spread/depth, live breadth, VIX and production regime are not
