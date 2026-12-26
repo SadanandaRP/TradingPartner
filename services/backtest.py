@@ -479,8 +479,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             net_stop_risk, modeled_stop_fill, _ = _historical_stop_risk(
                 entry,stop,qty,side,tick,fixed,slippage
             )
+            target_exit_reference = (
+                max(target,raw_open) if side=="LONG" else min(target,raw_open)
+            )
             target_exit_fill = _round_historical_protective_stop(
-                target-slippage if side=="LONG" else target+slippage,
+                target_exit_reference-slippage if side=="LONG" else target_exit_reference+slippage,
                 tick,side,
             )
             target_exit_gross = (
