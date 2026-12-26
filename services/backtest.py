@@ -996,8 +996,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         mark_to_market_net_profit/dec(starting_equity)*Decimal(100)
         if dec(starting_equity)>0 else None
     )
+    # Numerator and denominator use the same marked-to-market basis.
     recovery_factor=(
-        realised_net_profit/max_drawdown_amount
+        mark_to_market_net_profit/max_drawdown_amount
         if max_drawdown_amount>0 else None
     )
 
@@ -1049,16 +1050,19 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         bar_losses=sum(1 for trade in bar_trades if dec(trade.get("net_pnl",0))<0)
         bar_nonlosses=len(bar_trades)-bar_losses
         bar_nonwins=len(bar_trades)-bar_wins
+        # For the loss-streak upper bound, assume any wins/breakevens in this
+        # bar occurred before its losses. For the win-streak upper bound,
+        # independently assume losses/breakevens occurred before its wins.
+        if bar_nonlosses:
+            current_loss_streak=0
         if bar_losses:
             current_loss_streak+=bar_losses
             max_consecutive_losses=max(max_consecutive_losses,current_loss_streak)
-        if bar_nonlosses:
-            current_loss_streak=0
+        if bar_nonwins:
+            current_win_streak=0
         if bar_wins:
             current_win_streak+=bar_wins
             max_consecutive_wins=max(max_consecutive_wins,current_win_streak)
-        if bar_nonwins:
-            current_win_streak=0
 
     # Daily risk-adjusted metrics use one final marked-equity observation per
     # actual NSE session; no synthetic missing sessions or returns are added.
@@ -1230,6 +1234,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
           "sharpe_ratio":str(sharpe_ratio) if sharpe_ratio is not None else None,
           "sortino_ratio":str(sortino_ratio) if sortino_ratio is not None else None,
           "return_basis":"DAILY_MARKED_TO_MARKET_EQUITY_RETURNS",
+          "risk_free_rate_assumption":"ZERO",
+          "sortino_target_return_assumption":"ZERO",
       },
       "expectancy_on_estimated_stop_risk":str(expectancy_on_estimated_stop_risk),
       "stop_exits":stop_exits,"trailing_stop_exits":trailing_stop_exits,

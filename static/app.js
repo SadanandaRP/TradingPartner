@@ -1978,7 +1978,7 @@ function renderHistorical(payload){
   const emptyTables=[
    ['historical-outcomes',2],['historical-monthly-performance',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',14],
    ['historical-rejected-ledger',9],['historical-signal-funnel',2],['historical-trade-ledger',16],['historical-regimes',5],['historical-sensitivity',5],
-   ['historical-enhancement',6],['strategy-discovery-table',9],['historical-scanner-trades',6]
+   ['historical-enhancement',8],['strategy-discovery-table',11],['historical-scanner-trades',6]
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
   state.selectedHistoricalTradeIndex=null;
@@ -2030,7 +2030,7 @@ function renderHistorical(payload){
   ['Maximum consecutive wins / losses',String(bt.max_consecutive_wins??'—')+' / '+String(bt.max_consecutive_losses??'—')],
   ['Average / median holding time',bt.average_holding_minutes==null?'—':Number(bt.average_holding_minutes).toFixed(1)+' / '+(bt.median_holding_minutes==null?'—':Number(bt.median_holding_minutes).toFixed(1))+' min'],
   ['Estimated costs / gross profitable trade P&L',bt.estimated_cost_consumption_pct_of_gross_profit==null?'—':pct(bt.estimated_cost_consumption_pct_of_gross_profit)],
-  ['Annualised Sharpe / Sortino',String(bt.risk_adjusted_metrics?.sharpe_ratio??'—')+' / '+String(bt.risk_adjusted_metrics?.sortino_ratio??'—')+' · '+String(bt.risk_adjusted_metrics?.daily_observations??0)+' sessions'],
+  ['Annualised Sharpe / Sortino (zero risk-free / target return)',String(bt.risk_adjusted_metrics?.sharpe_ratio??'—')+' / '+String(bt.risk_adjusted_metrics?.sortino_ratio??'—')+' · '+String(bt.risk_adjusted_metrics?.daily_observations??0)+' sessions'],
   ['Risk-adjusted metric status',String(bt.risk_adjusted_metrics?.status??'NOT AVAILABLE')+' · minimum '+String(bt.risk_adjusted_metrics?.minimum_daily_observations??'—')+' daily observations'],
   ['Stop / target / EOD exits',String(bt.stop_exits??0)+' / '+String(bt.target_exits??0)+' / '+String(bt.eod_exits??0)],
   ['Unresolved at end',String(bt.open_at_end??0)],['Rejected signals',String((bt.rejected_signals||[]).length)],
@@ -2048,7 +2048,7 @@ function renderHistorical(payload){
    ['PROFIT FACTOR',String(bt.profit_factor??'—'),'Net winning P&L divided by net losing P&L'],
    ['WIN RATE',pct(bt.win_rate_pct),'Based on closed-trade net P&L'],
    ['MAX DRAWDOWN',pct(bt.max_drawdown_pct),money(bt.max_drawdown_amount)+' peak-to-trough'],
-   ['RECOVERY FACTOR',bt.recovery_factor==null?'—':Number(bt.recovery_factor).toFixed(3),'Realised net profit divided by max drawdown'],
+   ['RECOVERY FACTOR',bt.recovery_factor==null?'—':Number(bt.recovery_factor).toFixed(3),'Mark-to-market net profit divided by mark-to-market max drawdown'],
    ['RETURN ON CAPITAL',bt.realised_return_on_starting_capital_pct==null?'—':pct(bt.realised_return_on_starting_capital_pct),'Realised return on replay starting equity']
   ];
   scorecard.innerHTML=cards.map(([label,value,note])=>'<div class="historical-outcome-card"><span class="label">'+esc(label)+'</span><b class="value">'+esc(value)+'</b><span class="note">'+esc(note)+'</span></div>').join('');

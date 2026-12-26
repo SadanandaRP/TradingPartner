@@ -749,6 +749,28 @@ def _run():
             fixed_cost="0",
         )
         _check_research_window()
+        coverage_partial = bool(
+            history_failures["daily"] or history_failures["intraday_5m"]
+            or coverage_gap_symbols or replay.get("diagnostics", {}).get("symbols_skipped", {})
+            or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"]
+            or index_intraday_coverage.get("missing_candles", 0) > 0
+            or vix_intraday_coverage.get("missing_candles", 0) > 0
+            or valid_intraday_symbols != len(symbols)
+            or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
+        )
+        if coverage_partial:
+            risk_adjusted = dict(backtest.get("risk_adjusted_metrics") or {})
+            risk_adjusted.update({
+                "status": "BLOCKED_INCOMPLETE_HISTORY",
+                "sharpe_ratio": None,
+                "sortino_ratio": None,
+                "blocked_by_history_coverage": True,
+                "warning": (
+                    "Risk-adjusted ratios are withheld because one or more expected "
+                    "symbols or market-context history series are incomplete."
+                ),
+            })
+            backtest["risk_adjusted_metrics"] = risk_adjusted
         regime = regime_breakdown(backtest.get("trades", []))
         # Publish the primary replay immediately. Optional diagnostics must not
         # hide valid baseline trades/P&L if a sensitivity scenario fails.
@@ -1033,15 +1055,6 @@ def _run():
             paper_comparison=paper_compare,
         )
         replay_skipped_symbols = replay.get("diagnostics", {}).get("symbols_skipped", {})
-        coverage_partial = bool(
-            history_failures["daily"] or history_failures["intraday_5m"]
-            or coverage_gap_symbols or replay_skipped_symbols
-            or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"]
-            or index_intraday_coverage.get("missing_candles", 0) > 0
-            or vix_intraday_coverage.get("missing_candles", 0) > 0
-            or valid_intraday_symbols != len(symbols)
-            or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
-        )
         sensitivity["history_coverage_status"] = "PARTIAL" if coverage_partial else "COMPLETE"
         if coverage_partial:
             sensitivity["warning"] += (
