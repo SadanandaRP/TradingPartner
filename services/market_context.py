@@ -88,7 +88,7 @@ def _session_volume_prefixes(rows, session_open_time=time(9, 15)):
 
 def time_of_day_relative_volume_diagnostic(
     candles, *, lookback=20, current_cumulative_volume=None, current_timestamp=None,
-    expected_sessions=None, special_sessions=None,
+    expected_sessions=None, special_sessions=None, holidays=None,
 ):
     """Return strict same-time RVOL using a verified live cumulative-volume anchor.
 
@@ -130,8 +130,8 @@ def time_of_day_relative_volume_diagnostic(
         current_minutes = current_clock.hour * 60 + current_clock.minute
         from services.exchange_calendar import nse_session_schedule
         current_schedule = nse_session_schedule(
-            current_local.date(), special_sessions=special_sessions
-        ) if special_sessions is not None else None
+            current_local.date(), holidays, special_sessions
+        ) if special_sessions is not None or holidays is not None else None
         current_open = current_schedule["open_time"] if current_schedule else time(9, 15)
         current_close = current_schedule["close_time"] if current_schedule else time(15, 30)
         start_minutes = current_open.hour * 60 + current_open.minute
@@ -167,7 +167,9 @@ def time_of_day_relative_volume_diagnostic(
                             "reason": "INVALID_REFERENCE_SESSION_BAR_TIMESTAMP",
                             "timestamp": stamp,
                         }
-                    schedule = nse_session_schedule(day, special_sessions=special_sessions) if special_sessions is not None else None
+                    schedule = nse_session_schedule(day, holidays, special_sessions) if special_sessions is not None or holidays is not None else None
+                    if (special_sessions is not None or holidays is not None) and schedule is None:
+                        return None, {"reason": "DATE_IS_NOT_A_VERIFIED_NSE_SESSION"}
                     session_open_time = schedule["open_time"] if schedule else time(9, 15)
                     session_close_time = schedule["close_time"] if schedule else time(15, 30)
                     if session_open_time <= clock < session_close_time:
@@ -313,11 +315,11 @@ def time_of_day_relative_volume_diagnostic(
 
 
 def time_of_day_relative_volume(candles, *, lookback=20, expected_sessions=None,
-                                special_sessions=None):
+                                special_sessions=None, holidays=None):
     """Strict RVOL value wrapper; callers may supply verified NSE sessions."""
     return time_of_day_relative_volume_diagnostic(
         candles, lookback=lookback, expected_sessions=expected_sessions,
-        special_sessions=special_sessions
+        special_sessions=special_sessions, holidays=holidays
     )["value"]
 
 def breadth_percentage(advancers,decliners,observations=None):
