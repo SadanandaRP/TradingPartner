@@ -886,7 +886,7 @@ def _run():
             and Decimal(str(row["win_rate_pct"])) > Decimal(str(baseline_win_rate))
         ]
         comparable.sort(
-            key=lambda item: Decimal(str(item[1].get("average_net_r") or "-999")),
+            key=lambda item: Decimal(str(item[1]["average_net_r"])),
             reverse=True,
         )
         best_threshold, best_threshold_metrics = comparable[0] if comparable else (None, None)
