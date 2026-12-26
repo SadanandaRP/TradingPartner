@@ -546,29 +546,40 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         if reported_consumed != expected_consumed:
             raise ValueError("REPORTED_ADR_CONSUMPTION_DOES_NOT_MATCH_COMPLETED_SESSION_CANDLES")
         adr_capacity = D("0.85") * adr_abs
+        reported_boundary = runway_inputs.get("adr_boundary_price")
         if historical_runway_policy:
             # Historical replay has no bid/ask or depth. Spread stays unknown,
             # so enforce exactly one instrument tick for obstacles and ADR.
             obstacle_buffer = tick
-            if session_range_consumed >= adr_capacity:
+            expected_boundary = (
+                session_low + adr_capacity if side == "LONG"
+                else session_high - adr_capacity
+            )
+            if reported_boundary is None or _number(
+                reported_boundary, "ADR_BOUNDARY_PRICE"
+            ) != expected_boundary:
+                raise ValueError("HISTORICAL_ADR_BOUNDARY_DOES_NOT_MATCH_SESSION_RANGE_BUDGET")
+            expected_budget_exhausted = expected_consumed >= adr_capacity
+            if expected_budget_exhausted:
                 adr_remaining = D(0)
             else:
-                adr_boundary = (
-                    session_low + adr_capacity if side == "LONG"
-                    else session_high - adr_capacity
-                )
                 raw_adr_runway = (
-                    max(D(0), adr_boundary - entry) if side == "LONG"
-                    else max(D(0), entry - adr_boundary)
+                    max(D(0), expected_boundary - entry) if side == "LONG"
+                    else max(D(0), entry - expected_boundary)
                 )
                 adr_remaining = max(D(0), raw_adr_runway - obstacle_buffer)
         else:
+            if reported_boundary is not None:
+                raise ValueError("ADR_BOUNDARY_OVERRIDE_NOT_ALLOWED_OUTSIDE_HISTORICAL_POLICY")
+            expected_budget_exhausted = False
             obstacle_buffer = max(tick, entry * spread_pct / D(100))
             # Reserve the execution buffer from the remaining ADR budget too,
             # not only from explicit structural obstacle distances.
             adr_remaining = max(
                 D(0), adr_capacity - expected_consumed - obstacle_buffer
             )
+        if runway_inputs.get("adr_budget_exhausted") is not expected_budget_exhausted:
+            raise ValueError("ADR_BUDGET_EXHAUSTION_FLAG_MISMATCH")
         reported_adr_buffer = _number(
             runway_inputs.get("adr_execution_buffer"), "ADR_EXECUTION_BUFFER"
         )
