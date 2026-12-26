@@ -240,7 +240,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         day_high = high if day_high is None else max(day_high, high)
         day_low = low if day_low is None else min(day_low, low)
         if len(prefix) >= FIVE_MINUTE_BARS_PER_15M:
-            prefix15.extend(aggregate_15m(prefix[-3:]))
+            prefix15.extend(aggregate_15m(prefix[-FIVE_MINUTE_BARS_PER_15M:]))
         if (len(prefix) < INDICATOR_WARMUP_5M_BARS
                 or len(prefix15) < MINIMUM_15M_CONTEXT_BARS
                 or len(session_prefix) < SESSION_WARMUP_5M_BARS):
