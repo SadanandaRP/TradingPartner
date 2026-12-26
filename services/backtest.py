@@ -265,7 +265,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         # Symbol is a deterministic tie-breaker when scores are equal/missing.
         for signal in sorted(
             by_time.get(ts, []),
-            key=lambda row: (-dec(row.get("score", 0)), str(row.get("symbol", ""))),
+            key=lambda row: (-dec(row.get("score") or 0), str(row.get("symbol", ""))),
         ):
             if unresolved_overnight:
                 reject(signal,"UNRESOLVED_PRIOR_SESSION_POSITION")
