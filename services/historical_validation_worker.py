@@ -773,7 +773,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 },
                 "history_request_calendar_days": requested_calendar_days,
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
-                "intraday_5m_request_start": intraday_history_start_date.isoformat(),
                 "intraday_5m_coverage_end": local_date.isoformat(),
                 "evaluation_session_days": len(evaluation_sessions),
                 "evaluation_session_policy": "ALL_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD",
@@ -1030,6 +1029,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             or vix_intraday_coverage.get("missing_candles", 0) > 0
             or valid_intraday_symbols != len(symbols)
             or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
+            or bool(replay.get("diagnostics", {}).get("rvol_unavailable_reasons"))
         )
         if coverage_partial:
             risk_adjusted = dict(backtest.get("risk_adjusted_metrics") or {})
@@ -1391,7 +1391,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 },
                 "history_request_calendar_days": requested_calendar_days,
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
-                "intraday_5m_request_start": intraday_history_start_date.isoformat(),
                 "intraday_5m_coverage_end": local_date.isoformat(),
                 "evaluation_session_days": len(evaluation_sessions),
                 "evaluation_session_policy": "ALL_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD",
@@ -1413,6 +1412,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "intraday_5m_expected_candles": sum(x["expected_candles"] for x in intraday_5m_coverage.values()),
                 "intraday_5m_observed_candles": sum(x["observed_candles"] for x in intraday_5m_coverage.values()),
                 "intraday_5m_missing_candles": sum(x["missing_candles"] for x in intraday_5m_coverage.values()),
+                "rvol_unavailable_reasons": dict(replay.get("diagnostics", {}).get("rvol_unavailable_reasons", {})),
                 "intraday_5m_coverage_status": ("PARTIAL" if history_failures["intraday_5m"] else
                                                 "GAPS_DETECTED" if coverage_gap_symbols else "COMPLETE"),
                 "daily_failures": history_failures["daily"],
@@ -1447,6 +1447,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                                or vix_intraday_coverage.get("missing_candles", 0) > 0
                                or coverage_gap_symbols or replay.get("diagnostics", {}).get("symbols_skipped")
                                or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
+                               or bool(replay.get("diagnostics", {}).get("rvol_unavailable_reasons"))
                            ) else "COMPLETE"),
             },
             "point_in_time_replay": replay,
