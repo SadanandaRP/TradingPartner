@@ -49,6 +49,7 @@ MINIMUM_BREADTH_OBSERVATIONS = 20
 DEFAULT_HISTORICAL_REPLAY_PERIOD = "1M"
 HISTORICAL_REPLAY_PERIOD_MONTHS = {"1M": 1, "3M": 3, "6M": 6, "1Y": 12}
 DAILY_HISTORY_WARMUP_CALENDAR_DAYS = 60
+INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS = 60
 FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS = 98
 FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS = 364
 HISTORY_REQUEST_CALENDAR_DAYS = 72  # legacy default-window compatibility
@@ -212,6 +213,7 @@ def historical_policy_snapshot():
         "default_historical_replay_period": DEFAULT_HISTORICAL_REPLAY_PERIOD,
         "historical_replay_period_months": dict(HISTORICAL_REPLAY_PERIOD_MONTHS),
         "daily_history_warmup_calendar_days": DAILY_HISTORY_WARMUP_CALENDAR_DAYS,
+        "intraday_history_warmup_calendar_days": INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
         "fyers_intraday_request_max_calendar_days": FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
         "fyers_daily_request_max_calendar_days": FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
         "legacy_default_history_request_calendar_days": HISTORY_REQUEST_CALENDAR_DAYS,
