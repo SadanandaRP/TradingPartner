@@ -831,6 +831,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 minimum_score=decision_validation_score,
                 tick_size=tick,
                 candles_15m=prefix15,
+                historical_runway_policy=True,
             )
             directional_side_valid = (
                 runway_side in {"LONG", "SHORT"}
