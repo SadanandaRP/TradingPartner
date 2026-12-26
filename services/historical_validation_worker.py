@@ -1185,22 +1185,47 @@ def _run():
         }
         trades = backtest.get("trades", [])
         from services.validation import validate_outcomes
-        r_multiples = [
-            str(x.get("realised_r"))
-            for x in trades if x.get("realised_r") is not None
-        ]
+        r_multiples = []
+        invalid_realised_r_count = 0
+        for trade in trades:
+            raw_r = trade.get("realised_r")
+            if raw_r is None:
+                continue
+            try:
+                parsed_r = Decimal(str(raw_r))
+                if not parsed_r.is_finite():
+                    invalid_realised_r_count += 1
+                    continue
+                r_multiples.append(str(parsed_r))
+            except (TypeError, ValueError, ArithmeticError):
+                invalid_realised_r_count += 1
+        missing_realised_r_count = len(trades) - len(r_multiples) - invalid_realised_r_count
         result["outcome_validation"] = (
             {"status": "BLOCKED_INCOMPLETE_HISTORY", "trades": len(r_multiples),
              "reason": "Outcome inference is blocked because the replay did not have complete symbol and history coverage.",
              "warning": "No bootstrap confidence interval or expected-shortfall inference is presented for incomplete history."}
             if coverage_partial else
+            {"status": "BLOCKED_INVALID_R_DATA", "trades": len(r_multiples),
+             "closed_trades": len(trades), "invalid_realised_r": invalid_realised_r_count,
+             "warning": "Outcome inference is blocked because one or more closed trades have invalid realised-R values."}
+            if invalid_realised_r_count else
+            {"status": "BLOCKED_INCOMPLETE_R_COVERAGE", "trades": len(r_multiples),
+             "closed_trades": len(trades), "missing_realised_r": missing_realised_r_count,
+             "warning": "Outcome inference is blocked because not every closed trade has realised-R evidence."}
+            if missing_realised_r_count else
             validate_outcomes(r_multiples, bootstrap_samples=OUTCOME_BOOTSTRAP_SAMPLES)
             if len(r_multiples) >= MINIMUM_OUTCOME_SAMPLE_TRADES else {
                 "status": "INSUFFICIENT_SAMPLE", "trades": len(r_multiples),
                 "minimum_required": MINIMUM_OUTCOME_SAMPLE_TRADES,
             }
         )
-        if len(trades) >= MINIMUM_WALK_FORWARD_TRADES and not coverage_partial:
+        if not coverage_partial and (invalid_realised_r_count or missing_realised_r_count):
+            result["walk_forward"] = {
+                "status": "BLOCKED_INVALID_R_DATA" if invalid_realised_r_count else "BLOCKED_INCOMPLETE_R_COVERAGE",
+                "trades_available": len(r_multiples), "closed_trades": len(trades),
+                "reason": "Chronological validation requires finite realised-R evidence for every closed trade.",
+            }
+        elif len(r_multiples) >= MINIMUM_WALK_FORWARD_TRADES and not coverage_partial:
             from services.walk_forward import chronological_validation
             wf_rows = [{
                 "timestamp": x.get("exit_timestamp"),

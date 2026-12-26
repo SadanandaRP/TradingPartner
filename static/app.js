@@ -1978,8 +1978,8 @@ function renderHistorical(payload){
   const wfNote=$('historical-walk-forward-note');if(wfNote)wfNote.textContent='Fold-level metrics and the untouched chronological holdout will appear when validation completes.';
   const emptyTables=[
    ['historical-outcomes',2],['historical-monthly-performance',8],['historical-walk-forward-folds',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',14],
-   ['historical-rejected-ledger',9],['historical-signal-funnel',2],['historical-trade-ledger',16],['historical-regimes',5],['historical-sensitivity',5],
-   ['historical-enhancement',8],['strategy-discovery-table',11],['historical-scanner-trades',6]
+   ['historical-rejected-ledger',9],['historical-signal-funnel',2],['historical-trade-ledger',16],['historical-regimes',5],['historical-sensitivity',7],
+   ['historical-enhancement',8],['strategy-discovery-table',18],['historical-scanner-trades',6]
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
   state.selectedHistoricalTradeIndex=null;
@@ -2012,7 +2012,7 @@ function renderHistorical(payload){
  const rows=[
   ['Starting equity',money(bt.starting_equity)],['Ending realised equity',money(bt.ending_equity)],['Ending equity (mark-to-market)',money(bt.ending_equity_mark_to_market)],['Ending unrealised net P&L',money(bt.ending_unrealized_net_pnl)],
   ['Closed-trade estimated costs',money(bt.total_estimated_costs)],['Entry slippage (embedded in fill)',money(bt.total_entry_execution_slippage_cost)],['Closed-trade exit slippage',money(bt.total_exit_execution_slippage_cost)],['Total execution slippage impact',money(bt.total_execution_slippage_cost)],['Itemised charges (included in closed-trade costs)',money(bt.total_itemised_charges)],
-  ['Average MFE / MAE',String(excursion.average_mfe_r??'—')+'R / '+String(excursion.average_mae_r??'—')+'R'],
+  ['Average MFE / MAE (OHLC-extreme estimate)',String(excursion.average_mfe_r??'—')+'R / '+String(excursion.average_mae_r??'—')+'R'],
   ['Average realised R / giveback',String(excursion.average_realised_r??'—')+'R / '+String(excursion.average_profit_given_back_r??'—')+'R'],
   ['Time in R ranges',bucketText],
   ['Closed wins / losses / breakeven',String(bt.wins??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)>0).length:0))+' / '+String(bt.losses??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)<0).length:0))+' / '+String(bt.breakeven_trades??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)===0).length:0))],
@@ -2026,10 +2026,10 @@ function renderHistorical(payload){
   ['Average win / loss',money(bt.average_win_net)+' / '+money(bt.average_loss_net)],
   ['Return on starting capital (realised)',bt.realised_return_on_starting_capital_pct==null?'—':pct(bt.realised_return_on_starting_capital_pct)],
   ['Return on starting capital (mark-to-market)',bt.mark_to_market_return_on_starting_capital_pct==null?'—':pct(bt.mark_to_market_return_on_starting_capital_pct)],
-  ['Maximum drawdown (amount / %)',money(bt.max_drawdown_amount)+' / '+pct(bt.max_drawdown_pct)],
-  ['Recovery factor (realised net profit / max drawdown)',bt.recovery_factor==null?'—':Number(bt.recovery_factor).toFixed(3)],
-  ['Maximum consecutive wins / losses',String(bt.max_consecutive_wins??'—')+' / '+String(bt.max_consecutive_losses??'—')],
-  ['Average / median holding time',bt.average_holding_minutes==null?'—':Number(bt.average_holding_minutes).toFixed(1)+' / '+(bt.median_holding_minutes==null?'—':Number(bt.median_holding_minutes).toFixed(1))+' min'],
+  ['Maximum drawdown (5m close marks; amount / %)',money(bt.max_drawdown_amount)+' / '+pct(bt.max_drawdown_pct)],
+  ['Recovery factor (MTM net profit / 5m close max drawdown)',bt.recovery_factor==null?'—':Number(bt.recovery_factor).toFixed(3)],
+  ['Maximum consecutive wins / losses (same-bar upper bound)',String(bt.max_consecutive_wins??'—')+' / '+String(bt.max_consecutive_losses??'—')],
+  ['Average / median holding time (bar-end upper bound)',bt.average_holding_minutes==null?'—':Number(bt.average_holding_minutes).toFixed(1)+' / '+(bt.median_holding_minutes==null?'—':Number(bt.median_holding_minutes).toFixed(1))+' min · up to '+String(bt.holding_duration_uncertainty_minutes??5)+' min intrabar uncertainty'],
   ['Estimated costs / gross profitable trade P&L',bt.estimated_cost_consumption_pct_of_gross_profit==null?'—':pct(bt.estimated_cost_consumption_pct_of_gross_profit)],
   ['Annualised Sharpe / Sortino (zero risk-free / target return)',String(bt.risk_adjusted_metrics?.sharpe_ratio??'—')+' / '+String(bt.risk_adjusted_metrics?.sortino_ratio??'—')+' · '+String(bt.risk_adjusted_metrics?.daily_observations??0)+' sessions'],
   ['Risk-adjusted metric status',String(bt.risk_adjusted_metrics?.status??'NOT AVAILABLE')+' · minimum '+String(bt.risk_adjusted_metrics?.minimum_daily_observations??'—')+' daily observations'],
@@ -2037,7 +2037,11 @@ function renderHistorical(payload){
   ['Unresolved at end',String(bt.open_at_end??0)],['Rejected signals',String((bt.rejected_signals||[]).length)],
   ['Outcome bootstrap',String(result.outcome_validation?.status||'NOT RUN')+' · '+String(result.outcome_validation?.trades??0)+' trades'],
   ['Bootstrap expectancy 95% CI',Array.isArray(result.outcome_validation?.bootstrap_expectancy_95pct)?result.outcome_validation.bootstrap_expectancy_95pct.join(' to ')+' R':'—'],
+  ['Historical 97.5% VaR',String(result.outcome_validation?.historical_var_97_5_r??'—')+' R'],
   ['Historical 97.5% expected shortfall',String(result.outcome_validation?.historical_expected_shortfall_97_5_r??'—')+' R'],
+  ['Ruin scenario assumptions',result.outcome_validation?.ruin_scenario
+    ?String(result.outcome_validation.ruin_scenario.trades)+' trades · '+String(result.outcome_validation.ruin_scenario.risk_fraction_per_trade)+' risk/trade · '+String(result.outcome_validation.ruin_scenario.capital_floor)+' capital floor · fixed-fraction IID scenario'
+    :'—'],
   ['Simulated 250-trade ruin probability',pct(result.outcome_validation?.simulated_250_trade_ruin_probability_pct)]
  ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
  const tradeRows=Array.isArray(bt.trades)?bt.trades:[];
@@ -2048,8 +2052,8 @@ function renderHistorical(payload){
    ['NET EXPECTANCY / TRADE',money(bt.expectancy_net_per_trade),'Average net ₹ per closed trade after estimated costs'],
    ['PROFIT FACTOR',String(bt.profit_factor??'—'),'Net winning P&L divided by net losing P&L'],
    ['WIN RATE',pct(bt.win_rate_pct),'Based on closed-trade net P&L'],
-   ['MAX DRAWDOWN',pct(bt.max_drawdown_pct),money(bt.max_drawdown_amount)+' peak-to-trough'],
-   ['RECOVERY FACTOR',bt.recovery_factor==null?'—':Number(bt.recovery_factor).toFixed(3),'Mark-to-market net profit divided by mark-to-market max drawdown'],
+   ['MAX DRAWDOWN',pct(bt.max_drawdown_pct),money(bt.max_drawdown_amount)+' · completed 5m close marks; intrabar DD unknown'],
+   ['RECOVERY FACTOR',bt.recovery_factor==null?'—':Number(bt.recovery_factor).toFixed(3),'Mark-to-market net profit divided by 5m close max drawdown'],
    ['RETURN ON CAPITAL',bt.realised_return_on_starting_capital_pct==null?'—':pct(bt.realised_return_on_starting_capital_pct),'Realised return on replay starting equity']
   ];
   scorecard.innerHTML=cards.map(([label,value,note])=>'<div class="historical-outcome-card"><span class="label">'+esc(label)+'</span><b class="value">'+esc(value)+'</b><span class="note">'+esc(note)+'</span></div>').join('');
@@ -2193,7 +2197,7 @@ function renderHistorical(payload){
  const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
  if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">'+esc(runStatus==='ERROR'?'Not available: historical trade simulation failed.':'Waiting for trade simulation.')+'</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
  const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{};
- if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.profit_factor??'—')+'</td></tr>').join(''): '<tr><td colspan="5" class="empty-cell">'+(runStatus==='ERROR'?'Not available: historical validation stopped before sensitivity.':result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
+ if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.average_net_r==null?'—':Number(x.average_net_r).toFixed(3)+'R')+'</td><td>'+esc(x.profit_factor??'—')+'</td><td>'+esc(pct(x.max_drawdown_pct))+'</td></tr>').join(''): '<tr><td colspan="7" class="empty-cell">'+(runStatus==='ERROR'?'Not available: historical validation stopped before sensitivity.':result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
  const enhancement=result.existing_strategy_enhancement||{};
  const enhancementReady=availableSections.has('existing_strategy_enhancement')||!result.is_partial;
  set('historical-enhancement-summary',enhancementReady
@@ -2225,11 +2229,13 @@ function renderHistorical(payload){
    const dev=row.development||{},val=row.validation||{},hold=row.locked_holdout||{};
    return '<tr><td>'+esc(row.development_rank??'—')+'</td><td>'+esc(String(row.family||'').replaceAll('_',' '))+'</td>'
     +'<td class="mono">'+esc(JSON.stringify(row.parameters||{}))+'</td><td>'+esc(dev.trades??0)+'</td>'
-    +'<td>'+esc(pct(dev.win_rate_pct))+'</td><td>'+esc(dev.average_net_r===null||dev.average_net_r===undefined?'—':dev.average_net_r+' R')+'</td>'
-    +'<td>'+esc(pct(val.win_rate_pct))+'</td><td>'+esc(val.average_net_r===null||val.average_net_r===undefined?'—':val.average_net_r+' R')+'</td>'
-    +'<td>'+esc(pct(hold.win_rate_pct))+'</td><td>'+esc(hold.average_net_r===null||hold.average_net_r===undefined?'—':hold.average_net_r+' R')+'</td>'
-    +'<td>'+esc(hold.trades??0)+'</td></tr>';
-  }).join(''):'<tr><td colspan="11" class="empty-cell">'+(discoveryReady?'No candidates met the development sample requirement.':'Waiting for independent strategy discovery.')+'</td></tr>';
+    +'<td>'+esc(pct(dev.win_rate_pct))+'</td><td>'+esc(dev.average_net_r==null?'—':dev.average_net_r+' R')+'</td>'
+    +'<td>'+esc(dev.profit_factor??'—')+'</td><td>'+esc(pct(dev.max_drawdown_pct))+'</td>'
+    +'<td>'+esc(val.trades??0)+'</td><td>'+esc(pct(val.win_rate_pct))+'</td><td>'+esc(val.average_net_r==null?'—':val.average_net_r+' R')+'</td>'
+    +'<td>'+esc(val.profit_factor??'—')+'</td><td>'+esc(pct(val.max_drawdown_pct))+'</td>'
+    +'<td>'+esc(hold.trades??0)+'</td><td>'+esc(pct(hold.win_rate_pct))+'</td><td>'+esc(hold.average_net_r==null?'—':hold.average_net_r+' R')+'</td>'
+    +'<td>'+esc(hold.profit_factor??'—')+'</td><td>'+esc(pct(hold.max_drawdown_pct))+'</td></tr>';
+  }).join(''):'<tr><td colspan="18" class="empty-cell">'+(discoveryReady?'No candidates met the development sample requirement.':'Waiting for independent strategy discovery.')+'</td></tr>';
  }
  const haveReconciliation=availableSections.has('scanner_reconciliation')||!result.is_partial;
  const compare=result.paper_comparison||{};
@@ -2266,6 +2272,7 @@ function renderHistorical(payload){
   :'Walk-forward: '+wfStatus+' · '+(wf.total_trades??wf.trades_available??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0)+(wf.locked_holdout?.expectancy_r!==undefined?' · holdout expectancy '+wf.locked_holdout.expectancy_r+' R · PF '+wf.locked_holdout.profit_factor:''));
  const wfBody=$('historical-walk-forward-folds');
  const wfNote=$('historical-walk-forward-note');
+ if(wfNote&&wfReady&&wf.status==='CHRONOLOGICAL_RESEARCH_ONLY')wfNote.textContent='Fixed strategy evaluated on chronological exit-time slices; no per-fold parameter re-optimisation is performed. Same-exit-bar groups stay intact, but overlapping trade holding windows are not purged.';
  if(wfBody){
   const foldRows=Array.isArray(wf.folds)?wf.folds:[];
   const renderWfRow=(label,period,count,metrics,embargo)=>'<tr><td>'+esc(label)+'</td><td>'+esc(period)+'</td><td>'+esc(count??'—')+'</td><td>'+esc(metrics?.expectancy_r==null?'—':Number(metrics.expectancy_r).toFixed(3)+'R')+'</td><td>'+esc(metrics?.win_rate_pct==null?'—':pct(metrics.win_rate_pct))+'</td><td>'+esc(metrics?.profit_factor??'—')+'</td><td>'+esc(Array.isArray(metrics?.bootstrap_expectancy_95pct)?metrics.bootstrap_expectancy_95pct.map(x=>Number(x).toFixed(3)).join(' to ')+'R':'—')+'</td><td>'+esc(embargo??'—')+'</td></tr>';
