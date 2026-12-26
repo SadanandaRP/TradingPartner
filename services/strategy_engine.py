@@ -310,7 +310,13 @@ def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,
     if one_r>maximum_distance:
         return None,"STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM"
     levels=[dec(x) for x in obstacles]
-    obstacle_buffer=max(ts,e*spread/D(100))
+    # The ADR boundary override is the historical-only path: historical
+    # bid/ask and spread are unavailable, so enforce exactly one tick even
+    # if a caller accidentally supplies spread_pct.
+    obstacle_buffer=(
+        ts if adr_boundary_override is not None
+        else max(ts,e*spread/D(100))
+    )
     forward=[max(D(0),x-e-obstacle_buffer) for x in levels if x>e] if side=="LONG" else [max(D(0),e-x-obstacle_buffer) for x in levels if x<e]
     adr_capacity=D("0.85")*adr
     adr_budget_exhausted=(
@@ -325,13 +331,13 @@ def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,
                 max(D(0),boundary-e) if side=="LONG"
                 else max(D(0),e-boundary)
             )
-            # Apply the same conservative spread/tick buffer to the historical
-            # total-range boundary as to structural obstacles. Do not count an
-            # unexecutable boundary touch as available runway.
+            # Historical ADR-boundary runway uses the enforced one-tick
+            # buffer, matching the obstacle calculation above.
             adr_runway=max(D(0),raw_adr_runway-obstacle_buffer)
     else:
-        # Preserve the established non-override path (including live callers).
-        adr_runway=max(D(0),adr_capacity-consumed)
+        # The remaining ADR budget is also an executable runway constraint;
+        # reserve the same spread/tick buffer used for structural obstacles.
+        adr_runway=max(D(0),adr_capacity-consumed-obstacle_buffer)
     runway=min(min(forward),adr_runway) if forward else adr_runway
     if runway<=0 or runway/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
     # The signal target is the maximum conservatively available runway; 2R is
