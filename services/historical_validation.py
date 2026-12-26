@@ -22,7 +22,7 @@ def _daily_before(rows, session_date):
     return [x for x in rows if epoch_ist_date(x["timestamp"]) < session_date]
 
 
-def _daily_context(rows, session_date, holidays=None):
+def _daily_context(rows, session_date, holidays=None, special_sessions=None):
     """Return daily context only when the 21 prior NSE sessions are present."""
     if len(rows) < 21:
         return None
@@ -31,7 +31,8 @@ def _daily_context(rows, session_date, holidays=None):
     day = session_date
     while len(expected) < 21:
         day -= timedelta(days=1)
-        if day.weekday() < 5 and day.isoformat() not in holiday_dates:
+        from services.exchange_calendar import nse_session_schedule
+        if nse_session_schedule(day, holidays, special_sessions) is not None:
             expected.append(day)
     expected.reverse()
     actual = [epoch_ist_date(row["timestamp"]) for row in rows[-21:]]
@@ -110,11 +111,12 @@ def _classify_daily_regime(index_daily):
 
 def _historical_symbol_worker(payload):
     """Process-isolated replay for one symbol; returns data only."""
-    symbol, candles, daily, tick_size, index_daily, minimum_score, evaluation_dates, holidays = payload
+    symbol, candles, daily, tick_size, index_daily, minimum_score, evaluation_dates, holidays, special_sessions = payload
     return generate_point_in_time_signals(
         {symbol: candles}, {symbol: daily}, {symbol: tick_size}, index_daily,
         minimum_score=minimum_score, progress_callback=None, _allow_process_pool=False,
-        evaluation_session_dates=evaluation_dates, holidays=holidays)
+        evaluation_session_dates=evaluation_dates, holidays=holidays,
+        special_sessions=special_sessions)
 
 
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
@@ -151,7 +153,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         items = list(candles_by_symbol.items())
         tasks = [(symbol, raw5, daily_by_symbol.get(symbol, []),
                   tick_sizes.get(symbol), index_daily, minimum_score, evaluation_dates,
-                  set(holidays or []))
+                  set(holidays or []), dict(special_sessions or {}))
                  for symbol, raw5 in items]
         completed = 0
         combined = []
@@ -179,7 +181,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
                 minimum_score=minimum_score, progress_callback=progress_callback,
                 _allow_process_pool=False, evaluation_session_dates=evaluation_dates,
-                holidays=holidays)
+                holidays=holidays, special_sessions=special_sessions)
             fallback["diagnostics"]["process_pool_fallback"] = {
                 "used": True, "error_type": type(exc).__name__,
                 "error": str(exc)[:240],
@@ -322,7 +324,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             context = session_context[session_date]
             if context is None:
                 prior_daily = _daily_before(daily, session_date)
-                daily_context = _daily_context(prior_daily, session_date, holidays=holidays)
+                daily_context = _daily_context(prior_daily, session_date, holidays=holidays,
+                                               special_sessions=special_sessions)
                 if daily_context is None:
                     session_context[session_date] = False
                     reject_evaluation_bar("DAILY_CONTEXT_UNAVAILABLE")
@@ -371,7 +374,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if context["gap_pct"] > max(Decimal("3.5"), Decimal("2") * context["adr_pct"]):
                 reject_evaluation_bar("OPENING_GAP_EXCEEDS_LIMIT")
                 continue
-            tod_rvol = time_of_day_relative_volume(prefix, lookback=20)
+            tod_rvol = time_of_day_relative_volume(
+                prefix, lookback=20, special_sessions=special_sessions
+            )
             if tod_rvol is None:
                 reject_evaluation_bar("TIME_OF_DAY_RVOL_UNAVAILABLE")
                 continue
