@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id);
-const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,dataFeedQuality:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set(),snapshotMeta:{},historicalTradeChartMode:'full',historicalTradeChartVisibleBars:1,historicalTradeChartPlaying:false,historicalTradeChartSpeed:1,historicalTradeChartTimer:null};
+const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,dataFeedQuality:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set(),snapshotMeta:{},historicalTradeChartMode:'full',historicalTradeChartVisibleBars:1,historicalTradeChartPlaying:false,historicalTradeChartSpeed:4,historicalTradeChartTimer:null};
 const panelRequestSeq={datafeed:0,journal:0};
 const pages={
  overview:['Portfolio overview','Account and market status'],
@@ -1867,8 +1867,8 @@ function renderHistoricalTradeChart(trade,index){
  }
  const entryTs=Number(trade.entry_timestamp),exitTs=Number(trade.exit_timestamp);
  const points=candles.map((c,i)=>({c,i,ts:Number(c.timestamp),o:Number(c.open),h:Number(c.high),l:Number(c.low),cl:Number(c.close)}))
-  .filter(p=>Number.isFinite(p.ts)&&[p.o,p.h,p.l,p.cl].every(Number.isFinite)&&p.h>=Math.max(p.o,p.cl)&&p.l<=Math.min(p.o,p.cl));
- if(!points.length){host.innerHTML='<div class="empty-cell">No valid OHLC candles are available for this trade.</div>';return;}
+  .filter(p=>Number.isFinite(p.ts)&&[p.o,p.h,p.l,p.cl].every(Number.isFinite)&&p.h>=Math.max(p.o,p.cl)&&p.l<=Math.min(p.o,p.cl)).sort((a,b)=>a.ts-b.ts);
+ if(!points.length){stopHistoricalTradePlayback();host.innerHTML='<div class="empty-cell">No valid OHLC candles are available for this trade.</div>';return;}
  const nearest=ts=>{let best=0,distance=Infinity;points.forEach((p,i)=>{const d=Math.abs(p.ts-ts);if(d<distance){distance=d;best=i;}});return best;};
  const entryIndex=nearest(entryTs),exitIndex=nearest(exitTs);
  const fullMode=state.historicalTradeChartMode!=='playback';
@@ -1952,6 +1952,7 @@ function renderHistorical(payload){
  const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.historical_validation_allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Validation running…':windowBlocked?'Research unavailable':'Run historical validation ↗';historicalButton.title=windowBlocked?'The research service is currently unavailable.':'';}
  const result=payload?.result;
  if(!result){
+  stopHistoricalTradePlayback();
   ['historical-signals','historical-trades','historical-pnl','historical-drawdown','historical-journal',
    'historical-paper-compare','historical-scanner-summary','historical-walk-forward'].forEach(id=>set(id,'—'));
   const emptyTables=[
