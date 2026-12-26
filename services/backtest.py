@@ -260,7 +260,13 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
                     "exit_reason":"EOD_SQUARE_OFF"})
                 open_trades.remove(p)
-        for signal in by_time.get(ts,[]):
+        # When simultaneous symbols compete for limited portfolio slots,
+        # allocate by the point-in-time signal score, not alphabetical symbol order.
+        # Symbol is a deterministic tie-breaker when scores are equal/missing.
+        for signal in sorted(
+            by_time.get(ts, []),
+            key=lambda row: (-dec(row.get("score", 0)), str(row.get("symbol", ""))),
+        ):
             if unresolved_overnight:
                 reject(signal,"UNRESOLVED_PRIOR_SESSION_POSITION")
                 continue
