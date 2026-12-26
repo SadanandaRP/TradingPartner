@@ -27,6 +27,12 @@ ADR_LOOKBACK_SESSIONS = 14
 TURNOVER_LOOKBACK_SESSIONS = 20
 TIME_OF_DAY_RVOL_SESSIONS = 20
 INDICATOR_WARMUP_5M_BARS = 40
+STRATEGY_EMA_PERIOD = 20
+STRATEGY_ATR_PERIOD = 14
+STRATEGY_ADX_PERIOD = 14
+STRATEGY_RVOL_PERIOD = 20
+INDICATOR_PARITY_ABSOLUTE_TOLERANCE = Decimal("0.00000001")
+INDICATOR_PARITY_RELATIVE_TOLERANCE = Decimal("0.0000000001")
 SESSION_WARMUP_5M_BARS = 5
 MINIMUM_15M_CONTEXT_BARS = 30
 MINIMUM_BREADTH_OBSERVATIONS = 20
@@ -147,6 +153,10 @@ def historical_policy_snapshot():
         "turnover_lookback_sessions": TURNOVER_LOOKBACK_SESSIONS,
         "time_of_day_rvol_sessions": TIME_OF_DAY_RVOL_SESSIONS,
         "indicator_warmup_5m_bars": INDICATOR_WARMUP_5M_BARS,
+        "strategy_ema_period": STRATEGY_EMA_PERIOD,
+        "strategy_atr_period": STRATEGY_ATR_PERIOD,
+        "strategy_adx_period": STRATEGY_ADX_PERIOD,
+        "strategy_rvol_period": STRATEGY_RVOL_PERIOD,
         "session_warmup_5m_bars": SESSION_WARMUP_5M_BARS,
         "minimum_15m_context_bars": MINIMUM_15M_CONTEXT_BARS,
         "minimum_breadth_observations": MINIMUM_BREADTH_OBSERVATIONS,
