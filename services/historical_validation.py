@@ -25,7 +25,7 @@ from services.historical_replay_policy import (
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
     INDICATOR_WARMUP_5M_BARS, SESSION_WARMUP_5M_BARS,
     MINIMUM_15M_CONTEXT_BARS, FIVE_MINUTE_BARS_PER_15M,
-    FIVE_MINUTE_INTERVAL_SECONDS, RELATIVE_STRENGTH_LONG_LOOKBACK,
+    FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES, RELATIVE_STRENGTH_LONG_LOOKBACK,
     RELATIVE_STRENGTH_SHORT_LOOKBACK, PROGRESS_BAR_REPORT_INTERVAL,
     HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
     historical_simulation_kwargs,
@@ -101,7 +101,7 @@ def filter_nse_session_candles(candles_by_symbol, holidays, special_sessions=Non
                 and schedule["open_time"] <= clock
                 and clock < schedule["close_time"]
                 and (clock.hour * 60 + clock.minute
-                     - (schedule["open_time"].hour * 60 + schedule["open_time"].minute)) % 5 == 0
+                     - (schedule["open_time"].hour * 60 + schedule["open_time"].minute)) % FIVE_MINUTE_INTERVAL_MINUTES == 0
             )
             diagnostics["input_candles"] += 1
             if not in_session:
