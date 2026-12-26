@@ -1801,6 +1801,72 @@ function formatReportTimestamp(value){
  if(Number.isNaN(date.getTime()))return'—';
  return new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(date)+' IST';
 }
+function renderHistoricalTradeChart(trade,index){
+ const host=$('historical-trade-chart');
+ const title=$('historical-trade-chart-title');
+ const meta=$('historical-trade-chart-meta');
+ const badge=$('historical-trade-chart-status');
+ if(!host)return;
+ if(!trade){
+  if(title)title.textContent='Select a completed trade';
+  if(meta)meta.textContent='Choose a row in the historical replay ledger.';
+  if(badge)badge.textContent='NO TRADE SELECTED';
+  host.innerHTML='<div class="empty-cell">No closed replay trade is selected.</div>';
+  return;
+ }
+ const candles=Array.isArray(trade.chart_candles)?trade.chart_candles:[];
+ if(!candles.length){
+  if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'');
+  if(meta)meta.textContent='The ledger is available, but this report does not contain the candle series required to draw its chart. Run a new historical replay to generate chart data.';
+  if(badge)badge.textContent='CANDLE DATA UNAVAILABLE';
+  host.innerHTML='<div class="empty-cell">Historical candle data is unavailable for this trade.</div>';
+  return;
+ }
+ const entryTs=Number(trade.entry_timestamp),exitTs=Number(trade.exit_timestamp);
+ const points=candles.map((c,i)=>({c,i,ts:Number(c.timestamp),o:Number(c.open),h:Number(c.high),l:Number(c.low),cl:Number(c.close)}))
+  .filter(p=>Number.isFinite(p.ts)&&[p.o,p.h,p.l,p.cl].every(Number.isFinite)&&p.h>=Math.max(p.o,p.cl)&&p.l<=Math.min(p.o,p.cl));
+ if(!points.length){host.innerHTML='<div class="empty-cell">No valid OHLC candles are available for this trade.</div>';return;}
+ const levels=[Number(trade.entry),Number(trade.exit),Number(trade.initial_stop),Number(trade.target),
+  ...((trade.stop_history||[]).map(x=>Number(x.price)))].filter(Number.isFinite);
+ const allPrices=points.flatMap(p=>[p.h,p.l]).concat(levels);
+ let low=Math.min(...allPrices),high=Math.max(...allPrices);
+ const spread=Math.max(high-low,Math.abs(high)*0.001,0.01),pad=spread*0.10;
+ low-=pad;high+=pad;
+ const left=72,top=28,bottom=370,step=15,candleWidth=7;
+ const width=Math.max(980,left+points.length*step+80),plotRight=left+points.length*step;
+ const y=value=>top+(high-value)/(high-low)*(bottom-top);
+ const x=i=>left+i*step+step/2;
+ const fmt=value=>Number.isFinite(Number(value))?Number(value).toFixed(2):'—';
+ const fmtTime=ts=>new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(ts*1000));
+ const grid=Array.from({length:5},(_,i)=>{
+  const value=high-(high-low)*i/4,yy=y(value);
+  return '<line class="historical-chart-grid" x1="'+left+'" y1="'+yy.toFixed(1)+'" x2="'+plotRight+'" y2="'+yy.toFixed(1)+'"/><text class="historical-chart-axis" x="'+(left-9)+'" y="'+(yy+4).toFixed(1)+'" text-anchor="end">'+fmt(value)+'</text>';
+ }).join('');
+ const bars=points.map((p,i)=>{
+  const xx=x(i),up=p.cl>=p.o,bodyTop=y(Math.max(p.o,p.cl)),bodyBottom=y(Math.min(p.o,p.cl));
+  const bodyHeight=Math.max(1,bodyBottom-bodyTop);
+  const detail=fmtTime(p.ts)+' · O '+fmt(p.o)+' H '+fmt(p.h)+' L '+fmt(p.l)+' C '+fmt(p.cl);
+  return '<g><title>'+esc(detail)+'</title><line class="'+(up?'historical-chart-candle-up':'historical-chart-candle-down')+'" x1="'+xx+'" y1="'+y(p.h).toFixed(1)+'" x2="'+xx+'" y2="'+y(p.l).toFixed(1)+'" stroke-width="1.5"/><rect class="'+(up?'historical-chart-candle-up':'historical-chart-candle-down')+'" x="'+(xx-candleWidth/2)+'" y="'+bodyTop.toFixed(1)+'" width="'+candleWidth+'" height="'+bodyHeight.toFixed(1)+'" rx="1"/></g>';
+ }).join('');
+ const nearest=ts=>{let best=0,distance=Infinity;points.forEach((p,i)=>{const d=Math.abs(p.ts-ts);if(d<distance){distance=d;best=i;}});return best;};
+ const entryIndex=nearest(entryTs),exitIndex=nearest(exitTs),entryX=x(entryIndex),exitX=x(exitIndex);
+ const target=Number(trade.target),stopHistory=Array.isArray(trade.stop_history)?trade.stop_history:[];
+ let activeStop=Number(trade.initial_stop);
+ const stopSegments=[];
+ points.forEach((p,i)=>{
+  if(p.ts<entryTs)return;
+  stopHistory.forEach(item=>{if(Number(item.timestamp)<=p.ts&&Number.isFinite(Number(item.price)))activeStop=Number(item.price);});
+  stopSegments.push((i===0?'M':'L')+x(i).toFixed(1)+' '+y(activeStop).toFixed(1));
+ });
+ const stopPath=stopSegments.length?'<path class="historical-chart-stop" d="'+stopSegments.join(' ')+'"/>':'';
+ const targetLine=Number.isFinite(target)?'<line class="historical-chart-target" x1="'+left+'" y1="'+y(target).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(target).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(target)-5).toFixed(1)+'">TARGET '+fmt(target)+'</text>':'';
+ const markers='<line class="historical-chart-marker" stroke="#55c69a" x1="'+entryX+'" y1="'+top+'" x2="'+entryX+'" y2="'+bottom+'"/><line class="historical-chart-marker" stroke="#df7b85" x1="'+exitX+'" y1="'+top+'" x2="'+exitX+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+entryX+'" y="17" text-anchor="middle" fill="#55c69a">ENTRY</text><text class="historical-chart-axis" x="'+exitX+'" y="17" text-anchor="middle" fill="#df7b85">EXIT</text>';
+ const labels=points.map((p,i)=>i%Math.max(1,Math.ceil(points.length/9))===0?'<text class="historical-chart-axis" x="'+x(i)+'" y="398" text-anchor="middle">'+fmtTime(p.ts)+'</text>':'').join('');
+ host.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Historical five-minute candlestick chart for '+esc(trade.symbol)+' '+esc(trade.side)+' replay trade" width="'+width+'" height="420" viewBox="0 0 '+width+' 420">'+grid+targetLine+bars+stopPath+markers+labels+'</svg>';
+ if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'')+' · '+String(trade.exit_reason||'CLOSED').replaceAll('_',' ');
+ if(meta)meta.textContent='Entry '+fmtTime(entryTs)+' @ '+fmt(trade.entry)+' · Exit '+fmtTime(exitTs)+' @ '+fmt(trade.exit)+' · Qty '+trade.qty+' · Net P&L '+money(trade.net_pnl)+' · candles are historical 5-minute bars, not live data.';
+ if(badge)badge.textContent='TRADE '+(index+1)+' · '+points.length+' BARS · HISTORICAL';
+}
 function renderHistorical(payload){
  state.historical=payload||{};
  const reportCreated=payload?.result?.created_at;
@@ -1827,6 +1893,9 @@ function renderHistorical(payload){
    ['historical-enhancement',6],['strategy-discovery-table',9],['historical-scanner-trades',6]
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
+  state.selectedHistoricalTradeIndex=null;
+  const chartHost=$('historical-trade-chart');if(chartHost)chartHost.innerHTML='<div class="empty-cell">Run a historical replay to load individual trade charts.</div>';
+  set('historical-trade-chart-title','Select a completed trade');set('historical-trade-chart-meta','Historical 5-minute candles will appear here.');set('historical-trade-chart-status','NO TRADE SELECTED');
   const limitations=$('historical-limitations');if(limitations)limitations.innerHTML='';
   set('historical-warning',payload?.last_error||(['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase())
    ?'A new validation run is in progress. Previous report values have been cleared.'
@@ -1878,7 +1947,7 @@ function renderHistorical(payload){
    const chargeDetail=row.charge_breakdown&&typeof row.charge_breakdown==='object'
     ?'<details><summary>'+esc(money(row.costs))+'</summary><pre class="mono">'+esc(JSON.stringify(row.charge_breakdown,null,2))+'</pre></details>'
     :esc(money(row.costs));
-   return '<tr><td><span class="table-symbol">'+esc(row.symbol)+'</span></td>'
+   return '<tr data-historical-trade-row="'+tradeRows.indexOf(row)+'"><td><button type="button" class="historical-trade-select" data-historical-trade-index="'+tradeRows.indexOf(row)+'" aria-label="Open '+esc(row.symbol)+' historical trade chart">'+esc(row.symbol)+'</button></td>'
     +'<td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
     +'<td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(time(row.exit_timestamp))+'</td>'
     +'<td class="mono">'+esc(row.exit)+'</td><td class="mono">'+esc(row.qty)+'</td>'
@@ -1888,6 +1957,27 @@ function renderHistorical(payload){
     +'<td class="mono">'+(calculatedR===null?'—':calculatedR.toFixed(2)+'R')+'</td>'
     +'<td>'+esc(String(row.exit_reason||'—').replaceAll('_',' '))+'</td></tr>';
   }).join(''):'<tr><td colspan="15" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are not treated as closed.')+'</td></tr>';
+  if(!tradeLedger.dataset.chartBound){
+   tradeLedger.dataset.chartBound='1';
+   tradeLedger.addEventListener('click',event=>{
+    const button=event.target.closest('[data-historical-trade-index]');
+    if(!button)return;
+    const selected=Number(button.dataset.historicalTradeIndex);
+    if(!Number.isInteger(selected))return;
+    state.selectedHistoricalTradeIndex=selected;
+    renderHistoricalTradeChart(tradeRows[selected],selected);
+    tradeLedger.querySelectorAll('[data-historical-trade-row]').forEach(row=>row.classList.toggle('historical-trade-row-selected',Number(row.dataset.historicalTradeRow)===selected));
+   });
+  }
+  const selectedIndex=Number.isInteger(state.selectedHistoricalTradeIndex)&&state.selectedHistoricalTradeIndex<tradeRows.length?state.selectedHistoricalTradeIndex:0;
+  if(tradeRows.length){
+   state.selectedHistoricalTradeIndex=selectedIndex;
+   tradeLedger.querySelectorAll('[data-historical-trade-row]').forEach(row=>row.classList.toggle('historical-trade-row-selected',Number(row.dataset.historicalTradeRow)===selectedIndex));
+   renderHistoricalTradeChart(tradeRows[selectedIndex],selectedIndex);
+  }else{
+   state.selectedHistoricalTradeIndex=null;
+   renderHistoricalTradeChart(null,0);
+  }
  }
  const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
  if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">'+esc(runStatus==='ERROR'?'Not available: historical trade simulation failed.':'Waiting for trade simulation.')+'</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
