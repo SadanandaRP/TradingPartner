@@ -15,8 +15,8 @@ from services.scan_validation import (
 )
 from services.historical_replay_policy import (
     STRATEGY_EMA_PERIOD, STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD,
-    STRATEGY_RVOL_PERIOD, INDICATOR_PARITYINDICATOR_PARITY_ABSOLUTE_TOLERANCE,
-    INDICATOR_PARITYINDICATOR_PARITY_RELATIVE_TOLERANCE,
+    STRATEGY_RVOL_PERIOD, INDICATOR_PARITY_ABSOLUTE_TOLERANCE,
+    INDICATOR_PARITY_RELATIVE_TOLERANCE,
 )
 
 
@@ -53,7 +53,7 @@ def verify_historical_indicators(candles_5m, candles_15m, strategy_indicators):
                 checks[key] = {"status": "FAIL", "reason": "NON_FINITE_INDICATOR"}
                 continue
             difference = abs(actual - expected)
-            tolerance = max(_ABSOLUTE_TOLERANCE, abs(expected) * _RELATIVE_TOLERANCE)
+            tolerance = max(INDICATOR_PARITY_ABSOLUTE_TOLERANCE, abs(expected) * INDICATOR_PARITY_RELATIVE_TOLERANCE)
             checks[key] = {
                 "status": "PASS" if difference <= tolerance else "FAIL",
                 "strategy_value": str(actual),
