@@ -17,6 +17,7 @@ from services.historical_replay_policy import (
     MAX_HISTORICAL_DAILY_LOSS_FRACTION, RESIDUAL_STOP_RISK_FALLBACK_R,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
     TRAILING_STOP_MINIMUM_IMPROVEMENT_R, TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
+    MAX_CONSECUTIVE_LOSSES,
 )
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
@@ -238,6 +239,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "peak_drawdown_active": peak_drawdown_active,
             "weekly_loss_pct": weekly_loss_pct,
             "consecutive_losses": consecutive_losses,
+            "consecutive_loss_halt": consecutive_losses >= MAX_CONSECUTIVE_LOSSES,
         }
 
     for ts in timeline:
@@ -401,6 +403,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 reject(signal,"WEEKLY_LOSS_LIMIT_REACHED",
                        weekly_loss_pct=str(governance["weekly_loss_pct"]),
                        limit_pct=str(WEEKLY_LOSS_LIMIT_PCT))
+                continue
+            if governance["consecutive_loss_halt"]:
+                reject(signal,"THREE_CONSECUTIVE_LOSSES",
+                       consecutive_losses=governance["consecutive_losses"],
+                       limit=MAX_CONSECUTIVE_LOSSES)
                 continue
             if len(open_trades)>=max_slots:
                 reject(signal,"MAX_OPEN_POSITIONS")
@@ -763,7 +770,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "max_peak_drawdown_limit_pct":str(MAX_PEAK_DRAWDOWN_PCT),
         "max_peak_drawdown_observed_pct":str(max_peak_drawdown_observed),
         "peak_drawdown_halt_timestamps":peak_drawdown_halt_timestamps,
-        "consecutive_loss_control": "NOT_APPLIED_NOT_PART_OF_ACTIVE_PAPER_ACCOUNT_POLICY",
+        "consecutive_loss_control": "APPLIED_FROM_REPLAY_START_WITH_ZERO_PRIOR_STREAK_ASSUMPTION",
+         "consecutive_loss_halt_threshold": MAX_CONSECUTIVE_LOSSES,
       },
       "trades":closed,"equity_curve":equity_curve,
       "signal_diagnostics":{
