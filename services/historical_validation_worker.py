@@ -97,9 +97,13 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
                 (index for index, candle in enumerate(ordered)
                  if int(candle["timestamp"]) >= entry_ts), 0
             )
+            # Exit timestamps identify the completed bar end, whereas
+            # chart candle timestamps identify bar starts. Select the bar
+            # containing the exit rather than the next session's first bar.
             exit_index = next(
                 (index for index, candle in enumerate(ordered)
-                 if int(candle["timestamp"]) >= exit_ts), len(ordered) - 1
+                 if int(candle["timestamp"]) + FIVE_MINUTE_INTERVAL_SECONDS >= exit_ts),
+                len(ordered) - 1,
             )
             start = max(0, entry_index - 8)
             end = min(len(ordered), exit_index + 7)
