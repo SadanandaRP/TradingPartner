@@ -906,6 +906,24 @@ def _run():
             "backtest": backtest,
             "risk_configuration": historical_simulation_kwargs(),
             "historical_policy": historical_policy_snapshot(),
+            "parity_assessment": {
+                "strategy_decisions": "RECONSTRUCTED_WITH_HISTORICAL_CANDLE_INPUTS_AND_INDEPENDENT_SETUP_VALIDATION",
+                "market_regime": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_5M_VIX_AND_OHLC_BREADTH_PROXY",
+                "adaptive_score": "75_STRONG_REGIME_82_WEAK_REGIME",
+                "candidate_order": "LIVE_60_40_LIQUIDITY_ADR_THEN_RVOL_THEN_SYMBOL_AMONG_SIMULTANEOUS_SIGNALS",
+                "entry_authority": "NOT_RECONSTRUCTED",
+                "execution": "OHLC_SIMULATION_NOT_LIVE_QUOTE_EXECUTION",
+                "unavailable_historical_evidence": [
+                    "ARCHIVED_BID_ASK_AND_MARKET_DEPTH",
+                    "QUOTE_FRESHNESS_AND_TICK_BY_TICK_LTP",
+                    "LIVE_CANDLE_STORE_GENERATION_AND_PUBLICATION_STATE",
+                    "HISTORICAL_CLOCK_SYNC_AND_TRANSPORT_HEALTH",
+                    "HISTORICAL_JOURNAL_KILL_SWITCH_AND_SECURITY_MASTER_STATE",
+                    "HISTORICAL_GUARDIAN_READINESS_AND_BROKER_STATE",
+                    "QUEUE_POSITION_PARTIAL_FILLS_AND_ACTUAL_EXECUTION_SLIPPAGE",
+                    "MANUAL_OR_EXTERNAL_ACCOUNT_POSITIONS",
+                ],
+            },
             "strategy_diagnostics": strategy_diagnostics,
             "regime_breakdown": regime,
             "parameter_sensitivity": sensitivity,
@@ -925,7 +943,7 @@ def _run():
             },
             "entry_authorized": False, "live_orders_enabled": False,
             "research_warning": (
-                "This is a research approximation, not a reproduction of live eligibility. "
+                "Historical strategy decisions are being reconstructed from candle evidence; exact live execution and authority parity are not available from OHLC history. "
                 "Historical spread/depth and executable quote data are unavailable. Breadth is reconstructed from completed equity 5m OHLC versus prior daily closes; India VIX and the live pure regime calculation with two-bar confirmation use completed historical candles. Historical fill slippage "
                 "uses the configured HISTORICAL_SLIPPAGE_PER_SHARE assumption (default ₹0.05/share/side), not observed bid/ask data; actual execution friction may differ. "
                 "No live or paper orders are created by this workflow."
