@@ -33,7 +33,7 @@ from services.historical_replay_policy import (
     RELATIVE_STRENGTH_SHORT_LOOKBACK, PROGRESS_BAR_REPORT_INTERVAL,
     HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT, OUTCOME_TIME_BUCKET_MINUTES,
     PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE, NSE_REGULAR_SESSION_OPEN_MINUTES,
-    NSE_REGULAR_SESSION_CLOSE_MINUTES,
+    NSE_REGULAR_SESSION_CLOSE_MINUTES, EOD_CUTOFF,
     historical_simulation_kwargs,
 )
 
@@ -623,13 +623,29 @@ def regime_breakdown(trades):
 
 
 def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share=str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT)):
-    """Measure +2R-before-initial-stop from next-bar simulated entry, independently of portfolio fills.
+    """Measure +2R-before-initial-stop within the entry session and EOD boundary.
 
     Entry is the next completed 5m bar open with adverse entry slippage. The
-    execution bar is included because entry occurs at its open. This is a
-    price-path study, not a take-profit simulation or net profitability claim.
+    execution bar is included because entry occurs at its open. Later sessions
+    are excluded: this is an intraday price-path diagnostic, not an overnight
+    holding study or a take-profit simulation.
     """
     from datetime import timezone
+    from services.exchange_calendar import load_nse_holidays, nse_session_schedule
+
+    calendar = load_nse_holidays()
+    if not calendar.get("available"):
+        return {
+            "status": "UNAVAILABLE",
+            "signals_evaluated": 0,
+            "signals_skipped": len(signals or []),
+            "skip_reasons": {"VERIFIED_NSE_CALENDAR_UNAVAILABLE": len(signals or [])},
+            "method": "NEXT_5M_OPEN_WITH_ADVERSE_ENTRY_SLIPPAGE_PRICE_ONLY_SAME_SESSION",
+            "costs_included": False,
+            "warning": "A verified NSE calendar is required to bound intraday price paths to the session close.",
+        }
+    holidays = calendar.get("holidays") or set()
+    special_sessions = calendar.get("special_sessions") or {}
     slippage = dec(slippage_per_share)
     outcomes = []
     skipped = defaultdict(int)
@@ -644,17 +660,46 @@ def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share
             if execution_bar is None:
                 skipped["NO_NEXT_BAR_FOR_EXECUTION"] += 1
                 continue
+            session_date = epoch_ist_date(execution_ts)
+            schedule = nse_session_schedule(session_date, holidays, special_sessions)
+            if schedule is None:
+                skipped["UNVERIFIED_OR_NON_SESSION_ENTRY_DATE"] += 1
+                continue
             side = str(signal.get("side", "")).upper()
+            if side not in {"LONG", "SHORT"}:
+                skipped["INVALID_SIGNAL_OR_CANDLE_DATA"] += 1
+                continue
             raw_open = dec(execution_bar["open"])
             entry = raw_open + slippage if side == "LONG" else raw_open - slippage
             if entry <= 0:
                 skipped["INVALID_SLIPPAGE_ADJUSTED_ENTRY"] += 1
                 continue
+
+            effective_eod_cutoff = min(EOD_CUTOFF, schedule["close_time"])
+            session_rows = []
+            for row in sorted(rows, key=lambda item: normalize_epoch_seconds(item["timestamp"])):
+                stamp = normalize_epoch_seconds(row["timestamp"])
+                if epoch_ist_date(stamp) != session_date or stamp < execution_ts:
+                    continue
+                bar_end = datetime.fromtimestamp(
+                    stamp + FIVE_MINUTE_INTERVAL_SECONDS, timezone.utc
+                ).astimezone(IST)
+                session_rows.append(row)
+                # Include the first bar whose close reaches EOD; the simulator
+                # checks that bar for stop/target touches before squaring off.
+                if bar_end.time().replace(tzinfo=None) >= effective_eod_cutoff:
+                    break
+
             local = datetime.fromtimestamp(execution_ts, timezone.utc).astimezone(IST)
-            minute = local.hour * 60 + local.minute - NSE_REGULAR_SESSION_OPEN_MINUTES
-            bucket_start = NSE_REGULAR_SESSION_OPEN_MINUTES + max(0, minute // OUTCOME_TIME_BUCKET_MINUTES) * OUTCOME_TIME_BUCKET_MINUTES
-            bucket_end = min(bucket_start + OUTCOME_TIME_BUCKET_MINUTES, NSE_REGULAR_SESSION_CLOSE_MINUTES)
-            bucket = f"{bucket_start // 60:02d}:{bucket_start % 60:02d}-{bucket_end // 60:02d}:{bucket_end % 60:02d}"
+            session_open_minutes = schedule["open_time"].hour * 60 + schedule["open_time"].minute
+            session_close_minutes = schedule["close_time"].hour * 60 + schedule["close_time"].minute
+            minute = local.hour * 60 + local.minute - session_open_minutes
+            bucket_start = session_open_minutes + max(0, minute // OUTCOME_TIME_BUCKET_MINUTES) * OUTCOME_TIME_BUCKET_MINUTES
+            bucket_end = min(bucket_start + OUTCOME_TIME_BUCKET_MINUTES, session_close_minutes)
+            bucket = (
+                f"{bucket_start // 60:02d}:{bucket_start % 60:02d}-"
+                f"{bucket_end // 60:02d}:{bucket_end % 60:02d}"
+            )
             outcome_signal = {
                 "symbol": symbol, "side": side, "entry_price": str(entry),
                 "stop_loss": signal["stop"], "signal_timestamp": signal_ts,
@@ -662,9 +707,14 @@ def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share
                 "market_regime": signal.get("regime_proxy"),
             }
             result = evaluate_two_r_outcome(
-                outcome_signal, rows, costs_per_share=PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE)
+                outcome_signal, session_rows,
+                costs_per_share=PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE,
+            )
             result["execution_timestamp"] = execution_ts
             result["entry_slippage_per_share"] = str(slippage)
+            result["session_close_time"] = schedule["close_time"].strftime("%H:%M")
+            result["effective_eod_cutoff"] = effective_eod_cutoff.strftime("%H:%M")
+            result["outcome_horizon"] = "ENTRY_SESSION_ONLY_THROUGH_EOD_EXIT_BAR"
             outcomes.append(result)
         except (KeyError, TypeError, ValueError, ArithmeticError):
             skipped["INVALID_SIGNAL_OR_CANDLE_DATA"] += 1
@@ -672,15 +722,16 @@ def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share
     summary["signals_evaluated"] = len(outcomes)
     summary["signals_skipped"] = sum(skipped.values())
     summary["skip_reasons"] = dict(skipped)
-    summary["method"] = "NEXT_5M_OPEN_WITH_ADVERSE_ENTRY_SLIPPAGE_PRICE_ONLY"
+    summary["method"] = "NEXT_5M_OPEN_WITH_ADVERSE_ENTRY_SLIPPAGE_PRICE_ONLY_SAME_SESSION"
     summary["costs_included"] = False
+    summary["outcome_horizon"] = "SAME_NSE_SESSION_ONLY_THROUGH_EOD_EXIT_BAR"
     summary["warning"] = (
-        "This measures whether price reached +2R before the initial stop; "
-        "it excludes brokerage, taxes, exit slippage and portfolio constraints. "
-        "It is not a net win rate, take-profit execution, or profitability estimate."
+        "This measures whether price reached +2R before the initial stop within "
+        "the entry session; it excludes later sessions, brokerage, taxes, exit "
+        "slippage and portfolio constraints. It is not a net win rate, take-profit "
+        "execution, or profitability estimate."
     )
     return summary
-
 
 def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
                           progress_callback=None, replay_at_70=None, entry_windows=None):
