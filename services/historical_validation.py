@@ -66,7 +66,12 @@ def _daily_context(rows, session_date, holidays=None, special_sessions=None):
     ranges = [dec(x["high"]) - dec(x["low"]) for x in sample]
     adr = sum(ranges, Decimal(0)) / Decimal(ADR_LOOKBACK_SESSIONS)
     previous = rows[-1]
-    obstacles = [dec(previous["high"]), dec(previous["low"])]
+    obstacle_evidence = [
+        {"timeframe": "1D", "kind": "PRIOR_DAILY_HIGH", "timestamp": previous.get("timestamp"),
+         "price": str(dec(previous["high"])), "source": "COMPLETED_PRIOR_DAILY_CANDLE"},
+        {"timeframe": "1D", "kind": "PRIOR_DAILY_LOW", "timestamp": previous.get("timestamp"),
+         "price": str(dec(previous["low"])), "source": "COMPLETED_PRIOR_DAILY_CANDLE"},
+    ]
     # Mirror the live scanner's confirmed daily swing-level construction.
     start = max(2, len(rows) - 42)
     for index in range(start, len(rows) - 2):
@@ -76,10 +81,18 @@ def _daily_context(rows, session_date, holidays=None, special_sessions=None):
         right = rows[index + 1:index + 3]
         if (all(high > dec(item["high"]) for item in left)
                 and all(high >= dec(item["high"]) for item in right)):
-            obstacles.append(high)
+            obstacle_evidence.append({
+                "timeframe": "1D", "kind": "CONFIRMED_DAILY_SWING_HIGH",
+                "timestamp": rows[index].get("timestamp"), "price": str(high),
+                "source": "COMPLETED_PRIOR_DAILY_CANDLES",
+            })
         if (all(low < dec(item["low"]) for item in left)
                 and all(low <= dec(item["low"]) for item in right)):
-            obstacles.append(low)
+            obstacle_evidence.append({
+                "timeframe": "1D", "kind": "CONFIRMED_DAILY_SWING_LOW",
+                "timestamp": rows[index].get("timestamp"), "price": str(low),
+                "source": "COMPLETED_PRIOR_DAILY_CANDLES",
+            })
     # Only completed weeks before the current session's ISO week are obstacles.
     current_week = session_date.isocalendar()[:2]
     weekly = {}
@@ -94,8 +107,16 @@ def _daily_context(rows, session_date, holidays=None, special_sessions=None):
         bucket["low"] = min(bucket["low"], dec(row["low"]))
     if weekly:
         completed_week = weekly[max(weekly)]
-        obstacles.extend([completed_week["high"], completed_week["low"]])
-    return adr, list(dict.fromkeys(obstacles))
+        completed_week_key = max(weekly)
+        obstacle_evidence.extend([
+            {"timeframe": "1W", "kind": "COMPLETED_WEEKLY_HIGH",
+             "timestamp": None, "price": str(completed_week["high"]),
+             "source": f"COMPLETED_PRIOR_WEEK:{completed_week_key[0]}-W{completed_week_key[1]:02d}"},
+            {"timeframe": "1W", "kind": "COMPLETED_WEEKLY_LOW",
+             "timestamp": None, "price": str(completed_week["low"]),
+             "source": f"COMPLETED_PRIOR_WEEK:{completed_week_key[0]}-W{completed_week_key[1]:02d}"},
+        ])
+    return adr, obstacle_evidence
 
 
 def _same_session(rows, session_date):
@@ -567,7 +588,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     session_context[session_date] = False
                     reject_evaluation_bar("DAILY_CONTEXT_UNAVAILABLE")
                     continue
-                adr_abs, obstacles = daily_context
+                adr_abs, daily_obstacle_evidence = daily_context
                 index_asof = _daily_before(index_daily, session_date)
                 regime_proxy = _classify_daily_regime(index_asof)
                 rs20 = relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_LONG_LOOKBACK)
@@ -584,7 +605,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 day_open = dec(session_rows[0]["open"])
                 gap_pct = abs(day_open - prior_close) / prior_close * 100 if prior_close > 0 else Decimal(100)
                 context = {
-                    "adr_abs": adr_abs, "obstacles": obstacles,
+                    "adr_abs": adr_abs, "obstacle_evidence": daily_obstacle_evidence,
                     "relative_strength": (rs20 + rs5) / Decimal(2),
                     "adr_pct": adr_pct, "average_turnover": avg_turnover,
                     "gap_pct": gap_pct, "day_open": day_open,
@@ -642,16 +663,51 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # replay supplies its own completed-candle prefix and never touches
             # the live Candle Store or socket pipeline.
             intraday_obstacle_evidence = confirmed_intraday_structure(prefix, prefix15)
-            historical_obstacles = list(context["obstacles"])
-            # Use session extremes known before this trigger candle. The
-            # trigger candle's own high/low are not independent forward
-            # obstacles; including them can artificially collapse 2R runway.
-            # The full session range remains available through day_range.
-            historical_obstacles.extend(
-                level for level in (prior_session_high, prior_session_low)
-                if level is not None
+            # Preserve obstacle type and point-in-time provenance until the
+            # trigger direction is known. Highs are resistance; lows are support.
+            # A valid setup's trigger candle must confirm the setup direction,
+            # so trigger candle colour selects the applicable obstacle family.
+            complete_obstacle_evidence = list(context["obstacle_evidence"])
+            if prior_session_high is not None:
+                complete_obstacle_evidence.append({
+                    "timeframe": "1D_SESSION", "kind": "PRIOR_SESSION_HIGH",
+                    "timestamp": None, "price": str(prior_session_high),
+                    "source": "COMPLETED_PRIOR_SESSION_5M_CANDLES",
+                })
+            if prior_session_low is not None:
+                complete_obstacle_evidence.append({
+                    "timeframe": "1D_SESSION", "kind": "PRIOR_SESSION_LOW",
+                    "timestamp": None, "price": str(prior_session_low),
+                    "source": "COMPLETED_PRIOR_SESSION_5M_CANDLES",
+                })
+            complete_obstacle_evidence.extend(intraday_obstacle_evidence)
+            trigger_open = dec(trigger["open"])
+            trigger_close = dec(trigger["close"])
+            runway_side = "LONG" if trigger_close > trigger_open else (
+                "SHORT" if trigger_close < trigger_open else None
             )
-            historical_obstacles.extend(item["price"] for item in intraday_obstacle_evidence)
+            resistance_kinds = {
+                "PRIOR_DAILY_HIGH", "CONFIRMED_DAILY_SWING_HIGH",
+                "COMPLETED_WEEKLY_HIGH", "PRIOR_SESSION_HIGH",
+                "CONFIRMED_SWING_HIGH", "PROVISIONAL_RECENT_HIGH",
+            }
+            support_kinds = {
+                "PRIOR_DAILY_LOW", "CONFIRMED_DAILY_SWING_LOW",
+                "COMPLETED_WEEKLY_LOW", "PRIOR_SESSION_LOW",
+                "CONFIRMED_SWING_LOW", "PROVISIONAL_RECENT_LOW",
+            }
+            relevant_kinds = (
+                resistance_kinds if runway_side == "LONG" else
+                support_kinds if runway_side == "SHORT" else set()
+            )
+            historical_obstacles = [
+                dec(item["price"]) for item in complete_obstacle_evidence
+                if item.get("kind") in relevant_kinds
+            ]
+            excluded_obstacle_evidence = [
+                item for item in complete_obstacle_evidence
+                if item.get("kind") not in relevant_kinds
+            ]
             result = evaluate_setup(
                 symbol, prefix, prefix15, tick_size=tick, obstacles=historical_obstacles,
                 adr_abs=context["adr_abs"], day_range=day_range, day_open=context["day_open"],
@@ -659,6 +715,20 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 spread_pct=str(spread) if spread is not None else None, minimum_score=minimum_score,
                 session_candles=session_rows, time_of_day_rvol=tod_rvol,
                 obstacle_evidence=intraday_obstacle_evidence)
+            if result.get("status") == "SIGNAL":
+                runway_inputs = result.setdefault("runway_constraints", {})
+                runway_inputs["historical_obstacle_evidence"] = [
+                    dict(item) for item in complete_obstacle_evidence
+                ]
+                runway_inputs["excluded_opposite_type_obstacle_evidence"] = [
+                    dict(item) for item in excluded_obstacle_evidence
+                ]
+                runway_inputs["directional_obstacle_policy"] = (
+                    "LONG_USES_HIGH_RESISTANCE_LEVELS_ONLY"
+                    if runway_side == "LONG" else
+                    "SHORT_USES_LOW_SUPPORT_LEVELS_ONLY"
+                    if runway_side == "SHORT" else "NO_DIRECTIONAL_TRIGGER"
+                )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
                 _accumulate_directional_setup_funnel(
@@ -742,21 +812,34 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 tick_size=tick,
                 candles_15m=prefix15,
             )
-            if not obstacle_inputs_valid:
+            directional_side_valid = (
+                runway_side in {"LONG", "SHORT"}
+                and str(result.get("side") or "").upper() == runway_side
+            )
+            if not obstacle_inputs_valid or not directional_side_valid:
                 independent_decision_validation = {
                     **independent_decision_validation,
                     "status": "FAIL",
                     "valid": False,
-                    "failure_reason": "HISTORICAL_RUNWAY_OBSTACLE_INPUTS_DO_NOT_MATCH_POINT_IN_TIME_SOURCE",
+                    "failure_reason": (
+                        "HISTORICAL_RUNWAY_OBSTACLE_DIRECTION_DOES_NOT_MATCH_SETUP"
+                        if not directional_side_valid else
+                        "HISTORICAL_RUNWAY_OBSTACLE_INPUTS_DO_NOT_MATCH_POINT_IN_TIME_SOURCE"
+                    ),
                     "checks": {
                         **(independent_decision_validation.get("checks") or {}),
-                        "historical_obstacle_input_reconciliation": "FAIL",
+                        "historical_obstacle_input_reconciliation": (
+                            "PASS" if obstacle_inputs_valid else "FAIL"
+                        ),
+                        "historical_directional_obstacle_side": (
+                            "PASS" if directional_side_valid else "FAIL"
+                        ),
                     },
                 }
             else:
-                independent_decision_validation.setdefault("checks", {})[
-                    "historical_obstacle_input_reconciliation"
-                ] = "PASS"
+                checks = independent_decision_validation.setdefault("checks", {})
+                checks["historical_obstacle_input_reconciliation"] = "PASS"
+                checks["historical_directional_obstacle_side"] = "PASS"
             independent_decision_validation["minimum_score_checked"] = decision_validation_score
             if independent_decision_validation.get("valid") is not True:
                 failure_reason = str(
@@ -785,6 +868,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                             for item in intraday_obstacle_evidence
                         ],
                         "runway_obstacle_prices": [str(value) for value in historical_obstacles],
+                        "complete_historical_obstacle_evidence": [
+                            dict(item) for item in complete_obstacle_evidence
+                        ],
+                        "excluded_opposite_type_obstacle_evidence": [
+                            dict(item) for item in excluded_obstacle_evidence
+                        ],
                         "reported_runway_constraints": str(result.get("runway_constraints") or {}),
                         "entry_reference": str(result.get("entry_reference")),
                         "stop_loss": str(result.get("stop_loss")),
