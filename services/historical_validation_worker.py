@@ -56,9 +56,11 @@ def _update(**values):
 def _dashboard_trade_rows(trades, candles_by_symbol=None):
     """Return closed trades with bounded, original 5m candles for their chart."""
     fields = (
-        "symbol", "side", "entry_timestamp", "entry", "exit_timestamp", "exit",
+        "symbol", "side", "signal_timestamp", "entry_timestamp", "entry", "exit_timestamp", "exit",
         "qty", "initial_stop", "stop", "target", "gross_pnl", "costs",
         "charge_breakdown", "net_pnl", "realised_r", "estimated_stop_risk",
+        "market_regime", "candidate_rank", "candidate_composite_score", "tod_rvol",
+        "minimum_score_required", "breadth_pct", "india_vix",
         "risk_per_trade_pct_applied", "risk_budget", "risk_budget_utilization_pct",
         "risk_limited_quantity", "margin_limited_quantity", "participation_limited_quantity",
         "final_quantity", "stop_distance_pct", "trigger_bar_volume", "participation_cap_pct",
