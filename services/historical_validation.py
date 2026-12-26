@@ -21,7 +21,7 @@ from services.historical_replay_policy import (
     HISTORICAL_LIQUIDITY_SPREAD_WEIGHT, REQUIRED_PRIOR_DAILY_SESSIONS,
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
     INDICATOR_WARMUP_5M_BARS, SESSION_WARMUP_5M_BARS,
-    MINIMUM_15M_CONTEXT_BARS, HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
+    MINIMUM_15M_CONTEXT_BARS, FIVE_MINUTE_BARS_PER_15M, HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
     historical_simulation_kwargs,
 )
 
@@ -149,7 +149,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
 
     Historical spread/depth, live breadth, VIX and production regime are not
-    reconstructed. Scores use the strategy's conservative 0.08% spread ceiling.
+    reconstructed. Scores use the explicitly configured historical spread assumption.
     """
     signals = []
     evaluation_dates = set(evaluation_session_dates or [])
@@ -275,7 +275,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         daily = sorted(daily_by_symbol.get(symbol, []),
                        key=lambda x: normalize_epoch_seconds(x["timestamp"]))
         daily_check = validate_candles(daily)
-        if not daily_check["valid"] or len(daily) < 21:
+        if not daily_check["valid"] or len(daily) < REQUIRED_PRIOR_DAILY_SESSIONS:
             diagnostics["symbols_skipped"][symbol] = "INSUFFICIENT_OR_INVALID_DAILY_HISTORY"
             continue
         tick = tick_sizes.get(symbol)
@@ -330,8 +330,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             candle_low = dec(candle["low"])
             session_high = candle_high if session_high is None else max(session_high, candle_high)
             session_low = candle_low if session_low is None else min(session_low, candle_low)
-            if len(prefix) >= 3:
-                completed_15m = aggregate_15m(prefix[-3:])
+            if len(prefix) >= FIVE_MINUTE_BARS_PER_15M:
+                completed_15m = aggregate_15m(prefix[-FIVE_MINUTE_BARS_PER_15M:])
                 if completed_15m:
                     prefix15.extend(completed_15m)
             # Earlier history is indicator/context warm-up only. It must not
