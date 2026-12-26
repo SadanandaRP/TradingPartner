@@ -1890,7 +1890,8 @@ function renderHistoricalTradeChart(trade,index){
  const shown=timeline.slice(0,visibleCount),lastShown=shown[shown.length-1];
  const entryReached=fullMode||visibleCount>entryIndex;
  const exitReached=fullMode||visibleCount>exitIndex;
- const visibleStops=(Array.isArray(trade.stop_history)?trade.stop_history:[]).filter(item=>fullMode||Number(item.timestamp)<=lastShown.ts);
+ const stopActivationTimestamp=item=>Number(item.effective_from_timestamp??item.timestamp);
+ const visibleStops=(Array.isArray(trade.stop_history)?trade.stop_history:[]).filter(item=>fullMode||stopActivationTimestamp(item)<=lastShown.ts);
  const levels=shown.flatMap(p=>[p.h,p.l]);
  if(entryReached)levels.push(Number(trade.entry),Number(trade.initial_stop),Number(trade.target));
  if(exitReached)levels.push(Number(trade.exit));
@@ -1921,7 +1922,7 @@ function renderHistoricalTradeChart(trade,index){
  let activeStop=Number(trade.initial_stop),stopSegments=[];
  shown.forEach((p,i)=>{
   if(p.ts<entryTs||!entryReached)return;
-  visibleStops.forEach(item=>{if(Number(item.timestamp)<=p.ts&&Number.isFinite(Number(item.price)))activeStop=Number(item.price);});
+  visibleStops.forEach(item=>{if(stopActivationTimestamp(item)<=p.ts&&Number.isFinite(Number(item.price)))activeStop=Number(item.price);});
   stopSegments.push(stopSegments.length===0?('M'+x(i).toFixed(1)+' '+y(activeStop).toFixed(1)):('H'+x(i).toFixed(1)+'V'+y(activeStop).toFixed(1)));
  });
  const stopPath=stopSegments.length?'<path class="historical-chart-stop" d="'+stopSegments.join(' ')+'"/>':'';
