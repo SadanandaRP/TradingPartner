@@ -296,6 +296,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     for ts in timeline:
         bar_end=(datetime.fromtimestamp(ts,timezone.utc)+timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES)).astimezone(IST)
         day=bar_end.date().isoformat()
+        session_close = (session_schedules.get(day) or {}).get("close_time")
+        effective_eod_cutoff = (
+            min(EOD_CUTOFF, session_close) if session_close is not None
+            else EOD_CUTOFF
+        )
         # Resolve prior-session positions before incorporating any candle from
         # the new session. Otherwise the first next-session close can overwrite
         # the last verified mark from the position's own session.
@@ -744,7 +749,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                                 "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                                 "exit_reason":"TRAILING_STOP_SAME_BAR"})
                             open_trades.remove(p)
-            if p in open_trades and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
+            if p in open_trades and bar_end.time().replace(tzinfo=None)>=effective_eod_cutoff:
                 buckets=p.setdefault("time_in_r_buckets",{})
                 buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
                 entry=dec(p["entry"])
