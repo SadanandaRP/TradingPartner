@@ -520,6 +520,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 session_low = None
                 session_context.setdefault(session_date, None)
             session_rows.append(candle)
+            # Snapshot session extremes before incorporating the trigger bar.
+            # The full current-session range is still used for day_range below,
+            # but the trigger candle's own wick must not become a forward
+            # resistance/support obstacle for its own entry decision.
+            prior_session_high = session_high
+            prior_session_low = session_low
             candle_high = dec(candle["high"])
             candle_low = dec(candle["low"])
             session_high = candle_high if session_high is None else max(session_high, candle_high)
@@ -637,9 +643,14 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # the live Candle Store or socket pipeline.
             intraday_obstacle_evidence = confirmed_intraday_structure(prefix, prefix15)
             historical_obstacles = list(context["obstacles"])
-            # The live scanner also includes the current session's completed
-            # high/low. These are derived only from the point-in-time prefix.
-            historical_obstacles.extend([session_high, session_low])
+            # Use session extremes known before this trigger candle. The
+            # trigger candle's own high/low are not independent forward
+            # obstacles; including them can artificially collapse 2R runway.
+            # The full session range remains available through day_range.
+            historical_obstacles.extend(
+                level for level in (prior_session_high, prior_session_low)
+                if level is not None
+            )
             historical_obstacles.extend(item["price"] for item in intraday_obstacle_evidence)
             result = evaluate_setup(
                 symbol, prefix, prefix15, tick_size=tick, obstacles=historical_obstacles,
