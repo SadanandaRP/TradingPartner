@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=history-outcomes-20261226-r1">
+<link rel="stylesheet" href="/static/styles.css?v=history-profitability-20261226-r1">
 </head>
 <body>
 <div class="app-shell">
@@ -332,7 +332,10 @@
    <div class="scan-progress-track"><div id="historical-progress-bar" class="scan-progress-fill"></div></div><p id="historical-detail" class="scanner-panel-copy">Waiting for validation status.</p>
    <div class="metric-grid"><article class="metric-card"><div class="metric-label">Signals</div><div class="metric-value" id="historical-signals">—</div></article><article class="metric-card"><div class="metric-label">Closed replay trades</div><div class="metric-value" id="historical-trades">—</div></article><article class="metric-card"><div class="metric-label">Realised net P&amp;L</div><div class="metric-value" id="historical-pnl">—</div></article><article class="metric-card"><div class="metric-label">Max drawdown</div><div class="metric-value" id="historical-drawdown">—</div></article></div>
    <div class="detail-list"><div class="detail-row"><span>Journal persistence</span><b id="historical-journal">—</b></div><div class="detail-row"><span>Paper comparison</span><b id="historical-paper-compare">—</b></div><div class="detail-row"><span>Walk-forward</span><b id="historical-walk-forward">—</b></div></div>
+   <div class="panel-header"><h3>Profitability scorecard</h3></div><div id="historical-profitability-scorecard" class="historical-final-summary historical-profitability-scorecard"><div class="empty-cell">Profitability metrics will appear when trade simulation completes.</div></div>
+   <p class="scanner-panel-copy">Mean realised R is the average closed-trade result divided by original 1R (entry-to-initial-stop risk). Net expectancy is shown separately in rupees and R. Risk-adjusted ratios use daily marked-to-market equity and are withheld until the minimum sample is available.</p>
    <div class="panel-header"><h3>Outcome and robustness metrics</h3></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>METRIC</th><th>VALUE</th></tr></thead><tbody id="historical-outcomes"><tr><td colspan="2" class="empty-cell">No completed validation report.</td></tr></tbody></table></div>
+   <div class="panel-header"><h3>Monthly profitability</h3></div><p id="historical-monthly-summary" class="scanner-panel-copy">Monthly marked-to-market performance and closed-trade realised P&amp;L will be shown separately.</p><div class="table-scroll"><table class="wide-table"><thead><tr><th>MONTH</th><th>START EQUITY</th><th>END EQUITY</th><th>MTM NET CHANGE</th><th>MTM RETURN</th><th>CLOSED TRADES</th><th>CLOSED NET P&amp;L</th><th>MONTH RESULT</th></tr></thead><tbody id="historical-monthly-performance"><tr><td colspan="8" class="empty-cell">No monthly results.</td></tr></tbody></table></div>
    <div class="panel-header"><h3>Final result summary</h3></div><div id="historical-final-summary" class="historical-final-summary"><div class="empty-cell">Final trade outcomes will appear when simulation completes.</div></div>
    <div class="panel-header"><h3>Signal disposition reconciliation</h3></div><p id="historical-signal-reconciliation" class="scanner-panel-copy">Generated signals, accepted entries, rejected entries and terminal trade outcomes will be reconciled here.</p>
    <div class="panel-header"><h3>Exit reason breakdown</h3></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>EXIT REASON</th><th>TRADES</th></tr></thead><tbody id="historical-exit-breakdown"><tr><td colspan="2" class="empty-cell">No completed replay outcomes.</td></tr></tbody></table></div>
@@ -371,6 +374,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=history-outcomes-20261226-r1" defer></script>
+<script src="/static/app.js?v=history-profitability-20261226-r1" defer></script>
 </body>
 </html>

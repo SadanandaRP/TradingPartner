@@ -1973,8 +1973,10 @@ function renderHistorical(payload){
    'historical-paper-compare','historical-scanner-summary','historical-walk-forward',
    'historical-signal-reconciliation','historical-unresolved-summary','historical-rejected-summary'].forEach(id=>set(id,'—'));
   const finalSummary=$('historical-final-summary');if(finalSummary)finalSummary.innerHTML='<div class="empty-cell">Final trade outcomes will appear when simulation completes.</div>';
+  const scorecard=$('historical-profitability-scorecard');if(scorecard)scorecard.innerHTML='<div class="empty-cell">Profitability metrics will appear when trade simulation completes.</div>';
+  const monthlySummary=$('historical-monthly-summary');if(monthlySummary)monthlySummary.textContent='Monthly marked-to-market performance and closed-trade realised P&L will be shown separately.';
   const emptyTables=[
-   ['historical-outcomes',2],['historical-exit-breakdown',2],['historical-unresolved-ledger',14],
+   ['historical-outcomes',2],['historical-monthly-performance',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',14],
    ['historical-rejected-ledger',9],['historical-signal-funnel',2],['historical-trade-ledger',16],['historical-regimes',5],['historical-sensitivity',5],
    ['historical-enhancement',6],['strategy-discovery-table',9],['historical-scanner-trades',6]
   ];
@@ -2013,9 +2015,23 @@ function renderHistorical(payload){
   ['Average realised R / giveback',String(excursion.average_realised_r??'—')+'R / '+String(excursion.average_profit_given_back_r??'—')+'R'],
   ['Time in R ranges',bucketText],
   ['Closed wins / losses / breakeven',String(bt.wins??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)>0).length:0))+' / '+String(bt.losses??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)<0).length:0))+' / '+String(bt.breakeven_trades??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)===0).length:0))],
+  ['Mean realised R (complete closed-trade sample)',bt.mean_realised_r===null||bt.mean_realised_r===undefined?'—':Number(bt.mean_realised_r).toFixed(3)+'R'],
+  ['Realised R coverage',String(bt.realised_r_coverage_count??'—')+' / '+String(bt.closed_trades??tradeRows.length)],
+  ['Average winning / losing R',(bt.average_winning_realised_r==null?'—':Number(bt.average_winning_realised_r).toFixed(3)+'R')+' / '+(bt.average_losing_realised_r==null?'—':Number(bt.average_losing_realised_r).toFixed(3)+'R')],
+  ['Payoff ratio (average winning R / absolute losing R)',bt.payoff_ratio_r==null?'—':Number(bt.payoff_ratio_r).toFixed(3)],
   ['Win rate',pct(bt.win_rate_pct)],['Profit factor',String(bt.profit_factor??'—')],
   ['Expectancy / trade',money(bt.expectancy_net_per_trade)],['Expectancy (R)',String(bt.expectancy_r??'—')],
+  ['Cost-inclusive expectancy (planned stop-risk R)',String(bt.expectancy_on_estimated_stop_risk??'—')+'R'],
   ['Average win / loss',money(bt.average_win_net)+' / '+money(bt.average_loss_net)],
+  ['Return on starting capital (realised)',bt.realised_return_on_starting_capital_pct==null?'—':pct(bt.realised_return_on_starting_capital_pct)],
+  ['Return on starting capital (mark-to-market)',bt.mark_to_market_return_on_starting_capital_pct==null?'—':pct(bt.mark_to_market_return_on_starting_capital_pct)],
+  ['Maximum drawdown (amount / %)',money(bt.max_drawdown_amount)+' / '+pct(bt.max_drawdown_pct)],
+  ['Recovery factor (realised net profit / max drawdown)',bt.recovery_factor==null?'—':Number(bt.recovery_factor).toFixed(3)],
+  ['Maximum consecutive wins / losses',String(bt.max_consecutive_wins??'—')+' / '+String(bt.max_consecutive_losses??'—')],
+  ['Average / median holding time',bt.average_holding_minutes==null?'—':Number(bt.average_holding_minutes).toFixed(1)+' / '+(bt.median_holding_minutes==null?'—':Number(bt.median_holding_minutes).toFixed(1))+' min'],
+  ['Estimated costs / gross profitable trade P&L',bt.estimated_cost_consumption_pct_of_gross_profit==null?'—':pct(bt.estimated_cost_consumption_pct_of_gross_profit)],
+  ['Annualised Sharpe / Sortino',String(bt.risk_adjusted_metrics?.sharpe_ratio??'—')+' / '+String(bt.risk_adjusted_metrics?.sortino_ratio??'—')+' · '+String(bt.risk_adjusted_metrics?.daily_observations??0)+' sessions'],
+  ['Risk-adjusted metric status',String(bt.risk_adjusted_metrics?.status??'NOT AVAILABLE')+' · minimum '+String(bt.risk_adjusted_metrics?.minimum_daily_observations??'—')+' daily observations'],
   ['Stop / target / EOD exits',String(bt.stop_exits??0)+' / '+String(bt.target_exits??0)+' / '+String(bt.eod_exits??0)],
   ['Unresolved at end',String(bt.open_at_end??0)],['Rejected signals',String((bt.rejected_signals||[]).length)],
   ['Outcome bootstrap',String(result.outcome_validation?.status||'NOT RUN')+' · '+String(result.outcome_validation?.trades??0)+' trades'],
@@ -2024,6 +2040,27 @@ function renderHistorical(payload){
   ['Simulated 250-trade ruin probability',pct(result.outcome_validation?.simulated_250_trade_ruin_probability_pct)]
  ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
  const tradeRows=Array.isArray(bt.trades)?bt.trades:[];
+ const scorecard=$('historical-profitability-scorecard');
+ if(scorecard&&haveBacktest){
+  const cards=[
+   ['MEAN REALISED R',bt.mean_realised_r==null?'—':Number(bt.mean_realised_r).toFixed(3)+'R',String(bt.realised_r_coverage_count??0)+' / '+String(bt.closed_trades??tradeRows.length)+' closed trades have R evidence'],
+   ['NET EXPECTANCY',bt.expectancy_r==null?'—':Number(bt.expectancy_r).toFixed(3)+'R','Mean realised R, net of estimated costs'],
+   ['PROFIT FACTOR',String(bt.profit_factor??'—'),'Net winning P&L divided by net losing P&L'],
+   ['WIN RATE',pct(bt.win_rate_pct),'Based on closed-trade net P&L'],
+   ['MAX DRAWDOWN',pct(bt.max_drawdown_pct),money(bt.max_drawdown_amount)+' peak-to-trough'],
+   ['RECOVERY FACTOR',bt.recovery_factor==null?'—':Number(bt.recovery_factor).toFixed(3),'Realised net profit divided by max drawdown'],
+   ['RETURN ON CAPITAL',bt.realised_return_on_starting_capital_pct==null?'—':pct(bt.realised_return_on_starting_capital_pct),'Realised return on replay starting equity']
+  ];
+  scorecard.innerHTML=cards.map(([label,value,note])=>'<div class="historical-outcome-card"><span class="label">'+esc(label)+'</span><b class="value">'+esc(value)+'</b><span class="note">'+esc(note)+'</span></div>').join('');
+ }else if(scorecard){scorecard.innerHTML='<div class="empty-cell">Profitability metrics will appear when trade simulation completes.</div>';}
+ const monthly=$('historical-monthly-performance');
+ const monthlyRows=Array.isArray(bt.monthly_performance)?bt.monthly_performance:[];
+ if(monthly)monthly.innerHTML=monthlyRows.length?monthlyRows.map(row=>'<tr><td class="mono">'+esc(row.month)+'</td><td>'+esc(money(row.starting_marked_equity))+'</td><td>'+esc(money(row.ending_marked_equity))+'</td><td>'+esc(money(row.mark_to_market_net_change))+'</td><td>'+esc(row.mark_to_market_return_pct==null?'—':pct(row.mark_to_market_return_pct))+'</td><td>'+esc(row.closed_trades)+'</td><td>'+esc(money(row.closed_trade_net_pnl))+'</td><td>'+esc(row.profitable_month?'PROFITABLE':'NOT PROFITABLE')+'</td></tr>').join('')
+  :'<tr><td colspan="8" class="empty-cell">'+(haveBacktest?'No daily marked-equity observations were available for monthly aggregation.':'Waiting for trade simulation.')+'</td></tr>';
+ const monthlySummary=$('historical-monthly-summary');
+ if(monthlySummary)monthlySummary.textContent=haveBacktest
+  ?String(bt.profitable_months??0)+' profitable month(s) · '+String(bt.losing_months??0)+' non-profitable month(s) · '+monthlyRows.length+' observed month(s). Monthly return uses month-end marked equity; closed-trade net P&L is reported separately by exit month.'
+  :'Monthly performance will be available after trade simulation completes.';
  const unresolvedRows=Array.isArray(bt.unresolved_positions)?bt.unresolved_positions:(Array.isArray(bt.unresolved_overnight)?bt.unresolved_overnight:[]);
  const rejectedRows=Array.isArray(bt.rejected_signals)?bt.rejected_signals:[];
  const finalSummary=$('historical-final-summary');

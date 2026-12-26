@@ -71,6 +71,8 @@ OUTCOME_RUIN_RISK_FRACTION = Decimal("0.005")
 OUTCOME_RUIN_CAPITAL_FLOOR = Decimal("0.10")
 OUTCOME_RUIN_PER_TRADE_FLOOR = Decimal("0.000001")
 OUTCOME_TIME_BUCKET_MINUTES = 30
+RISK_ADJUSTED_ANNUAL_TRADING_SESSIONS = 252
+MINIMUM_RISK_ADJUSTED_DAILY_OBSERVATIONS = 30
 PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE = Decimal("0")
 NSE_REGULAR_SESSION_OPEN_MINUTES = 9 * 60 + 15
 NSE_REGULAR_SESSION_CLOSE_MINUTES = 15 * 60 + 30
@@ -222,6 +224,8 @@ def historical_policy_snapshot():
         "outcome_var_tail_fraction": str(OUTCOME_VAR_TAIL_FRACTION),
         "outcome_legacy_compatibility_horizon_trades": OUTCOME_LEGACY_COMPATIBILITY_HORIZON_TRADES,
         "outcome_time_bucket_minutes": OUTCOME_TIME_BUCKET_MINUTES,
+        "risk_adjusted_annual_trading_sessions": RISK_ADJUSTED_ANNUAL_TRADING_SESSIONS,
+        "minimum_risk_adjusted_daily_observations": MINIMUM_RISK_ADJUSTED_DAILY_OBSERVATIONS,
         "price_only_diagnostic_costs_per_share": str(PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE),
         "nse_regular_session_open_minutes": NSE_REGULAR_SESSION_OPEN_MINUTES,
         "nse_regular_session_close_minutes": NSE_REGULAR_SESSION_CLOSE_MINUTES,

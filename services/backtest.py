@@ -18,6 +18,8 @@ from services.historical_replay_policy import (
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
     TRAILING_STOP_MINIMUM_IMPROVEMENT_R, TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
     MAX_CONSECUTIVE_LOSSES,
+    RISK_ADJUSTED_ANNUAL_TRADING_SESSIONS,
+    MINIMUM_RISK_ADJUSTED_DAILY_OBSERVATIONS,
 )
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
@@ -946,6 +948,201 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             row["mark_to_market_charge_breakdown"]=None
             row["mark_status"]="NO_VERIFIED_MARK"
         unresolved_positions.append(row)
+    # Performance reporting uses closed trades only for realised trade metrics.
+    # Mean R is complete-sample only: missing trade R values must not silently
+    # shrink the denominator and make the strategy look better or worse.
+    realised_r_coverage_count=len(r_values)
+    realised_r_missing_count=max(0,len(closed)-realised_r_coverage_count)
+    mean_realised_r=(
+        expectancy_r if closed and realised_r_missing_count==0 else None
+    )
+    winning_r_values=[
+        dec(trade["realised_r"]) for trade in closed
+        if dec(trade.get("net_pnl",0))>0 and trade.get("realised_r") is not None
+    ]
+    losing_r_values=[
+        dec(trade["realised_r"]) for trade in closed
+        if dec(trade.get("net_pnl",0))<0 and trade.get("realised_r") is not None
+    ]
+    average_winning_realised_r=(
+        sum(winning_r_values,Decimal(0))/Decimal(len(winning_r_values))
+        if winning_r_values else None
+    )
+    average_losing_realised_r=(
+        sum(losing_r_values,Decimal(0))/Decimal(len(losing_r_values))
+        if losing_r_values else None
+    )
+    payoff_ratio_r=(
+        average_winning_realised_r/abs(average_losing_realised_r)
+        if average_winning_realised_r is not None
+        and average_losing_realised_r is not None
+        and average_losing_realised_r!=0 else None
+    )
+
+    # Mark-to-market drawdown in currency is needed for recovery factor.
+    peak_equity_for_drawdown=dec(starting_equity)
+    max_drawdown_amount=Decimal(0)
+    for row in equity_curve:
+        marked_value=dec(row["equity"])
+        peak_equity_for_drawdown=max(peak_equity_for_drawdown,marked_value)
+        max_drawdown_amount=max(max_drawdown_amount,peak_equity_for_drawdown-marked_value)
+    realised_net_profit=equity-dec(starting_equity)
+    mark_to_market_net_profit=ending_marked_equity-dec(starting_equity)
+    return_on_starting_capital_pct=(
+        realised_net_profit/dec(starting_equity)*Decimal(100)
+        if dec(starting_equity)>0 else None
+    )
+    mark_to_market_return_pct=(
+        mark_to_market_net_profit/dec(starting_equity)*Decimal(100)
+        if dec(starting_equity)>0 else None
+    )
+    recovery_factor=(
+        realised_net_profit/max_drawdown_amount
+        if max_drawdown_amount>0 else None
+    )
+
+    gross_profit_before_costs=sum(
+        (max(Decimal(0),dec(trade.get("gross_pnl",0))) for trade in closed),
+        Decimal(0),
+    )
+    estimated_cost_consumption_pct=(
+        total_estimated_costs/gross_profit_before_costs*Decimal(100)
+        if gross_profit_before_costs>0 else None
+    )
+
+    holding_durations_seconds=[
+        int(trade["exit_timestamp"])-int(trade["entry_timestamp"])
+        for trade in closed
+        if trade.get("entry_timestamp") is not None
+        and trade.get("exit_timestamp") is not None
+        and int(trade["exit_timestamp"])>=int(trade["entry_timestamp"])
+    ]
+    average_holding_minutes=(
+        sum(holding_durations_seconds)/len(holding_durations_seconds)/60
+        if holding_durations_seconds else None
+    )
+    sorted_holding_durations=sorted(holding_durations_seconds)
+    if sorted_holding_durations:
+        middle=len(sorted_holding_durations)//2
+        median_holding_minutes=(
+            sorted_holding_durations[middle]/60
+            if len(sorted_holding_durations)%2
+            else (sorted_holding_durations[middle-1]+sorted_holding_durations[middle])/120
+        )
+    else:
+        median_holding_minutes=None
+
+    # Streaks are grouped by five-minute exit bar. OHLC cannot reveal the
+    # order of trades sharing a bar, so same-bar winners/losses are grouped
+    # conservatively and reported as an upper-bound streak.
+    exits_by_timestamp=defaultdict(list)
+    for trade in closed:
+        exits_by_timestamp[trade.get("exit_timestamp")].append(trade)
+    current_loss_streak=current_win_streak=0
+    max_consecutive_losses=max_consecutive_wins=0
+    for exit_timestamp in sorted(
+        exits_by_timestamp,
+        key=lambda value:-1 if value is None else int(value),
+    ):
+        bar_trades=exits_by_timestamp[exit_timestamp]
+        bar_wins=sum(1 for trade in bar_trades if dec(trade.get("net_pnl",0))>0)
+        bar_losses=sum(1 for trade in bar_trades if dec(trade.get("net_pnl",0))<0)
+        bar_nonlosses=len(bar_trades)-bar_losses
+        bar_nonwins=len(bar_trades)-bar_wins
+        if bar_losses:
+            current_loss_streak+=bar_losses
+            max_consecutive_losses=max(max_consecutive_losses,current_loss_streak)
+        if bar_nonlosses:
+            current_loss_streak=0
+        if bar_wins:
+            current_win_streak+=bar_wins
+            max_consecutive_wins=max(max_consecutive_wins,current_win_streak)
+        if bar_nonwins:
+            current_win_streak=0
+
+    # Daily risk-adjusted metrics use one final marked-equity observation per
+    # actual NSE session; no synthetic missing sessions or returns are added.
+    daily_equity={}
+    for row in equity_curve:
+        timestamp=row.get("bar_end_timestamp",row.get("timestamp"))
+        if timestamp is None:
+            continue
+        session_day=datetime.fromtimestamp(int(timestamp),timezone.utc).astimezone(IST).date().isoformat()
+        daily_equity[session_day]=dec(row["equity"])
+    daily_returns=[]
+    previous_daily_equity=dec(starting_equity)
+    for session_day in sorted(daily_equity):
+        current_daily_equity=daily_equity[session_day]
+        if previous_daily_equity>0:
+            daily_returns.append((current_daily_equity-previous_daily_equity)/previous_daily_equity)
+        previous_daily_equity=current_daily_equity
+    sharpe_ratio=sortino_ratio=None
+    risk_adjusted_status="INSUFFICIENT_DAILY_OBSERVATIONS"
+    if len(daily_returns)>=MINIMUM_RISK_ADJUSTED_DAILY_OBSERVATIONS:
+        average_daily_return=sum(daily_returns,Decimal(0))/Decimal(len(daily_returns))
+        squared_deviations=[
+            (value-average_daily_return)**2 for value in daily_returns
+        ]
+        sample_variance=(
+            sum(squared_deviations,Decimal(0))/Decimal(len(daily_returns)-1)
+        )
+        if sample_variance>0:
+            sharpe_ratio=(
+                average_daily_return/sample_variance.sqrt()
+                *Decimal(RISK_ADJUSTED_ANNUAL_TRADING_SESSIONS).sqrt()
+            )
+        downside_squared=[
+            min(value,Decimal(0))**2 for value in daily_returns
+        ]
+        downside_deviation=(
+            sum(downside_squared,Decimal(0))/Decimal(len(daily_returns))
+        ).sqrt()
+        if downside_deviation>0:
+            sortino_ratio=(
+                average_daily_return/downside_deviation
+                *Decimal(RISK_ADJUSTED_ANNUAL_TRADING_SESSIONS).sqrt()
+            )
+        risk_adjusted_status="CALCULATED" if sharpe_ratio is not None or sortino_ratio is not None else "ZERO_VARIANCE_OR_NO_DOWNSIDE"
+
+    # Month-end marked equity captures both realised and still-open position
+    # valuation. Closed-trade net P&L is separately disclosed per exit month.
+    month_end_equity={}
+    for session_day,value in daily_equity.items():
+        month_key=session_day[:7]
+        month_end_equity[month_key]=value
+    monthly_closed_pnl=defaultdict(Decimal)
+    monthly_closed_counts=defaultdict(int)
+    for trade in closed:
+        exit_timestamp=trade.get("exit_timestamp")
+        if exit_timestamp is None:
+            continue
+        month_key=datetime.fromtimestamp(int(exit_timestamp),timezone.utc).astimezone(IST).strftime("%Y-%m")
+        monthly_closed_pnl[month_key]+=dec(trade.get("net_pnl",0))
+        monthly_closed_counts[month_key]+=1
+    monthly_performance=[]
+    previous_month_end=dec(starting_equity)
+    for month_key in sorted(month_end_equity):
+        month_end=month_end_equity[month_key]
+        month_change=month_end-previous_month_end
+        month_return=(
+            month_change/previous_month_end*Decimal(100)
+            if previous_month_end>0 else None
+        )
+        monthly_performance.append({
+            "month":month_key,
+            "starting_marked_equity":str(previous_month_end),
+            "ending_marked_equity":str(month_end),
+            "mark_to_market_net_change":str(month_change),
+            "mark_to_market_return_pct":str(month_return) if month_return is not None else None,
+            "closed_trade_net_pnl":str(monthly_closed_pnl.get(month_key,Decimal(0))),
+            "closed_trades":monthly_closed_counts.get(month_key,0),
+            "profitable_month":month_change>0,
+            "basis":"MONTH_END_MARKED_EQUITY_WITH_CLOSED_TRADE_PNL_SHOWN_SEPARATELY",
+        })
+        previous_month_end=month_end
+    profitable_months=sum(1 for row in monthly_performance if row["profitable_month"])
+    losing_months=sum(1 for row in monthly_performance if not row["profitable_month"])
+
     generated_signal_count=sum(1 for signal in signals if signal.get("status")=="SIGNAL")
     rejected_signal_count=len(rejected_signals)
     unresolved_position_count=len(unresolved_positions)
@@ -1001,6 +1198,36 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "average_win_net":str(avg_win),"average_loss_net":str(avg_loss),
       "expectancy_net_per_trade":str(expectancy),
       "expectancy_r":str(expectancy_r),
+      "mean_realised_r":str(mean_realised_r) if mean_realised_r is not None else None,
+      "realised_r_coverage_count":realised_r_coverage_count,
+      "realised_r_missing_count":realised_r_missing_count,
+      "average_winning_realised_r":str(average_winning_realised_r) if average_winning_realised_r is not None else None,
+      "average_losing_realised_r":str(average_losing_realised_r) if average_losing_realised_r is not None else None,
+      "payoff_ratio_r":str(payoff_ratio_r) if payoff_ratio_r is not None else None,
+      "max_drawdown_amount":str(max_drawdown_amount),
+      "recovery_factor":str(recovery_factor) if recovery_factor is not None else None,
+      "realised_return_on_starting_capital_pct":str(return_on_starting_capital_pct) if return_on_starting_capital_pct is not None else None,
+      "mark_to_market_return_on_starting_capital_pct":str(mark_to_market_return_pct) if mark_to_market_return_pct is not None else None,
+      "gross_profit_before_costs":str(gross_profit_before_costs),
+      "estimated_cost_consumption_pct_of_gross_profit":str(estimated_cost_consumption_pct) if estimated_cost_consumption_pct is not None else None,
+      "average_holding_minutes":str(average_holding_minutes) if average_holding_minutes is not None else None,
+      "median_holding_minutes":str(median_holding_minutes) if median_holding_minutes is not None else None,
+      "holding_duration_trade_count":len(holding_durations_seconds),
+      "max_consecutive_wins":max_consecutive_wins,
+      "max_consecutive_losses":max_consecutive_losses,
+      "streak_ordering_assumption":"CONSERVATIVE_WITHIN_FIVE_MINUTE_EXIT_BAR",
+      "monthly_performance":monthly_performance,
+      "profitable_months":profitable_months,
+      "losing_months":losing_months,
+      "risk_adjusted_metrics":{
+          "status":risk_adjusted_status,
+          "daily_observations":len(daily_returns),
+          "minimum_daily_observations":MINIMUM_RISK_ADJUSTED_DAILY_OBSERVATIONS,
+          "annual_trading_sessions":RISK_ADJUSTED_ANNUAL_TRADING_SESSIONS,
+          "sharpe_ratio":str(sharpe_ratio) if sharpe_ratio is not None else None,
+          "sortino_ratio":str(sortino_ratio) if sortino_ratio is not None else None,
+          "return_basis":"DAILY_MARKED_TO_MARKET_EQUITY_RETURNS",
+      },
       "expectancy_on_estimated_stop_risk":str(expectancy_on_estimated_stop_risk),
       "stop_exits":stop_exits,"trailing_stop_exits":trailing_stop_exits,
       "target_exits":target_exits,"eod_exits":eod_exits,
