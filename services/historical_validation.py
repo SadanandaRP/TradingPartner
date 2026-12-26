@@ -716,6 +716,25 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # Do not raise this check to the adaptive floor or the 70/75/80/82
             # sensitivity runs would no longer share the same candidate population.
             decision_validation_score = minimum_score
+            # Historical-only guard: independently reconcile the exact obstacle
+            # price set handed to the shared setup evaluator against the
+            # point-in-time historical inputs assembled above. This does not
+            # modify the shared/live validator or any live strategy path.
+            runway_inputs = result.get("runway_constraints") or {}
+            reported_obstacles = runway_inputs.get("obstacles")
+            expected_obstacles = historical_obstacles
+            try:
+                reported_obstacle_set = {
+                    dec(value) for value in (reported_obstacles or [])
+                }
+                expected_obstacle_set = {dec(value) for value in expected_obstacles}
+                obstacle_inputs_valid = (
+                    isinstance(reported_obstacles, (list, tuple))
+                    and reported_obstacle_set == expected_obstacle_set
+                    and len(reported_obstacles) == len(expected_obstacles)
+                )
+            except (TypeError, ValueError, ArithmeticError):
+                obstacle_inputs_valid = False
             independent_decision_validation = validate_setup_decision(
                 result,
                 prefix,
@@ -723,6 +742,21 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 tick_size=tick,
                 candles_15m=prefix15,
             )
+            if not obstacle_inputs_valid:
+                independent_decision_validation = {
+                    **independent_decision_validation,
+                    "status": "FAIL",
+                    "valid": False,
+                    "failure_reason": "HISTORICAL_RUNWAY_OBSTACLE_INPUTS_DO_NOT_MATCH_POINT_IN_TIME_SOURCE",
+                    "checks": {
+                        **(independent_decision_validation.get("checks") or {}),
+                        "historical_obstacle_input_reconciliation": "FAIL",
+                    },
+                }
+            else:
+                independent_decision_validation.setdefault("checks", {})[
+                    "historical_obstacle_input_reconciliation"
+                ] = "PASS"
             independent_decision_validation["minimum_score_checked"] = decision_validation_score
             if independent_decision_validation.get("valid") is not True:
                 failure_reason = str(
