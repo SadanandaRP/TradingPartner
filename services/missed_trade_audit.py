@@ -438,6 +438,12 @@ def _research_window_closed():
     return shutdown_requested()
 
 
+def _raise_if_research_shutdown():
+    """Abort a queued FYERS REST wait promptly when the app is shutting down."""
+    if _research_window_closed():
+        raise InterruptedError("APPLICATION_SHUTDOWN")
+
+
 def _pause_for_shutdown():
     with _LOCK:
         _JOB.update({"status": "QUEUED_FOR_SAFE_WINDOW", "stage": "PAUSED_FOR_SHUTDOWN",
@@ -492,7 +498,8 @@ def _run_job(job_id, symbols):
             for attempt in range(3):
                 try:
                     daily = fetch_history(
-                        symbol, "D", 35, budget_wait_seconds=65.0
+                        symbol, "D", 35, budget_wait_seconds=65.0,
+                        cancel_check=_raise_if_research_shutdown,
                     )
                     break
                 except MarketDataUnavailable as history_exc:
@@ -501,6 +508,7 @@ def _run_job(job_id, symbols):
                     if not local_budget_deferred or attempt >= 2:
                         raise
                     if _research_window_closed():
+                        _pause_for_shutdown()
                         return
                     sleep(1.0 + attempt * 2.0)
             if daily is None:
