@@ -20,6 +20,13 @@ from services.session_guard import session_policy
 from services.market_context import time_of_day_relative_volume
 from services.strategy_engine import aggregate_15m, evaluate_setup
 from services.scan_validation import validate_candles
+from services.historical_replay_policy import (
+    ADR_LOOKBACK_SESSIONS, MISSED_AUDIT_DAILY_CONTEXT_SESSIONS,
+    TIME_OF_DAY_RVOL_SESSIONS, BASELINE_SCORE_THRESHOLD,
+    FIVE_MINUTE_INTERVAL_MINUTES, FIVE_MINUTE_INTERVAL_SECONDS,
+    FIVE_MINUTE_BARS_PER_15M, INDICATOR_WARMUP_5M_BARS,
+    MINIMUM_15M_CONTEXT_BARS, SESSION_WARMUP_5M_BARS,
+)
 
 IST = ZoneInfo("Asia/Kolkata")
 _LOCK = RLock()
@@ -93,19 +100,19 @@ def build_execution_reconciliation(decisions, opened, rejected):
 
 def _daily_context(daily, target_day, holidays, special_sessions=None):
     completed = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
-    if len(completed) < 20:
+    if len(completed) < MISSED_AUDIT_DAILY_CONTEXT_SESSIONS:
         raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
     from services.exchange_calendar import previous_nse_session
     expected_days = []
     cursor = target_day
-    for _ in range(20):
+    for _ in range(MISSED_AUDIT_DAILY_CONTEXT_SESSIONS):
         cursor = previous_nse_session(cursor, holidays, special_sessions)
         expected_days.append(cursor)
     expected_days.reverse()
-    observed_days = [epoch_ist_date(row["timestamp"]) for row in completed[-20:]]
+    observed_days = [epoch_ist_date(row["timestamp"]) for row in completed[-MISSED_AUDIT_DAILY_CONTEXT_SESSIONS:]]
     if observed_days != expected_days:
         raise ValueError("DAILY_HISTORY_MISSING_OR_MISALIGNED_WITH_LAST_20_NSE_SESSIONS")
-    recent = completed[-14:]
+    recent = completed[-ADR_LOOKBACK_SESSIONS:]
     adr = sum(float(x["high"]) - float(x["low"]) for x in recent) / len(recent)
     previous = completed[-1]
     return adr, [float(previous["high"]), float(previous["low"])]
@@ -123,7 +130,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     daily = sorted((dict(x) for x in daily), key=lambda x: x["timestamp"])
     m5 = sorted((dict(x) for x in m5
                  if epoch_ist_date(x["timestamp"]) <= local_day
-                 and epoch_datetime(x["timestamp"]) + timedelta(minutes=5) <= moment),
+                 and epoch_datetime(x["timestamp"]) + timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES) <= moment),
                 key=lambda x: x["timestamp"])
     if not validate_candles(daily)["valid"]:
         raise ValueError("DAILY_CANDLE_INTEGRITY_FAILED")
@@ -182,7 +189,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         raise ValueError("TARGET_DATE_HAS_NO_VERIFIED_NSE_SESSION_SCHEDULE")
     session_open = datetime.combine(target_day, target_schedule["open_time"], tzinfo=IST)
     expected_session_stamps = [
-        int((session_open + timedelta(minutes=5 * index)).timestamp())
+        int((session_open + timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES * index)).timestamp())
         for index in range(target_schedule["expected_candles"])
     ]
     observed_session_stamps = [
@@ -209,7 +216,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     previous_session_stamp = None
     reference_days = []
     cursor = target_day
-    while len(reference_days) < 20:
+    while len(reference_days) < TIME_OF_DAY_RVOL_SESSIONS:
         cursor = previous_nse_session(cursor, holidays, special_sessions)
         reference_schedule = nse_session_schedule(cursor, holidays, special_sessions)
         # Same-time RVOL must compare like-for-like regular sessions. A
@@ -225,16 +232,18 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             continue
         prefix.append(candle)
         session_prefix.append(candle)
-        if previous_session_stamp is not None and stamp - previous_session_stamp != 300:
+        if previous_session_stamp is not None and stamp - previous_session_stamp != FIVE_MINUTE_INTERVAL_SECONDS:
             session_contiguous = False
         previous_session_stamp = stamp
         high = float(candle["high"])
         low = float(candle["low"])
         day_high = high if day_high is None else max(day_high, high)
         day_low = low if day_low is None else min(day_low, low)
-        if len(prefix) >= 3:
+        if len(prefix) >= FIVE_MINUTE_BARS_PER_15M:
             prefix15.extend(aggregate_15m(prefix[-3:]))
-        if len(prefix) < 40 or len(prefix15) < 30 or len(session_prefix) < 5:
+        if (len(prefix) < INDICATOR_WARMUP_5M_BARS
+                or len(prefix15) < MINIMUM_15M_CONTEXT_BARS
+                or len(session_prefix) < SESSION_WARMUP_5M_BARS):
             skipped_reasons["INDICATOR_WARMUP_OR_MINIMUM_SESSION_BARS"] = skipped_reasons.get("INDICATOR_WARMUP_OR_MINIMUM_SESSION_BARS", 0) + 1
             continue
         if not session_contiguous:
@@ -245,7 +254,6 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         # evidence. Keep unavailable inputs explicit and use neutral context
         # scores; never substitute a fabricated historical spread.
         from services.historical_replay_policy import (
-            BASELINE_SCORE_THRESHOLD, TIME_OF_DAY_RVOL_SESSIONS,
         )
         args = {
             "tick_size": str(tick_size),
