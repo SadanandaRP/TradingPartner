@@ -19,7 +19,7 @@ from services.historical_replay_policy import (
     DAILY_REGIME_PROXY_CHANGE_PCT, HISTORICAL_SPREAD_ASSUMPTION_PCT,
     HISTORICAL_TURNOVER_REFERENCE, HISTORICAL_LIQUIDITY_TURNOVER_WEIGHT,
     HISTORICAL_LIQUIDITY_SPREAD_WEIGHT, REQUIRED_PRIOR_DAILY_SESSIONS,
-    ADR_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
+    ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
     INDICATOR_WARMUP_5M_BARS, SESSION_WARMUP_5M_BARS,
     MINIMUM_15M_CONTEXT_BARS, HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
     historical_simulation_kwargs,
@@ -45,7 +45,7 @@ def _daily_context(rows, session_date, holidays=None, special_sessions=None):
         if nse_session_schedule(day, holidays, special_sessions) is not None:
             expected.append(day)
     expected.reverse()
-    actual = [epoch_ist_date(row["timestamp"]) for row in rows[-21:]]
+    actual = [epoch_ist_date(row["timestamp"]) for row in rows[-REQUIRED_PRIOR_DAILY_SESSIONS:]]
     if actual != expected:
         return None
     sample = rows[-ADR_LOOKBACK_SESSIONS:]
@@ -235,8 +235,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         diagnostics["candidate_funnel"] = {
             "bars_seen": diagnostics["evaluation_bars_seen"],
             "setup_evaluations": diagnostics["evaluation_setup_evaluations"],
-            "signals_scoring_70": sum(1 for row in signals if dec(row.get("score", 0)) >= 70),
-            "signals_scoring_75": sum(1 for row in signals if dec(row.get("score", 0)) >= 75),
+            "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[0]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[0]))),
+            "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
             "signals_scoring_80": sum(1 for row in signals if dec(row.get("score", 0)) >= 80),
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
@@ -363,9 +363,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     reject_evaluation_bar("RELATIVE_STRENGTH_UNAVAILABLE")
                     continue
                 adr_pct = sum(((dec(x["high"]) - dec(x["low"])) / dec(x["close"]) * 100
-                               for x in prior_daily[-14:]), Decimal(0)) / Decimal(14)
+                               for x in prior_daily[-ADR_LOOKBACK_SESSIONS:]), Decimal(0)) / Decimal(ADR_LOOKBACK_SESSIONS)
                 avg_turnover = sum((dec(x["close"]) * dec(x["volume"])
-                                    for x in prior_daily[-20:]), Decimal(0)) / Decimal(20)
+                                    for x in prior_daily[-TURNOVER_LOOKBACK_SESSIONS:]), Decimal(0)) / Decimal(TURNOVER_LOOKBACK_SESSIONS)
                 prior_close = dec(prior_daily[-1]["close"])
                 day_open = dec(session_rows[0]["open"])
                 gap_pct = abs(day_open - prior_close) / prior_close * 100 if prior_close > 0 else Decimal(100)
@@ -383,7 +383,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if len(prefix15) < MINIMUM_15M_CONTEXT_BARS:
                 reject_evaluation_bar("15M_CONTEXT_WARMUP")
                 continue
-            current_close = dec(candle["close"])
             day_range = session_high - session_low
             # Price, turnover, ADR and opening gap remain point-in-time context.
             # The live scanner does not apply these four historical-only hard gates;
@@ -392,7 +391,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 session_date, holidays, special_sessions, count=TIME_OF_DAY_RVOL_SESSIONS
             )
             tod_rvol = time_of_day_relative_volume(
-                prefix, lookback=20, expected_sessions=rvol_reference_sessions,
+                prefix, lookback=TIME_OF_DAY_RVOL_SESSIONS, expected_sessions=rvol_reference_sessions,
                 special_sessions=special_sessions, holidays=holidays
             )
             if tod_rvol is None:
@@ -455,8 +454,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     diagnostics["candidate_funnel"] = {
         "bars_seen": diagnostics["evaluation_bars_seen"],
         "setup_evaluations": diagnostics["evaluation_setup_evaluations"],
-        "signals_scoring_70": sum(1 for row in signals if dec(row.get("score", 0)) >= 70),
-        "signals_scoring_75": sum(1 for row in signals if dec(row.get("score", 0)) >= 75),
+        "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[0]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[0]))),
+        "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
         "signals_scoring_80": sum(1 for row in signals if dec(row.get("score", 0)) >= 80),
         "setup_status_counts": dict(diagnostics["setup_status_counts"]),
         "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
@@ -606,7 +605,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             "expectancy_net_per_trade": backtest.get("expectancy_net_per_trade") if closed_rows else None,
             "two_r_before_initial_stop": _historical_two_r_outcomes(
                 candles_by_symbol, selected,
-                slippage_per_share=historical_simulation_kwargs().get("slippage_per_share", "0.05")),
+                slippage_per_share=historical_simulation_kwargs().get("slippage_per_share", str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT))),
         }
         if progress_callback:
             progress_callback({
