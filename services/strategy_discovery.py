@@ -256,7 +256,11 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
             stamp = normalize_epoch_seconds(row["timestamp"])
             if epoch_ist_date(stamp).isoformat() not in allowed_dates:
                 continue
-            local_time = _session_time(row)
+            # Match the simulator: entry-window eligibility is evaluated
+            # when the next 5m candle opens, i.e. when the trigger bar has closed.
+            execution_time = epoch_datetime(
+                stamp + FIVE_MINUTE_INTERVAL_SECONDS
+            ).astimezone(IST).time().replace(tzinfo=None)
             schedule = nse_session_schedule(epoch_ist_date(stamp), holidays, special_sessions)
             if schedule is None:
                 skipped["UNVERIFIED_OR_NON_SESSION_DATE"] += 1
@@ -273,7 +277,7 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
                                + timedelta(minutes=DISCOVERY_SPECIAL_SESSION_BUFFER_MINUTES)).time()
                 window_close = (datetime.combine(epoch_ist_date(stamp), closing)
                                 - timedelta(minutes=DISCOVERY_SPECIAL_SESSION_BUFFER_MINUTES)).time()
-            if not (window_open <= local_time < window_close):
+            if not (window_open <= execution_time < window_close):
                 continue
             side = _signal_side(spec, i, rows, f)
             if side is None:
