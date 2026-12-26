@@ -707,20 +707,50 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             )
             for symbol in symbols
         }
+        # Indicator and time-of-day RVOL calculations also depend on the
+        # pre-evaluation prefix. Validate its expected NSE timestamps separately
+        # so an incomplete warm-up cannot silently influence evaluation bars.
+        intraday_5m_warmup_coverage = {
+            symbol: _five_minute_coverage(
+                candles_by_symbol.get(symbol, []),
+                start_date=intraday_history_start_date,
+                end_date=history_start_date - timedelta(days=1),
+                holidays=nse_holidays, now=now,
+                special_sessions=nse_special_sessions,
+            )
+            for symbol in symbols
+        }
         coverage_gap_symbols = {
             symbol: item for symbol, item in intraday_5m_coverage.items()
             if item["status"] != "COMPLETE"
         }
-        # Quarantine only symbols with incomplete or ambiguous history. Peers
-        # with complete, unique, expected NSE timestamps remain eligible.
+        intraday_5m_warmup_gap_symbols = {
+            symbol: item for symbol, item in intraday_5m_warmup_coverage.items()
+            if item["status"] != "COMPLETE"
+        }
+        # Quarantine only symbols with incomplete or ambiguous evaluation or
+        # warm-up history. Peers with complete, unique, expected NSE timestamps
+        # remain eligible for the historical replay.
         for symbol in coverage_gap_symbols:
+            item = coverage_gap_symbols[symbol]
             history_failures["intraday_5m"].setdefault(
                 symbol,
-                f"INVALID_OR_INCOMPLETE_5M_HISTORY: {coverage_gap_symbols[symbol]['status']} "
-                f"(missing={coverage_gap_symbols[symbol]['missing_candles']}, "
-                f"duplicates={coverage_gap_symbols[symbol].get('duplicate_timestamps', 0)}, "
-                f"unexpected={coverage_gap_symbols[symbol].get('unexpected_timestamps', 0)}, "
-                f"invalid_rows={coverage_gap_symbols[symbol].get('invalid_rows', 0)})",
+                f"INVALID_OR_INCOMPLETE_5M_EVALUATION_HISTORY: {item['status']} "
+                f"(missing={item['missing_candles']}, "
+                f"duplicates={item.get('duplicate_timestamps', 0)}, "
+                f"unexpected={item.get('unexpected_timestamps', 0)}, "
+                f"invalid_rows={item.get('invalid_rows', 0)})",
+            )
+            candles_by_symbol.pop(symbol, None)
+        for symbol in intraday_5m_warmup_gap_symbols:
+            item = intraday_5m_warmup_gap_symbols[symbol]
+            history_failures["intraday_5m"].setdefault(
+                symbol,
+                f"INVALID_OR_INCOMPLETE_5M_INDICATOR_WARMUP: {item['status']} "
+                f"(missing={item['missing_candles']}, "
+                f"duplicates={item.get('duplicate_timestamps', 0)}, "
+                f"unexpected={item.get('unexpected_timestamps', 0)}, "
+                f"invalid_rows={item.get('invalid_rows', 0)})",
             )
             candles_by_symbol.pop(symbol, None)
         valid_intraday_symbols = sum(bool(rows) for rows in candles_by_symbol.values())
@@ -791,9 +821,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "evaluation_session_end": evaluation_sessions[-1].isoformat(),
                 "intraday_5m_by_symbol": intraday_5m_coverage,
                 "intraday_5m_gap_symbols": coverage_gap_symbols,
+                "intraday_5m_warmup_by_symbol": intraday_5m_warmup_coverage,
+                "intraday_5m_warmup_gap_symbols": intraday_5m_warmup_gap_symbols,
                 "daily_failures": dict(history_failures["daily"]),
                 "intraday_5m_failures": dict(history_failures["intraday_5m"]),
-                "status": "PARTIAL" if history_failures["daily"] or history_failures["intraday_5m"] or coverage_gap_symbols else "IN_PROGRESS",
+                "status": "PARTIAL" if history_failures["daily"] or history_failures["intraday_5m"] or coverage_gap_symbols or intraday_5m_warmup_gap_symbols else "IN_PROGRESS",
             },
             intraday_session_filter=candle_session_diagnostics,
         )
@@ -1443,12 +1475,14 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "vix_intraday_5m_failures": history_failures["vix_intraday_5m"],
                 "intraday_5m_by_symbol": intraday_5m_coverage,
                 "intraday_5m_gap_symbols": coverage_gap_symbols,
+                "intraday_5m_warmup_by_symbol": intraday_5m_warmup_coverage,
+                "intraday_5m_warmup_gap_symbols": intraday_5m_warmup_gap_symbols,
                 "intraday_5m_expected_candles": sum(x["expected_candles"] for x in intraday_5m_coverage.values()),
                 "intraday_5m_observed_candles": sum(x["observed_candles"] for x in intraday_5m_coverage.values()),
                 "intraday_5m_missing_candles": sum(x["missing_candles"] for x in intraday_5m_coverage.values()),
                 "rvol_unavailable_reasons": dict(replay.get("diagnostics", {}).get("rvol_unavailable_reasons", {})),
                 "intraday_5m_coverage_status": ("PARTIAL" if history_failures["intraday_5m"] else
-                                                "GAPS_DETECTED" if coverage_gap_symbols else "COMPLETE"),
+                                                "GAPS_DETECTED" if coverage_gap_symbols or intraday_5m_warmup_gap_symbols else "COMPLETE"),
                 "daily_failures": history_failures["daily"],
                 "intraday_5m_failures": history_failures["intraday_5m"],
                 "integrity_diagnostics": history_integrity,
@@ -1618,10 +1652,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             "those symbol or market-context series were excluded rather than repaired. Review history_coverage before interpreting metrics."
             if (history_failures["daily"] or history_failures["intraday_5m"] or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"] or index_intraday_coverage.get("missing_candles", 0) > 0 or vix_intraday_coverage.get("missing_candles", 0) > 0) else ""
         )
-        if coverage_gap_symbols:
+        if coverage_gap_symbols or intraday_5m_warmup_gap_symbols:
             result["research_warning"] += (
                 " 5M CANDLE GAPS DETECTED: affected symbols were quarantined from replay; "
-                "no candles were synthesized. Complete-history peers were replayed independently."
+                "evaluation and indicator-warm-up coverage are reported separately. "
+                "No candles were synthesized; complete-history peers were replayed independently."
             )
         if replay_skipped_symbols:
             result["research_warning"] += (
