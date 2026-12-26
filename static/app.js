@@ -2180,13 +2180,15 @@ function renderHistorical(payload){
   }else{
    rows.push('<tr><td colspan="5" class="empty-cell">Directional attempt counts are not present in this report version. Re-run the replay after updating the app to populate LONG and SHORT counts; no aggregate counts are split or estimated.</td></tr>');
   }
-  section('3 · INDEPENDENT VALIDATION — SIGNAL LEVEL');
+  section('3 · INDEPENDENT VALIDATION — SCORE-FLOOR CANDIDATE SUPERSET');
+  common('Candidate generation score floor','score',candidateFunnel.candidate_generation_score_floor??'—');
+  common('Baseline adaptive score policy','policy',candidateFunnel.baseline_score_policy??'75 strong / 82 weak');
   if(directional){
-   directionalRow('Independent indicator validation passed','candidate signals','indicator_validation_passes');
-   directionalRow('Independent indicator validation failed','candidate signals','indicator_validation_failures');
-   directionalRow('Independent structural validation passed','candidate signals','decision_validation_passes');
-   directionalRow('Independent structural validation failed','candidate signals','decision_validation_failures');
-   directionalRow('Final validated signals','candidate signals','validated_signals');
+   directionalRow('Independent indicator validation passed (candidate superset)','candidate-superset signals','indicator_validation_passes');
+   directionalRow('Independent indicator validation failed (candidate superset)','candidate-superset signals','indicator_validation_failures');
+   directionalRow('Independent structural validation passed (candidate superset)','candidate-superset signals','decision_validation_passes');
+   directionalRow('Independent structural validation failed (candidate superset)','candidate-superset signals','decision_validation_failures');
+   directionalRow('Final validated signals (adaptive baseline 75 / 82)','baseline signals','validated_signals');
   }else{
    common('Independent indicator failures','candidate signals',Object.values(candidateFunnel.independent_indicator_failures||{}).reduce((a,b)=>a+count(b),0));
    common('Independent structural failures','candidate signals',Object.values(candidateFunnel.independent_validation_failures||{}).reduce((a,b)=>a+count(b),0));
@@ -2263,12 +2265,17 @@ function renderHistorical(payload){
  if(tradeLedger){
   tradeLedger.innerHTML=tradeRows.length?tradeRows.map((row,rowIndex)=>{
    const realisedR=num(row.realised_r);
-   const costInclusiveR=num(row.estimated_stop_risk)>0&&num(row.net_pnl)!==null
-    ?num(row.net_pnl)/num(row.estimated_stop_r):null;
+   const plannedStopRisk=num(row.estimated_stop_risk);
+   const netTradeResult=num(row.net_pnl);
+   const costInclusiveRatio=plannedStopRisk!==null&&plannedStopRisk>0&&netTradeResult!==null
+    ?netTradeResult/plannedStopRisk:null;
+   const costInclusiveR=costInclusiveRatio!==null&&Number.isFinite(costInclusiveRatio)
+    ?costInclusiveRatio:null;
    const chargeDetail=row.charge_breakdown&&typeof row.charge_breakdown==='object'
     ?'<details><summary>'+esc(money(row.costs))+'</summary><pre class="mono">'+esc(JSON.stringify({
       itemised_charges:row.charge_breakdown,
-      entry_reference_price:row.entry_reference_price??null,
+      signal_reference_price:row.entry_reference??null,
+      execution_bar_open_price:row.entry_reference_price??null,
       actual_entry_price:row.entry??null,
       entry_slippage_embedded_in_fill:row.entry_execution_slippage_cost??null,
       exit_reference_price:row.exit_reference_price??null,
@@ -2278,6 +2285,8 @@ function renderHistorical(payload){
     :esc(money(row.costs));
    return '<tr data-historical-trade-row="'+rowIndex+'"><td><button type="button" class="historical-trade-select" data-historical-trade-index="'+rowIndex+'" aria-label="Open '+esc(row.symbol)+' historical trade chart">'+esc(row.symbol)+'</button></td>'
     +'<td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
+    +'<td class="mono">'+esc(row.entry_reference??'—')+'</td>'
+    +'<td class="mono">'+esc(row.entry_reference_price??'—')+'</td>'
     +'<td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(time(row.exit_timestamp))+'</td>'
     +'<td class="mono">'+esc(row.exit)+'</td><td class="mono">'+esc(row.qty)+'</td>'
     +'<td class="mono">'+esc(row.initial_stop)+'</td><td class="mono">'+esc(row.stop)+'</td>'
@@ -2286,7 +2295,7 @@ function renderHistorical(payload){
     +'<td class="mono">'+(realisedR===null?'—':realisedR.toFixed(2)+'R')+'</td>'
     +'<td class="mono">'+(costInclusiveR===null?'—':costInclusiveR.toFixed(2)+'R')+'</td>'
     +'<td>'+esc(String(row.exit_reason||'—').replaceAll('_',' '))+'</td></tr>';
-  }).join(''):'<tr><td colspan="16" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are reported separately and are not treated as closed.')+'</td></tr>';
+  }).join(''):'<tr><td colspan="18" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are reported separately and are not treated as closed.')+'</td></tr>';
   if(!tradeLedger.dataset.chartBound){
    tradeLedger.dataset.chartBound='1';
    tradeLedger.addEventListener('click',event=>{
