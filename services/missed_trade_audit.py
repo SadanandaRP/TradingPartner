@@ -32,7 +32,7 @@ _JOB = {"status": "NOT_RUN", "job_id": None, "started_at": None,
         "scanner_reconciliation": {"status": "NOT_RUN", "scan_cycles_found": 0, "records_found": 0,
                                    "patterns_compared": 0, "counts_by_status": {}},
         "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False,
-        "parallel_fallback": None}
+        "parallel_fallback": None, "replay_coverage": {"status": "NOT_RUN"}}
 
 
 def worker_thread():
@@ -404,7 +404,7 @@ def _run_job(job_id, symbols):
                      "failures": [], "scanner_reconciliation": {"status": "PENDING", "scan_cycles_found": 0,
                          "records_found": 0, "patterns_compared": 0, "counts_by_status": {}},
                      "entry_authorized": False, "live_orders_enabled": False, "journal_persisted": False,
-                     "parallel_fallback": None})
+                     "parallel_fallback": None, "replay_coverage": {"status": "PENDING"}})
     try:
         from services.scanner import load_instrument_tick_sizes
         master = load_instrument_tick_sizes()
