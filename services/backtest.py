@@ -361,16 +361,30 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             # percentage cap. Position sizing and aggregate stop-risk limits
             # remain the governing risk controls.
             risk_budget=equity*risk_fraction
-            # Fixed round-trip cost is a per-position amount, not a per-share
-            # charge. Keep it outside the per-share risk denominator.
-            stop_cost_per_share=_round_trip_cost(entry,stop,1,side,Decimal(0),slippage)[0]
-            cost_inclusive_per_share=abs(entry-stop)+stop_cost_per_share
-            available_risk=risk_budget-fixed
-            if available_risk<=0 or cost_inclusive_per_share<=0:
-                reject(signal,"FIXED_COST_EXCEEDS_RISK_BUDGET",execution_timestamp=ts,
+            stop_distance=abs(entry-stop)
+            if stop_distance<=0 or risk_budget<=fixed:
+                reject(signal,"ROUND_TRIP_COST_EXCEEDS_RISK_BUDGET",execution_timestamp=ts,
                        risk_budget=str(risk_budget),fixed_cost=str(fixed))
                 continue
-            qty=int((available_risk/cost_inclusive_per_share).to_integral_value(rounding=ROUND_FLOOR))
+            # Charges are not linear per share: brokerage is capped per order,
+            # and the itemised charges are rounded to paise. Find the largest
+            # integer quantity whose *actual* round-trip stop exposure fits
+            # the risk budget. Include fixed adjustment and slippage exactly
+            # once, at the proposed order quantity.
+            low_qty=1
+            high_qty=int((risk_budget/stop_distance).to_integral_value(rounding=ROUND_FLOOR))
+            qty=0
+            while low_qty<=high_qty:
+                candidate_qty=(low_qty+high_qty)//2
+                candidate_stop_risk=(
+                    stop_distance*Decimal(candidate_qty)
+                    +_round_trip_cost(entry,stop,candidate_qty,side,fixed,slippage)[0]
+                )
+                if candidate_stop_risk<=risk_budget:
+                    qty=candidate_qty
+                    low_qty=candidate_qty+1
+                else:
+                    high_qty=candidate_qty-1
             committed_margin=Decimal(0)
             for position in open_trades:
                 position_leverage=dec(position.get("mis_leverage_factor", "1"))
@@ -395,9 +409,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        margin_budget=str(margin_budget),leverage=str(leverage),
                        trigger_bar_volume=str(trigger_volume),
                        participation_cap_pct=str(participation_cap),
-                       entry_price=str(entry),cost_inclusive_per_share=str(cost_inclusive_per_share))
+                       entry_price=str(entry),stop_distance=str(stop_distance))
                 continue
-            proposed_stop_risk=cost_inclusive_per_share*qty+fixed
+            proposed_stop_risk=(
+                stop_distance*Decimal(qty)
+                +_round_trip_cost(entry,stop,qty,side,fixed,slippage)[0]
+            )
             existing_stop_risk=Decimal(0)
             for position in open_trades:
                 p_entry=dec(position["entry"]); p_stop=dec(position["stop"])
@@ -420,7 +437,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),"risk_budget":str(risk_budget),
                 "mis_leverage_factor":str(leverage),
                 "margin_reserved":str(entry*qty/leverage),
-                "estimated_stop_risk":str(cost_inclusive_per_share*qty+fixed)}
+                "estimated_stop_risk":str(proposed_stop_risk)}
             open_trades.append(position)
             traded_symbols[day].add(symbol)
             entered_signals+=1
