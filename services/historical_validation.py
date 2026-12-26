@@ -731,7 +731,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                 "threshold_index": threshold_index,
                 "thresholds_total": len(SENSITIVITY_SCORE_THRESHOLDS),
                 "threshold_results": dict(runs),
-                "detail": f"Completed threshold {threshold} sensitivity ({threshold_index}/4)",
+                "detail": f"Completed threshold {threshold} sensitivity ({threshold_index}/{len(SENSITIVITY_SCORE_THRESHOLDS)})",
             })
     return {"baseline_threshold": str(BASELINE_SCORE_THRESHOLD), "thresholds": runs,
             "replay_passes": 1,
