@@ -29,6 +29,8 @@ from services.historical_replay_policy import (
     FIVE_MINUTE_INTERVAL_SECONDS, FIFTEEN_MINUTE_INTERVAL_SECONDS,
     FIVE_MINUTE_BARS_PER_15M, INDICATOR_WARMUP_5M_BARS,
     MINIMUM_15M_CONTEXT_BARS, SESSION_WARMUP_5M_BARS,
+    MISSED_AUDIT_NEARBY_SCAN_TOLERANCE_SECONDS,
+    NSE_REGULAR_SESSION_CLOSE_MINUTES,
 )
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -146,7 +148,15 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     holidays = calendar.get("holidays") or set()
     special_sessions = calendar.get("special_sessions") or {}
     # Admit only bars inside a verified date-specific session. Known provider
-    # extended bars at 15:30/15:35 remain excluded from the regular cash replay.
+    # extended bars at the regular close and one interval after it remain excluded.
+    regular_close = (
+        datetime.min + timedelta(minutes=NSE_REGULAR_SESSION_CLOSE_MINUTES)
+    ).time()
+    provider_extended_close = (
+        datetime.min + timedelta(
+            minutes=NSE_REGULAR_SESSION_CLOSE_MINUTES + FIVE_MINUTE_INTERVAL_MINUTES
+        )
+    ).time()
     regular_m5 = []
     for row in m5:
         stamp = normalize_epoch_seconds(row["timestamp"])
@@ -159,8 +169,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
                 and (clock.hour * 60 + clock.minute
                      - (schedule["open_time"].hour * 60 + schedule["open_time"].minute)) % FIVE_MINUTE_INTERVAL_MINUTES == 0):
             regular_m5.append(row)
-        elif clock in {datetime.strptime("15:30", "%H:%M").time(),
-                       datetime.strptime("15:35", "%H:%M").time()}:
+        elif clock in {regular_close, provider_extended_close}:
             continue
         else:
             raise ValueError("UNRECOGNIZED_OUT_OF_SESSION_5M_CANDLE")
@@ -401,7 +410,7 @@ def reconcile_scanner_pattern(setup, scan_records):
                 raw_time = record.get("scan_started_at") or record.get("scan_completed_at")
                 try:
                     scan_time = datetime.fromisoformat(str(raw_time))
-                    if abs((scan_time - trigger_close).total_seconds()) <= 600:
+                    if abs((scan_time - trigger_close).total_seconds()) <= MISSED_AUDIT_NEARBY_SCAN_TOLERANCE_SECONDS:
                         near_skipped.append((record, outcome))
                 except (TypeError, ValueError):
                     continue
