@@ -10,10 +10,10 @@ from decimal import Decimal
 
 from services import paper_risk_config as _paper_policy
 
-HISTORICAL_POLICY_VERSION = "historical-replay-policy-v1"
+HISTORICAL_POLICY_VERSION = "historical-replay-parity-v2"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
-# production-equivalent baseline remains 75 pending intraday regime parity.
+# historical baseline uses 75 in strong regimes and 82 in weak regimes.
 BASELINE_SCORE_THRESHOLD = 75
 SENSITIVITY_SCORE_THRESHOLDS = (70, 75, 80, 82)
 DAILY_REGIME_PROXY_CHANGE_PCT = Decimal("1.5")
@@ -161,6 +161,8 @@ def historical_policy_snapshot():
         "strategy_atr_period": STRATEGY_ATR_PERIOD,
         "strategy_adx_period": STRATEGY_ADX_PERIOD,
         "strategy_rvol_period": STRATEGY_RVOL_PERIOD,
+        "indicator_parity_absolute_tolerance": str(INDICATOR_PARITY_ABSOLUTE_TOLERANCE),
+        "indicator_parity_relative_tolerance": str(INDICATOR_PARITY_RELATIVE_TOLERANCE),
         "session_warmup_5m_bars": SESSION_WARMUP_5M_BARS,
         "minimum_15m_context_bars": MINIMUM_15M_CONTEXT_BARS,
         "minimum_breadth_observations": MINIMUM_BREADTH_OBSERVATIONS,
@@ -187,6 +189,26 @@ def historical_policy_snapshot():
         "minimum_discovery_development_trades": MINIMUM_DISCOVERY_DEVELOPMENT_TRADES,
         "minimum_discovery_validation_trades": MINIMUM_DISCOVERY_VALIDATION_TRADES,
         "minimum_discovery_holdout_trades": MINIMUM_DISCOVERY_HOLDOUT_TRADES,
+        "independent_discovery": {
+            "ema_periods": [DISCOVERY_EMA_FAST_PERIOD, DISCOVERY_EMA_SLOW_PERIOD, DISCOVERY_EMA_TREND_PERIOD],
+            "rsi_period": DISCOVERY_RSI_PERIOD,
+            "adx_period": DISCOVERY_ADX_PERIOD,
+            "atr_period": DISCOVERY_ATR_PERIOD,
+            "rvol_period": DISCOVERY_RVOL_PERIOD,
+            "opening_range_bars": DISCOVERY_OPENING_RANGE_BARS,
+            "minimum_history_bars": DISCOVERY_MINIMUM_HISTORY_BARS,
+            "adx_floors": list(DISCOVERY_ADX_FLOORS),
+            "donchian_configs": [[lookback, str(rvol)] for lookback, rvol in DISCOVERY_DONCHIAN_CONFIGS],
+            "rvol_floors": [str(value) for value in DISCOVERY_RVOL_FLOORS],
+            "rsi_levels": list(DISCOVERY_RSI_LEVELS),
+            "exit_modes": list(DISCOVERY_EXIT_MODES),
+            "stop_atr_multiple": str(DISCOVERY_STOP_ATR_MULTIPLE),
+            "minimum_stop_pct": str(DISCOVERY_MINIMUM_STOP_PCT),
+            "maximum_stop_pct": str(DISCOVERY_MAXIMUM_STOP_PCT),
+            "target_r": str(DISCOVERY_TARGET_R),
+            "development_fraction": str(DISCOVERY_DEVELOPMENT_FRACTION),
+            "validation_end_fraction": str(DISCOVERY_VALIDATION_END_FRACTION),
+        },
         "simulator_risk_policy_source": "services.paper_risk_config (read-only)",
         "entry_windows_ist": [["09:45", "14:45"]],
         "eod_cutoff_ist": "15:12",
