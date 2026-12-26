@@ -2148,25 +2148,49 @@ function renderHistorical(payload){
   :'No generated signal was rejected by the historical execution simulator.';
  const funnel=$('historical-signal-funnel'),candidateFunnel=diag.candidate_funnel||{};
  if(funnel){
+  const directional=candidateFunnel.directional_setup_funnel||null;
   const validationSamples=Array.isArray(candidateFunnel.independent_validation_failure_samples)?candidateFunnel.independent_validation_failure_samples:[];
-  const funnelRows=[
-   ['Evaluation bars seen',candidateFunnel.bars_seen],
-   ['Setup evaluations',candidateFunnel.setup_evaluations],
-   ...Object.entries(candidateFunnel.setup_status_counts||{}).map(([k,v])=>['Setup status · '+k,v]),
-   ...Object.entries(candidateFunnel.setup_failure_counts||{}).map(([k,v])=>['Setup failure · '+k,v]),
-   ...Object.entries(candidateFunnel.prefilter_rejections||{}).map(([k,v])=>['Prefilter · '+k,v]),
-   ...Object.entries(candidateFunnel.independent_indicator_failures||{}).map(([k,v])=>['Independent indicator failure · '+k,v]),
-   ...Object.entries(candidateFunnel.independent_validation_failures||{}).map(([k,v])=>['Independent decision failure · '+k,v]),
-   ...validationSamples.map((sample,index)=>[
-    'Independent validation evidence · '+String(sample.symbol||'UNKNOWN')+' · '+String(sample.failure_reason||'UNKNOWN'),
-    JSON.stringify(sample).slice(0,1400)
-   ]),
-   ['Evaluation bars accounted',candidateFunnel.evaluation_bars_accounted],
-   ['Evaluation bars unaccounted',candidateFunnel.evaluation_bars_unaccounted],
-   ...Object.entries(candidateFunnel.evaluation_dispositions||{}).map(([k,v])=>['Evaluation disposition · '+k,v])
-  ].filter(([,v])=>v!==undefined&&v!==null);
-  funnel.innerHTML=funnelRows.length?funnelRows.map(([k,v])=>'<tr><td>'+esc(k.replaceAll('_',' '))+'</td><td>'+esc(v)+'</td></tr>').join('')
-   :'<tr><td colspan="2" class="empty-cell">No strategy evaluation funnel data was included in this report.</td></tr>';
+  const long=directional?.LONG||{},short=directional?.SHORT||{};
+  const count=value=>Number.isFinite(Number(value))?Math.max(0,Number(value)):0;
+  const total=(field)=>count(long[field])+count(short[field]);
+  const rows=[];
+  const section=label=>rows.push('<tr class="funnel-section-row"><th colspan="5">'+esc(label)+'</th></tr>');
+  const common=(label,unit,value)=>rows.push('<tr><td>'+esc(label)+'</td><td>'+esc(unit)+'</td><td class="mono">—</td><td class="mono">—</td><td class="mono">'+esc(value??'—')+'</td></tr>');
+  const directionalRow=(label,unit,field)=>rows.push('<tr><td>'+esc(label)+'</td><td>'+esc(unit)+'</td><td class="mono">'+esc(count(long[field]))+'</td><td class="mono">'+esc(count(short[field]))+'</td><td class="mono">'+esc(total(field))+'</td></tr>');
+  section('1 · PRE-ENTRY GATES — BAR LEVEL');
+  common('Evaluation bars seen','bars',candidateFunnel.bars_seen);
+  common('Setup evaluations entered','bars',candidateFunnel.setup_evaluations);
+  Object.entries(candidateFunnel.prefilter_rejections||{}).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Prefilter rejected · '+key.replaceAll('_',' '),'bars',value));
+  Object.entries(candidateFunnel.setup_failure_counts||{}).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Setup evaluation result · '+key.replaceAll('_',' '),'bars',value));
+  section('2 · DIRECTIONAL SETUP FUNNEL — WINDOW ATTEMPTS');
+  if(directional){
+   directionalRow('Directional impulse / setup attempt','window attempts','attempts');
+   directionalRow('Pullback retracement 25–60% passed','window attempts','pullback_passes');
+   directionalRow('Trigger candle direction passed','window attempts','trigger_direction_passes');
+   directionalRow('Trigger confirmation passed','window attempts','trigger_confirmation_passes');
+   directionalRow('Minimum strategy score passed','window attempts','score_passes');
+   directionalRow('Valid stop and minimum 2R runway passed','window attempts','stop_runway_passes');
+  }else{
+   rows.push('<tr><td colspan="5" class="empty-cell">Directional attempt counts are not present in this report version. Re-run the replay after updating the app to populate LONG and SHORT counts; no aggregate counts are split or estimated.</td></tr>');
+  }
+  section('3 · INDEPENDENT VALIDATION — SIGNAL LEVEL');
+  if(directional){
+   directionalRow('Independent indicator validation passed','candidate signals','indicator_validation_passes');
+   directionalRow('Independent indicator validation failed','candidate signals','indicator_validation_failures');
+   directionalRow('Independent structural validation passed','candidate signals','decision_validation_passes');
+   directionalRow('Independent structural validation failed','candidate signals','decision_validation_failures');
+   directionalRow('Final validated signals','candidate signals','validated_signals');
+  }else{
+   common('Independent indicator failures','candidate signals',Object.values(candidateFunnel.independent_indicator_failures||{}).reduce((a,b)=>a+count(b),0));
+   common('Independent structural failures','candidate signals',Object.values(candidateFunnel.independent_validation_failures||{}).reduce((a,b)=>a+count(b),0));
+  }
+  section('4 · RECONCILIATION');
+  common('Evaluation bars accounted','bars',candidateFunnel.evaluation_bars_accounted);
+  common('Evaluation bars unaccounted','bars',candidateFunnel.evaluation_bars_unaccounted);
+  if(validationSamples.length){
+   rows.push('<tr><td colspan="5"><details><summary>Independent validation evidence samples ('+validationSamples.length+')</summary><pre class="mono">'+esc(JSON.stringify(validationSamples,null,2))+'</pre></details></td></tr>');
+  }
+  funnel.innerHTML=rows.length?rows.join(''):'<tr><td colspan="5" class="empty-cell">No strategy evaluation funnel data was included in this report.</td></tr>';
  }
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
