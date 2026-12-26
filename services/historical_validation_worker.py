@@ -319,15 +319,15 @@ def _nse_session_dates(start_date, end_date, holidays, special_sessions=None):
 
 
 def _last_completed_session_end_date(as_of_date, now, holidays, special_sessions=None):
-    """Exclude today's session until its scheduled close has actually passed."""
-    from services.exchange_calendar import nse_session_schedule
+    """Return the latest NSE session whose scheduled close has passed."""
+    from services.exchange_calendar import nse_session_schedule, previous_nse_session
     schedule = nse_session_schedule(as_of_date, holidays, special_sessions)
     if schedule is None:
-        return as_of_date
+        return previous_nse_session(as_of_date, holidays or set(), special_sessions or {})
     now_ist = now.astimezone(IST)
     if (now_ist.date() == as_of_date
             and now_ist.time().replace(tzinfo=None) < schedule["close_time"]):
-        return as_of_date - timedelta(days=1)
+        return previous_nse_session(as_of_date, holidays or set(), special_sessions or {})
     return as_of_date
 
 
