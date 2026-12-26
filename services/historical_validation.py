@@ -155,7 +155,7 @@ def _apply_historical_candidate_ranking(signals):
             ),
         )
         for rank, row in enumerate(rows, start=1):
-            ranked.append({**row, "candidate_rank": rank})
+            ranked.append({**row, "simultaneous_signal_rank": rank})
     return ranked
 
 
