@@ -283,7 +283,7 @@ def confirmed_intraday_structure(candles_5m, candles_15m, *, five_minute_lookbac
     return list(unique.values())
 
 
-def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,session_range_consumed,spread_pct=None,*,session_consumed_override=None):
+def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,session_range_consumed,spread_pct=None,*,session_consumed_override=None,adr_boundary_override=None):
     """Calculate conservative runway after consumed session range and executable spread."""
     e,a=dec(entry),dec(atr14);ts=dec(tick)
     if a<=0 or ts<=0:return None,"STOP_DISTANCE_INPUT_INVALID"
@@ -312,10 +312,16 @@ def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,
     obstacle_buffer=max(ts,e*spread/D(100))
     forward=[max(D(0),x-e-obstacle_buffer) for x in levels if x>e] if side=="LONG" else [max(D(0),e-x-obstacle_buffer) for x in levels if x<e]
     adr_capacity=D("0.85")*dec(adr_abs)
-    adr_runway=max(D(0),adr_capacity-consumed)
+    if adr_boundary_override is not None:
+        boundary=dec(adr_boundary_override)
+        adr_runway=max(D(0),boundary-e) if side=="LONG" else max(D(0),e-boundary)
+    else:
+        adr_runway=max(D(0),adr_capacity-consumed)
     runway=min(min(forward),adr_runway) if forward else adr_runway
     if runway<=0 or runway/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
-    target_raw=e+(D("2.0")*one_r if side=="LONG" else -D("2.0")*one_r)
+    # The signal target is the maximum conservatively available runway; 2R is
+    # the minimum acceptance threshold, not a separate competing target.
+    target_raw=e+(runway if side=="LONG" else -runway)
     target=round_target_to_tick(target_raw,ts,side)
     if abs(target-e)/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
     return {"stop":sl,"one_r":one_r,"runway":runway,"r_available":runway/one_r,
@@ -559,7 +565,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                    day_open=None,relative_strength=50,liquidity=50,spread_pct=None,minimum_score=75,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
                    require_indicator_snapshot=False,obstacle_evidence=None,
-                   runway_session_consumed_by_side=None):
+                   runway_session_consumed_by_side=None,
+                   runway_adr_boundary_by_side=None):
     if len(candles_5m)<40 or len(candles_15m)<30:
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_candles,
@@ -810,17 +817,26 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             session_consumed_override = None
             if isinstance(runway_session_consumed_by_side, dict):
                 session_consumed_override = runway_session_consumed_by_side.get(side)
+            adr_boundary_override = (
+                runway_adr_boundary_by_side.get(side)
+                if isinstance(runway_adr_boundary_by_side, dict) else None
+            )
+            consumed = dec(
+                session_consumed_override
+                if session_consumed_override is not None else session_range_consumed
+            )
             levels,level_failure=stop_and_runway_diagnostic(
                 side,entry,pb,a14_value,tick_size,obstacles,adr_abs,
                 session_range_consumed,spread_pct,
-                session_consumed_override=session_consumed_override)
+                session_consumed_override=session_consumed_override,
+                adr_boundary_override=adr_boundary_override)
             attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14_value),
                 "stop_distance_policy":"STRUCTURAL_STOP_ATR_FLOOR_0_45_PERCENT_MINIMUM_1_50_PERCENT_MAXIMUM",
                 "day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,
                 "directional_travel_to_entry":str(travelled),
                 "session_range_consumed_full":str(session_range_consumed),
                 "adr_consumed_range":str(consumed),
-                "adr_consumption_basis":"DIRECTIONAL_SESSION_EXTREME_FROM_OPEN" if session_consumed_override is not None else "FULL_SESSION_HIGH_LOW_RANGE",
+                "adr_consumption_basis":"ENTRY_TO_DIRECTIONAL_ADR_BOUNDARY" if adr_boundary_override is not None else ("DIRECTIONAL_SESSION_EXTREME_FROM_OPEN" if session_consumed_override is not None else "FULL_SESSION_HIGH_LOW_RANGE"),
                 "adr_capacity":str(D("0.85")*dec(adr_abs)),
                 "adr_runway_before_obstacles":str(max(D(0),D("0.85")*dec(adr_abs)-consumed)),
                 "adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
@@ -864,7 +880,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     "session_high":str(session_high),"session_low":str(session_low),
                     "session_range_consumed":str(session_range_consumed),
                     "adr_consumed_range":str(session_range_consumed if session_consumed_override is None else dec(session_consumed_override)),
-                    "adr_consumption_basis":"FULL_SESSION_HIGH_LOW_RANGE" if session_consumed_override is None else "DIRECTIONAL_SESSION_EXTREME_FROM_OPEN",
+                    "adr_boundary_price":str(adr_boundary_override) if adr_boundary_override is not None else None,
+                    "adr_runway_from_entry":str(levels["adr_runway"]),
+                    "adr_consumption_basis":"ENTRY_TO_DIRECTIONAL_ADR_BOUNDARY" if adr_boundary_override is not None else ("FULL_SESSION_HIGH_LOW_RANGE" if session_consumed_override is None else "DIRECTIONAL_SESSION_EXTREME_FROM_OPEN"),
                     "spread_pct":str(dec(spread_pct)) if spread_pct is not None else None,
                     "obstacles":[str(x) for x in obstacles],
                     "intraday_obstacle_evidence":list(obstacle_evidence or []),
