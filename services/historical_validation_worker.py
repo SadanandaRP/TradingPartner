@@ -922,6 +922,16 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     + str(vix_intraday_integrity.get("errors") or [])[:300]
                 )
                 vix_intraday_5m = []
+        # Validate the pre-evaluation NIFTY warm-up independently. These bars
+        # seed EMA/ADX/ATR used by every later market-regime decision; checking
+        # only the selected evaluation window can silently admit a corrupted
+        # indicator prefix when an earlier session contains missing candles.
+        index_intraday_warmup_coverage = _five_minute_coverage(
+            index_intraday_5m,
+            start_date=intraday_history_start_date,
+            end_date=history_start_date - timedelta(days=1),
+            holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
+        )
         index_intraday_coverage = _five_minute_coverage(
             index_intraday_5m,
             start_date=history_start_date, end_date=local_date,
@@ -934,16 +944,27 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         )
         # NIFTY 5m candles feed the historical regime EMA/ADX/ATR series.
         # Unlike a missing constituent bar (which can quarantine one symbol),
-        # a gap in this shared index history contaminates regime decisions for
-        # every symbol. Do not calculate or publish baseline trades from a
-        # discontinuous index warm-up series.
-        if index_intraday_coverage.get("status") != "COMPLETE":
+        # a gap in shared warm-up history contaminates regime decisions for
+        # every symbol. Preserve the coverage evidence, but remove the series
+        # so the historical market-context builder fails closed for all bars.
+        if index_intraday_warmup_coverage.get("status") != "COMPLETE":
             history_failures["index_intraday_5m"]["NSE:NIFTY50-INDEX"] = (
-                "INVALID_OR_INCOMPLETE_NIFTY_5M_HISTORY: "
+                "INCOMPLETE_NIFTY_5M_INDICATOR_WARMUP: "
+                + str(index_intraday_warmup_coverage)
+            )
+            index_intraday_5m = []
+            index_intraday_coverage = _five_minute_coverage(
+                index_intraday_5m,
+                start_date=history_start_date, end_date=local_date,
+                holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
+            )
+        elif index_intraday_coverage.get("status") != "COMPLETE":
+            history_failures["index_intraday_5m"]["NSE:NIFTY50-INDEX"] = (
+                "INVALID_OR_INCOMPLETE_NIFTY_5M_EVALUATION_HISTORY: "
                 + str(index_intraday_coverage)
             )
             raise RuntimeError(
-                "INVALID_OR_INCOMPLETE_NIFTY_5M_HISTORY: historical regime indicators "
+                "INVALID_OR_INCOMPLETE_NIFTY_5M_EVALUATION_HISTORY: historical regime indicators "
                 "cannot be trusted without complete, unique, expected index timestamps"
             )
         # Duplicate/unexpected VIX rows make the corresponding historical
@@ -1403,6 +1424,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "india_vix_intraday_5m_rows": len(vix_intraday_5m),
                 "india_vix_intraday_5m_status": "AVAILABLE" if vix_intraday_5m else "UNAVAILABLE",
                 "nifty_intraday_5m_coverage": index_intraday_coverage,
+                "nifty_intraday_5m_warmup_coverage": index_intraday_warmup_coverage,
                 "india_vix_intraday_5m_coverage": vix_intraday_coverage,
                 "historical_market_context": replay.get("diagnostics", {}).get("historical_market_context"),
                 "index_intraday_5m_failures": history_failures["index_intraday_5m"],
