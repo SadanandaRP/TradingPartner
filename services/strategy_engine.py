@@ -313,17 +313,25 @@ def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,
     obstacle_buffer=max(ts,e*spread/D(100))
     forward=[max(D(0),x-e-obstacle_buffer) for x in levels if x>e] if side=="LONG" else [max(D(0),e-x-obstacle_buffer) for x in levels if x<e]
     adr_capacity=D("0.85")*adr
-    adr_budget_exhausted=consumed>=adr_capacity
-    if adr_budget_exhausted:
-        adr_runway=D(0)
-    elif adr_boundary_override is not None:
-        boundary=dec(adr_boundary_override)
-        adr_runway=max(D(0),boundary-e) if side=="LONG" else max(D(0),e-boundary)
+    adr_budget_exhausted=(
+        adr_boundary_override is not None and consumed>=adr_capacity
+    )
+    if adr_boundary_override is not None:
+        if adr_budget_exhausted:
+            adr_runway=D(0)
+        else:
+            boundary=dec(adr_boundary_override)
+            raw_adr_runway=(
+                max(D(0),boundary-e) if side=="LONG"
+                else max(D(0),e-boundary)
+            )
+            # Apply the same conservative spread/tick buffer to the historical
+            # total-range boundary as to structural obstacles. Do not count an
+            # unexecutable boundary touch as available runway.
+            adr_runway=max(D(0),raw_adr_runway-obstacle_buffer)
     else:
+        # Preserve the established non-override path (including live callers).
         adr_runway=max(D(0),adr_capacity-consumed)
-    # Apply the same conservative spread/tick buffer to the ADR boundary as
-    # to structural obstacles; do not count an unexecutable boundary touch.
-    adr_runway=max(D(0),adr_runway-obstacle_buffer)
     runway=min(min(forward),adr_runway) if forward else adr_runway
     if runway<=0 or runway/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
     # The signal target is the maximum conservatively available runway; 2R is
