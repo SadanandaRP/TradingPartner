@@ -207,7 +207,7 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
                     "status": "COMPLETE" if not missing else "GAPS_DETECTED",
                 })
                 for stamp in missing:
-                    if len(gap_samples) >= COVERAGE_GAP_SAMPLE_LIMIT;
+                    if len(gap_samples) >= COVERAGE_GAP_SAMPLE_LIMIT:
                         break
                     gap_samples.append({
                         "session_date": day.isoformat(),
@@ -320,7 +320,7 @@ def _run():
                 # behind the shared FYERS quota limiter.
                 history_start = local_date - timedelta(days=HISTORY_REQUEST_CALENDAR_DAYS)
                 def intraday_cache_is_complete(cached):
-                    completed = [x for x in cached if candle_is_complete(x["timestamp"], 300, now=now)]
+                    completed = [x for x in cached if candle_is_complete(x["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)]
                     filtered, _ = filter_nse_session_candles({symbol: completed}, nse_holidays, nse_special_sessions)
                     return _five_minute_coverage(
                         filtered.get(symbol, []), start_date=history_start,
@@ -479,12 +479,14 @@ def _run():
             except MarketDataUnavailable as exc:
                 history_failures[failure_key][market_symbol] = str(exc)[:240]
         index_intraday_coverage = _five_minute_coverage(
-            {"NSE:NIFTY50-INDEX": index_intraday_5m},
-            evaluation_sessions, nse_holidays, nse_special_sessions,
+            index_intraday_5m,
+            start_date=evaluation_sessions[0], end_date=evaluation_sessions[-1],
+            holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
         )
         vix_intraday_coverage = _five_minute_coverage(
-            {"NSE:INDIAVIX-INDEX": vix_intraday_5m},
-            evaluation_sessions, nse_holidays, nse_special_sessions,
+            vix_intraday_5m,
+            start_date=evaluation_sessions[0], end_date=evaluation_sessions[-1],
+            holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
         )
         _check_research_window()
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
