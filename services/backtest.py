@@ -177,6 +177,63 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             total += gross - costs
         return total
 
+
+    def update_risk_governance(timestamp, bar_end):
+        nonlocal peak_equity, max_peak_drawdown_observed
+        nonlocal peak_drawdown_was_active, consecutive_loss_halt_triggered
+        iso_week = bar_end.date().isocalendar()
+        week_key = f"{iso_week.year}-W{iso_week.week:02d}"
+        weekly_start_equity.setdefault(week_key, equity)
+        account_unrealized = unrealized_net_pnl()
+        account_marked_equity = equity + account_unrealized
+        peak_equity = max(peak_equity, account_marked_equity)
+        peak_drawdown_pct = (
+            max(Decimal(0), (peak_equity-account_marked_equity)/peak_equity*Decimal(100))
+            if peak_equity > 0 else Decimal(0)
+        )
+        max_peak_drawdown_observed = max(max_peak_drawdown_observed, peak_drawdown_pct)
+        peak_drawdown_active = peak_drawdown_pct >= MAX_PEAK_DRAWDOWN_PCT
+        if peak_drawdown_active and not peak_drawdown_was_active:
+            peak_drawdown_halt_timestamps.append(timestamp)
+        peak_drawdown_was_active = peak_drawdown_active
+        weekly_realized = sum((
+            dec(trade.get("net_pnl", 0))
+            for trade in closed
+            if trade.get("exit_timestamp") is not None
+            and datetime.fromtimestamp(int(trade["exit_timestamp"]), timezone.utc).astimezone(IST).date().isocalendar()[:2]
+                == (iso_week.year, iso_week.week)
+        ), Decimal(0))
+        weekly_net = weekly_realized + account_unrealized
+        week_start_equity = weekly_start_equity[week_key]
+        weekly_loss_pct = (
+            max(Decimal(0), -weekly_net)/week_start_equity*Decimal(100)
+            if week_start_equity > 0 else Decimal(0)
+        )
+        if weekly_loss_pct >= WEEKLY_LOSS_WARNING_PCT:
+            weekly_warning_weeks.add(week_key)
+        if weekly_loss_pct >= WEEKLY_LOSS_LIMIT_PCT:
+            weekly_halted.add(week_key)
+        consecutive_losses = 0
+        for closed_trade in reversed(closed):
+            if dec(closed_trade.get("net_pnl", 0)) < 0:
+                consecutive_losses += 1
+            else:
+                break
+        streak_policy = consecutive_loss_multiplier(consecutive_losses, "0")
+        if streak_policy["halt"] and not consecutive_loss_halt_triggered:
+            consecutive_loss_halt_timestamps.append(timestamp)
+            consecutive_loss_halt_triggered = True
+        return {
+            "week_key": week_key,
+            "peak_equity": peak_equity,
+            "account_marked_equity": account_marked_equity,
+            "peak_drawdown_pct": peak_drawdown_pct,
+            "peak_drawdown_active": peak_drawdown_active,
+            "weekly_loss_pct": weekly_loss_pct,
+            "consecutive_losses": consecutive_losses,
+            "consecutive_loss_halt": streak_policy["halt"],
+        }
+
     for ts in timeline:
         local_dt=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST)
         bar_end=(datetime.fromtimestamp(ts,timezone.utc)+timedelta(minutes=5)).astimezone(IST)
@@ -299,50 +356,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
                     "exit_reason":"EOD_SQUARE_OFF"})
                 open_trades.remove(p)
-        # Reconstruct account-level peak and ISO-week governance before any
-        # new entries at this timestamp. This remains isolated to historical replay.
-        iso_week = bar_end.date().isocalendar()
-        week_key = f"{iso_week.year}-W{iso_week.week:02d}"
-        weekly_start_equity.setdefault(week_key, equity)
-        account_unrealized = unrealized_net_pnl()
-        account_marked_equity = equity + account_unrealized
-        peak_equity = max(peak_equity, account_marked_equity)
-        peak_drawdown_pct = (
-            max(Decimal(0), (peak_equity-account_marked_equity)/peak_equity*Decimal(100))
-            if peak_equity > 0 else Decimal(0)
-        )
-        max_peak_drawdown_observed = max(max_peak_drawdown_observed, peak_drawdown_pct)
-        peak_drawdown_active = peak_drawdown_pct >= MAX_PEAK_DRAWDOWN_PCT
-        if peak_drawdown_active and not peak_drawdown_was_active:
-            peak_drawdown_halt_timestamps.append(ts)
-        peak_drawdown_was_active = peak_drawdown_active
-        weekly_realized = sum((
-            dec(trade.get("net_pnl", 0))
-            for trade in closed
-            if trade.get("exit_timestamp") is not None
-            and datetime.fromtimestamp(int(trade["exit_timestamp"]), timezone.utc).astimezone(IST).date().isocalendar()[:2]
-                == (iso_week.year, iso_week.week)
-        ), Decimal(0))
-        weekly_net = weekly_realized + account_unrealized
-        week_start_equity = weekly_start_equity[week_key]
-        weekly_loss_pct = (
-            max(Decimal(0), -weekly_net)/week_start_equity*Decimal(100)
-            if week_start_equity > 0 else Decimal(0)
-        )
-        if weekly_loss_pct >= WEEKLY_LOSS_WARNING_PCT:
-            weekly_warning_weeks.add(week_key)
-        if weekly_loss_pct >= WEEKLY_LOSS_LIMIT_PCT:
-            weekly_halted.add(week_key)
-        consecutive_losses = 0
-        for closed_trade in reversed(closed):
-            if dec(closed_trade.get("net_pnl", 0)) < 0:
-                consecutive_losses += 1
-            else:
-                break
-        streak_policy = consecutive_loss_multiplier(consecutive_losses, "0")
-        if streak_policy["halt"] and not consecutive_loss_halt_triggered:
-            consecutive_loss_halt_timestamps.append(ts)
-            consecutive_loss_halt_triggered = True
+        governance = update_risk_governance(ts, bar_end)
         # When simultaneous symbols compete for limited portfolio slots,
         # allocate by the point-in-time signal score, not alphabetical symbol order.
         # Symbol is a deterministic tie-breaker when scores are equal/missing.
@@ -354,21 +368,25 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 str(row.get("symbol", "")),
             ),
         ):
+            governance = update_risk_governance(ts, bar_end)
             if unresolved_overnight:
                 reject(signal,"UNRESOLVED_PRIOR_SESSION_POSITION")
                 continue
-            if peak_drawdown_active:
+            if governance["peak_drawdown_active"]:
                 reject(signal,"PAPER_PEAK_DRAWDOWN_LIMIT_REACHED",
-                       peak_equity=str(peak_equity), current_equity=str(account_marked_equity),
-                       drawdown_pct=str(peak_drawdown_pct), limit_pct=str(MAX_PEAK_DRAWDOWN_PCT))
+                       peak_equity=str(governance["peak_equity"]),
+                       current_equity=str(governance["account_marked_equity"]),
+                       drawdown_pct=str(governance["peak_drawdown_pct"]),
+                       limit_pct=str(MAX_PEAK_DRAWDOWN_PCT))
                 continue
-            if week_key in weekly_halted:
+            if governance["week_key"] in weekly_halted:
                 reject(signal,"WEEKLY_LOSS_LIMIT_REACHED",
-                       weekly_loss_pct=str(weekly_loss_pct), limit_pct=str(WEEKLY_LOSS_LIMIT_PCT))
+                       weekly_loss_pct=str(governance["weekly_loss_pct"]),
+                       limit_pct=str(WEEKLY_LOSS_LIMIT_PCT))
                 continue
-            if streak_policy["halt"]:
+            if governance["consecutive_loss_halt"]:
                 reject(signal,"THREE_CONSECUTIVE_LOSSES",
-                       consecutive_losses=consecutive_losses)
+                       consecutive_losses=governance["consecutive_losses"])
                 continue
             if len(open_trades)>=max_slots:
                 reject(signal,"MAX_OPEN_POSITIONS")
