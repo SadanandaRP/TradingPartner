@@ -209,9 +209,14 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     previous_session_stamp = None
     reference_days = []
     cursor = target_day
-    for _ in range(20):
+    while len(reference_days) < 20:
         cursor = previous_nse_session(cursor, holidays, special_sessions)
-        reference_days.append(cursor)
+        reference_schedule = nse_session_schedule(cursor, holidays, special_sessions)
+        # Same-time RVOL must compare like-for-like regular sessions. A
+        # shortened Muhurat session is valid for daily context, not as a
+        # substitute for a full regular-session volume baseline.
+        if reference_schedule and reference_schedule.get("kind") == "REGULAR":
+            reference_days.append(cursor)
     reference_days.reverse()
     for candle in session_rows:
         stamp = normalize_epoch_seconds(candle["timestamp"])
