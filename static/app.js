@@ -2367,7 +2367,12 @@ function renderHistorical(payload){
  const reportFailure=reportStatus==='ERROR'?(payload?.last_error||payload?.detail||'A later historical research stage failed.')+' · ':'';
  const requestedPeriodKey=String(payload?.requested_period||'').toUpperCase();
  const displayedPeriodKey=String(result.replay_period?.key||result.requested_period||'').toUpperCase();
- const previousReportRetained=runActive&&requestedPeriodKey&&displayedPeriodKey&&requestedPeriodKey!==displayedPeriodKey;
+ const resultCreatedMs=Date.parse(result.created_at||'');
+ const queuedAtMs=Date.parse(payload?.queued_at||'');
+ const previousReportRetained=runActive&&(
+  (requestedPeriodKey&&displayedPeriodKey&&requestedPeriodKey!==displayedPeriodKey)
+  ||(Number.isFinite(resultCreatedMs)&&Number.isFinite(queuedAtMs)&&resultCreatedMs<queuedAtMs)
+ );
  const periodNames={'1M':'1 month','3M':'3 months','6M':'6 months','1Y':'1 year'};
  set('historical-warning',runActive
   ?previousReportRetained
