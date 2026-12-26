@@ -2146,6 +2146,7 @@ function renderHistorical(payload){
   :'No generated signal was rejected by the historical execution simulator.';
  const funnel=$('historical-signal-funnel'),candidateFunnel=diag.candidate_funnel||{};
  if(funnel){
+  const validationSamples=Array.isArray(candidateFunnel.independent_validation_failure_samples)?candidateFunnel.independent_validation_failure_samples:[];
   const funnelRows=[
    ['Evaluation bars seen',candidateFunnel.bars_seen],
    ['Setup evaluations',candidateFunnel.setup_evaluations],
@@ -2154,6 +2155,10 @@ function renderHistorical(payload){
    ...Object.entries(candidateFunnel.prefilter_rejections||{}).map(([k,v])=>['Prefilter · '+k,v]),
    ...Object.entries(candidateFunnel.independent_indicator_failures||{}).map(([k,v])=>['Independent indicator failure · '+k,v]),
    ...Object.entries(candidateFunnel.independent_validation_failures||{}).map(([k,v])=>['Independent decision failure · '+k,v]),
+   ...validationSamples.map((sample,index)=>[
+    'Independent validation evidence · '+String(sample.symbol||'UNKNOWN')+' · '+String(sample.failure_reason||'UNKNOWN'),
+    JSON.stringify(sample).slice(0,1400)
+   ]),
    ['Evaluation bars accounted',candidateFunnel.evaluation_bars_accounted],
    ['Evaluation bars unaccounted',candidateFunnel.evaluation_bars_unaccounted],
    ...Object.entries(candidateFunnel.evaluation_dispositions||{}).map(([k,v])=>['Evaluation disposition · '+k,v])
@@ -2430,6 +2435,10 @@ function renderHistorical(payload){
  const reportStatus=String(payload?.status||'').toUpperCase();
  const reportPrefix=reportStatus==='ERROR'?'ERROR AFTER REPORT PUBLICATION · ':reportStatus==='PARTIAL'?'PARTIAL COVERAGE · ':'Completed ';
  const reportFailure=reportStatus==='ERROR'?(payload?.last_error||payload?.detail||'A later historical research stage failed.')+' · ':'';
+ const reportStartedAt=result.started_at||payload?.started_at||null;
+ const codeProvenance=result.code_provenance||{};
+ const codeRevision=String(codeProvenance.commit||'UNAVAILABLE');
+ const codeTreeStatus=String(codeProvenance.working_tree_status||'UNKNOWN');
  const requestedPeriodKey=String(payload?.requested_period||'').toUpperCase();
  const displayedPeriodKey=String(result.replay_period?.key||result.requested_period||'').toUpperCase();
  const resultCreatedMs=Date.parse(result.created_at||'');
@@ -2443,7 +2452,7 @@ function renderHistorical(payload){
   ?previousReportRetained
    ?'NEW REPLAY QUEUED · '+(periodNames[requestedPeriodKey]||requestedPeriodKey)+' is waiting to start. The metrics currently displayed belong to the previous '+(periodNames[displayedPeriodKey]||displayedPeriodKey)+' report and are not results of this run. '+(historyLabel?historyLabel+' · ':'')+'Research only; no execution authority.'
    :'LIVE PARTIAL REPORT · '+(historyLabel?historyLabel+' · ':'')+(available.length?'Available: '+available.join(' · '):'Waiting for the first completed section')+' · Remaining sections will appear as each stage finishes. Research only; no execution authority.'
-  :reportPrefix+time(result.created_at)+' · '+String(replay.method||'')+' · '+reportFailure+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
+  :reportPrefix+time(result.created_at)+' · STARTED '+(reportStartedAt?time(reportStartedAt):'NOT RECORDED')+' · CODE '+codeRevision.slice(0,12)+' ('+codeTreeStatus+') · '+String(replay.method||'')+' · '+reportFailure+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
 }
 let scannerProgressBusy=false;
 async function refreshScannerProgress(){
