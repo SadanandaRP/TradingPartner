@@ -1031,7 +1031,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         )
         vix_intraday_coverage = _five_minute_coverage(
             vix_intraday_5m,
-            start_date=history_start_date, end_date=local_date,
+            start_date=history_start_date, end_date=evaluation_end_date,
             holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
         )
         # NIFTY 5m candles feed the historical regime EMA/ADX/ATR series.
