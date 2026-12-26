@@ -79,4 +79,12 @@ def historical_policy_snapshot():
         "eod_cutoff_ist": "15:12",
         "residual_stop_risk_fallback_r": str(RESIDUAL_STOP_RISK_FALLBACK_R),
         "risk_configuration": _paper_policy.historical_simulation_kwargs(),
+        "weekly_loss_warning_pct": str(_paper_policy.WEEKLY_LOSS_WARNING_PCT),
+        "weekly_loss_limit_pct": str(_paper_policy.WEEKLY_LOSS_LIMIT_PCT),
+        "max_peak_drawdown_pct": str(_paper_policy.MAX_PEAK_DRAWDOWN_PCT),
+        "max_daily_losses": _paper_policy.MAX_DAILY_LOSSES,
+        "minimum_reward_risk": str(_paper_policy.MINIMUM_REWARD_RISK),
+        "minimum_stop_distance_pct": str(_paper_policy.MINIMUM_STOP_DISTANCE_PCT),
+        "maximum_stop_distance_pct": str(_paper_policy.MAX_STOP_DISTANCE_PCT),
+        "global_active_stop_risk_pct": str(_paper_policy.GLOBAL_ACTIVE_STOP_RISK_PCT),
     }
