@@ -283,12 +283,12 @@ def confirmed_intraday_structure(candles_5m, candles_15m, *, five_minute_lookbac
     return list(unique.values())
 
 
-def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,session_range_consumed,spread_pct=None):
+def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,session_range_consumed,spread_pct=None,*,session_consumed_override=None):
     """Calculate conservative runway after consumed session range and executable spread."""
     e,a=dec(entry),dec(atr14);ts=dec(tick)
     if a<=0 or ts<=0:return None,"STOP_DISTANCE_INPUT_INVALID"
     if side not in {"LONG","SHORT"}:return None,"INVALID_SETUP_DIRECTION"
-    consumed=dec(session_range_consumed)
+    consumed=dec(session_range_consumed if session_consumed_override is None else session_consumed_override)
     spread=D(0) if spread_pct is None else dec(spread_pct)
     if consumed<0 or spread<0:return None,"RUNWAY_CONSUMPTION_OR_SPREAD_INVALID"
     raw=dec(pullback["low"])-D("0.5")*a if side=="LONG" else dec(pullback["high"])+D("0.5")*a
@@ -558,7 +558,8 @@ def _setup_input_diagnostics(candles_5m, candles_15m, session_rows=None, *,
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
                    day_open=None,relative_strength=50,liquidity=50,spread_pct=None,minimum_score=75,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
-                   require_indicator_snapshot=False,obstacle_evidence=None):
+                   require_indicator_snapshot=False,obstacle_evidence=None,
+                   runway_session_consumed_by_side=None):
     if len(candles_5m)<40 or len(candles_15m)<30:
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_candles,
@@ -806,9 +807,13 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             session_high=max((dec(x["high"]) for x in session_rows),default=entry)
             session_low=min((dec(x["low"]) for x in session_rows),default=entry)
             session_range_consumed=session_high-session_low
+            session_consumed_override = None
+            if isinstance(runway_session_consumed_by_side, dict):
+                session_consumed_override = runway_session_consumed_by_side.get(side)
             levels,level_failure=stop_and_runway_diagnostic(
                 side,entry,pb,a14_value,tick_size,obstacles,adr_abs,
-                session_range_consumed,spread_pct)
+                session_range_consumed,spread_pct,
+                session_consumed_override=session_consumed_override)
             attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14_value),
                 "stop_distance_policy":"STRUCTURAL_STOP_ATR_FLOOR_0_45_PERCENT_MINIMUM_1_50_PERCENT_MAXIMUM",
                 "day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,"directional_travel":str(travelled),"adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
@@ -851,6 +856,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     "day_open":str(dec(day_open)) if day_open is not None else None,
                     "session_high":str(session_high),"session_low":str(session_low),
                     "session_range_consumed":str(session_range_consumed),
+                    "adr_consumed_range":str(session_range_consumed if session_consumed_override is None else dec(session_consumed_override)),
+                    "adr_consumption_basis":"FULL_SESSION_HIGH_LOW_RANGE" if session_consumed_override is None else "DIRECTIONAL_SESSION_EXTREME_FROM_OPEN",
                     "spread_pct":str(dec(spread_pct)) if spread_pct is not None else None,
                     "obstacles":[str(x) for x in obstacles],
                     "intraday_obstacle_evidence":list(obstacle_evidence or []),
