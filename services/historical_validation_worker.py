@@ -13,6 +13,7 @@ from services.historical_validation import (
     compare_paper_to_backtest, filter_nse_session_candles,
 )
 from services.backtest import simulate_trades
+from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
     HISTORY_REQUEST_CALENDAR_DAYS, DAILY_HISTORY_PROVIDER_DAYS,
@@ -333,9 +334,18 @@ def _run():
                     rows, as_of_date=local_date, holidays=nse_holidays,
                     special_sessions=nse_special_sessions
                 )
-                if not _daily_history_is_ready(daily_by_symbol[symbol],
-                                               as_of_date=local_date, holidays=nse_holidays,
-                    special_sessions=nse_special_sessions):
+                daily_integrity = validate_candles(daily_by_symbol[symbol])
+                if not daily_integrity["valid"]:
+                    history_failures["daily"][symbol] = (
+                        "INVALID_DAILY_OHLCV_HISTORY: "
+                        + str(daily_integrity.get("errors") or [])[:240]
+                    )
+                    # Invalid daily rows must not contribute to historical
+                    # breadth, ADR, relative strength, or signal context.
+                    daily_by_symbol[symbol] = []
+                elif not _daily_history_is_ready(daily_by_symbol[symbol],
+                                                  as_of_date=local_date, holidays=nse_holidays,
+                                                  special_sessions=nse_special_sessions):
                     history_failures["daily"][symbol] = "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
             except MarketDataUnavailable as exc:
                 history_failures["daily"][symbol] = str(exc)[:240]
@@ -398,6 +408,17 @@ def _run():
             {symbol: rows for symbol, rows in candles_by_symbol.items() if rows},
             nse_holidays, nse_special_sessions
         )
+        # Validate OHLCV before constructing the shared breadth timeline.
+        # A symbol rejected later in signal generation must not still affect
+        # the market-regime denominator or advancer/decliner counts.
+        for symbol, rows in list(candles_by_symbol.items()):
+            candle_integrity = validate_candles(rows, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS)
+            if not candle_integrity["valid"]:
+                history_failures["intraday_5m"][symbol] = (
+                    "INVALID_INTRADAY_5M_OHLCV_HISTORY: "
+                    + str(candle_integrity.get("errors") or [])[:240]
+                )
+                candles_by_symbol[symbol] = []
         intraday_symbols_with_data = sum(bool(rows) for rows in candles_by_symbol.values())
         # fetch_history(days=36) requests a 72-calendar-day provider range.
         history_start_date = local_date - timedelta(days=HISTORY_REQUEST_CALENDAR_DAYS)
@@ -485,6 +506,12 @@ def _run():
             index_daily_raw, as_of_date=local_date, holidays=nse_holidays,
             special_sessions=nse_special_sessions
         )
+        index_daily_integrity = validate_candles(index_daily)
+        if not index_daily_integrity["valid"]:
+            raise RuntimeError(
+                "INVALID_NIFTY_DAILY_OHLCV_HISTORY: "
+                + str(index_daily_integrity.get("errors") or [])[:300]
+            )
         if not _daily_history_is_ready(index_daily, as_of_date=local_date, holidays=nse_holidays,
                                       special_sessions=nse_special_sessions):
             raise RuntimeError("INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_NIFTY_DAILY_HISTORY")
@@ -526,6 +553,28 @@ def _run():
                 history_failures[failure_key][market_symbol] = str(exc)[:240]
             finally:
                 completed_requests += 1
+        index_intraday_integrity = validate_candles(
+            index_intraday_5m, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS
+        )
+        if not index_intraday_integrity["valid"]:
+            history_failures["index_intraday_5m"]["NSE:NIFTY50-INDEX"] = (
+                "INVALID_NIFTY_5M_OHLCV_HISTORY: "
+                + str(index_intraday_integrity.get("errors") or [])[:300]
+            )
+            raise RuntimeError(
+                "INVALID_NIFTY_5M_OHLCV_HISTORY: historical regime indicators "
+                "cannot be trusted without valid OHLCV rows"
+            )
+        if vix_intraday_5m:
+            vix_intraday_integrity = validate_candles(
+                vix_intraday_5m, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS
+            )
+            if not vix_intraday_integrity["valid"]:
+                history_failures["vix_intraday_5m"]["NSE:INDIAVIX-INDEX"] = (
+                    "INVALID_VIX_5M_OHLCV_HISTORY: "
+                    + str(vix_intraday_integrity.get("errors") or [])[:300]
+                )
+                vix_intraday_5m = []
         index_intraday_coverage = _five_minute_coverage(
             index_intraday_5m,
             start_date=history_start_date, end_date=local_date,
