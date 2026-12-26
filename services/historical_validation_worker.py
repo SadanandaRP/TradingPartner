@@ -969,7 +969,7 @@ def _run():
         result["research_warning"] += (
             " HISTORY COVERAGE IS PARTIAL: one or more FYERS symbol series failed validation or retrieval; "
             "those symbols were excluded rather than repaired. Review history_coverage before interpreting metrics."
-            if (history_failures["daily"] or history_failures["intraday_5m"]) else ""
+            if (history_failures["daily"] or history_failures["intraday_5m"] or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"]) else ""
         )
         if coverage_gap_symbols:
             result["research_warning"] += (
