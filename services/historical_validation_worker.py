@@ -297,6 +297,18 @@ def _period_start_date(end_date, period):
     )
 
 
+def _nse_session_dates(start_date, end_date, holidays, special_sessions=None):
+    """List every scheduled NSE session in the requested replay window."""
+    from services.exchange_calendar import nse_session_schedule
+    sessions = []
+    day = start_date
+    while day <= end_date:
+        if nse_session_schedule(day, holidays, special_sessions):
+            sessions.append(day)
+        day += timedelta(days=1)
+    return sessions
+
+
 def _daily_coverage(rows, *, start_date, end_date, holidays, as_of_date,
                     special_sessions=None):
     """Require one daily candle for every expected NSE session in a replay range."""
@@ -357,7 +369,24 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         # request below FYERS' documented limit and trim its extra edge day.
         request_days = max(1, (span_days + 1) // 2)
         cache_validator = None
-        if resolution == "5":
+        if resolution == "D":
+            def cache_validator(cached, _start=chunk_start, _end=cursor_end):
+                try:
+                    completed = _completed_nse_daily_rows(
+                        cached, as_of_date=local_today, holidays=holidays,
+                        special_sessions=special_sessions,
+                    )
+                    coverage_end = min(_end, local_today - timedelta(days=1))
+                    if coverage_end < _start:
+                        return True
+                    return _daily_coverage(
+                        completed, start_date=_start, end_date=coverage_end,
+                        holidays=holidays, as_of_date=local_today,
+                        special_sessions=special_sessions,
+                    )["status"] == "COMPLETE"
+                except Exception:
+                    return False
+        elif resolution == "5":
             def cache_validator(cached, _start=chunk_start, _end=cursor_end):
                 try:
                     completed = [
@@ -427,7 +456,12 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             # quarantine the series instead of silently accepting a short range.
             break
         cursor_end = chunk_start - timedelta(days=1)
-    rows.sort(key=lambda item: int(item.get("timestamp", 0)))
+    def _sort_key(item):
+        try:
+            return int(item.get("timestamp", 0)) if isinstance(item, dict) else 0
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    rows.sort(key=_sort_key)
     known_duplicates = [
         item.get("duplicate_rows_collapsed")
         for item in chunk_diagnostics
@@ -688,9 +722,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         _update(symbols_loaded=valid_intraday_symbols)
         # Define the chronological evaluation window before publishing coverage;
         # the coverage payload below reports these exact sessions and replay reuses them.
-        evaluation_sessions = _expected_nse_sessions(
-            local_date + timedelta(days=1), nse_holidays, EVALUATION_SESSION_COUNT, nse_special_sessions
+        evaluation_sessions = _nse_session_dates(
+            history_start_date, local_date, nse_holidays, nse_special_sessions
         )
+        if not evaluation_sessions:
+            raise RuntimeError("NO_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD")
         evaluation_session_dates = {day.isoformat() for day in evaluation_sessions}
         _publish_partial_result(
             "history_coverage",
@@ -723,6 +759,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
                 "intraday_5m_coverage_end": local_date.isoformat(),
                 "evaluation_session_days": len(evaluation_sessions),
+                "evaluation_session_policy": "ALL_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD",
                 "evaluation_session_start": evaluation_sessions[0].isoformat(),
                 "evaluation_session_end": evaluation_sessions[-1].isoformat(),
                 "intraday_5m_by_symbol": intraday_5m_coverage,

@@ -1964,12 +1964,18 @@ function renderHistorical(payload){
  const runStatus=String(payload?.status||'').toUpperCase();
  const replayCoverage=payload?.result?.history_coverage||payload?.history_coverage||{};
  const replayPeriod=payload?.result?.replay_period||{};
- const periodKey=String(replayPeriod.key||replayCoverage.requested_period||payload?.requested_period||'1M').toUpperCase();
+ const periodSelect=$('historical-period');
+ const replayHasPeriod=Boolean(replayPeriod.key||replayCoverage.requested_period_start);
+ const replayActive=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(runStatus);
+ const selectedPeriod=String(periodSelect?.value||'1M').toUpperCase();
+ const periodKey=String(replayPeriod.key||replayCoverage.requested_period||(replayActive?payload?.requested_period:selectedPeriod)||'1M').toUpperCase();
  const periodLabel=replayPeriod.label||({'1M':'1 month','3M':'3 months','6M':'6 months','1Y':'1 year'}[periodKey]||periodKey);
  const periodStart=replayPeriod.start_date||replayCoverage.requested_period_start;
  const periodEnd=replayPeriod.end_date||replayCoverage.requested_period_end;
  const periodCoverageText=[
-  periodLabel+(periodStart&&periodEnd?' · '+periodStart+' → '+periodEnd:''),
+  (replayHasPeriod?'Report: ':'Selected: ')+periodLabel+(periodStart&&periodEnd?' · '+periodStart+' → '+periodEnd:''),
+  replayHasPeriod&&!replayActive&&selectedPeriod!==periodKey
+   ?'Next run: '+({'1M':'1 month','3M':'3 months','6M':'6 months','1Y':'1 year'}[selectedPeriod]||selectedPeriod):'',
   replayCoverage.intraday_5m_symbols_replay_eligible!==undefined
    ?'5m symbols '+replayCoverage.intraday_5m_symbols_replay_eligible+'/'+(replayCoverage.symbols_expected??'—'):'5m coverage pending',
   replayCoverage.daily_history_coverage_status
@@ -1978,7 +1984,6 @@ function renderHistorical(payload){
    ?'intraday '+String(replayCoverage.intraday_5m_coverage_status).replaceAll('_',' '):''
  ].filter(Boolean).join(' · ');
  set('historical-period-summary',periodCoverageText);
- const periodSelect=$('historical-period');
  if(periodSelect)periodSelect.disabled=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(runStatus);
  const failedStage=payload?.failed_stage||'UNKNOWN';
  set('historical-detail',runStatus==='ERROR'?(payload?.detail||('Failed during '+String(failedStage).replaceAll('_',' ').toLowerCase()+': '+(payload?.last_error||'No exception detail was recorded.'))):(payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.'));
