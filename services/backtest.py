@@ -15,6 +15,7 @@ from services.paper_risk_config import (
 from services.historical_replay_policy import (
     ENTRY_WINDOWS, EOD_CUTOFF, MAX_HISTORICAL_RISK_FRACTION,
     MAX_HISTORICAL_DAILY_LOSS_FRACTION, RESIDUAL_STOP_RISK_FALLBACK_R,
+    FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
 )
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
@@ -97,7 +98,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             local=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST)
             schedule = nse_session_schedule(local.date(), calendar_holidays, special_sessions)
             clock = local.time().replace(tzinfo=None)
-            if (ts % 300 or schedule is None
+            if (ts % FIVE_MINUTE_INTERVAL_SECONDS or schedule is None
                     or not (schedule["open_time"] <= clock < schedule["close_time"])
                     or (clock.hour * 60 + clock.minute
                         - (schedule["open_time"].hour * 60 + schedule["open_time"].minute)) % 5):
@@ -129,7 +130,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         if symbol not in indexes or signal_ts not in indexes[symbol]:
             reject(signal,"SIGNAL_TRIGGER_CANDLE_NOT_IN_DATA")
             continue
-        execution_ts=signal_ts+300
+        execution_ts=signal_ts+FIVE_MINUTE_INTERVAL_SECONDS
         if execution_ts not in indexes[symbol]:
             reject(signal,"NO_NEXT_COMPLETED_5M_BAR_FOR_EXECUTION")
             continue
@@ -235,7 +236,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         }
 
     for ts in timeline:
-        bar_end=(datetime.fromtimestamp(ts,timezone.utc)+timedelta(minutes=5)).astimezone(IST)
+        bar_end=(datetime.fromtimestamp(ts,timezone.utc)+timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES)).astimezone(IST)
         day=bar_end.date().isoformat()
         daily_start_equity.setdefault(day,equity)
         # Resolve prior-session positions before incorporating any candle from
@@ -275,7 +276,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             close_r=(close_move-close_cost)/risk_for_excursion
             buckets=p.setdefault("time_in_r_buckets",{})
             bucket=bucket_for_r(close_r)
-            buckets[bucket]=round(float(buckets.get(bucket,0.0))+300.0,3)
+            buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
             stop=dec(p["stop"])
             stop_hit=lo<=stop if p["side"]=="LONG" else hi>=stop
             if stop_hit:
@@ -586,7 +587,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 close_cost=_round_trip_cost(entry,dec(candle["close"]),qty,side,fixed,slippage)[0]/Decimal(qty)
                 close_r=(close_move-close_cost)/one_r
                 bucket=bucket_for_r(close_r)
-                position["time_in_r_buckets"][bucket]=300.0
+                position["time_in_r_buckets"][bucket]=float(FIVE_MINUTE_INTERVAL_SECONDS)
                 closed.append({**position,**exit_excursion_metrics(position,net),
                     "exit":str(exit_price),"exit_timestamp":ts,"gross_pnl":str(gross),
                     "costs":str(costs),"charge_breakdown":charge_breakdown,
