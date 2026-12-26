@@ -930,6 +930,7 @@ def _run():
                 "candidate_order": "LIVE_60_40_LIQUIDITY_ADR_THEN_RVOL_THEN_SYMBOL_AMONG_SIMULTANEOUS_SIGNALS",
                 "spread_score_basis": "UNKNOWN_SPREAD_NEUTRAL_SCORE; LIVE_OBSERVED_SPREAD_NOT_ARCHIVED",
                 "entry_authority": "NOT_RECONSTRUCTED",
+                "risk_governance_basis": "SIMULATED_FROM_CONFIGURED_STARTING_EQUITY_WITHIN_REPLAY_RANGE",
                 "execution": "OHLC_SIMULATION_NOT_LIVE_QUOTE_EXECUTION",
                 "unavailable_historical_evidence": [
                     "ARCHIVED_BID_ASK_AND_MARKET_DEPTH",
@@ -940,6 +941,8 @@ def _run():
                     "HISTORICAL_GUARDIAN_READINESS_AND_BROKER_STATE",
                     "QUEUE_POSITION_PARTIAL_FILLS_AND_ACTUAL_EXECUTION_SLIPPAGE",
                     "MANUAL_OR_EXTERNAL_ACCOUNT_POSITIONS",
+                    "ACCOUNT_HIGH_WATER_MARK_BEFORE_REPLAY_START",
+                    "PRE_REPLAY_WEEKLY_AND_CONSECUTIVE_LOSS_STATE",
                 ],
             },
             "strategy_diagnostics": strategy_diagnostics,
