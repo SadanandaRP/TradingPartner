@@ -5,7 +5,7 @@ alternative point-in-time signal families from completed 5m OHLCV prefixes,
 then evaluates them with the same conservative portfolio simulator and costs.
 """
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 from zoneinfo import ZoneInfo
 
@@ -238,9 +238,9 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
                 opening = schedule["open_time"]
                 closing = schedule["close_time"]
                 window_open = (datetime.combine(epoch_ist_date(stamp), opening)
-                               + __import__("datetime").timedelta(minutes=15)).time()
+                               + timedelta(minutes=15)).time()
                 window_close = (datetime.combine(epoch_ist_date(stamp), closing)
-                                - __import__("datetime").timedelta(minutes=15)).time()
+                                - timedelta(minutes=15)).time()
             if not (window_open <= local_time < window_close):
                 continue
             side = _signal_side(spec, i, rows, f)
