@@ -491,6 +491,21 @@ def _run():
             start_date=history_start_date, end_date=local_date,
             holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
         )
+        # NIFTY 5m candles feed the historical regime EMA/ADX/ATR series.
+        # Unlike a missing constituent bar (which can quarantine one symbol),
+        # a gap in this shared index history contaminates regime decisions for
+        # every symbol. Do not calculate or publish baseline trades from a
+        # discontinuous index warm-up series.
+        if index_intraday_coverage.get("status") != "COMPLETE":
+            missing = int(index_intraday_coverage.get("missing_candles") or 0)
+            history_failures["index_intraday_5m"]["NSE:NIFTY50-INDEX"] = (
+                f"INCOMPLETE_NIFTY_5M_HISTORY: {missing} expected NSE session bars "
+                "are missing; historical regime indicators require complete index coverage"
+            )
+            raise RuntimeError(
+                "INCOMPLETE_NIFTY_5M_HISTORY: historical regime indicators cannot "
+                "be trusted without complete verified index coverage"
+            )
         _check_research_window()
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
                 detail="Replaying each completed 5-minute candle using prefix-only inputs")
