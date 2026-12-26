@@ -2284,7 +2284,7 @@ function renderHistorical(payload){
  set('historical-paper-compare',haveReconciliation
   ?'Closed paper trades: '+(compare.paper_closed_trades??0)+' · matched: '+(compare.matched??0)+' · unmatched: '+(compare.unmatched_paper_trades??0)
   :'Pending scanner and paper-ledger reconciliation');
- const scannerReconciliation=result.scanner_scannerReconciliation||{};
+ const scannerReconciliation=result.scanner_reconciliation||{};
  const scannerRows=Array.isArray(scannerReconciliation.trades)?scannerReconciliation.trades:[];
  set('historical-scanner-summary',haveReconciliation
   ?'Replay trades checked: '+(scannerReconciliation.trades_checked??0)
