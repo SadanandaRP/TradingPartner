@@ -188,10 +188,14 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
         try:
             stamp = int(row["timestamp"])
             local = datetime.fromtimestamp(stamp, IST)
-            day_rows = observed_by_day.setdefault(local.date(), set())
-            if stamp in day_rows:
-                duplicate_timestamps.add(stamp)
-            day_rows.add(stamp)
+            # This helper is called separately for evaluation and warm-up
+            # windows over the same combined candle history. Only attribute
+            # duplicates to the date range currently being measured.
+            if start_date <= local.date() <= end_date:
+                day_rows = observed_by_day.setdefault(local.date(), set())
+                if stamp in day_rows:
+                    duplicate_timestamps.add(stamp)
+                day_rows.add(stamp)
         except (KeyError, TypeError, ValueError, OverflowError, OSError):
             invalid_rows += 1
 
