@@ -1865,7 +1865,9 @@ function renderHistoricalTradeChart(trade,index){
   host.innerHTML='<div class="empty-cell">Historical candle data is unavailable for this trade.</div>';
   return;
  }
- const entryTs=Number(trade.entry_timestamp),exitTs=Number(trade.exit_timestamp);
+ const entryTs=Number(trade.entry_timestamp);
+ const exitBarStart=Number(trade.exit_bar_start_timestamp);
+ const exitTs=Number.isFinite(exitBarStart)?exitBarStart:Number(trade.exit_timestamp)-300;
  const points=candles.map((c,i)=>({c,i,ts:Number(c.timestamp),o:Number(c.open),h:Number(c.high),l:Number(c.low),cl:Number(c.close)}))
   .filter(p=>Number.isFinite(p.ts)&&[p.o,p.h,p.l,p.cl].every(Number.isFinite)&&p.h>=Math.max(p.o,p.cl)&&p.l<=Math.min(p.o,p.cl)).sort((a,b)=>a.ts-b.ts);
  if(!points.length){stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;host.innerHTML='<div class="empty-cell">No valid OHLC candles are available for this trade.</div>';return;}
