@@ -241,6 +241,12 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             skipped_reasons["SESSION_CANDLE_GAP_OR_INTEGRITY"] = skipped_reasons.get("SESSION_CANDLE_GAP_OR_INTEGRITY", 0) + 1
             continue
         evaluated += 1
+        # This audit has no archived quote/depth or contemporaneous breadth
+        # evidence. Keep unavailable inputs explicit and use neutral context
+        # scores; never substitute a fabricated historical spread.
+        from services.historical_replay_policy import (
+            BASELINE_SCORE_THRESHOLD, TIME_OF_DAY_RVOL_SESSIONS,
+        )
         args = {
             "tick_size": str(tick_size),
             "obstacles": obstacles + [day_high, day_low],
@@ -248,14 +254,15 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             "day_range": str(day_high - day_low),
             "relative_strength": "50",
             "liquidity": "50",
-            "minimum_score": 75,
+            "minimum_score": BASELINE_SCORE_THRESHOLD,
             "session_candles": session_prefix,
             "time_of_day_rvol": time_of_day_relative_volume(
-                prefix, lookback=20, expected_sessions=reference_days,
+                prefix, lookback=TIME_OF_DAY_RVOL_SESSIONS,
+                expected_sessions=reference_days,
                 special_sessions=special_sessions, holidays=holidays,
             ),
             "day_open": session_prefix[0]["open"],
-            "spread_pct": ".08",
+            "spread_pct": None,
         }
         decision = evaluate_setup(symbol, prefix, prefix15, **args)
         if decision.get("status") != "SIGNAL":
