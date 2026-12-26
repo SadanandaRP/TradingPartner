@@ -1808,12 +1808,31 @@ function renderHistoricalTradeChart(trade,index){
  const badge=$('historical-trade-chart-status');
  if(!host)return;
  if(!trade){
+  state.selectedHistoricalTrade=null;
   if(title)title.textContent='Select a completed trade';
   if(meta)meta.textContent='Choose a row in the historical replay ledger.';
   if(badge)badge.textContent='NO TRADE SELECTED';
   host.innerHTML='<div class="empty-cell">No closed replay trade is selected.</div>';
   return;
  }
+ state.selectedHistoricalTrade=trade;
+ const bindZoom=(id,action)=>{
+  const button=$(id);
+  if(button&&!button.dataset.bound){
+   button.dataset.bound='1';
+   button.addEventListener('click',()=>{
+    const current=Number(state.historicalTradeChartScale)||1;
+    state.historicalTradeChartScale=action==='reset'?1:Math.max(.6,Math.min(2.4,current+(action==='in'?.2:-.2)));
+    renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);
+    const reset=$('historical-trade-chart-zoom-reset');if(reset)reset.textContent=Math.round(state.historicalTradeChartScale*100)+'%';
+   });
+  }
+ };
+ bindZoom('historical-trade-chart-zoom-in','in');
+ bindZoom('historical-trade-chart-zoom-out','out');
+ bindZoom('historical-trade-chart-zoom-reset','reset');
+ const scale=Math.max(.6,Math.min(2.4,Number(state.historicalTradeChartScale)||1));
+ const resetButton=$('historical-trade-chart-zoom-reset');if(resetButton)resetButton.textContent=Math.round(scale*100)+'%';
  const candles=Array.isArray(trade.chart_candles)?trade.chart_candles:[];
  if(!candles.length){
   if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'');
@@ -1832,7 +1851,7 @@ function renderHistoricalTradeChart(trade,index){
  let low=Math.min(...allPrices),high=Math.max(...allPrices);
  const spread=Math.max(high-low,Math.abs(high)*0.001,0.01),pad=spread*0.10;
  low-=pad;high+=pad;
- const left=72,top=28,bottom=370,step=15,candleWidth=7;
+ const left=72,top=28,bottom=370,step=15*scale,candleWidth=7*scale;
  const width=Math.max(980,left+points.length*step+80),plotRight=left+points.length*step;
  const y=value=>top+(high-value)/(high-low)*(bottom-top);
  const x=i=>left+i*step+step/2;
