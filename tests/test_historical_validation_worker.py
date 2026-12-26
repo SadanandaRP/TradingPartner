@@ -95,7 +95,7 @@ def test_active_nse_session_is_excluded_until_scheduled_close():
         timezone.utc
     )
     after_close = datetime(2026, 12, 14, 16, 0, tzinfo=IST).astimezone(
-        __import__("datetime").timezone.utc
+        timezone.utc
     )
     assert _last_completed_session_end_date(session, before_close, set()) == date(2026, 12, 11)
     assert _last_completed_session_end_date(session, after_close, set()) == session
