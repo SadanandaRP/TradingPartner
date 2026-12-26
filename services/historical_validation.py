@@ -704,7 +704,10 @@ def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share
                 skipped["INVALID_SLIPPAGE_ADJUSTED_ENTRY"] += 1
                 continue
 
-            effective_eod_cutoff = min(EOD_CUTOFF, schedule["close_time"])
+            effective_eod_cutoff = (
+                EOD_CUTOFF if schedule.get("kind") == "REGULAR"
+                else schedule["close_time"]
+            )
             session_rows = []
             for row in sorted(rows, key=lambda item: normalize_epoch_seconds(item["timestamp"])):
                 stamp = normalize_epoch_seconds(row["timestamp"])
