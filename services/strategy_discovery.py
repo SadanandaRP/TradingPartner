@@ -351,12 +351,45 @@ def _metrics(backtest):
 
 def _evaluate_period(candles_by_symbol, signals, simulation_kwargs, target_mode):
     from services.backtest import simulate_trades
+    from services.exchange_calendar import load_nse_holidays, nse_session_schedule
     if not signals:
         return _metrics({}), {"signals": 0, "rejected": 0}
+    calendar = load_nse_holidays()
+    if not calendar.get("available"):
+        raise ValueError("VERIFIED_NSE_CALENDAR_REQUIRED_FOR_DISCOVERY_SIMULATION")
+    holidays = calendar.get("holidays") or set()
+    special_sessions = calendar.get("special_sessions") or {}
+    entry_windows_by_date = {}
+    for rows in candles_by_symbol.values():
+        for candle in rows:
+            session_date = epoch_ist_date(candle["timestamp"])
+            session_key = session_date.isoformat()
+            if session_key in entry_windows_by_date:
+                continue
+            schedule = nse_session_schedule(session_date, holidays, special_sessions)
+            if schedule is None:
+                entry_windows_by_date[session_key] = ()
+                continue
+            if schedule["kind"] == "REGULAR":
+                entry_windows_by_date[session_key] = ENTRY_WINDOWS
+            else:
+                opening = schedule["open_time"]
+                closing = schedule["close_time"]
+                window_open = (
+                    datetime.combine(session_date, opening)
+                    + timedelta(minutes=DISCOVERY_SPECIAL_SESSION_BUFFER_MINUTES)
+                ).time()
+                window_close = (
+                    datetime.combine(session_date, closing)
+                    - timedelta(minutes=DISCOVERY_SPECIAL_SESSION_BUFFER_MINUTES)
+                ).time()
+                entry_windows_by_date[session_key] = (
+                    ((window_open, window_close),) if window_open < window_close else ()
+                )
     result = simulate_trades(
         candles_by_symbol, signals, **simulation_kwargs, fixed_cost="0",
         target_mode=target_mode, enforce_slot_limit=False,
-        enforce_daily_loss_count=False,
+        enforce_daily_loss_count=False, entry_windows_by_date=entry_windows_by_date,
     )
     return _metrics(result), {
         "signals": len(signals),
