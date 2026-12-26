@@ -516,8 +516,10 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
         and selected
         and selected["validation"]["trades"] >= MINIMUM_DISCOVERY_VALIDATION_TRADES
         and selected["locked_holdout"]["trades"] >= MINIMUM_DISCOVERY_HOLDOUT_TRADES
-        and Decimal(str(selected["validation"]["average_net_r"] or "-999")) > 0
-        and Decimal(str(selected["locked_holdout"]["average_net_r"] or "-999")) > 0
+        and selected["validation"]["average_net_r"] is not None
+        and Decimal(str(selected["validation"]["average_net_r"])) > 0
+        and selected["locked_holdout"]["average_net_r"] is not None
+        and Decimal(str(selected["locked_holdout"]["average_net_r"])) > 0
     )
     discovery_status = (
         "ROBUST_CANDIDATE_FOUND" if robust else
