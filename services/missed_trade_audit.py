@@ -119,6 +119,20 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         raise ValueError("DAILY_CANDLE_INTEGRITY_FAILED")
     if not validate_candles(m5, interval_seconds=300)["valid"]:
         raise ValueError("INTRADAY_CANDLE_INTEGRITY_FAILED")
+    # Indicators and 15m aggregation must use regular NSE candles only.
+    # FYERS history may include known 15:30/15:35 extended bars; exclude those
+    # rather than letting them contaminate prior-session indicator prefixes.
+    regular_m5 = []
+    for row in m5:
+        clock = epoch_datetime(row["timestamp"]).astimezone(IST).time().replace(tzinfo=None)
+        if datetime.strptime("09:15", "%H:%M").time() <= clock <= datetime.strptime("15:25", "%H:%M").time():
+            regular_m5.append(row)
+        elif clock in {datetime.strptime("15:30", "%H:%M").time(),
+                       datetime.strptime("15:35", "%H:%M").time()}:
+            continue
+        else:
+            raise ValueError("UNRECOGNIZED_OUT_OF_SESSION_5M_CANDLE")
+    m5 = regular_m5
     available_days = sorted({epoch_ist_date(x["timestamp"]) for x in m5
                              if epoch_ist_date(x["timestamp"]) <= local_day})
     if not available_days:
