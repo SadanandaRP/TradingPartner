@@ -887,6 +887,12 @@ def _run():
                     and history_integrity["index_daily"].get("NSE:NIFTY50-INDEX", {}).get(
                         "duplicate_rows_collapsed"
                     ) is not None
+                    and history_integrity["index_intraday_5m"].get("NSE:NIFTY50-INDEX", {}).get(
+                        "duplicate_rows_collapsed"
+                    ) is not None
+                    and history_integrity["vix_intraday_5m"].get("NSE:INDIAVIX-INDEX", {}).get(
+                        "duplicate_rows_collapsed"
+                    ) is not None
                 ),
                 "status": ("PARTIAL" if (
                                history_failures["daily"] or history_failures["intraday_5m"]
