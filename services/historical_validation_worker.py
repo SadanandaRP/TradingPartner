@@ -560,7 +560,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     )
                     daily_integrity = validate_candles(daily_by_symbol[symbol])
                     period_daily_coverage = _daily_coverage(
-                        daily_by_symbol[symbol], start_date=history_start_date,
+                        rows, start_date=history_start_date,
                         end_date=local_date - timedelta(days=1), holidays=nse_holidays,
                         as_of_date=local_date, special_sessions=nse_special_sessions,
                     )
@@ -806,7 +806,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 + str(index_daily_integrity.get("errors") or [])[:300]
             )
         index_daily_coverage = _daily_coverage(
-            index_daily, start_date=history_start_date,
+            index_daily_raw, start_date=history_start_date,
             end_date=local_date - timedelta(days=1), holidays=nse_holidays,
             as_of_date=local_date, special_sessions=nse_special_sessions,
         )

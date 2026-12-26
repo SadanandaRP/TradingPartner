@@ -2341,6 +2341,8 @@ function renderHistorical(payload){
  const evaluationRange=coverage.evaluation_session_start&&coverage.evaluation_session_end
   ?' · evaluation '+(coverage.evaluation_session_days??'—')+' NSE sessions ('+coverage.evaluation_session_start+' to '+coverage.evaluation_session_end+')':'';
  const niftyCoverage=coverage.nifty_intraday_5m_coverage||{},vixCoverage=coverage.india_vix_intraday_5m_coverage||{};
+ const chunkPolicy=coverage.provider_chunk_policy||{};
+ const chunkNote=coverage.status?'FYERS request chunks: 5M ≤'+String(chunkPolicy.intraday_max_calendar_day_span??'—')+' calendar-day span · daily ≤'+String(chunkPolicy.daily_max_calendar_day_span??'—')+' calendar-day span.':'';
  const coverageNote=coverage.status?('History coverage: '+(coverage.history_request_calendar_days??'—')+' calendar days fetched · '+(coverage.intraday_5m_symbols_replay_eligible??'—')+'/'+coverage.symbols_expected+' replay-eligible intraday symbols · '+coverage.daily_symbols_loaded+'/'+coverage.symbols_expected+' complete daily histories · NIFTY daily '+(coverage.nifty_daily_sessions_available??'—')+' sessions · NIFTY 5M '+String(coverage.nifty_intraday_5m_status||'UNKNOWN')+' ('+(niftyCoverage.missing_candles??'—')+' missing) · India VIX 5M '+String(coverage.india_vix_intraday_5m_status||'UNKNOWN')+' ('+(vixCoverage.missing_candles??'—')+' missing) · '+String(coverage.status)+coverageRange+evaluationRange):'';
  const failureNote=[
   ...Object.entries(coverage.daily_failures||{}).map(([symbol,reason])=>'DAILY '+symbol+': '+reason),
@@ -2350,7 +2352,7 @@ function renderHistorical(payload){
   ...Object.entries(coverage.symbols_skipped_by_replay||{}).map(([symbol,reason])=>'REPLAY '+symbol+': '+reason)
  ].join(' · ');
  const duplicateNote='Duplicate FYERS candle rows collapsed: '+(coverage.duplicate_diagnostics_complete?String(coverage.duplicate_rows_collapsed??0):String(coverage.duplicate_rows_collapsed??0)+' confirmed; cached series have no original provider duplicate count')+'.';
- const limits=[filterNote,coverageNote,duplicateNote,failureNote,...(replay.limitations||[]),result.parameter_sensitivity?.warning||'',result.walk_forward?.reason||'',result.paper_comparison?.warning||'',result.outcome_validation?.warning||'',result.research_warning||''];
+ const limits=[filterNote,coverageNote,chunkNote,duplicateNote,failureNote,...(replay.limitations||[]),result.parameter_sensitivity?.warning||'',result.walk_forward?.reason||'',result.paper_comparison?.warning||'',result.outcome_validation?.warning||'',result.research_warning||''];
  const list=$('historical-limitations');if(list)list.innerHTML=limits.filter(Boolean).map(x=>'<li>'+esc(x)+'</li>').join('');
  const rejects=(bt.rejected_signals||[]).reduce((acc,x)=>(acc[x.reason]=(acc[x.reason]||0)+1,acc),{});
  const rejectText=Object.entries(rejects).map(([k,v])=>k.replaceAll('_',' ')+' '+v).join(' · ');
