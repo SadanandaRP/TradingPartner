@@ -328,6 +328,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             for key in ("setup_status_counts", "setup_failure_counts", "independent_validation_failures", "independent_indicator_failures", "prefilter_rejections", "evaluation_dispositions", "rvol_unavailable_reasons", "setup_stage_totals"):
                 for label, count in diag.get(key, {}).items():
                     diagnostics[key][label] = diagnostics[key].get(label, 0) + count
+            remaining_samples = max(0, 10 - len(diagnostics["independent_validation_failure_samples"]))
+            diagnostics["independent_validation_failure_samples"].extend(
+                (diag.get("independent_validation_failure_samples") or [])[:remaining_samples]
+            )
             for symbol, values in diag.get("per_symbol_evaluation", {}).items():
                 target = diagnostics["per_symbol_evaluation"].setdefault(symbol, {
                     "evaluation_bars_seen": 0, "accounted": 0, "setup_evaluations": 0,
@@ -628,7 +632,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 if len(diagnostics["independent_validation_failure_samples"]) < 10:
                     diagnostics["independent_validation_failure_samples"].append({
                         "symbol": symbol,
-                        "trigger_timestamp": signal_ts if "signal_ts" in locals() else normalize_epoch_seconds(trigger["timestamp"]),
+                        "trigger_timestamp": normalize_epoch_seconds(trigger["timestamp"]),
                         "failure_reason": failure_reason,
                         "validator_checks": dict(independent_decision_validation.get("checks") or {}),
                         "producer_intraday_structure": [
