@@ -35,6 +35,46 @@ EVALUATION_SESSION_COUNT = 20
 DAILY_HISTORY_PROVIDER_DAYS = 35
 INTRADAY_HISTORY_PROVIDER_DAYS = 36
 FIVE_MINUTE_BARS_PER_15M = 3
+FIVE_MINUTE_INTERVAL_MINUTES = 5
+FIVE_MINUTE_INTERVAL_SECONDS = 300
+FIFTEEN_MINUTE_INTERVAL_SECONDS = 900
+FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS = 600
+REGIME_CONFIRMATION_BARS = 2
+RELATIVE_STRENGTH_LONG_LOOKBACK = 20
+RELATIVE_STRENGTH_SHORT_LOOKBACK = 5
+PROGRESS_BAR_REPORT_INTERVAL = 25
+COVERAGE_GAP_SAMPLE_LIMIT = 20
+MINIMUM_OUTCOME_SAMPLE_TRADES = 30
+OUTCOME_BOOTSTRAP_SAMPLES = 1000
+MINIMUM_WALK_FORWARD_TRADES = 150
+WALK_FORWARD_FOLDS = 3
+WALK_FORWARD_HOLDOUT_FRACTION = Decimal("0.20")
+WALK_FORWARD_EMBARGO_TRADES = 5
+MINIMUM_HOLDOUT_FRACTION = Decimal("0.10")
+MAXIMUM_HOLDOUT_FRACTION = Decimal("0.40")
+MINIMUM_DISCOVERY_DEVELOPMENT_TRADES = 5
+MINIMUM_DISCOVERY_VALIDATION_TRADES = 20
+MINIMUM_DISCOVERY_HOLDOUT_TRADES = 20
+
+# Independent-discovery search space. These are research candidates, not live rules.
+DISCOVERY_EMA_FAST_PERIOD = 9
+DISCOVERY_EMA_SLOW_PERIOD = 21
+DISCOVERY_EMA_TREND_PERIOD = 50
+DISCOVERY_RSI_PERIOD = 14
+DISCOVERY_ADX_PERIOD = 14
+DISCOVERY_ATR_PERIOD = 14
+DISCOVERY_RVOL_PERIOD = 20
+DISCOVERY_OPENING_RANGE_BARS = 3
+DISCOVERY_MINIMUM_HISTORY_BARS = 51
+DISCOVERY_ADX_FLOORS = (16, 20, 24)
+DISCOVERY_DONCHIAN_CONFIGS = ((12, 1.2), (20, 1.5))
+DISCOVERY_RVOL_FLOORS = (1.0, 1.3)
+DISCOVERY_RSI_LEVELS = (25, 30, 35)
+DISCOVERY_EXIT_MODES = ("TRAILING_STOP_EOD", "FIXED_TARGET")
+DISCOVERY_STOP_ATR_MULTIPLE = Decimal("1.2")
+DISCOVERY_MINIMUM_STOP_PCT = Decimal("0.45")
+DISCOVERY_MAXIMUM_STOP_PCT = Decimal("1.5")
+DISCOVERY_TARGET_R = Decimal("2")
 
 # Historical simulator guardrails and explicitly disclosed approximation.
 MAX_HISTORICAL_RISK_FRACTION = Decimal("0.05")
@@ -75,6 +115,21 @@ def historical_policy_snapshot():
         "daily_history_provider_days": DAILY_HISTORY_PROVIDER_DAYS,
         "intraday_history_provider_days": INTRADAY_HISTORY_PROVIDER_DAYS,
         "five_minute_bars_per_15m": FIVE_MINUTE_BARS_PER_15M,
+        "five_minute_interval_seconds": FIVE_MINUTE_INTERVAL_SECONDS,
+        "fifteen_minute_interval_seconds": FIFTEEN_MINUTE_INTERVAL_SECONDS,
+        "fifteen_minute_completion_offset_seconds": FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS,
+        "regime_confirmation_bars": REGIME_CONFIRMATION_BARS,
+        "relative_strength_long_lookback": RELATIVE_STRENGTH_LONG_LOOKBACK,
+        "relative_strength_short_lookback": RELATIVE_STRENGTH_SHORT_LOOKBACK,
+        "minimum_outcome_sample_trades": MINIMUM_OUTCOME_SAMPLE_TRADES,
+        "outcome_bootstrap_samples": OUTCOME_BOOTSTRAP_SAMPLES,
+        "minimum_walk_forward_trades": MINIMUM_WALK_FORWARD_TRADES,
+        "walk_forward_folds": WALK_FORWARD_FOLDS,
+        "walk_forward_holdout_fraction": str(WALK_FORWARD_HOLDOUT_FRACTION),
+        "walk_forward_embargo_trades": WALK_FORWARD_EMBARGO_TRADES,
+        "minimum_discovery_development_trades": MINIMUM_DISCOVERY_DEVELOPMENT_TRADES,
+        "minimum_discovery_validation_trades": MINIMUM_DISCOVERY_VALIDATION_TRADES,
+        "minimum_discovery_holdout_trades": MINIMUM_DISCOVERY_HOLDOUT_TRADES,
         "simulator_risk_policy_source": "services.paper_risk_config (read-only)",
         "entry_windows_ist": [["09:45", "14:45"]],
         "eod_cutoff_ist": "15:12",
