@@ -17,6 +17,11 @@ from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
     HISTORY_REQUEST_CALENDAR_DAYS, DAILY_HISTORY_PROVIDER_DAYS,
     INTRADAY_HISTORY_PROVIDER_DAYS, EVALUATION_SESSION_COUNT, REQUIRED_PRIOR_DAILY_SESSIONS,
+    COVERAGE_GAP_SAMPLE_LIMIT, FIFTEEN_MINUTE_INTERVAL_SECONDS,
+    MINIMUM_OUTCOME_SAMPLE_TRADES, OUTCOME_BOOTSTRAP_SAMPLES,
+    MINIMUM_WALK_FORWARD_TRADES, WALK_FORWARD_FOLDS,
+    WALK_FORWARD_HOLDOUT_FRACTION, WALK_FORWARD_EMBARGO_TRADES,
+    MINIMUM_SENSITIVITY_COMPARISON_TRADES,
     historical_simulation_kwargs, historical_policy_snapshot,
 )
 from services.strategy_diagnostics import run_strategy_diagnostics
@@ -199,7 +204,7 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
                     "status": "COMPLETE" if not missing else "GAPS_DETECTED",
                 })
                 for stamp in missing:
-                    if len(gap_samples) >= 20:
+                    if len(gap_samples) >= COVERAGE_GAP_SAMPLE_LIMIT;
                         break
                     gap_samples.append({
                         "session_date": day.isoformat(),
@@ -667,7 +672,7 @@ def _run():
         baseline_win_rate = baseline_threshold.get("win_rate_pct")
         comparable = [
             (threshold, row) for threshold, row in threshold_runs.items()
-            if threshold != "75" and int(row.get("closed_trades") or 0) >= 10
+            if threshold != str(BASELINE_SCORE_THRESHOLD) and int(row.get("closed_trades") or 0) >= MINIMUM_SENSITIVITY_COMPARISON_TRADES
             and row.get("average_net_r") is not None
             and row.get("win_rate_pct") is not None
             and baseline_avg_r is not None and baseline_win_rate is not None
@@ -770,7 +775,7 @@ def _run():
                      and str(row.get("side") or "").upper() == side]
             nearby = [row for row in candidates
                       if str(row.get("side") or "").upper() == side
-                      and any(abs(stamp - signal_ts) <= 900 for stamp in observed_timestamps(row))]
+                      and any(abs(stamp - signal_ts) <= FIFTEEN_MINUTE_INTERVAL_SECONDS for stamp in observed_timestamps(row))]
             if exact:
                 evidence = exact[-1]
                 status = "EXACT_TRIGGER_RECORDED"
@@ -903,11 +908,11 @@ def _run():
             "walk_forward": {
                 "status": "BLOCKED_INCOMPLETE_HISTORY" if coverage_partial else "INSUFFICIENT_SAMPLE",
                 "trades_available": len(backtest.get("trades", [])),
-                "minimum_required": 150,
+                "minimum_required": MINIMUM_WALK_FORWARD_TRADES,
                 "reason": (
                     "Walk-forward validation is blocked because one or more symbols or history windows failed coverage."
                     if coverage_partial else
-                    "Three chronological development folds plus a locked 20% holdout require at least 150 closed replay trades."
+                    f"Three chronological development folds plus a locked {str(WALK_FORWARD_HOLDOUT_FRACTION)} holdout require at least {MINIMUM_WALK_FORWARD_TRADES} closed replay trades."
                 ),
             },
             "entry_authorized": False, "live_orders_enabled": False,
@@ -929,13 +934,13 @@ def _run():
              "reason": "Outcome inference is blocked because the replay did not have complete symbol and history coverage.",
              "warning": "No bootstrap confidence interval or expected-shortfall inference is presented for incomplete history."}
             if coverage_partial else
-            validate_outcomes(r_multiples, bootstrap_samples=1000)
-            if len(r_multiples) >= 30 else {
+            validate_outcomes(r_multiples, bootstrap_samples=OUTCOME_BOOTSTRAP_SAMPLES)
+            if len(r_multiples) >= MINIMUM_OUTCOME_SAMPLE_TRADES else {
                 "status": "INSUFFICIENT_SAMPLE", "trades": len(r_multiples),
-                "minimum_required": 30,
+                "minimum_required": MINIMUM_OUTCOME_SAMPLE_TRADES,
             }
         )
-        if len(trades) >= 150 and not coverage_partial:
+        if len(trades) >= MINIMUM_WALK_FORWARD_TRADES and not coverage_partial:
             from services.walk_forward import chronological_validation
             wf_rows = [{
                 "timestamp": x.get("exit_timestamp"),
@@ -945,7 +950,7 @@ def _run():
                 ),
             } for x in trades]
             result["walk_forward"] = chronological_validation(
-                wf_rows, folds=3, holdout_fraction=".20", embargo_trades=5
+                wf_rows, folds=WALK_FORWARD_FOLDS, holdout_fraction=str(WALK_FORWARD_HOLDOUT_FRACTION), embargo_trades=WALK_FORWARD_EMBARGO_TRADES
             )
         _check_research_window()
         from core.journal import append_event
