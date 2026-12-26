@@ -14,8 +14,8 @@ from services.scan_validation import (
     _reference_adx,
 )
 
-_ABSOLUTE_TOLERANCE = Decimal("0.00000001")
-_RELATIVE_TOLERANCE = Decimal("0.0000000001")
+INDICATOR_PARITY_ABSOLUTE_TOLERANCE = Decimal("0.00000001")
+INDICATOR_PARITY_RELATIVE_TOLERANCE = Decimal("0.0000000001")
 
 
 def verify_historical_indicators(candles_5m, candles_15m, strategy_indicators):
@@ -23,11 +23,11 @@ def verify_historical_indicators(candles_5m, candles_15m, strategy_indicators):
     snapshot = strategy_indicators if isinstance(strategy_indicators, dict) else {}
     try:
         reference = {
-            "ema20": _reference_ema(candles_5m, 20),
-            "atr14": _reference_atr(candles_5m, 14),
+            "ema20": _reference_ema(candles_5m, STRATEGY_EMA_PERIOD),
+            "atr14": _reference_atr(candles_5m, STRATEGY_ATR_PERIOD),
             "vwap": _reference_vwap(candles_5m),
-            "relative_volume20": _reference_relative_volume(candles_5m, 20),
-            "adx14_15m": _reference_adx(candles_15m, 14),
+            "relative_volume20": _reference_relative_volume(candles_5m, STRATEGY_RVOL_PERIOD),
+            "adx14_15m": _reference_adx(candles_15m, STRATEGY_ADX_PERIOD),
         }
         actual_fields = {
             "ema20": "ema20",
