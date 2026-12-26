@@ -161,9 +161,9 @@ def filter_nse_session_candles(candles_by_symbol, holidays, special_sessions=Non
 
 
 def _classify_daily_regime(index_daily):
-    if len(index_daily) < 21:
+    if len(index_daily) < REQUIRED_PRIOR_DAILY_SESSIONS:
         return "INSUFFICIENT_CONTEXT"
-    old = dec(index_daily[-21]["close"])
+    old = dec(index_daily[-REQUIRED_PRIOR_DAILY_SESSIONS]["close"])
     last = dec(index_daily[-1]["close"])
     change = (last / old - 1) * 100 if old > 0 else Decimal(0)
     if change >= DAILY_REGIME_PROXY_CHANGE_PCT:
