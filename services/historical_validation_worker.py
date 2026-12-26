@@ -334,7 +334,7 @@ def _run():
                 )
                 history_integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", INTRADAY_HISTORY_PROVIDER_DAYS)
                 candles_by_symbol[symbol] = [
-                    x for x in rows if candle_is_complete(x["timestamp"], 300, now=now)
+                    x for x in rows if candle_is_complete(x["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
                 ]
             except MarketDataUnavailable as exc:
                 history_failures["intraday_5m"][symbol] = str(exc)[:240]
