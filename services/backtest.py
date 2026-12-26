@@ -479,8 +479,18 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             net_stop_risk, modeled_stop_fill, _ = _historical_stop_risk(
                 entry,stop,qty,side,tick,fixed,slippage
             )
-            target_exit_cost, _ = _round_trip_cost(entry, target, qty, side, fixed, slippage)
-            net_target_reward = abs(target-entry) * Decimal(qty) - target_exit_cost
+            target_exit_fill = _round_historical_protective_stop(
+                target-slippage if side=="LONG" else target+slippage,
+                tick,side,
+            )
+            target_exit_gross = (
+                (target_exit_fill-entry)*Decimal(qty)
+                *(Decimal(1) if side=="LONG" else Decimal(-1))
+            )
+            target_exit_cost, _ = _round_trip_cost(
+                entry,target_exit_fill,qty,side,fixed,Decimal(0)
+            )
+            net_target_reward = target_exit_gross-target_exit_cost
             net_reward_risk = (
                 net_target_reward / net_stop_risk
                 if net_stop_risk > 0 and net_target_reward > 0 else Decimal(0)
