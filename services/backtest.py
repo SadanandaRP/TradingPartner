@@ -53,7 +53,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     leverage=dec(leverage_factor);cash_cap=dec(cash_utilization_cap)
     participation_cap=dec(max_participation_pct)
     active_entry_windows = None if entry_windows is None else tuple(entry_windows)
-    if not active_entry_windows or any(start >= end for start, end in active_entry_windows):
+    if active_entry_windows is not None and (
+            not active_entry_windows or any(start >= end for start, end in active_entry_windows)):
         raise ValueError("entry_windows must contain valid (start, end) time pairs")
     if (not fixed.is_finite() or fixed < 0
             or not slippage.is_finite() or slippage < 0):
