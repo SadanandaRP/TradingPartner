@@ -17,11 +17,13 @@ def _epoch(row):
 def _date(row):
     return datetime.fromtimestamp(_epoch(row),timezone.utc).astimezone(IST).date().isoformat()
 
-def chronological_validation(trades,*,folds=3,holdout_fraction=".20",embargo_trades=5):
+def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
+                             holdout_fraction=str(WALK_FORWARD_HOLDOUT_FRACTION),
+                             embargo_trades=WALK_FORWARD_EMBARGO_TRADES):
     if folds<2 or folds>5 or embargo_trades<0:
         raise ValueError("folds must be 2..5 and embargo_trades cannot be negative")
     fraction=dec(holdout_fraction)
-    if not Decimal(".10")<=fraction<=Decimal(".40"):
+    if not MINIMUM_HOLDOUT_FRACTION<=fraction<=MAXIMUM_HOLDOUT_FRACTION:
         raise ValueError("holdout_fraction must be between 0.10 and 0.40")
     normalized=[]
     for row in trades:
