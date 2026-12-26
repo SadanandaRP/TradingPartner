@@ -11,14 +11,17 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from services.strategy_engine import evaluate_setup, aggregate_15m, dec
-from services.market_context import relative_strength_score, time_of_day_relative_volume
+from services.market_context import (
+    relative_strength_score, time_of_day_relative_volume,
+    liquidity_score_from_average_turnover, adr_score_from_average_range_pct,
+)
+from services.scanner import composite_score
 from services.scan_validation import validate_candles, evaluate_two_r_outcome, summarize_two_r_outcomes
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
     DAILY_REGIME_PROXY_CHANGE_PCT, HISTORICAL_SPREAD_ASSUMPTION_PCT,
-    HISTORICAL_TURNOVER_REFERENCE, HISTORICAL_LIQUIDITY_TURNOVER_WEIGHT,
-    HISTORICAL_LIQUIDITY_SPREAD_WEIGHT, REQUIRED_PRIOR_DAILY_SESSIONS,
+    REQUIRED_PRIOR_DAILY_SESSIONS,
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
     INDICATOR_WARMUP_5M_BARS, SESSION_WARMUP_5M_BARS,
     MINIMUM_15M_CONTEXT_BARS, FIVE_MINUTE_BARS_PER_15M, HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
@@ -132,6 +135,27 @@ def _classify_daily_regime(index_daily):
     return "SIDEWAYS_DAILY_PROXY"
 
 
+
+def _apply_historical_candidate_ranking(signals):
+    """Apply the live scanner's final deterministic ranking within each 5m cycle."""
+    grouped = defaultdict(list)
+    for signal in signals:
+        grouped[int(signal["timestamp"])].append(signal)
+    ranked = []
+    for timestamp in sorted(grouped):
+        rows = sorted(
+            grouped[timestamp],
+            key=lambda row: (
+                -dec(row.get("candidate_composite_score") or 0),
+                -dec(row.get("tod_rvol") or 0),
+                str(row.get("symbol") or ""),
+            ),
+        )
+        for rank, row in enumerate(rows, start=1):
+            ranked.append({**row, "candidate_rank": rank})
+    return ranked
+
+
 def _historical_symbol_worker(payload):
     """Process-isolated replay for one symbol; returns data only."""
     symbol, candles, daily, tick_size, index_daily, minimum_score, evaluation_dates, holidays, special_sessions, market_context_timeline = payload
@@ -242,7 +266,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     target["prefilter_rejections"][reason] = target["prefilter_rejections"].get(reason, 0) + count
             diagnostics["bars_evaluated"] += diag["bars_evaluated"]
             diagnostics["symbols_skipped"].update(diag["symbols_skipped"])
-        signals.sort(key=lambda x: (x["timestamp"], x["symbol"]))
+        signals = _apply_historical_candidate_ranking(signals)
         diagnostics["signals"] = len(signals)
         diagnostics["candidate_funnel"] = {
             "bars_seen": diagnostics["evaluation_bars_seen"],
@@ -422,10 +446,17 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if tod_rvol is None:
                 reject_evaluation_bar("TIME_OF_DAY_RVOL_UNAVAILABLE")
                 continue
+            # Match the live scanner's pure ranking components. Historical
+            # spread is unavailable and is not fabricated into the liquidity score.
             spread = HISTORICAL_SPREAD_ASSUMPTION_PCT
-            turnover_component = min(Decimal(100), context["average_turnover"] / HISTORICAL_TURNOVER_REFERENCE * 100)
-            spread_component = max(Decimal(0), Decimal(100) - spread / HISTORICAL_SPREAD_ASSUMPTION_PCT * 100)
-            liquidity = turnover_component * HISTORICAL_LIQUIDITY_TURNOVER_WEIGHT + spread_component * HISTORICAL_LIQUIDITY_SPREAD_WEIGHT
+            liquidity = liquidity_score_from_average_turnover(context["average_turnover"])
+            adr_score = adr_score_from_average_range_pct(context["adr_pct"])
+            if adr_score is None:
+                reject_evaluation_bar("ADR_SCORE_UNAVAILABLE")
+                continue
+            candidate_composite_score = composite_score(
+                liquidity_score=str(liquidity), adr_score=str(adr_score)
+            )
             if is_evaluation_bar:
                 diagnostics["evaluation_setup_evaluations"] += 1
                 diagnostics["evaluation_dispositions"]["SETUP_EVALUATED"] = (
@@ -471,11 +502,15 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "market_regime": market_state["regime"],
                 "regime_confirmations": market_state.get("confirmations"),
                 "breadth_pct": market_state.get("breadth_pct"),
+                "liquidity_score": str(liquidity),
+                "adr_score": str(adr_score),
+                "candidate_composite_score": str(candidate_composite_score),
+                "tod_rvol": str(tod_rvol),
                 "india_vix": market_state.get("india_vix"),
                 "minimum_score_required": minimum_score_required,
                 "signal_reason": "POINT_IN_TIME_STRATEGY_ENGINE_REPLAY",
             })
-    signals.sort(key=lambda x: (x["timestamp"], x["symbol"]))
+    signals = _apply_historical_candidate_ranking(signals)
     if progress_callback:
         progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": None,
             "symbols_completed": total_symbols, "symbols_total": total_symbols,
