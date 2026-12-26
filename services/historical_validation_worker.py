@@ -511,7 +511,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         daily_history_start_date = history_start_date - timedelta(
             days=DAILY_HISTORY_WARMUP_CALENDAR_DAYS
         )
-        requested_calendar_days = (local_date - history_start_date).days
+        requested_calendar_days = (local_date - history_start_date).days + 1
         _check_research_window()
         master = load_instrument_tick_sizes()
         if not master.get("valid"):
@@ -1619,7 +1619,7 @@ def start(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
     if period not in HISTORICAL_REPLAY_PERIOD_MONTHS:
         raise ValueError("UNSUPPORTED_HISTORICAL_REPLAY_PERIOD")
     with _LOCK:
-        if _STATE.get("status") == "RUNNING":
+        if (_THREAD and _THREAD.is_alive()) or _STATE.get("status") == "RUNNING":
             return {
                 "status": "RUNNING",
                 "requested_period": _STATE.get("requested_period"),
