@@ -556,16 +556,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         local_date = now.astimezone(IST).date()
         run_started_at = snapshot().get("started_at") or datetime.now(timezone.utc).isoformat()
         code_provenance = _running_code_provenance()
-        history_start_date = _period_start_date(local_date, period)
-        daily_history_start_date = history_start_date - timedelta(
-            days=DAILY_HISTORY_WARMUP_CALENDAR_DAYS
-        )
-        # Intraday warm-up is separate from the selected evaluation window.
-        # It supplies the 20 prior regular sessions required by same-time RVOL
-        # and enough completed NIFTY 5m/15m history to initialize regime indicators.
-        intraday_history_start_date = history_start_date - timedelta(
-            days=INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS
-        )
+        # The selected calendar window is anchored to the last completed
+        # session, not the current date when the market is still trading.
         _check_research_window()
         master = load_instrument_tick_sizes()
         if not master.get("valid"):
@@ -577,6 +569,15 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         nse_special_sessions = calendar.get("special_sessions") or {}
         evaluation_end_date = _last_completed_session_end_date(
             local_date, now, nse_holidays, nse_special_sessions
+        )
+        history_start_date = _period_start_date(evaluation_end_date, period)
+        daily_history_start_date = history_start_date - timedelta(
+            days=DAILY_HISTORY_WARMUP_CALENDAR_DAYS
+        )
+        # Intraday warm-up supplies the 20 prior regular sessions required by
+        # same-time RVOL and enough NIFTY 5m/15m context for regime indicators.
+        intraday_history_start_date = history_start_date - timedelta(
+            days=INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS
         )
         requested_calendar_days = (evaluation_end_date - history_start_date).days + 1
         symbols = list(WATCHLIST)
