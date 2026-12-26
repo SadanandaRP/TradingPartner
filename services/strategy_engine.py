@@ -290,7 +290,7 @@ def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,
     if side not in {"LONG","SHORT"}:return None,"INVALID_SETUP_DIRECTION"
     consumed=dec(session_range_consumed if session_consumed_override is None else session_consumed_override)
     spread=D(0) if spread_pct is None else dec(spread_pct)
-    adr=D(adr_abs)
+    adr=dec(adr_abs)
     if consumed<0 or spread<0 or adr<=0:return None,"RUNWAY_CONSUMPTION_OR_SPREAD_INVALID"
     raw=dec(pullback["low"])-D("0.5")*a if side=="LONG" else dec(pullback["high"])+D("0.5")*a
     mode=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
