@@ -356,6 +356,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
             "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
+            "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
             "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
             "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
             "rvol_unavailable_reasons": dict(diagnostics["rvol_unavailable_reasons"]),
