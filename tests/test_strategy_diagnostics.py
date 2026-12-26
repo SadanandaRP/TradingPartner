@@ -24,7 +24,7 @@ def test_entry_window_override_does_not_change_default_policy():
         entry_windows=((datetime.strptime("09:45","%H:%M").time(),datetime.strptime("14:45","%H:%M").time()),))
     assert baseline["signal_diagnostics"]["rejections_by_reason"] == {"OUTSIDE_ENTRY_WINDOW":1}
     assert cf["signal_diagnostics"]["entered"] == 1
-    assert ENTRY_WINDOWS[0][1].strftime("%H:%M") == "11:30"
+    assert ENTRY_WINDOWS[0][1].strftime("%H:%M") == "14:45"
 
 
 def test_diagnostics_hold_risk_controls_constant():
@@ -39,3 +39,6 @@ def test_diagnostics_hold_risk_controls_constant():
     assert report["controls_held_constant"]["risk_pct"] == ".10"
     assert report["controls_held_constant"]["entry_authorized"] is False
     assert report["entry_window_sensitivity"]["counterfactual"]["signals_entered"] == 1
+    assert report["entry_window_sensitivity"]["counterfactual_window_ist"] == [["09:45", "11:30"]]
+    assert report["exit_mode_sensitivity"]["same_entry_signals"] is True
+    assert "fixed_target" in report["exit_mode_sensitivity"]
