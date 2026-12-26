@@ -413,8 +413,8 @@ def _run():
             symbol: item for symbol, item in intraday_5m_coverage.items()
             if item["status"] != "COMPLETE"
         }
-        # Quarantine only symbols whose requested replay range has missing expected
-        # NSE bars. Peers with complete history remain eligible for replay.
+        # Quarantine only symbols with incomplete or ambiguous history. Peers
+        # with complete, unique, expected NSE timestamps remain eligible.
         for symbol in coverage_gap_symbols:
             history_failures["intraday_5m"].setdefault(
                 symbol,
