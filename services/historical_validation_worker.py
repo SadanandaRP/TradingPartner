@@ -76,6 +76,7 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
         "exit", "exit_reference_price", "exit_execution_slippage_cost", "execution_slippage_cost",
         "qty", "initial_stop", "stop", "target", "gross_pnl", "costs",
         "charge_breakdown", "net_pnl", "realised_r", "estimated_stop_risk",
+        "cost_inclusive_r", "cost_inclusive_r_status", "accounting_reconciliation",
         "market_regime", "indicator_validation_status", "decision_validation_status",
         "entry_decision_evidence", "simultaneous_signal_rank", "candidate_composite_score", "tod_rvol",
         "minimum_score_required", "breadth_pct", "india_vix",
