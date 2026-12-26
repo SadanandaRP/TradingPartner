@@ -162,21 +162,31 @@ def _daily_history_is_ready(rows, *, as_of_date, holidays, special_sessions=None
 
 def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
                           special_sessions=None):
-    """Compare observed completed 5m bars with NSE session timestamps.
+    """Validate observed completed 5m bars against exact NSE session timestamps.
 
-    Missing bars are reported, never synthesized. The caller quarantines
-    affected symbols from replay so gap-crossing decisions cannot be trusted.
+    Duplicate and unexpected in-window timestamps are integrity failures, not
+    harmless extras: a set-only coverage count would otherwise hide duplicates
+    and allow ambiguous rows into prefix calculations.
     """
     observed_by_day = {}
+    duplicate_timestamps = set()
+    invalid_rows = 0
     for row in rows or []:
-        stamp = int(row["timestamp"])
-        local = datetime.fromtimestamp(stamp, IST)
-        observed_by_day.setdefault(local.date(), set()).add(stamp)
+        try:
+            stamp = int(row["timestamp"])
+            local = datetime.fromtimestamp(stamp, IST)
+            day_rows = observed_by_day.setdefault(local.date(), set())
+            if stamp in day_rows:
+                duplicate_timestamps.add(stamp)
+            day_rows.add(stamp)
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            invalid_rows += 1
 
     from services.exchange_calendar import nse_session_schedule
     now_ist = now.astimezone(IST)
     sessions = []
     gap_samples = []
+    expected_stamps = set()
     expected_total = actual_total = missing_total = 0
     day = start_date
     while day <= end_date:
@@ -188,7 +198,9 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
             candle_open = session_open
             while candle_open + timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES) <= session_close:
                 if candle_open + timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES) <= now_ist:
-                    session_stamps.append(int(candle_open.timestamp()))
+                    stamp = int(candle_open.timestamp())
+                    session_stamps.append(stamp)
+                    expected_stamps.add(stamp)
                 candle_open += timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES)
             if session_stamps:
                 observed = observed_by_day.get(day, set())
@@ -215,19 +227,49 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
                     })
         day += timedelta(days=1)
 
+    unexpected_timestamps = {
+        stamp for day_rows in observed_by_day.values() for stamp in day_rows
+        if start_date <= datetime.fromtimestamp(stamp, IST).date() <= end_date
+        and stamp not in expected_stamps
+    }
+    duplicate_count = len(duplicate_timestamps)
+    unexpected_count = len(unexpected_timestamps)
+    if invalid_rows:
+        status = "INVALID_ROWS"
+    elif duplicate_count:
+        status = "DUPLICATE_TIMESTAMPS"
+    elif unexpected_count:
+        status = "UNEXPECTED_TIMESTAMPS"
+    elif expected_total == 0:
+        status = "NO_EXPECTED_COMPLETED_BARS"
+    elif missing_total:
+        status = "GAPS_DETECTED"
+    else:
+        status = "COMPLETE"
+
     return {
-        "status": ("NO_EXPECTED_COMPLETED_BARS" if expected_total == 0 else
-                   "COMPLETE" if missing_total == 0 else "GAPS_DETECTED"),
+        "status": status,
         "expected_candles": expected_total,
         "observed_candles": actual_total,
         "missing_candles": missing_total,
+        "duplicate_timestamps": duplicate_count,
+        "unexpected_timestamps": unexpected_count,
+        "invalid_rows": invalid_rows,
+        "duplicate_timestamp_samples": [
+            {"timestamp": stamp, "timestamp_ist": datetime.fromtimestamp(stamp, IST).isoformat()}
+            for stamp in sorted(duplicate_timestamps)[:COVERAGE_GAP_SAMPLE_LIMIT]
+        ],
+        "unexpected_timestamp_samples": [
+            {"timestamp": stamp, "timestamp_ist": datetime.fromtimestamp(stamp, IST).isoformat()}
+            for stamp in sorted(unexpected_timestamps)[:COVERAGE_GAP_SAMPLE_LIMIT]
+        ],
         "coverage_pct": (str(Decimal(actual_total) * Decimal(100) / Decimal(expected_total))
                          if expected_total else None),
         "sessions_expected": len(sessions),
         "sessions_with_gaps": sum(item["missing_candles"] > 0 for item in sessions),
         "sessions": sessions,
         "gap_samples": gap_samples,
-        "policy": "NO_SYNTHETIC_CANDLES_AFFECTED_SYMBOLS_QUARANTINED",
+        "policy": "NO_SYNTHETIC_CANDLES_DUPLICATE_OR_UNEXPECTED_ROWS_REJECTED",
     }
 
 
@@ -369,15 +411,18 @@ def _run():
         }
         coverage_gap_symbols = {
             symbol: item for symbol, item in intraday_5m_coverage.items()
-            if item["status"] == "GAPS_DETECTED"
+            if item["status"] != "COMPLETE"
         }
         # Quarantine only symbols whose requested replay range has missing expected
         # NSE bars. Peers with complete history remain eligible for replay.
         for symbol in coverage_gap_symbols:
             history_failures["intraday_5m"].setdefault(
                 symbol,
-                f"INCOMPLETE_5M_HISTORY: {coverage_gap_symbols[symbol]['missing_candles']} "
-                "expected NSE session bars are missing in the requested replay range",
+                f"INVALID_OR_INCOMPLETE_5M_HISTORY: {coverage_gap_symbols[symbol]['status']} "
+                f"(missing={coverage_gap_symbols[symbol]['missing_candles']}, "
+                f"duplicates={coverage_gap_symbols[symbol].get('duplicate_timestamps', 0)}, "
+                f"unexpected={coverage_gap_symbols[symbol].get('unexpected_timestamps', 0)}, "
+                f"invalid_rows={coverage_gap_symbols[symbol].get('invalid_rows', 0)})",
             )
             candles_by_symbol.pop(symbol, None)
         valid_intraday_symbols = sum(bool(rows) for rows in candles_by_symbol.values())
@@ -496,15 +541,28 @@ def _run():
         # every symbol. Do not calculate or publish baseline trades from a
         # discontinuous index warm-up series.
         if index_intraday_coverage.get("status") != "COMPLETE":
-            missing = int(index_intraday_coverage.get("missing_candles") or 0)
             history_failures["index_intraday_5m"]["NSE:NIFTY50-INDEX"] = (
-                f"INCOMPLETE_NIFTY_5M_HISTORY: {missing} expected NSE session bars "
-                "are missing; historical regime indicators require complete index coverage"
+                "INVALID_OR_INCOMPLETE_NIFTY_5M_HISTORY: "
+                + str(index_intraday_coverage)
             )
             raise RuntimeError(
-                "INCOMPLETE_NIFTY_5M_HISTORY: historical regime indicators cannot "
-                "be trusted without complete verified index coverage"
+                "INVALID_OR_INCOMPLETE_NIFTY_5M_HISTORY: historical regime indicators "
+                "cannot be trusted without complete, unique, expected index timestamps"
             )
+        # Duplicate/unexpected VIX rows make the corresponding historical
+        # observations ambiguous. Keep the run diagnostic, but remove the
+        # entire VIX series so the shared regime function fails closed at every
+        # timestamp rather than selecting an arbitrary duplicate row.
+        if (
+            vix_intraday_coverage.get("duplicate_timestamps", 0)
+            or vix_intraday_coverage.get("unexpected_timestamps", 0)
+            or vix_intraday_coverage.get("invalid_rows", 0)
+        ):
+            history_failures["vix_intraday_5m"]["NSE:INDIAVIX-INDEX"] = (
+                "VIX_SERIES_REJECTED_FOR_TIMESTAMP_INTEGRITY: "
+                + str(vix_intraday_coverage)
+            )
+            vix_intraday_5m = []
         _check_research_window()
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
                 detail="Replaying each completed 5-minute candle using prefix-only inputs")
