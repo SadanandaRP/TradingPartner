@@ -2040,6 +2040,12 @@ function renderHistorical(payload){
  if(outcome&&!haveBacktest){const terminal=runStatus==='ERROR';const message=terminal?('Trade simulation did not complete. Failed during '+String(failedStage).replaceAll('_',' ').toLowerCase()+': '+(payload?.last_error||'No exception detail was recorded.')):'Trade simulation is still running; metrics will appear when this section is published.';outcome.innerHTML='<tr><td colspan="2" class="empty-cell">'+esc(message)+'</td></tr>';}
  if(outcome&&haveBacktest){const excursion=bt.excursion_summary||{},bucketLabels={'BELOW_MINUS_1R':'< -1R','MINUS_1_TO_0R':'-1 to 0R','0_TO_1R':'0 to 1R','1_TO_2R':'1 to 2R','2_TO_3R':'2 to 3R','3_TO_5R':'3 to 5R','5R_PLUS':'5R+'};
  const bucketText=Object.entries(excursion.time_in_r_buckets_seconds||{}).map(([k,v])=>(bucketLabels[k]||k)+' '+Math.round(Number(v)/60)+'m').join(' · ')||'—';
+ const accounting=bt.accounting_reconciliation_summary||{};
+ const drawdownEvent=bt.max_drawdown_event||{};
+ const drawdownInterval=drawdownEvent.trough_bar_end_timestamp==null
+  ?'No drawdown event recorded'
+  :(drawdownEvent.peak_bar_end_timestamp==null?'Starting equity':time(drawdownEvent.peak_bar_end_timestamp))
+   +' → '+time(drawdownEvent.trough_bar_end_timestamp);
  const rows=[
   ['Starting equity',money(bt.starting_equity)],['Ending realised equity',money(bt.ending_equity)],['Ending equity (mark-to-market)',money(bt.ending_equity_mark_to_market)],['Ending unrealised net P&L',money(bt.ending_unrealized_net_pnl)],
   ['Closed-trade estimated costs',money(bt.total_estimated_costs)],['Entry slippage (embedded in fill)',money(bt.total_entry_execution_slippage_cost)],['Closed-trade exit slippage',money(bt.total_exit_execution_slippage_cost)],['Total execution slippage impact',money(bt.total_execution_slippage_cost)],['Itemised charges (included in closed-trade costs)',money(bt.total_itemised_charges)],
@@ -2059,6 +2065,8 @@ function renderHistorical(payload){
   ['Return on starting capital (realised)',bt.realised_return_on_starting_capital_pct==null?'—':pct(bt.realised_return_on_starting_capital_pct)],
   ['Return on starting capital (mark-to-market)',bt.mark_to_market_return_on_starting_capital_pct==null?'—':pct(bt.mark_to_market_return_on_starting_capital_pct)],
   ['Maximum drawdown (5m close marks; amount / %)',money(bt.max_drawdown_amount)+' / '+pct(bt.max_drawdown_pct)],
+  ['Maximum drawdown peak → trough',drawdownInterval+' · '+money(drawdownEvent.drawdown_amount??bt.max_drawdown_amount)],
+  ['Trade accounting reconciliation',String(accounting.passed??'—')+' PASS · '+String(accounting.failed??'—')+' FAIL · '+String(accounting.incomplete??'—')+' INCOMPLETE'],
   ['Recovery factor (MTM net profit / 5m close max drawdown)',bt.recovery_factor==null?'—':Number(bt.recovery_factor).toFixed(3)],
   ['Maximum consecutive wins / losses (same-bar upper bound)',String(bt.max_consecutive_wins??'—')+' / '+String(bt.max_consecutive_losses??'—')],
   ['Average / median holding time (bar-end upper bound)',bt.average_holding_minutes==null?'—':Number(bt.average_holding_minutes).toFixed(1)+' / '+(bt.median_holding_minutes==null?'—':Number(bt.median_holding_minutes).toFixed(1))+' min · up to '+String(bt.holding_duration_uncertainty_minutes??5)+' min intrabar uncertainty'],
@@ -2160,6 +2168,7 @@ function renderHistorical(payload){
   section('1 · PRE-ENTRY GATES — BAR LEVEL');
   common('Evaluation bars seen','bars',candidateFunnel.bars_seen);
   Object.entries(candidateFunnel.prefilter_rejections||{}).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Prefilter rejected · '+key.replaceAll('_',' '),'bars',value));
+  Object.entries(candidateFunnel.market_regime_block_reasons||{}).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Regime block detail · '+key.replaceAll('_',' '),'bars',value));
   common('Setup evaluations entered','bars',candidateFunnel.setup_evaluations);
   common('ADX 15M ≥18 passed','evaluations',candidateFunnel.adx_gate_counts?.passes);
   common('ADX 15M below 18 rejected','evaluations',candidateFunnel.adx_gate_counts?.failures);
@@ -2267,10 +2276,13 @@ function renderHistorical(payload){
    const realisedR=num(row.realised_r);
    const plannedStopRisk=num(row.estimated_stop_risk);
    const netTradeResult=num(row.net_pnl);
-   const costInclusiveRatio=plannedStopRisk!==null&&plannedStopRisk>0&&netTradeResult!==null
+   const canonicalCostInclusiveR=num(row.cost_inclusive_r);
+   const fallbackCostInclusiveRatio=plannedStopRisk!==null&&plannedStopRisk>0&&netTradeResult!==null
     ?netTradeResult/plannedStopRisk:null;
-   const costInclusiveR=costInclusiveRatio!==null&&Number.isFinite(costInclusiveRatio)
-    ?costInclusiveRatio:null;
+   const costInclusiveR=canonicalCostInclusiveR!==null
+    ?canonicalCostInclusiveR
+    :(fallbackCostInclusiveRatio!==null&&Number.isFinite(fallbackCostInclusiveRatio)
+      ?fallbackCostInclusiveRatio:null);
    const chargeDetail=row.charge_breakdown&&typeof row.charge_breakdown==='object'
     ?'<details><summary>'+esc(money(row.costs))+'</summary><pre class="mono">'+esc(JSON.stringify({
       itemised_charges:row.charge_breakdown,
@@ -2280,14 +2292,21 @@ function renderHistorical(payload){
       entry_slippage_embedded_in_fill:row.entry_execution_slippage_cost??null,
       exit_reference_price:row.exit_reference_price??null,
       actual_exit_price:row.exit??null,
-      exit_slippage_charged_separately:row.exit_execution_slippage_cost??row.execution_slippage_cost??null
+      exit_slippage_charged_separately:row.exit_execution_slippage_cost??row.execution_slippage_cost??null,
+      cost_inclusive_r:row.cost_inclusive_r??null,
+      cost_inclusive_r_status:row.cost_inclusive_r_status??null,
+      accounting_reconciliation:row.accounting_reconciliation??null
      },null,2))+'</pre></details>'
     :esc(money(row.costs));
    return '<tr data-historical-trade-row="'+rowIndex+'"><td><button type="button" class="historical-trade-select" data-historical-trade-index="'+rowIndex+'" aria-label="Open '+esc(row.symbol)+' historical trade chart">'+esc(row.symbol)+'</button></td>'
     +'<td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
     +'<td class="mono">'+esc(row.entry_reference??'—')+'</td>'
     +'<td class="mono">'+esc(row.entry_reference_price??'—')+'</td>'
-    +'<td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(time(row.exit_timestamp))+'</td>'
+    +'<td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(
+      row.exit_bar_start_timestamp!=null&&row.exit_bar_end_timestamp!=null
+       ?time(row.exit_bar_start_timestamp)+'–'+time(row.exit_bar_end_timestamp)
+       :time(row.exit_timestamp)
+     )+'</td>'
     +'<td class="mono">'+esc(row.exit)+'</td><td class="mono">'+esc(row.qty)+'</td>'
     +'<td class="mono">'+esc(row.initial_stop)+'</td><td class="mono">'+esc(row.stop)+'</td>'
     +'<td class="mono">'+esc(row.target)+'</td><td>'+esc(money(row.gross_pnl))+'</td>'
