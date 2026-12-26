@@ -1823,7 +1823,7 @@ function renderHistorical(payload){
   ['historical-signals','historical-trades','historical-pnl','historical-drawdown','historical-journal',
    'historical-paper-compare','historical-scanner-summary','historical-walk-forward'].forEach(id=>set(id,'—'));
   const emptyTables=[
-   ['historical-outcomes',2],['historical-regimes',5],['historical-sensitivity',5],
+   ['historical-outcomes',2],['historical-trade-ledger',15],['historical-regimes',5],['historical-sensitivity',5],
    ['historical-enhancement',6],['strategy-discovery-table',9],['historical-scanner-trades',6]
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
@@ -1860,6 +1860,35 @@ function renderHistorical(payload){
   ['Historical 97.5% expected shortfall',String(result.outcome_validation?.historical_expected_shortfall_97_5_r??'—')+' R'],
   ['Simulated 250-trade ruin probability',pct(result.outcome_validation?.simulated_250_trade_ruin_probability_pct)]
  ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
+ const tradeLedger=$('historical-trade-ledger');
+ const tradeRows=Array.isArray(bt.trades)?bt.trades:[];
+ const tradeLedgerSummary=$('historical-trade-ledger-summary');
+ if(tradeLedgerSummary){
+  tradeLedgerSummary.textContent=!haveBacktest
+   ?(runStatus==='ERROR'?'Trade simulation failed; no replay trade ledger is available.':'Waiting for trade simulation to publish closed replay trades.')
+   :tradeRows.length
+    ?tradeRows.length+' closed replay trades · unresolved positions are excluded · charges are estimated from the configured historical cost model.'
+    :'Trade simulation completed with no closed trades. Any unresolved end-of-replay positions are shown separately in the outcome metrics.';
+ }
+ if(tradeLedger){
+  tradeLedger.innerHTML=tradeRows.length?tradeRows.map(row=>{
+   const realisedR=num(row.realised_r);
+   const calculatedR=realisedR!==null?realisedR:
+    (num(row.estimated_stop_risk)>0&&num(row.net_pnl)!==null?num(row.net_pnl)/num(row.estimated_stop_risk):null);
+   const chargeDetail=row.charge_breakdown&&typeof row.charge_breakdown==='object'
+    ?'<details><summary>'+esc(money(row.costs))+'</summary><pre class="mono">'+esc(JSON.stringify(row.charge_breakdown,null,2))+'</pre></details>'
+    :esc(money(row.costs));
+   return '<tr><td><span class="table-symbol">'+esc(row.symbol)+'</span></td>'
+    +'<td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
+    +'<td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(time(row.exit_timestamp))+'</td>'
+    +'<td class="mono">'+esc(row.exit)+'</td><td class="mono">'+esc(row.qty)+'</td>'
+    +'<td class="mono">'+esc(row.initial_stop)+'</td><td class="mono">'+esc(row.stop)+'</td>'
+    +'<td class="mono">'+esc(row.target)+'</td><td>'+esc(money(row.gross_pnl))+'</td>'
+    +'<td>'+chargeDetail+'</td><td>'+esc(money(row.net_pnl))+'</td>'
+    +'<td class="mono">'+(calculatedR===null?'—':calculatedR.toFixed(2)+'R')+'</td>'
+    +'<td>'+esc(String(row.exit_reason||'—').replaceAll('_',' '))+'</td></tr>';
+  }).join(''):'<tr><td colspan="15" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are not treated as closed.')+'</td></tr>';
+ }
  const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
  if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">'+esc(runStatus==='ERROR'?'Not available: historical trade simulation failed.':'Waiting for trade simulation.')+'</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
  const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{};
