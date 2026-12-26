@@ -1,4 +1,6 @@
 """Quota-paced, research-only historical strategy validation worker."""
+import os
+import subprocess
 import threading
 import time
 from calendar import monthrange
@@ -316,6 +318,44 @@ def _nse_session_dates(start_date, end_date, holidays, special_sessions=None):
     return sessions
 
 
+def _last_completed_session_end_date(as_of_date, now, holidays, special_sessions=None):
+    """Exclude today's session until its scheduled close has actually passed."""
+    from services.exchange_calendar import nse_session_schedule
+    schedule = nse_session_schedule(as_of_date, holidays, special_sessions)
+    if schedule is None:
+        return as_of_date
+    now_ist = now.astimezone(IST)
+    if (now_ist.date() == as_of_date
+            and now_ist.time().replace(tzinfo=None) < schedule["close_time"]):
+        return as_of_date - timedelta(days=1)
+    return as_of_date
+
+
+def _running_code_provenance():
+    """Capture the code revision used by this process without changing the repo."""
+    try:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        revision = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, check=True,
+            capture_output=True, text=True, timeout=2,
+        ).stdout.strip()
+        status = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=root, check=True,
+            capture_output=True, text=True, timeout=2,
+        ).stdout
+        return {
+            "commit": revision or "UNAVAILABLE",
+            "working_tree_status": "CLEAN" if not status.strip() else "DIRTY_OR_UNTRACKED",
+            "source": "LOCAL_GIT",
+        }
+    except (OSError, subprocess.SubprocessError):
+        return {
+            "commit": os.environ.get("TRADINGPARTNER_GIT_COMMIT") or "UNAVAILABLE",
+            "working_tree_status": "UNKNOWN",
+            "source": "ENVIRONMENT_OR_UNAVAILABLE",
+        }
+
+
 def _daily_coverage(rows, *, start_date, end_date, holidays, as_of_date,
                     special_sessions=None):
     """Require one daily candle for every expected NSE session in a replay range."""
@@ -514,6 +554,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
     try:
         now = datetime.now(timezone.utc)
         local_date = now.astimezone(IST).date()
+        run_started_at = snapshot().get("started_at") or datetime.now(timezone.utc).isoformat()
+        code_provenance = _running_code_provenance()
         history_start_date = _period_start_date(local_date, period)
         daily_history_start_date = history_start_date - timedelta(
             days=DAILY_HISTORY_WARMUP_CALENDAR_DAYS
@@ -534,6 +576,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             raise RuntimeError(str(calendar.get("reason") or "VERIFIED_NSE_HOLIDAY_CALENDAR_UNAVAILABLE"))
         nse_holidays = calendar["holidays"]
         nse_special_sessions = calendar.get("special_sessions") or {}
+        evaluation_end_date = _last_completed_session_end_date(
+            local_date, now, nse_holidays, nse_special_sessions
+        )
+        requested_calendar_days = (evaluation_end_date - history_start_date).days + 1
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
         daily_coverage_by_symbol = {}
@@ -705,7 +751,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         intraday_5m_coverage = {
             symbol: _five_minute_coverage(
                 candles_by_symbol.get(symbol, []),
-                start_date=history_start_date, end_date=local_date,
+                start_date=history_start_date, end_date=evaluation_end_date,
                 holidays=nse_holidays, now=now,
                 special_sessions=nse_special_sessions,
             )
@@ -766,7 +812,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         # Define the chronological evaluation window before publishing coverage;
         # the coverage payload below reports these exact sessions and replay reuses them.
         evaluation_sessions = _nse_session_dates(
-            history_start_date, local_date, nse_holidays, nse_special_sessions
+            history_start_date, evaluation_end_date, nse_holidays, nse_special_sessions
         )
         if not evaluation_sessions:
             raise RuntimeError("NO_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD")
@@ -797,7 +843,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
                 "requested_period": period,
                 "requested_period_start": history_start_date.isoformat(),
-                "requested_period_end": local_date.isoformat(),
+                "requested_period_end": evaluation_end_date.isoformat(),
                 "requested_calendar_days": requested_calendar_days,
                 "daily_warmup_start": daily_history_start_date.isoformat(),
                 "intraday_5m_warmup_start": intraday_history_start_date.isoformat(),
@@ -818,7 +864,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 },
                 "history_request_calendar_days": requested_calendar_days,
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
-                "intraday_5m_coverage_end": local_date.isoformat(),
+                "intraday_5m_coverage_end": evaluation_end_date.isoformat(),
                 "evaluation_session_days": len(evaluation_sessions),
                 "evaluation_session_policy": "ALL_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD",
                 "evaluation_session_start": evaluation_sessions[0].isoformat(),
@@ -1408,12 +1454,14 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 symbols_expected=len(symbols))
         result = {
             "created_at": datetime.now(timezone.utc).isoformat(),
+            "started_at": run_started_at,
+            "code_provenance": code_provenance,
             "requested_period": period,
             "replay_period": {
                 "key": period,
                 "label": {"1M": "1 month", "3M": "3 months", "6M": "6 months", "1Y": "1 year"}[period],
                 "start_date": history_start_date.isoformat(),
-                "end_date": local_date.isoformat(),
+                "end_date": evaluation_end_date.isoformat(),
                 "requested_calendar_days": requested_calendar_days,
                 "daily_warmup_start": daily_history_start_date.isoformat(),
                 "intraday_5m_warmup_start": intraday_history_start_date.isoformat(),
