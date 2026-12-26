@@ -842,7 +842,19 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     avg_loss=gross_loss/Decimal(losses) if losses else Decimal(0)
     expectancy=sum((dec(x["net_pnl"]) for x in closed),Decimal(0))/Decimal(len(closed)) if closed else Decimal(0)
     stop_exits=sum(1 for x in closed if x.get("exit_reason") in {"STOP","TRAILING_STOP_SAME_BAR","ENTRY_BAR_STOP"})
-    trailing_stop_exits=sum(1 for x in closed if x.get("exit_reason")=="TRAILING_STOP_SAME_BAR")
+    trailing_stop_exits=sum(
+        1 for x in closed
+        if x.get("exit_reason") == "TRAILING_STOP_SAME_BAR"
+        or (
+            x.get("exit_reason") == "STOP"
+            and any(
+                item.get("kind") == "TRAILING"
+                and int(item.get("effective_from_timestamp", item.get("timestamp", 0)))
+                    <= int(x.get("exit_bar_start_timestamp", 0))
+                for item in (x.get("stop_history") or [])
+            )
+        )
+    )
     target_exits=sum(1 for x in closed if x.get("exit_reason")=="TARGET")
     eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
     # R is consistently measured against the original entry-to-initial-stop
