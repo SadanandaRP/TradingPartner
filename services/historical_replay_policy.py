@@ -35,6 +35,9 @@ SESSION_WARMUP_5M_BARS = 5
 MINIMUM_15M_CONTEXT_BARS = 30
 HISTORY_REQUEST_CALENDAR_DAYS = 72
 EVALUATION_SESSION_COUNT = 20
+DAILY_HISTORY_PROVIDER_DAYS = 35
+INTRADAY_HISTORY_PROVIDER_DAYS = 36
+FIVE_MINUTE_BARS_PER_15M = 3
 
 # Historical simulator guardrails and explicitly disclosed approximation.
 MAX_HISTORICAL_RISK_FRACTION = Decimal("0.05")
@@ -74,6 +77,9 @@ def historical_policy_snapshot():
         "minimum_15m_context_bars": MINIMUM_15M_CONTEXT_BARS,
         "history_request_calendar_days": HISTORY_REQUEST_CALENDAR_DAYS,
         "evaluation_session_count": EVALUATION_SESSION_COUNT,
+        "daily_history_provider_days": DAILY_HISTORY_PROVIDER_DAYS,
+        "intraday_history_provider_days": INTRADAY_HISTORY_PROVIDER_DAYS,
+        "five_minute_bars_per_15m": FIVE_MINUTE_BARS_PER_15M,
         "simulator_risk_policy_source": "services.paper_risk_config (read-only)",
         "entry_windows_ist": [["09:45", "11:30"], ["13:30", "14:45"]],
         "eod_cutoff_ist": "15:12",
