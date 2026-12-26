@@ -182,12 +182,20 @@ def time_of_day_relative_volume_diagnostic(
                 first_local = epoch_datetime(day_stamps[0]).astimezone(IST)
                 if first_local.time().replace(tzinfo=None) != time(9, 15):
                     return None, {"reason": "MISSING_0915_OPENING_BAR", "first_timestamp": day_stamps[0]}
-                if not 72 <= len(parsed) <= 75:
+                # Only historical reference sessions must be complete. The
+                # current replay session is intentionally a point-in-time prefix;
+                # requiring 72 bars here suppresses every pre-close RVOL reading.
+                if day != current_day and not 72 <= len(parsed) <= 75:
                     return None, {
                         "reason": "REFERENCE_SESSION_REGULAR_BAR_COUNT_OUTSIDE_72_TO_75",
                         "observed_bars": len(parsed), "minimum_bars": 72,
                         "maximum_bars": 75,
                         "excluded_extended_session_timestamps": excluded_extended,
+                    }
+                if day == current_day and len(parsed) > expected:
+                    return None, {
+                        "reason": "CURRENT_SESSION_CONTAINS_BARS_AFTER_POINT_IN_TIME_CUTOFF",
+                        "observed_bars": len(parsed), "expected_bars": expected,
                     }
                 # Only regular-session candles feed the immutable prefix cache.
                 prefix_stamps, cumulative_prefix = _session_volume_prefixes(tuple(parsed))
