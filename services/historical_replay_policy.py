@@ -78,4 +78,5 @@ def historical_policy_snapshot():
         "entry_windows_ist": [["09:45", "11:30"], ["13:30", "14:45"]],
         "eod_cutoff_ist": "15:12",
         "residual_stop_risk_fallback_r": str(RESIDUAL_STOP_RISK_FALLBACK_R),
+        "risk_configuration": _paper_policy.historical_simulation_kwargs(),
     }
