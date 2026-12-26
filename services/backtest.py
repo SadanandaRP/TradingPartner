@@ -222,11 +222,21 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             weekly_warning_weeks.add(week_key)
         if weekly_loss_pct >= WEEKLY_LOSS_LIMIT_PCT:
             weekly_halted.add(week_key)
+        # Five-minute OHLC cannot establish the close order of trades
+        # sharing one exit bar. Count all losses in a mixed same-bar group as
+        # if they occurred after any wins/breakevens: a conservative upper
+        # bound that avoids granting entry authority from invented ordering.
+        exits_by_bar = defaultdict(list)
+        for closed_trade in closed:
+            exits_by_bar[closed_trade.get("exit_timestamp")].append(closed_trade)
         consecutive_losses = 0
-        for closed_trade in reversed(closed):
-            if dec(closed_trade.get("net_pnl", 0)) < 0:
-                consecutive_losses += 1
-            else:
+        for exit_bar in sorted(exits_by_bar, key=lambda value: -1 if value is None else int(value), reverse=True):
+            bar_trades = exits_by_bar[exit_bar]
+            bar_losses = sum(1 for trade in bar_trades if dec(trade.get("net_pnl", 0)) < 0)
+            if bar_losses == 0:
+                break
+            consecutive_losses += bar_losses
+            if bar_losses < len(bar_trades):
                 break
         return {
             "week_key": week_key,
@@ -624,8 +634,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "unrealized_net_pnl":str(open_unrealized),
             "open_positions":len(open_trades),
             "peak_drawdown_pct":str(closing_governance["peak_drawdown_pct"]),
+            "peak_drawdown_active":closing_governance["peak_drawdown_active"],
             "weekly_loss_pct":str(closing_governance["weekly_loss_pct"]),
-            "weekly_loss_halted":closing_governance["week_key"] in weekly_halted})
+            "weekly_loss_halted":closing_governance["week_key"] in weekly_halted,
+            "consecutive_losses":closing_governance["consecutive_losses"],
+            "consecutive_loss_halt":closing_governance["consecutive_loss_halt"]})
     # A replay can end before a verified EOD square-off candle exists. Preserve
     # the last in-sample mark and classify those positions as unresolved rather
     # than leaving them in the ordinary open-trade bucket.
@@ -718,7 +731,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "max_peak_drawdown_observed_pct":str(max_peak_drawdown_observed),
         "peak_drawdown_halt_timestamps":peak_drawdown_halt_timestamps,
         "consecutive_loss_control": "APPLIED_FROM_REPLAY_START_WITH_ZERO_PRIOR_STREAK_ASSUMPTION",
-         "consecutive_loss_halt_threshold": MAX_CONSECUTIVE_LOSSES,
+        "consecutive_loss_ordering": "CONSERVATIVE_WITHIN_BAR_LOSSES_ASSUMED_LAST",
+        "consecutive_loss_halt_threshold": MAX_CONSECUTIVE_LOSSES,
       },
       "trades":closed,"equity_curve":equity_curve,
       "signal_diagnostics":{
