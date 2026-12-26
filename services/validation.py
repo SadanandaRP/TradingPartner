@@ -21,7 +21,14 @@ def validate_outcomes(r_multiples, *, bootstrap_samples=OUTCOME_BOOTSTRAP_SAMPLE
                       ruin_risk_fraction=OUTCOME_RUIN_RISK_FRACTION,
                       ruin_capital_floor=OUTCOME_RUIN_CAPITAL_FLOOR,
                       ruin_per_trade_floor=OUTCOME_RUIN_PER_TRADE_FLOOR):
+    if (not isinstance(minimum_trades, int) or isinstance(minimum_trades, bool)
+            or minimum_trades <= 0):
+        raise ValueError("minimum_trades must be a positive integer")
+    if not isinstance(seed, int) or isinstance(seed, bool):
+        raise ValueError("seed must be an integer")
     values = [dec(x) for x in r_multiples]
+    if any(not value.is_finite() for value in values):
+        raise ValueError("r_multiples must contain only finite numeric values")
     if len(values) < minimum_trades:
         return {"status": "INSUFFICIENT_SAMPLE", "trades": len(values),
                 "minimum_required": minimum_trades}
@@ -34,6 +41,10 @@ def validate_outcomes(r_multiples, *, bootstrap_samples=OUTCOME_BOOTSTRAP_SAMPLE
     ruin_risk_fraction = dec(ruin_risk_fraction)
     ruin_capital_floor = dec(ruin_capital_floor)
     ruin_per_trade_floor = dec(ruin_per_trade_floor)
+    if not all(value.is_finite() for value in (
+        ruin_risk_fraction, ruin_capital_floor, ruin_per_trade_floor
+    )):
+        raise ValueError("ruin scenario parameters must be finite")
     if not Decimal(0) < ruin_risk_fraction <= Decimal(1):
         raise ValueError("ruin_risk_fraction must be in (0, 1]")
     if not Decimal(0) < ruin_capital_floor < Decimal(1):
