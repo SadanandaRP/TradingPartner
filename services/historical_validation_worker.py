@@ -59,6 +59,12 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
         "symbol", "side", "entry_timestamp", "entry", "exit_timestamp", "exit",
         "qty", "initial_stop", "stop", "target", "gross_pnl", "costs",
         "charge_breakdown", "net_pnl", "realised_r", "estimated_stop_risk",
+        "risk_per_trade_pct_applied", "risk_budget", "risk_budget_utilization_pct",
+        "risk_limited_quantity", "margin_limited_quantity", "participation_limited_quantity",
+        "final_quantity", "stop_distance_pct", "trigger_bar_volume", "participation_cap_pct",
+        "daily_loss_limit_pct_applied", "mis_leverage_factor", "cash_utilization_cap_pct",
+        "margin_budget", "margin_reserved", "margin_utilization_pct",
+        "existing_active_stop_risk", "aggregate_active_stop_risk_cap",
         "exit_reason", "stop_history",
     )
     result = []
