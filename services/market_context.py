@@ -300,9 +300,11 @@ def time_of_day_relative_volume_diagnostic(
         return {"value": None, "diagnostics": diagnostics}
 
 
-def time_of_day_relative_volume(candles, *, lookback=20):
-    """Backward-compatible strict RVOL value wrapper."""
-    return time_of_day_relative_volume_diagnostic(candles, lookback=lookback)["value"]
+def time_of_day_relative_volume(candles, *, lookback=20, expected_sessions=None):
+    """Strict RVOL value wrapper; callers may supply verified NSE sessions."""
+    return time_of_day_relative_volume_diagnostic(
+        candles, lookback=lookback, expected_sessions=expected_sessions
+    )["value"]
 
 def breadth_percentage(advancers,decliners,observations=None):
     """Use every observed constituent, including unchanged symbols, in breadth."""
