@@ -47,14 +47,10 @@ def _daily_context(rows, session_date, holidays=None):
 def _same_session(rows, session_date):
     return [x for x in rows if epoch_ist_date(x["timestamp"]) == session_date]
 
-def filter_nse_session_candles(candles_by_symbol, holidays):
-    """Remove provider bars dated outside an NSE cash-market session.
-
-    Misaligned timestamps are data-integrity errors and are rejected, not
-    rounded. Excluded weekend/holiday/out-of-hours rows are counted so the
-    historical report exposes provider data contamination.
-    """
+def filter_nse_session_candles(candles_by_symbol, holidays, special_sessions=None):
+    """Keep only verified 5m candles inside the date-specific NSE cash session."""
     from datetime import time as clock_time
+    from services.exchange_calendar import nse_session_schedule
 
     filtered = {}
     diagnostics = {"input_candles": 0, "accepted_candles": 0,
@@ -68,17 +64,24 @@ def filter_nse_session_candles(candles_by_symbol, holidays):
             if ts % 300:
                 raise ValueError(f"Misaligned 5-minute candle for {symbol}: {ts}")
             local = datetime.fromtimestamp(ts, timezone.utc).astimezone(IST)
-            session_day = local.date()
-            in_session = clock_time(9, 15) <= local.time().replace(tzinfo=None) <= clock_time(15, 25)
-            trading_day = session_day.weekday() < 5 and session_day.isoformat() not in holidays
+            schedule = nse_session_schedule(local.date(), holidays, special_sessions)
+            clock = local.time().replace(tzinfo=None)
+            in_session = bool(
+                schedule
+                and schedule["open_time"] <= clock
+                and clock < schedule["close_time"]
+                and (clock.hour * 60 + clock.minute
+                     - (schedule["open_time"].hour * 60 + schedule["open_time"].minute)) % 5 == 0
+            )
             diagnostics["input_candles"] += 1
-            if not trading_day or not in_session:
+            if not in_session:
                 excluded += 1
                 if len(diagnostics["excluded_samples"]) < 20:
                     diagnostics["excluded_samples"].append({
                         "symbol": symbol, "timestamp": ts,
                         "local_time": local.isoformat(),
-                        "reason": "NON_NSE_TRADING_DAY" if not trading_day else "OUTSIDE_NSE_CASH_SESSION",
+                        "reason": "NON_NSE_TRADING_DAY_OR_UNVERIFIED_SPECIAL_SESSION"
+                                  if schedule is None else "OUTSIDE_NSE_CASH_SESSION",
                     })
                 continue
             accepted.append(row)
