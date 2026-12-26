@@ -13,7 +13,11 @@ from services.historical_validation import (
     compare_paper_to_backtest, filter_nse_session_candles,
 )
 from services.backtest import simulate_trades
-from services.paper_risk_config import historical_simulation_kwargs
+from services.historical_replay_policy import (
+    BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
+    HISTORY_REQUEST_CALENDAR_DAYS, EVALUATION_SESSION_COUNT,
+    historical_simulation_kwargs, historical_policy_snapshot,
+)
 from services.strategy_diagnostics import run_strategy_diagnostics
 from services.paper_broker import positions
 from core.time_utils import candle_is_complete
@@ -297,7 +301,7 @@ def _run():
                 # Reuse validated same-day disk/memory history cache. Forcing a REST
                 # download bypassed both caches and queued unnecessary per-symbol REST requests
                 # behind the shared FYERS quota limiter.
-                history_start = local_date - timedelta(days=72)
+                history_start = local_date - timedelta(days=HISTORY_REQUEST_CALENDAR_DAYS)
                 def intraday_cache_is_complete(cached):
                     completed = [x for x in cached if candle_is_complete(x["timestamp"], 300, now=now)]
                     filtered, _ = filter_nse_session_candles({symbol: completed}, nse_holidays, nse_special_sessions)
@@ -337,7 +341,7 @@ def _run():
         )
         intraday_symbols_with_data = sum(bool(rows) for rows in candles_by_symbol.values())
         # fetch_history(days=36) requests a 72-calendar-day provider range.
-        history_start_date = local_date - timedelta(days=72)
+        history_start_date = local_date - timedelta(days=HISTORY_REQUEST_CALENDAR_DAYS)
         intraday_5m_coverage = {
             symbol: _five_minute_coverage(
                 candles_by_symbol.get(symbol, []),
@@ -441,13 +445,13 @@ def _run():
         # This avoids repeating the expensive prefix replay four times.
         replay_at_70 = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
-            minimum_score=70, progress_callback=replay_progress,
+            minimum_score=SENSITIVITY_SCORE_THRESHOLDS[0], progress_callback=replay_progress,
             evaluation_session_dates=evaluation_session_dates,
             holidays=nse_holidays, special_sessions=nse_special_sessions,
         )
         baseline_signals = [
             row for row in replay_at_70["signals"]
-            if Decimal(str(row.get("score", 0))) >= Decimal("75")
+            if Decimal(str(row.get("score", 0))) >= Decimal(str(BASELINE_SCORE_THRESHOLD))
         ]
         replay = {
             **replay_at_70,
@@ -832,6 +836,7 @@ def _run():
             "point_in_time_replay": replay,
             "backtest": backtest,
             "risk_configuration": historical_simulation_kwargs(),
+            "historical_policy": historical_policy_snapshot(),
             "strategy_diagnostics": strategy_diagnostics,
             "regime_breakdown": regime,
             "parameter_sensitivity": sensitivity,
