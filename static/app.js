@@ -2199,6 +2199,15 @@ function renderHistorical(payload){
   }
   funnel.innerHTML=rows.length?rows.join(''):'<tr><td colspan="5" class="empty-cell">No strategy evaluation funnel data was included in this report.</td></tr>';
  }
+ const runwaySamples=Array.isArray(candidateFunnel.runway_failure_samples)?candidateFunnel.runway_failure_samples:[];
+ const runwayEvidence=$('historical-runway-failure-samples');
+ const runwaySummary=$('historical-runway-failure-summary');
+ if(runwayEvidence)runwayEvidence.value=runwaySamples.length
+  ?JSON.stringify(runwaySamples,null,2)
+  :'No qualifying 2R runway rejection samples were captured in this replay. This is not proof that no runway gate failed; check funnel counts and report version.';
+ if(runwaySummary)runwaySummary.textContent=runwaySamples.length
+  ?'Captured '+runwaySamples.length+' of up to 10 qualifying runway failures. These are setup-window attempts, not executed or accepted signals. Select the text area and press Ctrl+A, then Ctrl+C.'
+  :'0 qualifying samples captured · only MINIMUM_2R_RUNWAY_NOT_AVAILABLE and RUNWAY_OBSTACLE_UNAVAILABLE attempts are included.';
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
  const tradeLedgerSummary=$('historical-trade-ledger-summary');
