@@ -321,7 +321,9 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
     """Independently verify the arithmetic and trigger conditions of a SIGNAL.
 
     The optional historical policy validates the replay-only total-session ADR
-    boundary and direction-filtered obstacle set. The default path is unchanged.
+    boundary and direction-filtered obstacle set. Both policies independently
+    reconstruct session-range consumption, ADR exhaustion, execution buffers,
+    and maximum-runway target alignment.
     """
     if str((result or {}).get("status", "")).upper() != "SIGNAL":
         return {"status": "NOT_APPLICABLE", "valid": True, "checks": {}}
@@ -505,6 +507,9 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         observed_low=min(_number(row["low"],"SESSION_CANDLE_LOW") for row in session_rows)
         if session_high != observed_high or session_low != observed_low:
             raise ValueError("SESSION_RANGE_DOES_NOT_MATCH_COMPLETED_CANDLES")
+        first_session_open = _number(session_rows[0]["open"], "FIRST_SESSION_OPEN")
+        if day_open != first_session_open:
+            raise ValueError("DAY_OPEN_DOES_NOT_MATCH_FIRST_COMPLETED_SESSION_CANDLE")
         raw_stop = (pullback_low - D("0.5") * atr14 if side == "LONG"
                     else pullback_high + D("0.5") * atr14)
         stop_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
@@ -571,7 +576,7 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         else:
             if reported_boundary is not None:
                 raise ValueError("ADR_BOUNDARY_OVERRIDE_NOT_ALLOWED_OUTSIDE_HISTORICAL_POLICY")
-            expected_budget_exhausted = False
+            expected_budget_exhausted = expected_consumed >= adr_capacity
             obstacle_buffer = max(tick, entry * spread_pct / D(100))
             # Reserve the execution buffer from the remaining ADR budget too,
             # not only from explicit structural obstacle distances.
