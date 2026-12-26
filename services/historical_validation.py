@@ -238,8 +238,10 @@ def _historical_symbol_worker(payload):
 def _empty_directional_setup_funnel():
     fields = (
         "attempts", "impulse_windows", "pullback_passes",
-        "trigger_direction_passes", "trigger_confirmation_passes",
-        "score_passes", "stop_runway_passes",
+        "trigger_direction_passes", "previous_bar_break_passes",
+        "body_passes", "close_location_passes", "vwap_distance_passes",
+        "trigger_confirmation_passes", "score_passes",
+        "stop_valid_passes", "runway_passes",
         "indicator_validation_passes", "decision_validation_passes",
         "validated_signals", "indicator_validation_failures",
         "decision_validation_failures",
@@ -262,6 +264,15 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             if attempt.get("trigger_candle_direction_match") is True:
                 counts["trigger_direction_passes"] += 1
             trigger = attempt.get("trigger_evaluation") or {}
+            checks = trigger.get("checks") or {}
+            if checks.get("previous_bar_break") is True:
+                counts["previous_bar_break_passes"] += 1
+                if checks.get("body_at_least_50pct") is True:
+                    counts["body_passes"] += 1
+                    if checks.get("close_location") is True:
+                        counts["close_location_passes"] += 1
+                        if checks.get("vwap_distance_within_2_2_atr") is True:
+                            counts["vwap_distance_passes"] += 1
             if trigger.get("passed") is True:
                 counts["trigger_confirmation_passes"] += 1
             try:
@@ -271,8 +282,12 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 score = minimum = None
             if score is not None and minimum is not None and score >= minimum:
                 counts["score_passes"] += 1
+            rejection_reason = str(attempt.get("rejection_reason") or "")
             if attempt.get("risk_result"):
-                counts["stop_runway_passes"] += 1
+                counts["stop_valid_passes"] += 1
+                counts["runway_passes"] += 1
+            elif rejection_reason == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE":
+                counts["stop_valid_passes"] += 1
 
 
 def _merge_directional_setup_funnels(target, source):
@@ -312,6 +327,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "rvol_unavailable_reasons": {},
                    "per_symbol_evaluation": {}, "setup_stage_totals": {},
                    "directional_setup_funnel": _empty_directional_setup_funnel(),
+                   "adx_gate_counts": {"passes": 0, "failures": 0},
                    "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "HISTORICAL_INTRADAY_MARKET_REGIME",
                    "regime_proxy_method": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_OHLC_BREADTH_AND_TWO_BAR_CONFIRMATION",
@@ -379,6 +395,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["directional_setup_funnel"],
                 diag.get("directional_setup_funnel") or {},
             )
+            for gate, count in (diag.get("adx_gate_counts") or {}).items():
+                diagnostics["adx_gate_counts"][gate] = diagnostics["adx_gate_counts"].get(gate, 0) + int(count or 0)
             remaining_samples = max(0, 10 - len(diagnostics["independent_validation_failure_samples"]))
             diagnostics["independent_validation_failure_samples"].extend(
                 (diag.get("independent_validation_failure_samples") or [])[:remaining_samples]
@@ -419,6 +437,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "evaluation_bars_unaccounted": diagnostics["evaluation_bars_seen"] - sum(diagnostics["evaluation_dispositions"].values()),
             "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
             "directional_setup_funnel": diagnostics["directional_setup_funnel"],
+            "adx_gate_counts": diagnostics["adx_gate_counts"],
         }
         if progress_callback:
             progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": None,
@@ -634,6 +653,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     diagnostics["directional_setup_funnel"], stage_diagnostics,
                     minimum_score_required,
                 )
+                adx_value = (stage_diagnostics.get("indicator_values") or {}).get("adx14_15m")
+                if adx_value is not None:
+                    if dec(adx_value) >= Decimal("18"):
+                        diagnostics["adx_gate_counts"]["passes"] += 1
+                    else:
+                        diagnostics["adx_gate_counts"]["failures"] += 1
                 for stage in ("windows_tested", "directional_impulses", "pullbacks_in_range",
                               "directional_trigger_bars", "valid_triggers", "score_passes", "runway_passes"):
                     value = int(stage_diagnostics.get(stage, 0) or 0)
