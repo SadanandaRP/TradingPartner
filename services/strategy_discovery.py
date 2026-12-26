@@ -219,7 +219,7 @@ def _signal_priority_score(spec, i, rows, f, side):
         boundary = high if side == "LONG" else low
         extension = max(Decimal(0), (close-boundary if side == "LONG" else boundary-close) / volatility)
         score += min(DISCOVERY_OPENING_EXTENSION_CAP, extension * DISCOVERY_OPENING_EXTENSION_SCALE)
-        score += min(DISCOVERY_VWAP_RVOL_CAP, rv * DISCOVERY_VWAP_RVOL_SCALE)
+        score += min(DISCOVERY_OPENING_RVOL_CAP, rv * DISCOVERY_OPENING_RVOL_SCALE)
     return max(Decimal(0), min(DISCOVERY_SCORE_MAX, score)).quantize(Decimal(".01"))
 
 
