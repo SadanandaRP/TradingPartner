@@ -259,121 +259,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "mark_basis": "LAST_OBSERVED_CLOSE_BEFORE_NEXT_SESSION",
                 })
                 open_trades.remove(p)
-        for symbol, indexed in indexes.items():
-            candle_at_time = indexed.get(ts)
-            if candle_at_time is not None:
-                last_close_by_symbol[symbol] = dec(candle_at_time["close"])
-        # Existing exits are evaluated before new signals at the same bar close.
-        for p in list(open_trades):
-            c=indexes[p["symbol"]].get(ts)
-            if not c:continue
-            hi,lo=dec(c["high"]),dec(c["low"])
-            entry_for_excursion=dec(p["entry"]);risk_for_excursion=dec(p["one_r"])
-            favorable_extreme=hi if p["side"]=="LONG" else lo
-            adverse_extreme=lo if p["side"]=="LONG" else hi
-            favorable_move=(favorable_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-favorable_extreme)
-            adverse_move=(adverse_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-adverse_extreme)
-            favorable_cost=_round_trip_cost(entry_for_excursion,favorable_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
-            adverse_cost=_round_trip_cost(entry_for_excursion,adverse_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
-            p["mfe_r"]=str(max(dec(p.get("mfe_r","0")),max(Decimal(0),(favorable_move-favorable_cost)/risk_for_excursion)))
-            p["mae_r"]=str(min(dec(p.get("mae_r","0")),min(Decimal(0),(adverse_move-adverse_cost)/risk_for_excursion)))
-            close_price=dec(c["close"])
-            close_move=(close_price-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-close_price)
-            close_cost=_round_trip_cost(entry_for_excursion,close_price,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
-            close_r=(close_move-close_cost)/risk_for_excursion
-            bucket=bucket_for_r(close_r)
-            stop=dec(p["stop"])
-            stop_hit=lo<=stop if p["side"]=="LONG" else hi>=stop
-            if stop_hit:
-                raw_open=dec(c["open"])
-                px=min(stop,raw_open) if p["side"]=="LONG" else max(stop,raw_open)
-                gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
-                net=gross-costs;equity+=net;daily_net[day]+=net
-                if net<0:daily_losses[day]+=1
-                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
-                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
-                open_trades.remove(p)
-                continue
-            if target_mode == "FIXED_TARGET":
-                target_price = dec(p["target"])
-                target_hit = hi >= target_price if p["side"] == "LONG" else lo <= target_price
-                if target_hit:
-                    raw_open = dec(c["open"])
-                    px = max(target_price, raw_open) if p["side"] == "LONG" else min(target_price, raw_open)
-                    gross = (px-dec(p["entry"]))*p["qty"]*(1 if p["side"] == "LONG" else -1)
-                    costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
-                    net = gross-costs;equity += net;daily_net[day] += net
-                    if net < 0:daily_losses[day] += 1
-                    closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
-                        "gross_pnl":str(gross),"costs":str(costs),
-                        "charge_breakdown":charge_breakdown,"net_pnl":str(net),
-                        "exit_reason":"TARGET"})
-                    open_trades.remove(p)
-                    continue
-            if target_mode == "TRAILING_STOP_EOD":
-                entry=dec(p["entry"]);one_r=dec(p["one_r"])
-                favorable=hi if p["side"]=="LONG" else lo
-                move=favorable-entry if p["side"]=="LONG" else entry-favorable
-                friction=(_round_trip_cost(entry,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
-                net_peak=max(Decimal(0),(move-friction)/one_r)
-                p["peak_r"]=max(dec(p["peak_r"]),net_peak)
-                trailing=target_stop_r(p["peak_r"],entry,one_r,p["side"],friction_per_share=friction)
-                if trailing:
-                    candidate=_round_historical_protective_stop(
-                        trailing["stop_price"], p.get("tick_size"), p["side"])
-                    old=dec(p["stop"])
-                    improvement=candidate-old if p["side"]=="LONG" else old-candidate
-                    minimum_step=max(
-                        one_r*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
-                        TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
-                    )
-                    candidate_tightens = candidate>old if p["side"]=="LONG" else candidate<old
-                    # Live closes immediately if the executable mark has crossed
-                    # a newly calculated tighter stop, even when the move is too
-                    # small to persist as a routine stop update.
-                    trailing_stop_hit = (
-                        candidate_tightens
-                        and (lo<=candidate if p["side"]=="LONG" else hi>=candidate)
-                    )
-                    if candidate_tightens and (trailing_stop_hit or improvement>=minimum_step):
-                        p["stop"]=str(candidate)
-                        p.setdefault("stop_history", []).append(
-                            {"timestamp": ts, "price": str(candidate), "kind": "TRAILING"}
-                        )
-                        # OHLC bars do not reveal whether the favorable or adverse
-                        # extreme happened first. Use the conservative ordering:
-                        # assume the favorable extreme activates the trail first,
-                        # then test the same bar's adverse extreme against it.
-                        if trailing_stop_hit:
-                            # The trailing stop is created only after the bar's
-                            # favorable extreme; the opening price predates that stop.
-                            exit_price = candidate
-                            gross=(exit_price-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                            costs, charge_breakdown = _round_trip_cost(entry,exit_price,p["qty"],p["side"],fixed,slippage)
-                            net=gross-costs;equity+=net;daily_net[day]+=net
-                            if net<0:daily_losses[day]+=1
-                            closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
-                                "gross_pnl":str(gross),"costs":str(costs),
-                                "charge_breakdown":charge_breakdown,"net_pnl":str(net),
-                                "exit_reason":"TRAILING_STOP_SAME_BAR"})
-                            open_trades.remove(p)
-            if p in open_trades and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
-                buckets=p.setdefault("time_in_r_buckets",{})
-                buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
-                entry=dec(p["entry"])
-                px=dec(c["close"])
-                gross=(px-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                costs, charge_breakdown = _round_trip_cost(entry,px,p["qty"],p["side"],fixed,slippage)
-                net=gross-costs;equity+=net;daily_net[day]+=net
-                if net<0:daily_losses[day]+=1
-                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
-                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
-                    "exit_reason":"EOD_SQUARE_OFF"})
-                open_trades.remove(p)
-            if p in open_trades:
-                buckets=p.setdefault("time_in_r_buckets",{})
-                buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
         governance = update_risk_governance(ts, bar_end)
         # When simultaneous signals compete for limited slots, use the live
         # scanner's final candidate ranking: 60/40 liquidity/ADR, then RVOL,
@@ -611,94 +496,123 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             traded_symbols[day].add(symbol)
             entered_signals+=1
 
-            # The entry is filled at this candle's open, so its remaining
-            # high/low range must be evaluated immediately. Deferring this
-            # check until the next bar silently omitted entry-candle stop-outs.
-            entry_bar_high,entry_bar_low=dec(candle["high"]),dec(candle["low"])
-            one_r=dec(position["one_r"])
-            favorable=entry_bar_high if side=="LONG" else entry_bar_low
-            adverse=entry_bar_low if side=="LONG" else entry_bar_high
-            favorable_move=(favorable-entry) if side=="LONG" else (entry-favorable)
-            adverse_move=(adverse-entry) if side=="LONG" else (entry-adverse)
-            favorable_cost=_round_trip_cost(entry,favorable,qty,side,fixed,slippage)[0]/Decimal(qty)
-            adverse_cost=_round_trip_cost(entry,adverse,qty,side,fixed,slippage)[0]/Decimal(qty)
-            position["mfe_r"]=str(max(Decimal(0),(favorable_move-favorable_cost)/one_r))
-            position["mae_r"]=str(min(Decimal(0),(adverse_move-adverse_cost)/one_r))
-            entry_stop_hit=entry_bar_low<=stop if side=="LONG" else entry_bar_high>=stop
-            entry_close=dec(candle["close"])
-            entry_close_move=(entry_close-entry) if side=="LONG" else (entry-entry_close)
-            entry_close_cost=_round_trip_cost(entry,entry_close,qty,side,fixed,slippage)[0]/Decimal(qty)
-            entry_close_r=(entry_close_move-entry_close_cost)/one_r
-            entry_bucket=bucket_for_r(entry_close_r)
-            if entry_stop_hit:
-                raw_entry_open=dec(candle["open"])
-                exit_price=min(stop,raw_entry_open) if side=="LONG" else max(stop,raw_entry_open)
-                gross=(exit_price-entry)*qty*(1 if side=="LONG" else -1)
-                costs,charge_breakdown=_round_trip_cost(entry,exit_price,qty,side,fixed,slippage)
-                net=gross-costs
-                equity+=net;daily_net[day]+=net
+        # Existing exits are evaluated before new signals at the same bar close.
+        for p in list(open_trades):
+            c=indexes[p["symbol"]].get(ts)
+            if not c:continue
+            hi,lo=dec(c["high"]),dec(c["low"])
+            entry_for_excursion=dec(p["entry"]);risk_for_excursion=dec(p["one_r"])
+            favorable_extreme=hi if p["side"]=="LONG" else lo
+            adverse_extreme=lo if p["side"]=="LONG" else hi
+            favorable_move=(favorable_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-favorable_extreme)
+            adverse_move=(adverse_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-adverse_extreme)
+            favorable_cost=_round_trip_cost(entry_for_excursion,favorable_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            adverse_cost=_round_trip_cost(entry_for_excursion,adverse_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            p["mfe_r"]=str(max(dec(p.get("mfe_r","0")),max(Decimal(0),(favorable_move-favorable_cost)/risk_for_excursion)))
+            p["mae_r"]=str(min(dec(p.get("mae_r","0")),min(Decimal(0),(adverse_move-adverse_cost)/risk_for_excursion)))
+            close_price=dec(c["close"])
+            close_move=(close_price-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-close_price)
+            close_cost=_round_trip_cost(entry_for_excursion,close_price,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            close_r=(close_move-close_cost)/risk_for_excursion
+            bucket=bucket_for_r(close_r)
+            stop=dec(p["stop"])
+            stop_hit=lo<=stop if p["side"]=="LONG" else hi>=stop
+            if stop_hit:
+                raw_open=dec(c["open"])
+                px=min(stop,raw_open) if p["side"]=="LONG" else max(stop,raw_open)
+                gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
+                net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
-                closed.append({**position,**exit_excursion_metrics(position,net),
-                    "exit":str(exit_price),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
-                    "costs":str(costs),"charge_breakdown":charge_breakdown,
-                    "net_pnl":str(net),"exit_reason":"ENTRY_BAR_STOP"})
-                open_trades.remove(position)
+                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
+                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
+                open_trades.remove(p)
                 continue
             if target_mode == "FIXED_TARGET":
-                target_price = dec(position["target"])
-                target_hit = entry_bar_high >= target_price if side == "LONG" else entry_bar_low <= target_price
+                target_price = dec(p["target"])
+                target_hit = hi >= target_price if p["side"] == "LONG" else lo <= target_price
                 if target_hit:
-                    exit_price = target_price
-                    gross = (exit_price-entry)*qty*(1 if side == "LONG" else -1)
-                    costs, charge_breakdown = _round_trip_cost(entry,exit_price,qty,side,fixed,slippage)
-                    net = gross-costs
-                    equity += net;daily_net[day] += net
+                    raw_open = dec(c["open"])
+                    px = max(target_price, raw_open) if p["side"] == "LONG" else min(target_price, raw_open)
+                    gross = (px-dec(p["entry"]))*p["qty"]*(1 if p["side"] == "LONG" else -1)
+                    costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
+                    net = gross-costs;equity += net;daily_net[day] += net
                     if net < 0:daily_losses[day] += 1
-                    closed.append({**position,**exit_excursion_metrics(position,net),
-                        "exit":str(exit_price),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
-                        "costs":str(costs),"charge_breakdown":charge_breakdown,
-                        "net_pnl":str(net),"exit_reason":"TARGET"})
-                    open_trades.remove(position)
+                    closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
+                        "gross_pnl":str(gross),"costs":str(costs),
+                        "charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                        "exit_reason":"TARGET"})
+                    open_trades.remove(p)
                     continue
-
             if target_mode == "TRAILING_STOP_EOD":
-                # Also account for favorable movement on the entry bar when
-                # determining whether the trailing stop activates in that bar.
-                friction=favorable_cost
-                net_peak=max(Decimal(0),(favorable_move-friction)/one_r)
-                position["peak_r"]=net_peak
-                trailing=target_stop_r(net_peak,entry,one_r,side,friction_per_share=friction)
+                entry=dec(p["entry"]);one_r=dec(p["one_r"])
+                favorable=hi if p["side"]=="LONG" else lo
+                move=favorable-entry if p["side"]=="LONG" else entry-favorable
+                friction=(_round_trip_cost(entry,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
+                net_peak=max(Decimal(0),(move-friction)/one_r)
+                p["peak_r"]=max(dec(p["peak_r"]),net_peak)
+                trailing=target_stop_r(p["peak_r"],entry,one_r,p["side"],friction_per_share=friction)
                 if trailing:
                     candidate=_round_historical_protective_stop(
-                        trailing["stop_price"], position.get("tick_size"), side)
-                    improvement=candidate-stop if side=="LONG" else stop-candidate
+                        trailing["stop_price"], p.get("tick_size"), p["side"])
+                    old=dec(p["stop"])
+                    improvement=candidate-old if p["side"]=="LONG" else old-candidate
                     minimum_step=max(
                         one_r*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
                         TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
                     )
-                    candidate_tightens=candidate>stop if side=="LONG" else candidate<stop
-                    trailing_hit=(
+                    candidate_tightens = candidate>old if p["side"]=="LONG" else candidate<old
+                    # Live closes immediately if the executable mark has crossed
+                    # a newly calculated tighter stop, even when the move is too
+                    # small to persist as a routine stop update.
+                    trailing_stop_hit = (
                         candidate_tightens
-                        and (entry_bar_low<=candidate if side=="LONG" else entry_bar_high>=candidate)
+                        and (lo<=candidate if p["side"]=="LONG" else hi>=candidate)
                     )
-                    if candidate_tightens and (trailing_hit or improvement>=minimum_step):
-                        position["stop"]=str(candidate)
-                        position["stop_history"].append(
+                    if candidate_tightens and (trailing_stop_hit or improvement>=minimum_step):
+                        p["stop"]=str(candidate)
+                        p.setdefault("stop_history", []).append(
                             {"timestamp": ts, "price": str(candidate), "kind": "TRAILING"}
                         )
-                        if trailing_hit:
-                            gross=(candidate-entry)*qty*(1 if side=="LONG" else -1)
-                            costs,charge_breakdown=_round_trip_cost(entry,candidate,qty,side,fixed,slippage)
-                            net=gross-costs
-                            equity+=net;daily_net[day]+=net
+                        # OHLC bars do not reveal whether the favorable or adverse
+                        # extreme happened first. Use the conservative ordering:
+                        # assume the favorable extreme activates the trail first,
+                        # then test the same bar's adverse extreme against it.
+                        if trailing_stop_hit:
+                            # The trailing stop is created only after the bar's
+                            # favorable extreme; the opening price predates that stop.
+                            exit_price = candidate
+                            gross=(exit_price-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                            costs, charge_breakdown = _round_trip_cost(entry,exit_price,p["qty"],p["side"],fixed,slippage)
+                            net=gross-costs;equity+=net;daily_net[day]+=net
                             if net<0:daily_losses[day]+=1
-                            closed.append({**position,**exit_excursion_metrics(position,net),
-                                "exit":str(candidate),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
-                                "costs":str(costs),"charge_breakdown":charge_breakdown,
-                                "net_pnl":str(net),"exit_reason":"TRAILING_STOP_SAME_BAR"})
-                            open_trades.remove(position)
-            if position in open_trades:
-                position["time_in_r_buckets"][entry_bucket]=float(FIVE_MINUTE_INTERVAL_SECONDS)
+                            closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
+                                "gross_pnl":str(gross),"costs":str(costs),
+                                "charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                                "exit_reason":"TRAILING_STOP_SAME_BAR"})
+                            open_trades.remove(p)
+            if p in open_trades and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
+                buckets=p.setdefault("time_in_r_buckets",{})
+                buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
+                entry=dec(p["entry"])
+                px=dec(c["close"])
+                gross=(px-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                costs, charge_breakdown = _round_trip_cost(entry,px,p["qty"],p["side"],fixed,slippage)
+                net=gross-costs;equity+=net;daily_net[day]+=net
+                if net<0:daily_losses[day]+=1
+                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
+                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                    "exit_reason":"EOD_SQUARE_OFF"})
+                open_trades.remove(p)
+            if p in open_trades:
+                buckets=p.setdefault("time_in_r_buckets",{})
+                buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
+        # Update marks only after every entry at this bar's open and every
+        # stop/target/EOD decision using this bar's subsequent OHLC movement.
+        for symbol, indexed in indexes.items():
+            candle_at_time = indexed.get(ts)
+            if candle_at_time is not None:
+                last_close_by_symbol[symbol] = dec(candle_at_time["close"])
         open_unrealized = unrealized_net_pnl()
         marked_equity = equity + open_unrealized
         equity_curve.append({"timestamp":ts,"bar_end_timestamp":int(bar_end.timestamp()),
