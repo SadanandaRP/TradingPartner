@@ -32,6 +32,8 @@ def _parse_special_sessions(raw):
             "session": str(item.get("session") or "SPECIAL").upper(),
             "status": status,
             "policy": str(item.get("policy") or ""),
+            "event": str(item.get("event") or ""),
+            "source": str(item.get("source") or ""),
         }
         if status == "VERIFIED":
             opening = time.fromisoformat(str(item["open_time"]))
