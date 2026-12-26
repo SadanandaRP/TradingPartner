@@ -1983,7 +1983,7 @@ function renderHistorical(payload){
  const bucketText=Object.entries(excursion.time_in_r_buckets_seconds||{}).map(([k,v])=>(bucketLabels[k]||k)+' '+Math.round(Number(v)/60)+'m').join(' · ')||'—';
  const rows=[
   ['Starting equity',money(bt.starting_equity)],['Ending equity',money(bt.ending_equity)],
-  ['Total estimated costs',money(bt.total_estimated_costs)],['Entry slippage (embedded in fill)',money(bt.total_entry_execution_slippage_cost)],['Exit slippage (charged separately)',money(bt.total_exit_execution_slippage_cost)],['Total execution slippage impact',money(bt.total_execution_slippage_cost)],['Itemised charges (included in total costs)',money(bt.total_itemised_charges)],
+  ['Closed-trade estimated costs',money(bt.total_estimated_costs)],['Entry slippage (embedded in fill)',money(bt.total_entry_execution_slippage_cost)],['Closed-trade exit slippage',money(bt.total_exit_execution_slippage_cost)],['Total execution slippage impact',money(bt.total_execution_slippage_cost)],['Itemised charges (included in closed-trade costs)',money(bt.total_itemised_charges)],
   ['Average MFE / MAE',String(excursion.average_mfe_r??'—')+'R / '+String(excursion.average_mae_r??'—')+'R'],
   ['Average realised R / giveback',String(excursion.average_realised_r??'—')+'R / '+String(excursion.average_profit_given_back_r??'—')+'R'],
   ['Time in R ranges',bucketText],
