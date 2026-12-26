@@ -871,14 +871,29 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
     # R is consistently measured against the original entry-to-initial-stop
     # price distance, matching trade-level realised_r and excursion analytics.
-    r_values=[dec(x["realised_r"]) for x in closed if x.get("realised_r") is not None]
+    r_values=[]
+    for trade in closed:
+        raw_r=trade.get("realised_r")
+        if raw_r is None:
+            continue
+        try:
+            parsed_r=dec(raw_r)
+            if parsed_r.is_finite():
+                r_values.append(parsed_r)
+        except (TypeError,ValueError,ArithmeticError):
+            continue
     expectancy_r=sum(r_values,Decimal(0))/Decimal(len(r_values)) if r_values else Decimal(0)
     # Keep a separate cost-inclusive planned-risk ratio for sizing/risk-budget
     # reconciliation; it is not the same denominator as the strategy's 1R.
-    cost_inclusive_r_values=[
-        dec(x["net_pnl"])/dec(x["estimated_stop_risk"])
-        for x in closed if dec(x.get("estimated_stop_risk",0))>0
-    ]
+    cost_inclusive_r_values=[]
+    for trade in closed:
+        try:
+            planned_risk=dec(trade.get("estimated_stop_risk",0))
+            net_result=dec(trade.get("net_pnl",0))
+            if planned_risk.is_finite() and planned_risk>0 and net_result.is_finite():
+                cost_inclusive_r_values.append(net_result/planned_risk)
+        except (TypeError,ValueError,ArithmeticError):
+            continue
     cost_inclusive_r_coverage_count=len(cost_inclusive_r_values)
     cost_inclusive_r_missing_count=max(0,len(closed)-cost_inclusive_r_coverage_count)
     expectancy_on_estimated_stop_risk=(
