@@ -11,6 +11,9 @@ from services.historical_replay_policy import (
     WALK_FORWARD_EMBARGO_TRADES,
     MINIMUM_HOLDOUT_FRACTION,
     MAXIMUM_HOLDOUT_FRACTION,
+    WALK_FORWARD_MIN_FOLDS, WALK_FORWARD_MAX_FOLDS,
+    WALK_FORWARD_MINIMUM_TRADES_PER_FOLD, WALK_FORWARD_MINIMUM_HOLDOUT_TRADES,
+    WALK_FORWARD_FOLD_BOOTSTRAP_SAMPLES, WALK_FORWARD_HOLDOUT_BOOTSTRAP_SAMPLES,
 )
 
 IST=ZoneInfo("Asia/Kolkata")
@@ -27,7 +30,7 @@ def _date(row):
 def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
                              holdout_fraction=str(WALK_FORWARD_HOLDOUT_FRACTION),
                              embargo_trades=WALK_FORWARD_EMBARGO_TRADES):
-    if folds<2 or folds>5 or embargo_trades<0:
+    if folds<WALK_FORWARD_MIN_FOLDS or folds>WALK_FORWARD_MAX_FOLDS or embargo_trades<0:
         raise ValueError("folds must be 2..5 and embargo_trades cannot be negative")
     fraction=dec(holdout_fraction)
     if not MINIMUM_HOLDOUT_FRACTION<=fraction<=MAXIMUM_HOLDOUT_FRACTION:
@@ -38,7 +41,6 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
         normalized.append((_epoch(row),row))
     normalized.sort(key=lambda item:item[0])
     rows=[row for _,row in normalized]
-    if len(rows)<60:return {"status":"INSUFFICIENT_SAMPLE","trades":len(rows),"minimum_required":60}
 
     # Trades exited on the same 5m bar share one information timestamp.
     # Keep each timestamp group wholly on one side of every fold/holdout
@@ -50,7 +52,10 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
             timestamp_groups.append((timestamp,[]))
         timestamp_groups[-1][1].append(row)
 
-    holdout_target=max(30,int(len(rows)*fraction))
+    minimum_required = folds * (WALK_FORWARD_MINIMUM_TRADES_PER_FOLD + embargo_trades) + WALK_FORWARD_MINIMUM_HOLDOUT_TRADES
+    if len(rows) < minimum_required:
+        return {"status":"INSUFFICIENT_SAMPLE","trades":len(rows),"minimum_required":minimum_required}
+    holdout_target=max(WALK_FORWARD_MINIMUM_HOLDOUT_TRADES,int(len(rows)*fraction))
     holdout_group_start=len(timestamp_groups)
     holdout_count=0
     while holdout_group_start>0 and holdout_count<holdout_target:
@@ -60,7 +65,7 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
     holdout_groups=timestamp_groups[holdout_group_start:]
     development=[row for _,group in development_groups for row in group]
     holdout=[row for _,group in holdout_groups for row in group]
-    if len(development)<folds*30 or len(holdout)<30:
+    if len(development)<folds*(WALK_FORWARD_MINIMUM_TRADES_PER_FOLD+embargo_trades) or len(holdout)<WALK_FORWARD_MINIMUM_HOLDOUT_TRADES:
         return {"status":"INSUFFICIENT_DEVELOPMENT_SAMPLE","trades":len(rows),
                 "development_trades":len(development),"holdout_trades":len(holdout)}
     if len(development_groups)<folds:
@@ -106,17 +111,17 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
             skipped_groups.append(skipped)
             skipped_trades+=len(skipped[1])
         sample=[row for _,group in groups for row in group]
-        if len(sample)<30:
+        if len(sample)<WALK_FORWARD_MINIMUM_TRADES_PER_FOLD:
             return {"status":"INSUFFICIENT_FOLD_SAMPLE","trades":len(rows),
-                    "fold":i+1,"validation_trades":len(sample),"minimum_required":30}
+                    "fold":i+1,"validation_trades":len(sample),"minimum_required":WALK_FORWARD_MINIMUM_TRADES_PER_FOLD}
         fold_rows=[row for _,group in fold_groups[i] for row in group]
-        metrics=validate_outcomes([x["r_multiple"] for x in sample],bootstrap_samples=500)
+        metrics=validate_outcomes([x["r_multiple"] for x in sample],bootstrap_samples=WALK_FORWARD_FOLD_BOOTSTRAP_SAMPLES)
         results.append({"fold":i+1,"development_start":_date(fold_rows[0]),
           "validation_end":_date(fold_rows[-1]),"embargo_trades_requested":embargo_trades,
           "embargo_trades_applied":skipped_trades,
           "embargo_timestamp_groups":len(skipped_groups),"validation_trades":len(sample),
           "metrics":metrics})
-    locked=validate_outcomes([x["r_multiple"] for x in holdout],bootstrap_samples=1000)
+    locked=validate_outcomes([x["r_multiple"] for x in holdout],bootstrap_samples=WALK_FORWARD_HOLDOUT_BOOTSTRAP_SAMPLES)
     return {"status":"CHRONOLOGICAL_RESEARCH_ONLY","total_trades":len(rows),
       "development_trades":len(development),"locked_holdout_trades":len(holdout),
       "development_timestamp_groups":len(development_groups),
