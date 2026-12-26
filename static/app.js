@@ -1922,14 +1922,14 @@ function renderHistoricalTradeChart(trade,index){
  const labels=shown.map((p,i)=>i%Math.max(1,Math.ceil(shown.length/9))===0?'<text class="historical-chart-axis" x="'+x(i)+'" y="398" text-anchor="middle">'+fmtTime(p.ts)+'</text>':'').join('');
  host.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="'+(fullMode?'Full historical':'Historical playback')+' five-minute candlestick chart for '+esc(trade.symbol)+' '+esc(trade.side)+' replay trade" width="'+width+'" height="420" viewBox="0 0 '+width+' 420">'+grid+targetLine+bars+stopPath+markers+labels+'</svg>';
  const playButton=$('historical-trade-chart-play-pause');
- if(playButton)playButton.textContent=state.historicalTradeChartPlaying?'Pause':(visibleCount>=points.length?'Replay':'Play');
+ if(playButton)playButton.textContent=state.historicalTradeChartPlaying?'Pause':(visibleCount>=timeline.length?'Replay':'Play');
  const speed=$('historical-trade-chart-speed');if(speed)speed.value=String(state.historicalTradeChartSpeed||1);
  const fullButton=$('historical-trade-chart-full'),playbackButton=$('historical-trade-chart-playback');
  if(fullButton)fullButton.classList.toggle('active',fullMode);
  if(playbackButton)playbackButton.classList.toggle('active',!fullMode);
  const controls=$('historical-trade-playback-controls');if(controls)controls.hidden=fullMode;
  if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'')+' · '+String(trade.exit_reason||'CLOSED').replaceAll('_',' ');
- const progress=fullMode?'FULL CHART · '+points.length+'/'+points.length+' BARS':'PLAYBACK · '+visibleCount+'/'+points.length+' BARS';
+ const progress=fullMode?'FULL CHART · '+points.length+'/'+points.length+' BARS':'PLAYBACK · '+visibleCount+'/'+timeline.length+' BARS';
  if(meta)meta.textContent='Entry '+fmtTime(entryTs)+' @ '+fmt(trade.entry)+' · Exit '+fmtTime(exitTs)+' @ '+fmt(trade.exit)+' · Qty '+trade.qty+' · Net P&L '+money(trade.net_pnl)+' · '+progress+' · original historical 5-minute candles; recorded trade decisions are not recalculated.';
  if(badge)badge.textContent='TRADE '+(index+1)+' · '+progress+' · HISTORICAL';
 }
