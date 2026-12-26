@@ -268,7 +268,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                                 "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                                 "exit_reason":"TRAILING_STOP_SAME_BAR"})
                             open_trades.remove(p)
-            if p in open_trades and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
+            schedule = session_schedules.get(day)
+            eod_cutoff = EOD_CUTOFF
+            if schedule:
+                session_close = datetime.combine(bar_end.date(), schedule["close_time"])
+                eod_cutoff = (session_close - timedelta(minutes=18)).time()
+            if p in open_trades and bar_end.time().replace(tzinfo=None)>=eod_cutoff:
                 entry=dec(p["entry"])
                 px=dec(c["close"])
                 gross=(px-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
