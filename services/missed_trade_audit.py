@@ -528,14 +528,11 @@ def _run_job(job_id, symbols):
         # Preserve the existing FYERS request pacing; parallel workers never
         # issue broker requests.
         if index < len(symbols) - 1:
-            from services.deferred_research_scheduler import should_stop_research
-            if should_stop_research():
-                _pause_for_market_open()
-                return
-            # Preserve the established pacing while remaining responsive to the
-            # scheduler's market-open stop signal.
+            # Both historical replay jobs are explicitly market-hours independent.
+            # Preserve the established REST pacing, but remain responsive to
+            # application shutdown rather than the scheduler's market-window flag.
             for _ in range(51):
-                if should_stop_research():
+                if _research_window_closed():
                     _pause_for_market_open()
                     return
                 sleep(0.1)
