@@ -710,7 +710,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             ]
             session_high = max((dec(row["high"]) for row in session_rows), default=dec(context["day_open"]))
             session_low = min((dec(row["low"]) for row in session_rows), default=dec(context["day_open"]))
-            session_open = dec(context["day_open"])
             adr_capacity = Decimal("0.85") * dec(context["adr_abs"])
             # ADR is a total session high-low range budget. At the trigger
             # close, the remaining LONG boundary is session_low + capacity;
