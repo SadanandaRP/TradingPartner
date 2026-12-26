@@ -546,8 +546,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["independent_indicator_failures"][failure_reason] = (
                     diagnostics["independent_indicator_failures"].get(failure_reason, 0) + 1
                 )
-                if is_evaluation_bar:
-                    reject_evaluation_bar("HISTORICAL_INDICATOR_PARITY_FAILED:" + failure_reason)
                 continue
             # This replay intentionally builds a score-70 superset in one pass
             # for both baseline and sensitivity analysis. Validate the candidate
@@ -572,8 +570,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["independent_validation_failures"][failure_reason] = (
                     diagnostics["independent_validation_failures"].get(failure_reason, 0) + 1
                 )
-                if is_evaluation_bar:
-                    reject_evaluation_bar("INDEPENDENT_DECISION_VALIDATION_FAILED:" + failure_reason)
                 continue
             signal_ts = normalize_epoch_seconds(trigger["timestamp"])
             signals.append({
@@ -613,6 +609,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
         "setup_status_counts": dict(diagnostics["setup_status_counts"]),
         "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
+        "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
+        "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
         "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
         "evaluation_dispositions": dict(diagnostics["evaluation_dispositions"]),
         "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),

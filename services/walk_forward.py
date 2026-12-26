@@ -125,6 +125,7 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
     locked=validate_outcomes([x["r_multiple"] for x in holdout],bootstrap_samples=WALK_FORWARD_HOLDOUT_BOOTSTRAP_SAMPLES)
     return {"status":"CHRONOLOGICAL_RESEARCH_ONLY","total_trades":len(rows),
       "development_trades":len(development),"locked_holdout_trades":len(holdout),
+      "holdout_start":_date(holdout[0]),"holdout_end":_date(holdout[-1]),
       "development_timestamp_groups":len(development_groups),
       "holdout_timestamp_groups":len(holdout_groups),
       "same_timestamp_groups_kept_intact":True,

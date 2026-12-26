@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=history-profitability-20261226-r1">
+<link rel="stylesheet" href="/static/styles.css?v=history-line-audit-20261226-r2">
 </head>
 <body>
 <div class="app-shell">
@@ -332,6 +332,7 @@
    <div class="scan-progress-track"><div id="historical-progress-bar" class="scan-progress-fill"></div></div><p id="historical-detail" class="scanner-panel-copy">Waiting for validation status.</p>
    <div class="metric-grid"><article class="metric-card"><div class="metric-label">Signals</div><div class="metric-value" id="historical-signals">—</div></article><article class="metric-card"><div class="metric-label">Closed replay trades</div><div class="metric-value" id="historical-trades">—</div></article><article class="metric-card"><div class="metric-label">Realised net P&amp;L</div><div class="metric-value" id="historical-pnl">—</div></article><article class="metric-card"><div class="metric-label">Max drawdown</div><div class="metric-value" id="historical-drawdown">—</div></article></div>
    <div class="detail-list"><div class="detail-row"><span>Journal persistence</span><b id="historical-journal">—</b></div><div class="detail-row"><span>Paper comparison</span><b id="historical-paper-compare">—</b></div><div class="detail-row"><span>Walk-forward</span><b id="historical-walk-forward">—</b></div></div>
+   <div class="panel-header"><h3>Walk-forward folds and locked holdout</h3></div><p id="historical-walk-forward-note" class="scanner-panel-copy">Fold-level metrics and the untouched chronological holdout will appear when validation completes.</p><div class="table-scroll"><table class="wide-table"><thead><tr><th>SAMPLE</th><th>VALIDATION PERIOD (IST)</th><th>TRADES</th><th>MEAN R</th><th>WIN RATE</th><th>PROFIT FACTOR</th><th>BOOTSTRAP 95% CI (R)</th><th>EMBARGO</th></tr></thead><tbody id="historical-walk-forward-folds"><tr><td colspan="8" class="empty-cell">No walk-forward results.</td></tr></tbody></table></div>
    <div class="panel-header"><h3>Profitability scorecard</h3></div><div id="historical-profitability-scorecard" class="historical-final-summary historical-profitability-scorecard"><div class="empty-cell">Profitability metrics will appear when trade simulation completes.</div></div>
    <p class="scanner-panel-copy">Mean realised R is the average closed-trade result divided by original 1R (entry-to-initial-stop risk). Net expectancy is shown separately in rupees and R. Risk-adjusted ratios use daily marked-to-market equity and are withheld until the minimum sample is available.</p>
    <div class="panel-header"><h3>Outcome and robustness metrics</h3></div><div class="table-scroll"><table class="wide-table"><thead><tr><th>METRIC</th><th>VALUE</th></tr></thead><tbody id="historical-outcomes"><tr><td colspan="2" class="empty-cell">No completed validation report.</td></tr></tbody></table></div>
@@ -374,6 +375,6 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=history-profitability-20261226-r1" defer></script>
+<script src="/static/app.js?v=history-line-audit-20261226-r2" defer></script>
 </body>
 </html>

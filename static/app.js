@@ -1975,8 +1975,9 @@ function renderHistorical(payload){
   const finalSummary=$('historical-final-summary');if(finalSummary)finalSummary.innerHTML='<div class="empty-cell">Final trade outcomes will appear when simulation completes.</div>';
   const scorecard=$('historical-profitability-scorecard');if(scorecard)scorecard.innerHTML='<div class="empty-cell">Profitability metrics will appear when trade simulation completes.</div>';
   const monthlySummary=$('historical-monthly-summary');if(monthlySummary)monthlySummary.textContent='Monthly marked-to-market performance and closed-trade realised P&L will be shown separately.';
+  const wfNote=$('historical-walk-forward-note');if(wfNote)wfNote.textContent='Fold-level metrics and the untouched chronological holdout will appear when validation completes.';
   const emptyTables=[
-   ['historical-outcomes',2],['historical-monthly-performance',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',14],
+   ['historical-outcomes',2],['historical-monthly-performance',8],['historical-walk-forward-folds',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',14],
    ['historical-rejected-ledger',9],['historical-signal-funnel',2],['historical-trade-ledger',16],['historical-regimes',5],['historical-sensitivity',5],
    ['historical-enhancement',8],['strategy-discovery-table',11],['historical-scanner-trades',6]
   ];
@@ -2117,6 +2118,10 @@ function renderHistorical(payload){
    ...Object.entries(candidateFunnel.setup_status_counts||{}).map(([k,v])=>['Setup status · '+k,v]),
    ...Object.entries(candidateFunnel.setup_failure_counts||{}).map(([k,v])=>['Setup failure · '+k,v]),
    ...Object.entries(candidateFunnel.prefilter_rejections||{}).map(([k,v])=>['Prefilter · '+k,v]),
+   ...Object.entries(candidateFunnel.independent_indicator_failures||{}).map(([k,v])=>['Independent indicator failure · '+k,v]),
+   ...Object.entries(candidateFunnel.independent_validation_failures||{}).map(([k,v])=>['Independent decision failure · '+k,v]),
+   ['Evaluation bars accounted',candidateFunnel.evaluation_bars_accounted],
+   ['Evaluation bars unaccounted',candidateFunnel.evaluation_bars_unaccounted],
    ...Object.entries(candidateFunnel.evaluation_dispositions||{}).map(([k,v])=>['Evaluation disposition · '+k,v])
   ].filter(([,v])=>v!==undefined&&v!==null);
   funnel.innerHTML=funnelRows.length?funnelRows.map(([k,v])=>'<tr><td>'+esc(k.replaceAll('_',' '))+'</td><td>'+esc(v)+'</td></tr>').join('')
@@ -2254,7 +2259,23 @@ function renderHistorical(payload){
  set('historical-scanner-warning',reconciliation.warning||'Scanner journal evidence is observational. Missing records are unknown, not proof of a missed signal.');
 
  const wf=result.walk_forward||{};
- set('historical-walk-forward',result.is_partial&&!haveBacktest?'Pending trade simulation and coverage assessment':'Walk-forward: '+String(wf.status||'NOT RUN').replaceAll('_',' ')+' · '+(wf.total_trades??wf.trades_available??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0)+(wf.locked_holdout?.expectancy_r!==undefined?' · holdout expectancy '+wf.locked_holdout.expectancy_r+' R · PF '+wf.locked_holdout.profit_factor:''));
+ const wfReady=!result.is_partial||Object.prototype.hasOwnProperty.call(result,'walk_forward');
+ const wfStatus=String(wf.status||'NOT RUN').replaceAll('_',' ');
+ set('historical-walk-forward',!wfReady
+  ?(runStatus==='ERROR'?'Walk-forward not calculated · replay ended before validation completed':'Walk-forward pending final coverage assessment')
+  :'Walk-forward: '+wfStatus+' · '+(wf.total_trades??wf.trades_available??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0)+(wf.locked_holdout?.expectancy_r!==undefined?' · holdout expectancy '+wf.locked_holdout.expectancy_r+' R · PF '+wf.locked_holdout.profit_factor:''));
+ const wfBody=$('historical-walk-forward-folds');
+ const wfNote=$('historical-walk-forward-note');
+ if(wfBody){
+  const foldRows=Array.isArray(wf.folds)?wf.folds:[];
+  const renderWfRow=(label,period,count,metrics,embargo)=>'<tr><td>'+esc(label)+'</td><td>'+esc(period)+'</td><td>'+esc(count??'—')+'</td><td>'+esc(metrics?.expectancy_r==null?'—':Number(metrics.expectancy_r).toFixed(3)+'R')+'</td><td>'+esc(metrics?.win_rate_pct==null?'—':pct(metrics.win_rate_pct))+'</td><td>'+esc(metrics?.profit_factor??'—')+'</td><td>'+esc(Array.isArray(metrics?.bootstrap_expectancy_95pct)?metrics.bootstrap_expectancy_95pct.map(x=>Number(x).toFixed(3)).join(' to ')+'R':'—')+'</td><td>'+esc(embargo??'—')+'</td></tr>';
+  const rows=foldRows.map(row=>renderWfRow('FOLD '+row.fold,String(row.validation_start||'—')+' → '+String(row.validation_end||'—'),row.validation_trades,row.metrics,String(row.embargo_trades_applied??0)+' trades / '+String(row.embargo_timestamp_groups??0)+' groups'));
+  if(wf.locked_holdout)rows.push(renderWfRow('LOCKED HOLDOUT',String(wf.holdout_start||'—')+' → '+String(wf.holdout_end||'—'),wf.locked_holdout_trades,wf.locked_holdout,'NONE'));
+  wfBody.innerHTML=rows.length?rows.join(''):'<tr><td colspan="8" class="empty-cell">'+esc(!wfReady?'Waiting for final coverage and walk-forward calculation.':wf.reason||wf.warning||('No fold results: '+wfStatus))+'</td></tr>';
+ }
+ if(wfNote)wfNote.textContent=wfReady
+  ?String(wf.warning||wf.reason||'Chronological research metrics only; fold and holdout results are not proof of independent out-of-sample performance.')
+  :'Fold-level results are withheld until history coverage is assessed and the replay reaches its final validation stage.';
  const sessionFilter=result.intraday_session_filter||{};
  const excluded=Number(sessionFilter.excluded_non_session_candles||0);
  const invalidExcluded=Number(sessionFilter.excluded_invalid_candles||0);
