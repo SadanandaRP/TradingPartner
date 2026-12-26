@@ -19,6 +19,7 @@ from services.historical_replay_policy import (
     INTRADAY_HISTORY_PROVIDER_DAYS, EVALUATION_SESSION_COUNT, REQUIRED_PRIOR_DAILY_SESSIONS,
     COVERAGE_GAP_SAMPLE_LIMIT, FIFTEEN_MINUTE_INTERVAL_SECONDS,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
+    R_MULTIPLE_DIVISION_EPSILON,
     MINIMUM_OUTCOME_SAMPLE_TRADES, OUTCOME_BOOTSTRAP_SAMPLES,
     MINIMUM_WALK_FORWARD_TRADES, WALK_FORWARD_FOLDS,
     WALK_FORWARD_HOLDOUT_FRACTION, WALK_FORWARD_EMBARGO_TRADES,
@@ -186,9 +187,9 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
             session_stamps = []
             candle_open = session_open
             while candle_open + timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES) <= session_close:
-                if candle_open + timedelta(minutes=5) <= now_ist:
+                if candle_open + timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES) <= now_ist:
                     session_stamps.append(int(candle_open.timestamp()))
-                candle_open += timedelta(minutes=5)
+                candle_open += timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES)
             if session_stamps:
                 observed = observed_by_day.get(day, set())
                 missing = [stamp for stamp in session_stamps if stamp not in observed]
@@ -933,7 +934,7 @@ def _run():
         trades = backtest.get("trades", [])
         from services.validation import validate_outcomes
         r_multiples = [
-            str(Decimal(str(x.get("net_pnl", 0))) / max(Decimal(str(x.get("estimated_stop_risk", 1))), Decimal("0.000000001")))
+            str(Decimal(str(x.get("net_pnl", 0))) / max(Decimal(str(x.get("estimated_stop_risk", 1))), R_MULTIPLE_DIVISION_EPSILON))
             for x in trades if float(x.get("estimated_stop_risk", 0)) > 0
         ]
         result["outcome_validation"] = (
@@ -953,7 +954,7 @@ def _run():
                 "timestamp": x.get("exit_timestamp"),
                 "r_multiple": str(
                     Decimal(str(x.get("net_pnl", 0))) /
-                    max(Decimal(str(x.get("estimated_stop_risk", 1))), Decimal("0.000000001"))
+                    max(Decimal(str(x.get("estimated_stop_risk", 1))), R_MULTIPLE_DIVISION_EPSILON)
                 ),
             } for x in trades]
             result["walk_forward"] = chronological_validation(
