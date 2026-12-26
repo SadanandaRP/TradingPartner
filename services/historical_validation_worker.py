@@ -224,7 +224,8 @@ def _run():
                 )
                 history_integrity["daily"][symbol] = history_diagnostics(symbol, "D", 35)
                 daily_by_symbol[symbol] = _completed_nse_daily_rows(
-                    rows, as_of_date=local_date, holidays=nse_holidays
+                    rows, as_of_date=local_date, holidays=nse_holidays,
+                    special_sessions=nse_special_sessions
                 )
                 if not _daily_history_is_ready(daily_by_symbol[symbol],
                                                as_of_date=local_date, holidays=nse_holidays,
@@ -334,7 +335,8 @@ def _run():
             history_coverage={
                 "symbols_expected": len(symbols),
                 "daily_symbols_loaded": sum(_daily_history_is_ready(
-                    value, as_of_date=local_date, holidays=nse_holidays
+                    value, as_of_date=local_date, holidays=nse_holidays,
+                    special_sessions=nse_special_sessions
                 ) for value in daily_by_symbol.values()),
                 "intraday_5m_symbols_loaded": intraday_symbols_with_data,
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
@@ -361,17 +363,21 @@ def _run():
         index_daily_raw = fetch_history(
             "NSE:NIFTY50-INDEX", "D", 35, use_cache=True, budget_wait_seconds=65,
             cache_validator=lambda cached: _daily_history_is_ready(
-                _completed_nse_daily_rows(cached, as_of_date=local_date, holidays=nse_holidays),
-                as_of_date=local_date, holidays=nse_holidays),
+                _completed_nse_daily_rows(cached, as_of_date=local_date, holidays=nse_holidays,
+                    special_sessions=nse_special_sessions),
+                as_of_date=local_date, holidays=nse_holidays,
+                special_sessions=nse_special_sessions),
             cancel_check=_check_research_window,
         )
         history_integrity["index_daily"]["NSE:NIFTY50-INDEX"] = history_diagnostics(
             "NSE:NIFTY50-INDEX", "D", 35
         )
         index_daily = _completed_nse_daily_rows(
-            index_daily_raw, as_of_date=local_date, holidays=nse_holidays
+            index_daily_raw, as_of_date=local_date, holidays=nse_holidays,
+            special_sessions=nse_special_sessions
         )
-        if not _daily_history_is_ready(index_daily, as_of_date=local_date, holidays=nse_holidays):
+        if not _daily_history_is_ready(index_daily, as_of_date=local_date, holidays=nse_holidays,
+                                      special_sessions=nse_special_sessions):
             raise RuntimeError("INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_NIFTY_DAILY_HISTORY")
         _check_research_window()
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
@@ -394,7 +400,7 @@ def _run():
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
             minimum_score=70, progress_callback=replay_progress,
             evaluation_session_dates=evaluation_session_dates,
-            holidays=nse_holidays,
+            holidays=nse_holidays, special_sessions=nse_special_sessions,
         )
         baseline_signals = [
             row for row in replay_at_70["signals"]
