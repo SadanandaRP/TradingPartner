@@ -29,6 +29,9 @@ MISSED_AUDIT_DAILY_CONTEXT_SESSIONS = 20
 MISSED_AUDIT_INTRADAY_HISTORY_DAYS = 20
 MISSED_AUDIT_SPECIAL_SESSION_ENTRY_BUFFER_MINUTES = 15
 MISSED_AUDIT_NEARBY_SCAN_TOLERANCE_SECONDS = 600
+MISSED_AUDIT_NEUTRAL_CONTEXT_SCORE = 50
+MISSED_AUDIT_SHUTDOWN_POLL_ATTEMPTS = 51
+MISSED_AUDIT_SHUTDOWN_POLL_INTERVAL_SECONDS = 0.1
 TURNOVER_LOOKBACK_SESSIONS = 20
 TIME_OF_DAY_RVOL_SESSIONS = 20
 INDICATOR_WARMUP_5M_BARS = 40
@@ -59,6 +62,10 @@ MINIMUM_OUTCOME_SAMPLE_TRADES = 30
 MINIMUM_SENSITIVITY_COMPARISON_TRADES = 10
 OUTCOME_BOOTSTRAP_SAMPLES = 1000
 OUTCOME_BOOTSTRAP_SEED = 1729
+OUTCOME_CONFIDENCE_INTERVAL_LOWER_FRACTION = Decimal("0.025")
+OUTCOME_CONFIDENCE_INTERVAL_UPPER_FRACTION = Decimal("0.975")
+OUTCOME_VAR_TAIL_FRACTION = Decimal("0.025")
+OUTCOME_LEGACY_COMPATIBILITY_HORIZON_TRADES = 250
 OUTCOME_RUIN_SIMULATION_TRADES = 250
 OUTCOME_RUIN_RISK_FRACTION = Decimal("0.005")
 OUTCOME_RUIN_CAPITAL_FLOOR = Decimal("0.10")
@@ -210,6 +217,10 @@ def historical_policy_snapshot():
         "minimum_outcome_sample_trades": MINIMUM_OUTCOME_SAMPLE_TRADES,
         "outcome_bootstrap_samples": OUTCOME_BOOTSTRAP_SAMPLES,
         "outcome_bootstrap_seed": OUTCOME_BOOTSTRAP_SEED,
+        "outcome_confidence_interval_lower_fraction": str(OUTCOME_CONFIDENCE_INTERVAL_LOWER_FRACTION),
+        "outcome_confidence_interval_upper_fraction": str(OUTCOME_CONFIDENCE_INTERVAL_UPPER_FRACTION),
+        "outcome_var_tail_fraction": str(OUTCOME_VAR_TAIL_FRACTION),
+        "outcome_legacy_compatibility_horizon_trades": OUTCOME_LEGACY_COMPATIBILITY_HORIZON_TRADES,
         "outcome_time_bucket_minutes": OUTCOME_TIME_BUCKET_MINUTES,
         "price_only_diagnostic_costs_per_share": str(PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE),
         "nse_regular_session_open_minutes": NSE_REGULAR_SESSION_OPEN_MINUTES,
@@ -242,6 +253,9 @@ def historical_policy_snapshot():
             "intraday_history_days": MISSED_AUDIT_INTRADAY_HISTORY_DAYS,
             "special_session_entry_buffer_minutes": MISSED_AUDIT_SPECIAL_SESSION_ENTRY_BUFFER_MINUTES,
             "nearby_scan_tolerance_seconds": MISSED_AUDIT_NEARBY_SCAN_TOLERANCE_SECONDS,
+            "neutral_context_score": MISSED_AUDIT_NEUTRAL_CONTEXT_SCORE,
+            "shutdown_poll_attempts": MISSED_AUDIT_SHUTDOWN_POLL_ATTEMPTS,
+            "shutdown_poll_interval_seconds": MISSED_AUDIT_SHUTDOWN_POLL_INTERVAL_SECONDS,
             "adr_lookback_sessions": ADR_LOOKBACK_SESSIONS,
             "time_of_day_rvol_sessions": TIME_OF_DAY_RVOL_SESSIONS,
             "indicator_warmup_5m_bars": INDICATOR_WARMUP_5M_BARS,
