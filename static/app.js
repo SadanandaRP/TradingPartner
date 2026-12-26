@@ -1852,6 +1852,8 @@ function renderHistoricalTradeChart(trade,index){
   if(title)title.textContent='Select a completed trade';
   if(meta)meta.textContent='Choose a row in the historical replay ledger.';
   if(badge)badge.textContent='NO TRADE SELECTED';
+  const evidenceNode=$('historical-trade-entry-evidence');if(evidenceNode)evidenceNode.textContent='Select a closed trade to inspect its original signal and indicator validation.';
+  const outcomeNode=$('historical-trade-outcome-details');if(outcomeNode)outcomeNode.textContent='No trade selected.';
   host.innerHTML='<div class="empty-cell">No closed replay trade is selected.</div>';
   return;
  }
@@ -1859,8 +1861,9 @@ function renderHistoricalTradeChart(trade,index){
  const candles=Array.isArray(trade.chart_candles)?trade.chart_candles:[];
  if(!candles.length){
   stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
+  const evidenceNode=$('historical-trade-entry-evidence');if(evidenceNode){const evidence=asObject(trade.entry_decision_evidence);evidenceNode.textContent=Object.keys(evidence).length?JSON.stringify(evidence,null,2):'Original entry evidence was not included in this report.';}
   if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'');
-  if(meta)meta.textContent='The ledger is available, but this report does not contain the candle series required to draw its chart. Run a new historical replay to generate chart data.';
+  if(meta)meta.textContent='The ledger and recorded entry evidence are available, but this report does not contain the candle series required to draw its chart. Run a new historical replay to generate chart data.';
   if(badge)badge.textContent='CANDLE DATA UNAVAILABLE';
   host.innerHTML='<div class="empty-cell">Historical candle data is unavailable for this trade.</div>';
   return;
@@ -1872,17 +1875,18 @@ function renderHistoricalTradeChart(trade,index){
   .filter(p=>Number.isFinite(p.ts)&&[p.o,p.h,p.l,p.cl].every(Number.isFinite)&&p.h>=Math.max(p.o,p.cl)&&p.l<=Math.min(p.o,p.cl)).sort((a,b)=>a.ts-b.ts);
  if(!points.length){stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;host.innerHTML='<div class="empty-cell">No valid OHLC candles are available for this trade.</div>';return;}
  const nearest=ts=>{let best=0,distance=Infinity;points.forEach((p,i)=>{const d=Math.abs(p.ts-ts);if(d<distance){distance=d;best=i;}});return best;};
- const entryIndex=nearest(entryTs),exitIndex=nearest(exitTs);
+ const entryIndex=nearest(entryTs),exitIndex=Math.max(entryIndex,nearest(exitTs));
+ const tradePoints=points.slice(0,exitIndex+1);
  const fullMode=state.historicalTradeChartMode!=='playback';
- const playbackTotal=exitIndex+1;
+ const playbackTotal=tradePoints.length;
  state.historicalTradeChartPlaybackTotal=playbackTotal;
- const timeline=fullMode?points:points.slice(0,playbackTotal);
- const visibleCount=fullMode?points.length:Math.max(1,Math.min(playbackTotal,Number(state.historicalTradeChartVisibleBars)||1));
+ const timeline=tradePoints;
+ const visibleCount=fullMode?tradePoints.length:Math.max(1,Math.min(playbackTotal,Number(state.historicalTradeChartVisibleBars)||1));
  if(!fullMode)state.historicalTradeChartVisibleBars=visibleCount;
  const shown=timeline.slice(0,visibleCount),lastShown=shown[shown.length-1];
  const entryReached=fullMode||visibleCount>entryIndex;
  const exitReached=fullMode||visibleCount>exitIndex;
- const visibleStops=(trade.stop_history||[]).filter(item=>fullMode||Number(item.timestamp)<=lastShown.ts);
+ const visibleStops=(Array.isArray(trade.stop_history)?trade.stop_history:[]).filter(item=>fullMode||Number(item.timestamp)<=lastShown.ts);
  const levels=shown.flatMap(p=>[p.h,p.l]);
  if(entryReached)levels.push(Number(trade.entry),Number(trade.initial_stop),Number(trade.target));
  if(exitReached)levels.push(Number(trade.exit));
@@ -1917,12 +1921,14 @@ function renderHistoricalTradeChart(trade,index){
   stopSegments.push(stopSegments.length===0?('M'+x(i).toFixed(1)+' '+y(activeStop).toFixed(1)):('H'+x(i).toFixed(1)+'V'+y(activeStop).toFixed(1)));
  });
  const stopPath=stopSegments.length?'<path class="historical-chart-stop" d="'+stopSegments.join(' ')+'"/>':'';
- const target=Number(trade.target);
+ const target=Number(trade.target),entryPrice=Number(trade.entry),exitPrice=Number(trade.exit);
  const targetLine=entryReached&&Number.isFinite(target)?'<line class="historical-chart-target" x1="'+left+'" y1="'+y(target).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(target).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(target)-5).toFixed(1)+'">TARGET '+fmt(target)+'</text>':'';
+ const entryPriceLine=entryReached&&Number.isFinite(entryPrice)?'<line class="historical-chart-entry" x1="'+left+'" y1="'+y(entryPrice).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(entryPrice).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(entryPrice)-5).toFixed(1)+'">ENTRY '+fmt(entryPrice)+'</text>':'';
+ const exitPriceLine=exitReached&&Number.isFinite(exitPrice)?'<line class="historical-chart-exit" x1="'+left+'" y1="'+y(exitPrice).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(exitPrice).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(exitPrice)-5).toFixed(1)+'">EXIT '+fmt(exitPrice)+'</text>':'';
  const markers=(entryReached?'<line class="historical-chart-marker" stroke="#55c69a" x1="'+entryX+'" y1="'+top+'" x2="'+entryX+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+entryX+'" y="17" text-anchor="middle" fill="#55c69a">ENTRY</text>':'')
   +(exitReached?'<line class="historical-chart-marker" stroke="#df7b85" x1="'+exitX+'" y1="'+top+'" x2="'+exitX+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+exitX+'" y="17" text-anchor="middle" fill="#df7b85">EXIT</text>':'');
  const labels=shown.map((p,i)=>i%Math.max(1,Math.ceil(shown.length/9))===0?'<text class="historical-chart-axis" x="'+x(i)+'" y="398" text-anchor="middle">'+fmtTime(p.ts)+'</text>':'').join('');
- host.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="'+(fullMode?'Full historical':'Historical playback')+' five-minute candlestick chart for '+esc(trade.symbol)+' '+esc(trade.side)+' replay trade" width="'+width+'" height="420" viewBox="0 0 '+width+' 420">'+grid+targetLine+bars+stopPath+markers+labels+'</svg>';
+ host.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="'+(fullMode?'Full historical':'Historical playback')+' five-minute candlestick chart for '+esc(trade.symbol)+' '+esc(trade.side)+' replay trade" width="'+width+'" height="420" viewBox="0 0 '+width+' 420">'+grid+targetLine+entryPriceLine+exitPriceLine+bars+stopPath+markers+labels+'</svg>';
  const playButton=$('historical-trade-chart-play-pause');
  if(playButton)playButton.textContent=state.historicalTradeChartPlaying?'Pause':(visibleCount>=timeline.length?'Replay':'Play');
  const speed=$('historical-trade-chart-speed');if(speed)speed.value=String(state.historicalTradeChartSpeed||1);
@@ -1931,8 +1937,12 @@ function renderHistoricalTradeChart(trade,index){
  if(playbackButton)playbackButton.classList.toggle('active',!fullMode);
  const controls=$('historical-trade-playback-controls');if(controls)controls.hidden=fullMode;
  if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'')+' · '+String(trade.exit_reason||'CLOSED').replaceAll('_',' ');
- const progress=fullMode?'FULL CHART · '+points.length+'/'+points.length+' BARS':'PLAYBACK · '+visibleCount+'/'+timeline.length+' BARS';
- if(meta)meta.textContent='Entry '+fmtTime(entryTs)+' @ '+fmt(trade.entry)+' · Exit '+fmtTime(exitTs)+' @ '+fmt(trade.exit)+' · Qty '+trade.qty+' · Net P&L '+money(trade.net_pnl)+' · '+progress+' · original historical 5-minute candles; recorded trade decisions are not recalculated.';
+ const progress=fullMode?'FULL TRADE · '+tradePoints.length+'/'+tradePoints.length+' BARS':'PLAYBACK · '+visibleCount+'/'+timeline.length+' BARS';
+ if(meta)meta.textContent='Entry '+fmtTime(entryTs)+' @ '+fmt(trade.entry)+' · Exit '+fmtTime(exitTs)+' @ '+fmt(trade.exit)+' · Qty '+trade.qty+' · Realised R '+(num(trade.realised_r)===null?'—':num(trade.realised_r).toFixed(2)+'R')+' · Net P&L '+money(trade.net_pnl)+' · Exit '+String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')+' · '+progress+' · original historical 5-minute candles; recorded trade decisions are not recalculated.';
+ const evidenceNode=$('historical-trade-entry-evidence');
+ if(evidenceNode){const evidence=asObject(trade.entry_decision_evidence);evidenceNode.textContent=Object.keys(evidence).length?JSON.stringify(evidence,null,2):'Original entry indicator and validation evidence was not included in this report.';}
+ const outcomeNode=$('historical-trade-outcome-details');
+ if(outcomeNode){const netValue=num(trade.net_pnl);const outcomeLabel=netValue===null?'OUTCOME UNKNOWN':netValue>0?'WIN':netValue<0?'LOSS':'BREAKEVEN';const details=[['Outcome',outcomeLabel],['Entry price',money(trade.entry)],['Exit price',money(trade.exit)],['Initial stop',money(trade.initial_stop)],['Final stop',money(trade.stop)],['Target',money(trade.target)],['Quantity',String(trade.qty??'—')],['Exit reason',String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')],['Gross P&L',money(trade.gross_pnl)],['Estimated costs',money(trade.costs)],['Net P&L',money(trade.net_pnl)],['Realised R',num(trade.realised_r)===null?'—':num(trade.realised_r).toFixed(2)+'R'],['Exit time precision',String(trade.exit_time_precision||'FIVE_MINUTE_BAR_INTERVAL').replaceAll('_',' ')]];outcomeNode.innerHTML=details.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');}
  if(badge)badge.textContent='TRADE '+(index+1)+' · '+progress+' · HISTORICAL';
 }
 function renderHistorical(payload){
@@ -1956,9 +1966,12 @@ function renderHistorical(payload){
  if(!result){
   stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
   ['historical-signals','historical-trades','historical-pnl','historical-drawdown','historical-journal',
-   'historical-paper-compare','historical-scanner-summary','historical-walk-forward'].forEach(id=>set(id,'—'));
+   'historical-paper-compare','historical-scanner-summary','historical-walk-forward',
+   'historical-signal-reconciliation','historical-unresolved-summary','historical-rejected-summary'].forEach(id=>set(id,'—'));
+  const finalSummary=$('historical-final-summary');if(finalSummary)finalSummary.innerHTML='<div class="empty-cell">Final trade outcomes will appear when simulation completes.</div>';
   const emptyTables=[
-   ['historical-outcomes',2],['historical-trade-ledger',15],['historical-regimes',5],['historical-sensitivity',5],
+   ['historical-outcomes',2],['historical-exit-breakdown',2],['historical-unresolved-ledger',14],
+   ['historical-rejected-ledger',9],['historical-signal-funnel',2],['historical-trade-ledger',16],['historical-regimes',5],['historical-sensitivity',5],
    ['historical-enhancement',6],['strategy-discovery-table',9],['historical-scanner-trades',6]
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
@@ -1990,6 +2003,7 @@ function renderHistorical(payload){
   ['Average MFE / MAE',String(excursion.average_mfe_r??'—')+'R / '+String(excursion.average_mae_r??'—')+'R'],
   ['Average realised R / giveback',String(excursion.average_realised_r??'—')+'R / '+String(excursion.average_profit_given_back_r??'—')+'R'],
   ['Time in R ranges',bucketText],
+  ['Closed wins / losses / breakeven',String(bt.wins??0)+' / '+String(bt.losses??0)+' / '+String(bt.breakeven_trades??0)],
   ['Win rate',pct(bt.win_rate_pct)],['Profit factor',String(bt.profit_factor??'—')],
   ['Expectancy / trade',money(bt.expectancy_net_per_trade)],['Expectancy (R)',String(bt.expectancy_r??'—')],
   ['Average win / loss',money(bt.average_win_net)+' / '+money(bt.average_loss_net)],
@@ -2000,22 +2014,83 @@ function renderHistorical(payload){
   ['Historical 97.5% expected shortfall',String(result.outcome_validation?.historical_expected_shortfall_97_5_r??'—')+' R'],
   ['Simulated 250-trade ruin probability',pct(result.outcome_validation?.simulated_250_trade_ruin_probability_pct)]
  ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
- const tradeLedger=$('historical-trade-ledger');
  const tradeRows=Array.isArray(bt.trades)?bt.trades:[];
+ const unresolvedRows=Array.isArray(bt.unresolved_positions)?bt.unresolved_positions:(Array.isArray(bt.unresolved_overnight)?bt.unresolved_overnight:[]);
+ const rejectedRows=Array.isArray(bt.rejected_signals)?bt.rejected_signals:[];
+ const finalSummary=$('historical-final-summary');
+ if(finalSummary&&haveBacktest){
+  const cards=[
+   ['CLOSED TRADES',bt.closed_trades??tradeRows.length,'Finalised with an exit'],
+   ['WINS',bt.wins??tradeRows.filter(x=>num(x.net_pnl)>0).length,'Net P&L above zero'],
+   ['LOSSES',bt.losses??tradeRows.filter(x=>num(x.net_pnl)<0).length,'Net P&L below zero'],
+   ['BREAKEVEN',bt.breakeven_trades??tradeRows.filter(x=>num(x.net_pnl)===0).length,'Net P&L exactly zero'],
+   ['UNRESOLVED',unresolvedRows.length,'No verified exit; not a closed trade'],
+   ['REJECTED SIGNALS',rejectedRows.length,'Entry was not simulated']
+  ];
+  finalSummary.innerHTML=cards.map(([label,value,note])=>'<div class="historical-outcome-card"><span class="label">'+esc(label)+'</span><b class="value">'+esc(value)+'</b><span class="note">'+esc(note)+'</span></div>').join('');
+ }else if(finalSummary){finalSummary.innerHTML='<div class="empty-cell">'+esc(haveBacktest?'No final outcome summary was published.':'Waiting for trade simulation to complete.')+'</div>';}
+ const reconciliation=bt.final_outcome_reconciliation||{};
+ const generated=Number(reconciliation.generated_signals??bt.signal_diagnostics?.generated??diag.signals??0);
+ const entered=Number(reconciliation.entered_signals??bt.signal_diagnostics?.entered??0);
+ const rejectedCount=Number(reconciliation.rejected_signals??rejectedRows.length);
+ const closedCount=Number(reconciliation.closed_trades??bt.closed_trades??tradeRows.length);
+ const unresolvedCount=Number(reconciliation.unresolved_positions??unresolvedRows.length);
+ const unclassified=Number(reconciliation.signals_without_disposition??Math.max(0,generated-entered-rejectedCount));
+ const signalDelta=Number(reconciliation.signal_disposition_delta??generated-entered-rejectedCount);
+ const terminalMismatch=Number(reconciliation.entered_positions_without_terminal_outcome??entered-closedCount-unresolvedCount);
+ const reconciliationNode=$('historical-signal-reconciliation');
+ if(reconciliationNode)reconciliationNode.textContent=haveBacktest
+  ?'Generated '+generated+' = entered '+entered+' + rejected '+rejectedCount+' + unclassified '+unclassified+' (delta '+signalDelta+'). Entered '+entered+' = closed '+closedCount+' + unresolved '+unresolvedCount+' + terminal mismatch '+terminalMismatch+'. '+(signalDelta===0&&terminalMismatch===0?'All generated signals and accepted entries have a reported disposition.':'RECONCILIATION WARNING · review the underlying ledger; counts do not fully reconcile.')
+  :'Signal dispositions will be reconciled after trade simulation completes.';
+ const exitBreakdown=$('historical-exit-breakdown'),exitReasons=bt.exit_reason_breakdown||{};
+ if(exitBreakdown)exitBreakdown.innerHTML=Object.keys(exitReasons).length
+  ?Object.entries(exitReasons).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([reason,count])=>'<tr><td>'+esc(String(reason).replaceAll('_',' '))+'</td><td>'+esc(count)+'</td></tr>').join('')
+  :'<tr><td colspan="2" class="empty-cell">'+(haveBacktest?'No closed trades with an exit reason.':'Waiting for trade simulation.')+'</td></tr>';
+ const unresolvedLedger=$('historical-unresolved-ledger');
+ if(unresolvedLedger)unresolvedLedger.innerHTML=unresolvedRows.length?unresolvedRows.map(row=>'<tr><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td><td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(row.qty)+'</td><td class="mono">'+esc(row.mark_price??'—')+'</td><td>'+esc(money(row.mark_to_market_gross_pnl))+'</td><td>'+esc(money(row.mark_to_market_estimated_exit_costs))+'</td><td>'+esc(money(row.mark_to_market_net_pnl))+'</td><td class="mono">'+esc(row.stop)+'</td><td class="mono">'+esc(row.target)+'</td><td>'+esc(money(row.reserved_notional))+'</td><td>'+esc(money(row.reserved_margin))+'</td><td>'+esc((String(row.mark_status||'UNRESOLVED')+' · '+String(row.reason||'NO_VERIFIED_EXIT')).replaceAll('_',' '))+'</td></tr>').join('')
+  :'<tr><td colspan="14" class="empty-cell">'+(haveBacktest?'No unresolved positions at the end of this replay.':'Waiting for trade simulation.')+'</td></tr>';
+ const unresolvedSummary=$('historical-unresolved-summary');
+ if(unresolvedSummary)unresolvedSummary.textContent=!haveBacktest?'Waiting for trade simulation to publish unresolved-position outcomes.':unresolvedRows.length
+  ?unresolvedRows.length+' unresolved position(s) · last observed mark, estimated exit costs, mark-to-market result and reserved capital are shown where available · no exit price or realised P&L is fabricated.'
+  :'No unresolved positions at replay end.';
+ const rejectedLedger=$('historical-rejected-ledger');
+ if(rejectedLedger)rejectedLedger.innerHTML=rejectedRows.length?rejectedRows.map(row=>{
+  const details={...row};delete details.symbol;delete details.side;delete details.signal_timestamp;delete details.execution_timestamp;delete details.score;delete details.minimum_score_required;delete details.market_regime;delete details.reason;
+  return '<tr><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.signal_timestamp))+'</td><td class="mono">'+esc(time(row.execution_timestamp))+'</td><td>'+esc(row.score??'—')+'</td><td>'+esc(row.minimum_score_required??'—')+'</td><td>'+esc(row.market_regime??'—')+'</td><td>'+esc(String(row.reason||'UNKNOWN').replaceAll('_',' '))+'</td><td><details><summary>Details</summary><pre class="mono">'+esc(JSON.stringify(details,null,2))+'</pre></details></td></tr>';
+ }).join('')
+  :'<tr><td colspan="9" class="empty-cell">'+(haveBacktest?'No rejected entry signals.':'Waiting for trade simulation.')+'</td></tr>';
+ const rejectedSummary=$('historical-rejected-summary');
+ if(rejectedSummary)rejectedSummary.textContent=!haveBacktest?'Waiting for trade simulation to publish rejected-signal outcomes.':rejectedRows.length
+  ?rejectedRows.length+' rejected signal(s) · every row retains its signal timestamp, score, regime, rejection reason and available execution-gate details.'
+  :'No generated signal was rejected by the historical execution simulator.';
+ const funnel=$('historical-signal-funnel'),candidateFunnel=diag.candidate_funnel||{};
+ if(funnel){
+  const funnelRows=[
+   ['Evaluation bars seen',candidateFunnel.bars_seen],
+   ['Setup evaluations',candidateFunnel.setup_evaluations],
+   ...Object.entries(candidateFunnel.setup_status_counts||{}).map(([k,v])=>['Setup status · '+k,v]),
+   ...Object.entries(candidateFunnel.setup_failure_counts||{}).map(([k,v])=>['Setup failure · '+k,v]),
+   ...Object.entries(candidateFunnel.prefilter_rejections||{}).map(([k,v])=>['Prefilter · '+k,v]),
+   ...Object.entries(candidateFunnel.evaluation_dispositions||{}).map(([k,v])=>['Evaluation disposition · '+k,v])
+  ].filter(([,v])=>v!==undefined&&v!==null);
+  funnel.innerHTML=funnelRows.length?funnelRows.map(([k,v])=>'<tr><td>'+esc(k.replaceAll('_',' '))+'</td><td>'+esc(v)+'</td></tr>').join('')
+   :'<tr><td colspan="2" class="empty-cell">No strategy evaluation funnel data was included in this report.</td></tr>';
+ }
+ const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
  const tradeLedgerSummary=$('historical-trade-ledger-summary');
  if(tradeLedgerSummary){
   tradeLedgerSummary.textContent=!haveBacktest
    ?(runStatus==='ERROR'?'Trade simulation failed; no replay trade ledger is available.':'Waiting for trade simulation to publish closed replay trades.')
    :tradeRows.length
-    ?tradeRows.length+' closed replay trades · select a symbol to open its historical 5M chart · unresolved positions are excluded · charges are estimated from the configured historical cost model.'
-    :'Trade simulation completed with no closed trades. Any unresolved end-of-replay positions are shown separately in the outcome metrics.';
+    ?tradeRows.length+' closed replay trades · select a symbol to open its historical 5M chart · unresolved positions and rejected signals are reported in separate ledgers · charges are estimated from the configured historical cost model.'
+    :'Trade simulation completed with no closed trades. See the separate unresolved-position and rejected-signal ledgers for every non-closed outcome.';
  }
  if(tradeLedger){
-  tradeLedger.innerHTML=tradeRows.length?tradeRows.map(row=>{
+  tradeLedger.innerHTML=tradeRows.length?tradeRows.map((row,rowIndex)=>{
    const realisedR=num(row.realised_r);
-   const calculatedR=realisedR!==null?realisedR:
-    (num(row.estimated_stop_risk)>0&&num(row.net_pnl)!==null?num(row.net_pnl)/num(row.estimated_stop_risk):null);
+   const costInclusiveR=num(row.estimated_stop_risk)>0&&num(row.net_pnl)!==null
+    ?num(row.net_pnl)/num(row.estimated_stop_r):null;
    const chargeDetail=row.charge_breakdown&&typeof row.charge_breakdown==='object'
     ?'<details><summary>'+esc(money(row.costs))+'</summary><pre class="mono">'+esc(JSON.stringify({
       itemised_charges:row.charge_breakdown,
@@ -2027,16 +2102,17 @@ function renderHistorical(payload){
       exit_slippage_charged_separately:row.exit_execution_slippage_cost??row.execution_slippage_cost??null
      },null,2))+'</pre></details>'
     :esc(money(row.costs));
-   return '<tr data-historical-trade-row="'+tradeRows.indexOf(row)+'"><td><button type="button" class="historical-trade-select" data-historical-trade-index="'+tradeRows.indexOf(row)+'" aria-label="Open '+esc(row.symbol)+' historical trade chart">'+esc(row.symbol)+'</button></td>'
+   return '<tr data-historical-trade-row="'+rowIndex+'"><td><button type="button" class="historical-trade-select" data-historical-trade-index="'+rowIndex+'" aria-label="Open '+esc(row.symbol)+' historical trade chart">'+esc(row.symbol)+'</button></td>'
     +'<td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
     +'<td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(time(row.exit_timestamp))+'</td>'
     +'<td class="mono">'+esc(row.exit)+'</td><td class="mono">'+esc(row.qty)+'</td>'
     +'<td class="mono">'+esc(row.initial_stop)+'</td><td class="mono">'+esc(row.stop)+'</td>'
     +'<td class="mono">'+esc(row.target)+'</td><td>'+esc(money(row.gross_pnl))+'</td>'
     +'<td>'+chargeDetail+'</td><td>'+esc(money(row.net_pnl))+'</td>'
-    +'<td class="mono">'+(calculatedR===null?'—':calculatedR.toFixed(2)+'R')+'</td>'
+    +'<td class="mono">'+(realisedR===null?'—':realisedR.toFixed(2)+'R')+'</td>'
+    +'<td class="mono">'+(costInclusiveR===null?'—':costInclusiveR.toFixed(2)+'R')+'</td>'
     +'<td>'+esc(String(row.exit_reason||'—').replaceAll('_',' '))+'</td></tr>';
-  }).join(''):'<tr><td colspan="15" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are not treated as closed.')+'</td></tr>';
+  }).join(''):'<tr><td colspan="16" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are reported separately and are not treated as closed.')+'</td></tr>';
   if(!tradeLedger.dataset.chartBound){
    tradeLedger.dataset.chartBound='1';
    tradeLedger.addEventListener('click',event=>{

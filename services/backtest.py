@@ -172,7 +172,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
 
     def reject(signal, reason, **details):
         row={"symbol":signal.get("symbol"),
+             "side":signal.get("side"),
              "signal_timestamp":signal.get("_signal_timestamp", signal.get("timestamp")),
+             "score":signal.get("score"),
+             "minimum_score_required":signal.get("minimum_score_required"),
+             "market_regime":signal.get("market_regime", signal.get("regime_proxy")),
+             "runway_r":signal.get("runway_r"),
              "reason":reason}
         row.update(details)
         rejected_signals.append(row)
@@ -589,6 +594,23 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "market_regime":signal.get("market_regime",signal.get("regime_proxy","UNCLASSIFIED")),
                 "indicator_validation_status":(signal.get("indicator_validation") or {}).get("status"),
                 "decision_validation_status":(signal.get("decision_validation") or {}).get("status"),
+                "entry_decision_evidence":{
+                    "score":signal.get("score"),
+                    "minimum_score_required":signal.get("minimum_score_required"),
+                    "runway_r":signal.get("runway_r"),
+                    "atr14":signal.get("atr14"),
+                    "market_regime":signal.get("market_regime",signal.get("regime_proxy")),
+                    "regime_confirmations":signal.get("regime_confirmations"),
+                    "breadth_pct":signal.get("breadth_pct"),
+                    "india_vix":signal.get("india_vix"),
+                    "tod_rvol":signal.get("tod_rvol"),
+                    "liquidity_score":signal.get("liquidity_score"),
+                    "adr_score":signal.get("adr_score"),
+                    "candidate_composite_score":signal.get("candidate_composite_score"),
+                    "signal_reason":signal.get("signal_reason"),
+                    "indicator_validation":signal.get("indicator_validation"),
+                    "decision_validation":signal.get("decision_validation"),
+                },
                 "simultaneous_signal_rank":signal.get("simultaneous_signal_rank"),
                 "candidate_composite_score":signal.get("candidate_composite_score"),
                 "tod_rvol":signal.get("tod_rvol"),
@@ -827,6 +849,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         open_trades.remove(position)
     wins=sum(1 for x in closed if dec(x["net_pnl"])>0)
     losses=sum(1 for x in closed if dec(x["net_pnl"])<0)
+    breakeven_trades=sum(1 for x in closed if dec(x["net_pnl"])==0)
+    exit_reason_breakdown=dict(sorted(
+        (reason,sum(1 for trade in closed if str(trade.get("exit_reason") or "UNKNOWN")==reason))
+        for reason in {str(trade.get("exit_reason") or "UNKNOWN") for trade in closed}
+    ))
     gross_profit=sum((dec(x["net_pnl"]) for x in closed if dec(x["net_pnl"])>0),Decimal(0))
     gross_loss=-sum((dec(x["net_pnl"]) for x in closed if dec(x["net_pnl"])<0),Decimal(0))
     peak=dec(starting_equity);max_dd=Decimal(0)
@@ -891,6 +918,47 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         ending_reserved_margin/ending_margin_capacity*Decimal(100)
         if ending_margin_capacity>0 else None
     )
+    unresolved_positions=[]
+    for position in unresolved_overnight:
+        row=dict(position)
+        entry_price=dec(position["entry"])
+        quantity=int(position["qty"])
+        side=position["side"]
+        leverage_factor=dec(position.get("mis_leverage_factor","1"))
+        row["reserved_notional"]=str(entry_price*Decimal(quantity))
+        row["reserved_margin"]=str(entry_price*Decimal(quantity)/leverage_factor)
+        mark_value=position.get("mark_price")
+        if mark_value is not None:
+            mark_price=dec(mark_value)
+            mark_gross=(mark_price-entry_price)*quantity*(1 if side=="LONG" else -1)
+            mark_costs,mark_charge_breakdown=_round_trip_cost(
+                entry_price,mark_price,quantity,side,fixed,slippage
+            )
+            row["mark_to_market_gross_pnl"]=str(mark_gross)
+            row["mark_to_market_estimated_exit_costs"]=str(mark_costs)
+            row["mark_to_market_net_pnl"]=str(mark_gross-mark_costs)
+            row["mark_to_market_charge_breakdown"]=mark_charge_breakdown
+            row["mark_status"]="MARKED_TO_LAST_OBSERVED_CLOSE"
+        else:
+            row["mark_to_market_gross_pnl"]=None
+            row["mark_to_market_estimated_exit_costs"]=None
+            row["mark_to_market_net_pnl"]=None
+            row["mark_to_market_charge_breakdown"]=None
+            row["mark_status"]="NO_VERIFIED_MARK"
+        unresolved_positions.append(row)
+    generated_signal_count=sum(1 for signal in signals if signal.get("status")=="SIGNAL")
+    rejected_signal_count=len(rejected_signals)
+    unresolved_position_count=len(unresolved_positions)
+    final_outcome_reconciliation={
+        "generated_signals":generated_signal_count,
+        "entered_signals":entered_signals,
+        "rejected_signals":rejected_signal_count,
+        "closed_trades":len(closed),
+        "unresolved_positions":unresolved_position_count,
+        "signals_without_disposition":max(0,generated_signal_count-entered_signals-rejected_signal_count),
+        "signal_disposition_delta":generated_signal_count-entered_signals-rejected_signal_count,
+        "entered_positions_without_terminal_outcome":entered_signals-len(closed)-unresolved_position_count,
+    }
     excursion_fields=("mfe_r","mae_r","realised_r","profit_given_back_r")
     excursion_summary={}
     for field in excursion_fields:
@@ -913,6 +981,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
           if ending_margin_utilization_pct is not None else None
       ),
       "closed_trades":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
+      "wins":wins,"losses":losses,"breakeven_trades":breakeven_trades,
+      "exit_reason_breakdown":exit_reason_breakdown,
+      "unresolved_position_count":unresolved_position_count,
+      "unresolved_positions":unresolved_positions,
+      "final_outcome_reconciliation":final_outcome_reconciliation,
       "gross_pnl_total":str(gross_pnl_total),
       "total_estimated_costs":str(total_estimated_costs),
       "total_execution_slippage_cost":str(total_execution_slippage_cost),
@@ -922,7 +995,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "total_charges":str(total_estimated_costs),
       "net_pnl_total":str(gross_pnl_total-total_estimated_costs),
       "charge_breakdown_totals":charge_breakdown_totals,
-      "unresolved_overnight":unresolved_overnight,"rejected_signals":rejected_signals,"wins":wins,"losses":losses,
+      "unresolved_overnight":unresolved_overnight,"rejected_signals":rejected_signals,
       "win_rate_pct":str(Decimal(wins)/len(closed)*100 if closed else Decimal(0)),
       "profit_factor":str(gross_profit/gross_loss if gross_loss else Decimal("Infinity") if gross_profit else Decimal(0)),
       "average_win_net":str(avg_win),"average_loss_net":str(avg_loss),
