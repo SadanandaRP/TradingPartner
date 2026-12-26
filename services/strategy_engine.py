@@ -284,13 +284,14 @@ def confirmed_intraday_structure(candles_5m, candles_15m, *, five_minute_lookbac
 
 
 def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,session_range_consumed,spread_pct=None,*,session_consumed_override=None,adr_boundary_override=None):
-    """Calculate conservative runway after consumed session range and executable spread."""
+    """Calculate structural stop and runway after session-range exhaustion and execution buffer."""
     e,a=dec(entry),dec(atr14);ts=dec(tick)
     if a<=0 or ts<=0:return None,"STOP_DISTANCE_INPUT_INVALID"
     if side not in {"LONG","SHORT"}:return None,"INVALID_SETUP_DIRECTION"
     consumed=dec(session_range_consumed if session_consumed_override is None else session_consumed_override)
     spread=D(0) if spread_pct is None else dec(spread_pct)
-    if consumed<0 or spread<0:return None,"RUNWAY_CONSUMPTION_OR_SPREAD_INVALID"
+    adr=D(adr_abs)
+    if consumed<0 or spread<0 or adr<=0:return None,"RUNWAY_CONSUMPTION_OR_SPREAD_INVALID"
     raw=dec(pullback["low"])-D("0.5")*a if side=="LONG" else dec(pullback["high"])+D("0.5")*a
     mode=ROUND_FLOOR if side=="LONG" else ROUND_CEILING
     sl=(raw/ts).to_integral_value(rounding=mode)*ts
@@ -311,12 +312,18 @@ def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,
     levels=[dec(x) for x in obstacles]
     obstacle_buffer=max(ts,e*spread/D(100))
     forward=[max(D(0),x-e-obstacle_buffer) for x in levels if x>e] if side=="LONG" else [max(D(0),e-x-obstacle_buffer) for x in levels if x<e]
-    adr_capacity=D("0.85")*dec(adr_abs)
-    if adr_boundary_override is not None:
+    adr_capacity=D("0.85")*adr
+    adr_budget_exhausted=consumed>=adr_capacity
+    if adr_budget_exhausted:
+        adr_runway=D(0)
+    elif adr_boundary_override is not None:
         boundary=dec(adr_boundary_override)
         adr_runway=max(D(0),boundary-e) if side=="LONG" else max(D(0),e-boundary)
     else:
         adr_runway=max(D(0),adr_capacity-consumed)
+    # Apply the same conservative spread/tick buffer to the ADR boundary as
+    # to structural obstacles; do not count an unexecutable boundary touch.
+    adr_runway=max(D(0),adr_runway-obstacle_buffer)
     runway=min(min(forward),adr_runway) if forward else adr_runway
     if runway<=0 or runway/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
     # The signal target is the maximum conservatively available runway; 2R is
@@ -326,6 +333,7 @@ def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,
     if abs(target-e)/one_r<D("2.0"):return None,"MINIMUM_2R_RUNWAY_NOT_AVAILABLE"
     return {"stop":sl,"one_r":one_r,"runway":runway,"r_available":runway/one_r,
             "target":target,"adr_capacity":adr_capacity,"adr_runway":adr_runway,
+            "adr_budget_exhausted":adr_budget_exhausted,
             "obstacle_buffer":obstacle_buffer,
             "nearest_buffered_obstacle_distance":min(forward) if forward else None},None
 
@@ -896,7 +904,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     "obstacles":[str(x) for x in obstacles],
                     "intraday_obstacle_evidence":list(obstacle_evidence or []),
                     "travel_basis":"DIRECTIONAL_FROM_SESSION_OPEN_DIAGNOSTIC_ONLY",
-                    "adr_basis":"14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_PROJECTED_FROM_SESSION_OPEN_TO_DIRECTIONAL_BOUNDARY",
+                    "adr_basis":"14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_AS_TOTAL_SESSION_RANGE_BUDGET",
                     "obstacle_buffer_basis":"MAX_ONE_TICK_OR_OBSERVED_FULL_SPREAD",
                 }})
         diagnostics["window_records"].append(window_record)
