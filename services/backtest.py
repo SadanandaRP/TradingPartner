@@ -208,15 +208,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         if peak_drawdown_active and not peak_drawdown_was_active:
             peak_drawdown_halt_timestamps.append(timestamp)
         peak_drawdown_was_active = peak_drawdown_active
-        weekly_realized = sum((
-            dec(trade.get("net_pnl", 0))
-            for trade in closed
-            if trade.get("exit_timestamp") is not None
-            and datetime.fromtimestamp(int(trade["exit_timestamp"]), timezone.utc).astimezone(IST).date().isocalendar()[:2]
-                == (iso_week.year, iso_week.week)
-        ), Decimal(0))
-        weekly_net = weekly_realized + account_unrealized
+        # Weekly P&L is the change in marked account equity since the
+        # first observed bar of this ISO week. This includes realised exits
+        # and changes in open-position marks without re-counting any unrealised
+        # P&L that was already embedded in the weekly starting baseline.
         week_start_equity = weekly_start_equity[week_key]
+        weekly_net = account_marked_equity - week_start_equity
         weekly_loss_pct = (
             max(Decimal(0), -weekly_net)/week_start_equity*Decimal(100)
             if week_start_equity > 0 else Decimal(0)
