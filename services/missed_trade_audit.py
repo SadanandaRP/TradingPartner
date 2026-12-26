@@ -123,9 +123,27 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
                              if epoch_ist_date(x["timestamp"]) <= local_day})
     if not available_days:
         raise ValueError("NO_COMPLETED_NSE_SESSION_5M_CANDLES_IN_HISTORY")
-    # The audit is explicitly scoped to this latest available session. The
-    # returned session_date makes the weekend/holiday fallback visible.
-    target_day = available_days[-1]
+    non_trading_day = local_day.weekday() >= 5
+    if not non_trading_day:
+        try:
+            from services.exchange_calendar import load_nse_holidays
+            calendar = load_nse_holidays()
+            non_trading_day = bool(
+                calendar.get("available")
+                and local_day.isoformat() in {str(day) for day in calendar.get("holidays", [])}
+            )
+        except Exception:
+            # Without a verified holiday calendar, do not silently substitute
+            # an earlier session on an ordinary weekday.
+            non_trading_day = False
+    if local_day in available_days:
+        target_day = local_day
+    elif non_trading_day:
+        # Weekend/verified exchange holiday: audit the latest supplied
+        # completed NSE session and expose its date in each symbol result.
+        target_day = available_days[-1]
+    else:
+        raise ValueError("NO_CURRENT_SESSION_5M_CANDLES")
     daily = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
     if len(daily) < 20:
         raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
