@@ -36,22 +36,91 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
     for row in trades:
         if "timestamp" not in row:raise ValueError("Every trade requires a valid timestamp")
         normalized.append((_epoch(row),row))
-    rows=[row for _,row in sorted(normalized,key=lambda item:item[0])]
+    normalized.sort(key=lambda item:item[0])
+    rows=[row for _,row in normalized]
     if len(rows)<60:return {"status":"INSUFFICIENT_SAMPLE","trades":len(rows),"minimum_required":60}
-    holdout_n=max(30,int(len(rows)*fraction))
-    if holdout_n>=len(rows):return {"status":"INSUFFICIENT_DEVELOPMENT_SAMPLE","trades":len(rows)}
-    development=rows[:-holdout_n];holdout=rows[-holdout_n:]
-    if len(development)<folds*30:return {"status":"INSUFFICIENT_DEVELOPMENT_SAMPLE","trades":len(rows)}
-    fold_size=len(development)//folds;results=[]
-    for i in range(folds):
-        start=i*fold_size;end=(i+1)*fold_size if i<folds-1 else len(development)
-        sample=development[min(end,start+embargo_trades):end]
+
+    # Trades exited on the same 5m bar share one information timestamp.
+    # Keep each timestamp group wholly on one side of every fold/holdout
+    # boundary; splitting tied trades by row count creates artificial
+    # train/validation overlap at the same market observation.
+    timestamp_groups=[]
+    for timestamp,row in normalized:
+        if not timestamp_groups or timestamp_groups[-1][0] != timestamp:
+            timestamp_groups.append((timestamp,[]))
+        timestamp_groups[-1][1].append(row)
+
+    holdout_target=max(30,int(len(rows)*fraction))
+    holdout_group_start=len(timestamp_groups)
+    holdout_count=0
+    while holdout_group_start>0 and holdout_count<holdout_target:
+        holdout_group_start-=1
+        holdout_count+=len(timestamp_groups[holdout_group_start][1])
+    development_groups=timestamp_groups[:holdout_group_start]
+    holdout_groups=timestamp_groups[holdout_group_start:]
+    development=[row for _,group in development_groups for row in group]
+    holdout=[row for _,group in holdout_groups for row in group]
+    if len(development)<folds*30 or len(holdout)<30:
+        return {"status":"INSUFFICIENT_DEVELOPMENT_SAMPLE","trades":len(rows),
+                "development_trades":len(development),"holdout_trades":len(holdout)}
+    if len(development_groups)<folds:
+        return {"status":"INSUFFICIENT_CHRONOLOGICAL_GROUPS","trades":len(rows),
+                "unique_timestamps":len(timestamp_groups),"folds_required":folds}
+
+    # Divide contiguous timestamp groups into approximately equal trade-count
+    # folds without ever cutting through a tied timestamp.
+    fold_groups=[]
+    remaining_groups=list(development_groups)
+    remaining_trades=len(development)
+    for fold_index in range(folds):
+        folds_left=folds-fold_index
+        if folds_left==1:
+            selected=remaining_groups
+        else:
+            target=max(1,remaining_trades//folds_left)
+            selected=[]
+            selected_count=0
+            max_take=len(remaining_groups)-(folds_left-1)
+            for group in remaining_groups[:max_take]:
+                selected.append(group)
+                selected_count+=len(group[1])
+                if selected_count>=target:
+                    break
+        if not selected:
+            return {"status":"INSUFFICIENT_CHRONOLOGICAL_GROUPS","trades":len(rows),
+                    "unique_timestamps":len(timestamp_groups),"folds_required":folds}
+        fold_groups.append(selected)
+        selected_ids=len(selected)
+        selected_trades=sum(len(group[1]) for group in selected)
+        remaining_groups=remaining_groups[selected_ids:]
+        remaining_trades-=selected_trades
+
+    results=[]
+    for i,groups in enumerate(fold_groups):
+        # Embargo whole prior timestamp groups, never a subset of trades that
+        # share the same timestamp.
+        skipped_groups=[]
+        skipped_trades=0
+        while groups and skipped_trades<embargo_trades:
+            skipped=groups.pop(0)
+            skipped_groups.append(skipped)
+            skipped_trades+=len(skipped[1])
+        sample=[row for _,group in groups for row in group]
+        if len(sample)<30:
+            return {"status":"INSUFFICIENT_FOLD_SAMPLE","trades":len(rows),
+                    "fold":i+1,"validation_trades":len(sample),"minimum_required":30}
+        fold_rows=[row for _,group in fold_groups[i] for row in group]
         metrics=validate_outcomes([x["r_multiple"] for x in sample],bootstrap_samples=500)
-        results.append({"fold":i+1,"development_start":_date(development[start]),
-          "validation_end":_date(development[end-1]),"embargo_trades":embargo_trades,
+        results.append({"fold":i+1,"development_start":_date(fold_rows[0]),
+          "validation_end":_date(fold_rows[-1]),"embargo_trades_requested":embargo_trades,
+          "embargo_trades_applied":skipped_trades,
+          "embargo_timestamp_groups":len(skipped_groups),"validation_trades":len(sample),
           "metrics":metrics})
     locked=validate_outcomes([x["r_multiple"] for x in holdout],bootstrap_samples=1000)
     return {"status":"CHRONOLOGICAL_RESEARCH_ONLY","total_trades":len(rows),
       "development_trades":len(development),"locked_holdout_trades":len(holdout),
+      "development_timestamp_groups":len(development_groups),
+      "holdout_timestamp_groups":len(holdout_groups),
+      "same_timestamp_groups_kept_intact":True,
       "folds":results,"locked_holdout":locked,
-      "warning":"Chronological slices only; timestamps are normalized to UTC and reported in IST. This does not purge overlapping labels, tune parameters, prove stationarity or satisfy independent release evidence."}
+      "warning":"Chronological timestamp-group slices only; trades sharing an exit timestamp remain together. This does not purge overlapping labels, tune parameters, prove stationarity or satisfy independent release evidence."}
