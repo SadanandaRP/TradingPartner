@@ -1534,6 +1534,13 @@ td{color:#b8c4ce}
 .historical-chart-exit{stroke:#df7b85;stroke-width:1.4;stroke-dasharray:3 4}
 @media(max-width:760px){.historical-trade-evidence-grid{grid-template-columns:1fr}.historical-final-summary{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
+/* Historical replay period selection and profitability scorecard. */
+.historical-run-controls{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.historical-run-controls label{color:var(--muted);font:9px var(--mono);letter-spacing:.06em}
+.historical-run-controls select{min-height:34px;min-width:112px;padding:6px 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface2);color:var(--text);font:11px var(--mono)}
+.historical-run-controls select:disabled{opacity:.55;cursor:not-allowed}
+#historical-period-summary{margin:8px 0 12px}
+@media(max-width:760px){.historical-run-controls{width:100%;justify-content:flex-start}.historical-run-controls button{flex:1}}
 /* Historical replay profitability and risk scorecard. */
 .historical-profitability-scorecard{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0 18px}
 .historical-profitability-scorecard .historical-outcome-card{min-width:0}

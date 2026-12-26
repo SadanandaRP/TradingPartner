@@ -1962,10 +1962,28 @@ function renderHistorical(payload){
  set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??'—'));
  set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
  const runStatus=String(payload?.status||'').toUpperCase();
+ const replayCoverage=payload?.result?.history_coverage||payload?.history_coverage||{};
+ const replayPeriod=payload?.result?.replay_period||{};
+ const periodKey=String(replayPeriod.key||replayCoverage.requested_period||payload?.requested_period||'1M').toUpperCase();
+ const periodLabel=replayPeriod.label||({'1M':'1 month','3M':'3 months','6M':'6 months','1Y':'1 year'}[periodKey]||periodKey);
+ const periodStart=replayPeriod.start_date||replayCoverage.requested_period_start;
+ const periodEnd=replayPeriod.end_date||replayCoverage.requested_period_end;
+ const periodCoverageText=[
+  periodLabel+(periodStart&&periodEnd?' · '+periodStart+' → '+periodEnd:''),
+  replayCoverage.intraday_5m_symbols_replay_eligible!==undefined
+   ?'5m symbols '+replayCoverage.intraday_5m_symbols_replay_eligible+'/'+(replayCoverage.symbols_expected??'—'):'5m coverage pending',
+  replayCoverage.daily_history_coverage_status
+   ?'daily history '+String(replayCoverage.daily_history_coverage_status).replaceAll('_',' '):'daily coverage pending',
+  replayCoverage.intraday_5m_coverage_status
+   ?'intraday '+String(replayCoverage.intraday_5m_coverage_status).replaceAll('_',' '):''
+ ].filter(Boolean).join(' · ');
+ set('historical-period-summary',periodCoverageText);
+ const periodSelect=$('historical-period');
+ if(periodSelect)periodSelect.disabled=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(runStatus);
  const failedStage=payload?.failed_stage||'UNKNOWN';
  set('historical-detail',runStatus==='ERROR'?(payload?.detail||('Failed during '+String(failedStage).replaceAll('_',' ').toLowerCase()+': '+(payload?.last_error||'No exception detail was recorded.'))):(payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.'));
  const bar=$('historical-progress-bar');if(bar){bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
- const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.historical_validation_allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Validation running…':windowBlocked?'Research unavailable':'Run historical validation ↗';historicalButton.title=windowBlocked?'The research service is currently unavailable.':'';}
+ const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.historical_validation_allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Replay running…':windowBlocked?'Research unavailable':'Run historical replay ↗';historicalButton.title=windowBlocked?'The research service is currently unavailable.':'';}
  const result=payload?.result;
  if(!result){
   stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
@@ -2365,9 +2383,10 @@ async function refreshHistorical(){
 const historicalButton=$('run-historical-validation');
 if(historicalButton)historicalButton.addEventListener('click',async()=>{
  historicalButton.disabled=true;
- try{const response=await api('/api/strategy/historical-validation/run',{method:'POST'},12000);toast(response.message||'Historical validation queued.');await refreshHistorical();}
+ const selectedPeriod=$('historical-period')?.value||'1M';
+ try{const response=await api('/api/strategy/historical-validation/run?period='+encodeURIComponent(selectedPeriod),{method:'POST'},12000);toast(response.message||selectedPeriod+' historical replay queued.');await refreshHistorical();}
  catch(error){toast('Unable to start historical validation: '+error.message);}
- finally{try{await refreshHistorical();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.historical?.status||'').toUpperCase());const blocked=state.historical?.research_scheduler?.market_window?.historical_validation_allowed===false;historicalButton.disabled=active||blocked;historicalButton.textContent=active?'Validation running…':blocked?'Research unavailable':'Run historical validation ↗';}
+ finally{try{await refreshHistorical();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.historical?.status||'').toUpperCase());const blocked=state.historical?.research_scheduler?.market_window?.historical_validation_allowed===false;const periodSelect=$('historical-period');if(periodSelect)periodSelect.disabled=active;historicalButton.disabled=active||blocked;historicalButton.textContent=active?'Replay running…':blocked?'Research unavailable':'Run historical replay ↗';}
 });
 let positionRefreshBusy=false,positionRefreshGeneration=0;
 async function refreshPositionSnapshot(){

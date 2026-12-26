@@ -1,6 +1,7 @@
 """Quota-paced, research-only historical strategy validation worker."""
 import threading
 import time
+from calendar import monthrange
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -16,8 +17,9 @@ from services.backtest import simulate_trades
 from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
-    HISTORY_REQUEST_CALENDAR_DAYS, DAILY_HISTORY_PROVIDER_DAYS,
-    INTRADAY_HISTORY_PROVIDER_DAYS, EVALUATION_SESSION_COUNT, REQUIRED_PRIOR_DAILY_SESSIONS,
+    DEFAULT_HISTORICAL_REPLAY_PERIOD, HISTORICAL_REPLAY_PERIOD_MONTHS,
+    DAILY_HISTORY_WARMUP_CALENDAR_DAYS, FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
+    FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS, EVALUATION_SESSION_COUNT, REQUIRED_PRIOR_DAILY_SESSIONS,
     COVERAGE_GAP_SAMPLE_LIMIT, FIFTEEN_MINUTE_INTERVAL_SECONDS,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
     MINIMUM_OUTCOME_SAMPLE_TRADES, OUTCOME_BOOTSTRAP_SAMPLES,
@@ -41,7 +43,8 @@ _STATE = {
     "status": "IDLE", "progress": 0, "stage": "NOT_STARTED",
     "started_at": None, "completed_at": None, "symbols_loaded": 0,
     "symbols_expected": len(WATCHLIST), "last_error": None,
-    "result": None, "entry_authorized": False, "live_orders_enabled": False,
+    "result": None, "requested_period": DEFAULT_HISTORICAL_REPLAY_PERIOD,
+    "entry_authorized": False, "live_orders_enabled": False,
 }
 
 
@@ -280,6 +283,171 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
     }
 
 
+def _period_start_date(end_date, period):
+    """Return the calendar-month start for a supported replay period."""
+    months = HISTORICAL_REPLAY_PERIOD_MONTHS.get(str(period).upper())
+    if months is None:
+        raise ValueError("UNSUPPORTED_HISTORICAL_REPLAY_PERIOD")
+    month_index = end_date.year * 12 + (end_date.month - 1) - months
+    year, zero_based_month = divmod(month_index, 12)
+    month = zero_based_month + 1
+    return end_date.replace(
+        year=year, month=month,
+        day=min(end_date.day, monthrange(year, month)[1]),
+    )
+
+
+def _daily_coverage(rows, *, start_date, end_date, holidays, as_of_date,
+                    special_sessions=None):
+    """Require one daily candle for every expected NSE session in a replay range."""
+    from services.exchange_calendar import nse_session_schedule
+    observed = {}
+    duplicate_days = set()
+    invalid_rows = 0
+    for row in rows or []:
+        try:
+            stamp = int(row["timestamp"])
+            day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(IST).date()
+            if day < start_date or day > end_date or day >= as_of_date:
+                continue
+            if day in observed:
+                duplicate_days.add(day)
+            observed[day] = stamp
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):
+            invalid_rows += 1
+    expected = []
+    day = start_date
+    while day <= end_date and day < as_of_date:
+        if nse_session_schedule(day, holidays, special_sessions):
+            expected.append(day)
+        day += timedelta(days=1)
+    expected_set = set(expected)
+    observed_set = set(observed)
+    missing = sorted(expected_set - observed_set)
+    unexpected = sorted(observed_set - expected_set)
+    complete = not missing and not unexpected and not duplicate_days and not invalid_rows
+    return {
+        "status": "COMPLETE" if complete else "PARTIAL",
+        "expected_sessions": len(expected),
+        "observed_sessions": len(observed_set),
+        "missing_sessions": len(missing),
+        "duplicate_sessions": len(duplicate_days),
+        "unexpected_sessions": len(unexpected),
+        "invalid_rows": invalid_rows,
+        "missing_date_samples": [item.isoformat() for item in missing[:COVERAGE_GAP_SAMPLE_LIMIT]],
+        "policy": "EXACT_NSE_SESSION_DAILY_COVERAGE_NO_SYNTHETIC_ROWS",
+    }
+
+
+def _fetch_history_range(symbol, resolution, *, start_date, end_date,
+                         max_request_calendar_days, now, holidays, special_sessions=None):
+    """Fetch a requested range in provider-safe chunks and preserve exact coverage."""
+    rows = []
+    chunk_diagnostics = []
+    chunk_errors = []
+    cursor_end = end_date
+    local_today = now.astimezone(IST).date()
+    while cursor_end >= start_date:
+        chunk_start = max(
+            start_date,
+            cursor_end - timedelta(days=max_request_calendar_days),
+        )
+        span_days = (cursor_end - chunk_start).days
+        # fetch_history expresses the provider date span as days*2. Keep each
+        # request below FYERS' documented limit and trim its extra edge day.
+        request_days = max(1, (span_days + 1) // 2)
+        cache_validator = None
+        if resolution == "5":
+            def cache_validator(cached, _start=chunk_start, _end=cursor_end):
+                try:
+                    completed = [
+                        item for item in cached
+                        if candle_is_complete(
+                            item["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now
+                        )
+                    ]
+                    completed = [
+                        item for item in completed
+                        if _start <= datetime.fromtimestamp(
+                            int(item["timestamp"]), timezone.utc
+                        ).astimezone(IST).date() <= _end
+                    ]
+                    filtered, filter_info = filter_nse_session_candles(
+                        {symbol: completed}, holidays, special_sessions
+                    )
+                    invalid = (
+                        (filter_info.get("invalid_by_symbol") or {}).get(symbol, 0)
+                        or (filter_info.get("misaligned_by_symbol") or {}).get(symbol, 0)
+                    )
+                    return (
+                        not invalid
+                        and _five_minute_coverage(
+                            filtered.get(symbol, []), start_date=_start, end_date=_end,
+                            holidays=holidays, now=now,
+                            special_sessions=special_sessions,
+                        )["status"] == "COMPLETE"
+                    )
+                except Exception:
+                    return False
+        try:
+            fetched = fetch_history(
+                symbol, resolution, request_days, end_date=cursor_end,
+                use_cache=True, budget_wait_seconds=65,
+                cache_validator=cache_validator,
+                cancel_check=_check_research_window,
+            )
+            diagnostic = history_diagnostics(
+                symbol, resolution, request_days, end_date=cursor_end
+            )
+            chunk_diagnostics.append({
+                "start_date": chunk_start.isoformat(),
+                "end_date": cursor_end.isoformat(),
+                "request_days_argument": request_days,
+                **diagnostic,
+            })
+            for item in fetched:
+                try:
+                    item_day = datetime.fromtimestamp(
+                        int(item["timestamp"]), timezone.utc
+                    ).astimezone(IST).date()
+                    if not chunk_start <= item_day <= cursor_end:
+                        continue
+                    if resolution == "D" and item_day >= local_today:
+                        continue
+                    rows.append(item)
+                except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                    rows.append(item)
+        except MarketDataUnavailable as exc:
+            chunk_errors.append({
+                "start_date": chunk_start.isoformat(),
+                "end_date": cursor_end.isoformat(),
+                "error": str(exc)[:240],
+            })
+            # Stop older chunks after a provider failure. Final coverage checks
+            # quarantine the series instead of silently accepting a short range.
+            break
+        cursor_end = chunk_start - timedelta(days=1)
+    rows.sort(key=lambda item: int(item.get("timestamp", 0)))
+    known_duplicates = [
+        item.get("duplicate_rows_collapsed")
+        for item in chunk_diagnostics
+        if isinstance(item.get("duplicate_rows_collapsed"), int)
+    ]
+    diagnostics = {
+        "source": "CHUNKED_HISTORY" if len(chunk_diagnostics) > 1 else (
+            chunk_diagnostics[0].get("source", "UNKNOWN") if chunk_diagnostics else "NO_CHUNK_RETURNED"
+        ),
+        "chunks_requested": len(chunk_diagnostics) + len(chunk_errors),
+        "chunks_completed": len(chunk_diagnostics),
+        "chunk_details": chunk_diagnostics,
+        "chunk_errors": chunk_errors,
+        "duplicate_rows_collapsed": (
+            sum(known_duplicates) if len(known_duplicates) == len(chunk_diagnostics) else None
+        ),
+    }
+    return rows, diagnostics, chunk_errors
+
+
 class _ResearchWindowClosed(Exception):
     """Legacy control-flow sentinel retained for compatibility; no market gate raises it."""
     pass
@@ -296,12 +464,20 @@ def _check_research_window():
         raise _ResearchWindowClosed("APPLICATION_SHUTDOWN")
 
 
-def _run():
-    _update(status="RUNNING", stage="STARTING", progress=1,
-            detail="Preparing verified FYERS history and instrument metadata")
+def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
+    period = str(period or DEFAULT_HISTORICAL_REPLAY_PERIOD).upper()
+    if period not in HISTORICAL_REPLAY_PERIOD_MONTHS:
+        raise ValueError("UNSUPPORTED_HISTORICAL_REPLAY_PERIOD")
+    _update(status="RUNNING", stage="STARTING", progress=1, requested_period=period,
+            detail=f"Preparing {period} historical replay and verified FYERS history")
     try:
         now = datetime.now(timezone.utc)
         local_date = now.astimezone(IST).date()
+        history_start_date = _period_start_date(local_date, period)
+        daily_history_start_date = history_start_date - timedelta(
+            days=DAILY_HISTORY_WARMUP_CALENDAR_DAYS
+        )
+        requested_calendar_days = (local_date - history_start_date).days
         _check_research_window()
         master = load_instrument_tick_sizes()
         if not master.get("valid"):
@@ -313,6 +489,7 @@ def _run():
         nse_special_sessions = calendar.get("special_sessions") or {}
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
+        daily_coverage_by_symbol = {}
         history_failures = {"daily": {}, "intraday_5m": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}}
         history_integrity = {"daily": {}, "intraday_5m": {}, "index_daily": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}}
         expected = len(symbols) * 2 + 3
@@ -326,15 +503,14 @@ def _run():
             _update(stage="DAILY_HISTORY", progress=int(completed_requests / expected * 70),
                     detail=f"Loading completed daily history for {symbol}")
             try:
-                rows = fetch_history(
-                    symbol, "D", DAILY_HISTORY_PROVIDER_DAYS, use_cache=True, budget_wait_seconds=65,
-                    cache_validator=lambda cached: _daily_history_is_ready(
-                        _completed_nse_daily_rows(cached, as_of_date=local_date, holidays=nse_holidays, special_sessions=nse_special_sessions),
-                        as_of_date=local_date, holidays=nse_holidays,
-                        special_sessions=nse_special_sessions),
-                    cancel_check=_check_research_window,
+                rows, range_diagnostics, range_errors = _fetch_history_range(
+                    symbol, "D", start_date=daily_history_start_date, end_date=local_date,
+                    max_request_calendar_days=FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
+                    now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
                 )
-                history_integrity["daily"][symbol] = history_diagnostics(symbol, "D", DAILY_HISTORY_PROVIDER_DAYS)
+                history_integrity["daily"][symbol] = range_diagnostics
+                if range_errors:
+                    history_failures["daily"][symbol] = "DAILY_HISTORY_CHUNK_FAILURE: " + str(range_errors[:2])[:240]
                 raw_daily_integrity = validate_candles(rows)
                 history_integrity["daily"][symbol]["ohlcv_validation"] = raw_daily_integrity
                 if not raw_daily_integrity["valid"]:
@@ -349,6 +525,25 @@ def _run():
                         special_sessions=nse_special_sessions
                     )
                     daily_integrity = validate_candles(daily_by_symbol[symbol])
+                    period_daily_coverage = _daily_coverage(
+                        daily_by_symbol[symbol], start_date=history_start_date,
+                        end_date=local_date - timedelta(days=1), holidays=nse_holidays,
+                        as_of_date=local_date, special_sessions=nse_special_sessions,
+                    )
+                    prior_daily_rows = [
+                        item for item in daily_by_symbol[symbol]
+                        if datetime.fromtimestamp(
+                            int(item["timestamp"]), timezone.utc
+                        ).astimezone(IST).date() < history_start_date
+                    ]
+                    prior_daily_ready = _daily_history_is_ready(
+                        prior_daily_rows, as_of_date=history_start_date,
+                        holidays=nse_holidays, special_sessions=nse_special_sessions,
+                    )
+                    daily_coverage_by_symbol[symbol] = {
+                        **period_daily_coverage,
+                        "prior_warmup_sessions_ready": prior_daily_ready,
+                    }
                     if not daily_by_symbol[symbol]:
                         history_failures["daily"][symbol] = (
                             "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
@@ -358,13 +553,13 @@ def _run():
                             "INVALID_DAILY_OHLCV_HISTORY: "
                             + str(daily_integrity.get("errors") or [])[:240]
                         )
-                        # Invalid daily rows must not contribute to historical
-                        # breadth, ADR, relative strength, or signal context.
                         daily_by_symbol[symbol] = []
-                    elif not _daily_history_is_ready(daily_by_symbol[symbol],
-                                                      as_of_date=local_date, holidays=nse_holidays,
-                                                      special_sessions=nse_special_sessions):
-                        history_failures["daily"][symbol] = "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
+                    elif period_daily_coverage["status"] != "COMPLETE" or not prior_daily_ready:
+                        history_failures["daily"][symbol] = (
+                            "INCOMPLETE_DAILY_REPLAY_CONTEXT: "
+                            + str(daily_coverage_by_symbol[symbol])[:240]
+                        )
+                        daily_by_symbol[symbol] = []
             except MarketDataUnavailable as exc:
                 history_failures["daily"][symbol] = str(exc)[:240]
                 daily_by_symbol[symbol] = []
@@ -388,21 +583,16 @@ def _run():
                 # Reuse validated same-day disk/memory history cache. Forcing a REST
                 # download bypassed both caches and queued unnecessary per-symbol REST requests
                 # behind the shared FYERS quota limiter.
-                history_start = local_date - timedelta(days=HISTORY_REQUEST_CALENDAR_DAYS)
-                def intraday_cache_is_complete(cached):
-                    completed = [x for x in cached if candle_is_complete(x["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)]
-                    filtered, _ = filter_nse_session_candles({symbol: completed}, nse_holidays, nse_special_sessions)
-                    return _five_minute_coverage(
-                        filtered.get(symbol, []), start_date=history_start,
-                        end_date=local_date, holidays=nse_holidays, now=now,
-                        special_sessions=nse_special_sessions,
-                    )["status"] == "COMPLETE"
-                rows = fetch_history(
-                    symbol, "5", INTRADAY_HISTORY_PROVIDER_DAYS, use_cache=True, budget_wait_seconds=65,
-                    cache_validator=intraday_cache_is_complete,
-                    cancel_check=_check_research_window,
+                rows, range_diagnostics, range_errors = _fetch_history_range(
+                    symbol, "5", start_date=history_start_date, end_date=local_date,
+                    max_request_calendar_days=FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
+                    now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
                 )
-                history_integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", INTRADAY_HISTORY_PROVIDER_DAYS)
+                history_integrity["intraday_5m"][symbol] = range_diagnostics
+                if range_errors:
+                    history_failures["intraday_5m"][symbol] = (
+                        "INTRADAY_5M_HISTORY_CHUNK_FAILURE: " + str(range_errors[:2])[:240]
+                    )
                 raw_intraday_integrity = validate_candles(rows)
                 history_integrity["intraday_5m"][symbol]["ohlcv_validation"] = raw_intraday_integrity
                 if not raw_intraday_integrity["valid"]:
@@ -465,8 +655,6 @@ def _run():
                 )
                 candles_by_symbol[symbol] = []
         intraday_symbols_with_data = sum(bool(rows) for rows in candles_by_symbol.values())
-        # fetch_history(days=36) requests a 72-calendar-day provider range.
-        history_start_date = local_date - timedelta(days=HISTORY_REQUEST_CALENDAR_DAYS)
         intraday_5m_coverage = {
             symbol: _five_minute_coverage(
                 candles_by_symbol.get(symbol, []),
@@ -509,13 +697,29 @@ def _run():
             universe=symbols,
             history_coverage={
                 "symbols_expected": len(symbols),
-                "daily_symbols_loaded": sum(_daily_history_is_ready(
-                    value, as_of_date=local_date, holidays=nse_holidays,
-                    special_sessions=nse_special_sessions
-                ) for value in daily_by_symbol.values()),
+                "daily_symbols_loaded": sum(
+                    daily_coverage_by_symbol.get(symbol, {}).get("status") == "COMPLETE"
+                    and daily_coverage_by_symbol.get(symbol, {}).get("prior_warmup_sessions_ready", False)
+                    and symbol not in history_failures["daily"]
+                    for symbol in symbols
+                ),
                 "intraday_5m_symbols_loaded": intraday_symbols_with_data,
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
-                "history_request_calendar_days": HISTORY_REQUEST_CALENDAR_DAYS,
+                "requested_period": period,
+                "requested_period_start": history_start_date.isoformat(),
+                "requested_period_end": local_date.isoformat(),
+                "requested_calendar_days": requested_calendar_days,
+                "daily_warmup_start": daily_history_start_date.isoformat(),
+                "daily_history_coverage_status": "COMPLETE" if not history_failures["daily"] else "PARTIAL",
+                "daily_history_coverage_by_symbol": daily_coverage_by_symbol,
+                "daily_warmup_sessions_required": REQUIRED_PRIOR_DAILY_SESSIONS,
+                "provider_chunk_policy": {
+                    "intraday_max_calendar_day_span": FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
+                    "daily_max_calendar_day_span": FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
+                    "intraday_resolution": "5m",
+                    "no_synthetic_candle_fill": True,
+                },
+                "history_request_calendar_days": requested_calendar_days,
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
                 "intraday_5m_coverage_end": local_date.isoformat(),
                 "evaluation_session_days": len(evaluation_sessions),
@@ -535,18 +739,16 @@ def _run():
                         f"{candle_session_diagnostics['excluded_non_session_candles']} "
                         "non-session intraday candles"))
         _check_research_window()
-        index_daily_raw = fetch_history(
-            "NSE:NIFTY50-INDEX", "D", DAILY_HISTORY_PROVIDER_DAYS, use_cache=True, budget_wait_seconds=65,
-            cache_validator=lambda cached: _daily_history_is_ready(
-                _completed_nse_daily_rows(cached, as_of_date=local_date, holidays=nse_holidays,
-                    special_sessions=nse_special_sessions),
-                as_of_date=local_date, holidays=nse_holidays,
-                special_sessions=nse_special_sessions),
-            cancel_check=_check_research_window,
+        index_daily_raw, index_daily_diagnostics, index_daily_errors = _fetch_history_range(
+            "NSE:NIFTY50-INDEX", "D", start_date=daily_history_start_date,
+            end_date=local_date, max_request_calendar_days=FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
+            now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
         )
-        history_integrity["index_daily"]["NSE:NIFTY50-INDEX"] = history_diagnostics(
-            "NSE:NIFTY50-INDEX", "D", DAILY_HISTORY_PROVIDER_DAYS
-        )
+        history_integrity["index_daily"]["NSE:NIFTY50-INDEX"] = index_daily_diagnostics
+        if index_daily_errors:
+            history_failures["daily"]["NSE:NIFTY50-INDEX"] = (
+                "NIFTY_DAILY_HISTORY_CHUNK_FAILURE: " + str(index_daily_errors[:2])[:240]
+            )
         index_daily_raw_integrity = validate_candles(index_daily_raw)
         history_integrity["index_daily"]["NSE:NIFTY50-INDEX"]["ohlcv_validation"] = index_daily_raw_integrity
         if not index_daily_raw_integrity["valid"]:
@@ -566,9 +768,24 @@ def _run():
                 "INVALID_NIFTY_DAILY_OHLCV_HISTORY: "
                 + str(index_daily_integrity.get("errors") or [])[:300]
             )
-        if not _daily_history_is_ready(index_daily, as_of_date=local_date, holidays=nse_holidays,
-                                      special_sessions=nse_special_sessions):
-            raise RuntimeError("INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_NIFTY_DAILY_HISTORY")
+        index_daily_coverage = _daily_coverage(
+            index_daily, start_date=history_start_date,
+            end_date=local_date - timedelta(days=1), holidays=nse_holidays,
+            as_of_date=local_date, special_sessions=nse_special_sessions,
+        )
+        index_prior_daily_rows = [
+            item for item in index_daily
+            if datetime.fromtimestamp(int(item["timestamp"]), timezone.utc).astimezone(IST).date()
+            < history_start_date
+        ]
+        if (index_daily_coverage["status"] != "COMPLETE"
+                or not _daily_history_is_ready(
+                    index_prior_daily_rows, as_of_date=history_start_date,
+                    holidays=nse_holidays, special_sessions=nse_special_sessions)):
+            raise RuntimeError(
+                "INCOMPLETE_NIFTY_DAILY_REPLAY_CONTEXT: "
+                + str(index_daily_coverage)[:400]
+            )
         completed_requests += 1
         # Historical intraday index and India VIX are required for the same
         # market-regime calculation used by the live scanner. Missing series
@@ -582,14 +799,16 @@ def _run():
         ):
             _check_research_window()
             try:
-                raw_market_rows = fetch_history(
-                    market_symbol, "5", INTRADAY_HISTORY_PROVIDER_DAYS,
-                    use_cache=True, budget_wait_seconds=65,
-                    cancel_check=_check_research_window,
+                raw_market_rows, market_range_diagnostics, market_range_errors = _fetch_history_range(
+                    market_symbol, "5", start_date=history_start_date, end_date=local_date,
+                    max_request_calendar_days=FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
+                    now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
                 )
-                history_integrity[integrity_key][market_symbol] = history_diagnostics(
-                    market_symbol, "5", INTRADAY_HISTORY_PROVIDER_DAYS
-                )
+                history_integrity[integrity_key][market_symbol] = market_range_diagnostics
+                if market_range_errors:
+                    history_failures[failure_key][market_symbol] = (
+                        "MARKET_5M_HISTORY_CHUNK_FAILURE: " + str(market_range_errors[:2])[:240]
+                    )
                 raw_market_integrity = validate_candles(raw_market_rows)
                 history_integrity[integrity_key][market_symbol]["ohlcv_validation"] = raw_market_integrity
                 if not raw_market_integrity["valid"]:
@@ -1066,19 +1285,44 @@ def _run():
                 symbols_expected=len(symbols))
         result = {
             "created_at": datetime.now(timezone.utc).isoformat(),
+            "requested_period": period,
+            "replay_period": {
+                "key": period,
+                "label": {"1M": "1 month", "3M": "3 months", "6M": "6 months", "1Y": "1 year"}[period],
+                "start_date": history_start_date.isoformat(),
+                "end_date": local_date.isoformat(),
+                "requested_calendar_days": requested_calendar_days,
+                "daily_warmup_start": daily_history_start_date.isoformat(),
+            },
             "universe": symbols,
             "intraday_session_filter": candle_session_diagnostics,
             "history_coverage": {
                 "symbols_expected": len(symbols),
-                "daily_symbols_loaded": sum(_daily_history_is_ready(
-                    value, as_of_date=local_date, holidays=nse_holidays,
-                    special_sessions=nse_special_sessions
-                ) for value in daily_by_symbol.values()),
+                "daily_symbols_loaded": sum(
+                    daily_coverage_by_symbol.get(symbol, {}).get("status") == "COMPLETE"
+                    and daily_coverage_by_symbol.get(symbol, {}).get("prior_warmup_sessions_ready", False)
+                    and symbol not in history_failures["daily"]
+                    for symbol in symbols
+                ),
                 "intraday_5m_symbols_loaded": intraday_symbols_with_data,
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
                 "symbols_skipped_by_replay": replay.get("diagnostics", {}).get("symbols_skipped", {}),
                 "daily_required_sessions": REQUIRED_PRIOR_DAILY_SESSIONS,
-                "history_request_calendar_days": HISTORY_REQUEST_CALENDAR_DAYS,
+                "requested_period": period,
+                "requested_period_start": history_start_date.isoformat(),
+                "requested_period_end": local_date.isoformat(),
+                "requested_calendar_days": requested_calendar_days,
+                "daily_warmup_start": daily_history_start_date.isoformat(),
+                "daily_history_coverage_status": "COMPLETE" if not history_failures["daily"] else "PARTIAL",
+                "daily_history_coverage_by_symbol": daily_coverage_by_symbol,
+                "daily_warmup_sessions_required": REQUIRED_PRIOR_DAILY_SESSIONS,
+                "provider_chunk_policy": {
+                    "intraday_max_calendar_day_span": FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
+                    "daily_max_calendar_day_span": FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
+                    "intraday_resolution": "5m",
+                    "no_synthetic_candle_fill": True,
+                },
+                "history_request_calendar_days": requested_calendar_days,
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
                 "intraday_5m_coverage_end": local_date.isoformat(),
                 "nifty_daily_context_status": "COMPLETE",
@@ -1310,16 +1554,37 @@ def _start_now():
     with _LOCK:
         if _THREAD and _THREAD.is_alive():
             return {"status": _STATE["status"], "message": "Historical validation is already active."}
+        period = str(_STATE.get("requested_period") or DEFAULT_HISTORICAL_REPLAY_PERIOD).upper()
+        if period not in HISTORICAL_REPLAY_PERIOD_MONTHS:
+            period = DEFAULT_HISTORICAL_REPLAY_PERIOD
         _STATE.update(status="QUEUED", progress=0, stage="QUEUED",
+                      requested_period=period,
                       started_at=datetime.now(timezone.utc).isoformat(),
                       completed_at=None, symbols_loaded=0, last_error=None,
                       result=None, entry_authorized=False, live_orders_enabled=False)
-        _THREAD = threading.Thread(target=_run, name="HistoricalValidation", daemon=True)
+        _THREAD = threading.Thread(
+            target=_run, args=(period,), name="HistoricalValidation", daemon=True
+        )
         _THREAD.start()
-        return {"status": "QUEUED", "message": "Historical validation started; it can run during NSE market hours using the shared quota-governed FYERS REST path."}
+        return {
+            "status": "QUEUED", "requested_period": period,
+            "message": f"{period} historical replay started using chunked FYERS history requests and the shared REST quota limiter.",
+        }
 
 
-def start():
+def start(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
     """Queue isolated historical validation; it never bypasses shared REST quota controls."""
+    period = str(period or DEFAULT_HISTORICAL_REPLAY_PERIOD).upper()
+    if period not in HISTORICAL_REPLAY_PERIOD_MONTHS:
+        raise ValueError("UNSUPPORTED_HISTORICAL_REPLAY_PERIOD")
+    with _LOCK:
+        if _STATE.get("status") == "RUNNING":
+            return {
+                "status": "RUNNING",
+                "requested_period": _STATE.get("requested_period"),
+                "message": "A historical replay is already running; wait for it to finish before selecting another period.",
+            }
+        _STATE["requested_period"] = period
     from services.deferred_research_scheduler import request
-    return request("historical_validation")
+    result = request("historical_validation")
+    return {**result, "requested_period": period}

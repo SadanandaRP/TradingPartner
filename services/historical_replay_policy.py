@@ -44,10 +44,17 @@ INDICATOR_PARITY_RELATIVE_TOLERANCE = Decimal("0.0000000001")
 SESSION_WARMUP_5M_BARS = 5
 MINIMUM_15M_CONTEXT_BARS = 30
 MINIMUM_BREADTH_OBSERVATIONS = 20
-HISTORY_REQUEST_CALENDAR_DAYS = 72
+# Operator-selectable replay windows. Intraday requests stay below FYERS' 100-day
+# minute-resolution request cap; daily requests stay below its 366-day cap.
+DEFAULT_HISTORICAL_REPLAY_PERIOD = "1M"
+HISTORICAL_REPLAY_PERIOD_MONTHS = {"1M": 1, "3M": 3, "6M": 6, "1Y": 12}
+DAILY_HISTORY_WARMUP_CALENDAR_DAYS = 60
+FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS = 98
+FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS = 364
+HISTORY_REQUEST_CALENDAR_DAYS = 72  # legacy default-window compatibility
 EVALUATION_SESSION_COUNT = 20
-DAILY_HISTORY_PROVIDER_DAYS = 35
-INTRADAY_HISTORY_PROVIDER_DAYS = 36
+DAILY_HISTORY_PROVIDER_DAYS = 35  # legacy default-window compatibility
+INTRADAY_HISTORY_PROVIDER_DAYS = 36  # legacy default-window compatibility
 FIVE_MINUTE_BARS_PER_15M = 3
 FIVE_MINUTE_INTERVAL_MINUTES = 5
 FIVE_MINUTE_INTERVAL_SECONDS = 300
@@ -202,6 +209,11 @@ def historical_policy_snapshot():
         "session_warmup_5m_bars": SESSION_WARMUP_5M_BARS,
         "minimum_15m_context_bars": MINIMUM_15M_CONTEXT_BARS,
         "minimum_breadth_observations": MINIMUM_BREADTH_OBSERVATIONS,
+        "default_historical_replay_period": DEFAULT_HISTORICAL_REPLAY_PERIOD,
+        "historical_replay_period_months": dict(HISTORICAL_REPLAY_PERIOD_MONTHS),
+        "daily_history_warmup_calendar_days": DAILY_HISTORY_WARMUP_CALENDAR_DAYS,
+        "fyers_intraday_request_max_calendar_days": FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
+        "fyers_daily_request_max_calendar_days": FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
         "history_request_calendar_days": HISTORY_REQUEST_CALENDAR_DAYS,
         "evaluation_session_count": EVALUATION_SESSION_COUNT,
         "daily_history_provider_days": DAILY_HISTORY_PROVIDER_DAYS,
