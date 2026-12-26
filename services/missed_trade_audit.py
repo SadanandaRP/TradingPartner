@@ -438,11 +438,11 @@ def _research_window_closed():
     return shutdown_requested()
 
 
-def _pause_for_market_open():
+def _pause_for_shutdown():
     with _LOCK:
-        _JOB.update({"status": "QUEUED_FOR_SAFE_WINDOW", "stage": "PAUSED_AT_MARKET_OPEN",
+        _JOB.update({"status": "QUEUED_FOR_SAFE_WINDOW", "stage": "PAUSED_FOR_SHUTDOWN",
                      "heartbeat_at": datetime.now(IST).isoformat(),
-                     "detail": "Research paused at NSE market open; it will resume in the next safe window.",
+                     "detail": "Research paused for application shutdown; restart the app and submit the research job again.",
                      "entry_authorized": False, "live_orders_enabled": False})
 
 
@@ -477,7 +477,7 @@ def _run_job(job_id, symbols):
     # have been collected.
     for index, symbol in enumerate(symbols):
         if _research_window_closed():
-            _pause_for_market_open()
+            _pause_for_shutdown()
             return
         try:
             if symbol not in master.get("tick_sizes", {}):
@@ -542,12 +542,12 @@ def _run_job(job_id, symbols):
             # application shutdown rather than the scheduler's market-window flag.
             for _ in range(51):
                 if _research_window_closed():
-                    _pause_for_market_open()
+                    _pause_for_shutdown()
                     return
                 sleep(0.1)
 
     if _research_window_closed():
-        _pause_for_market_open()
+        _pause_for_shutdown()
         return
 
     if replay_tasks:
@@ -617,7 +617,7 @@ def _run_job(job_id, symbols):
                     # Future.cancel() cannot stop a process that has already begun.
                     _terminate_replay_pool(pool)
                     pool = None
-                    _pause_for_market_open()
+                    _pause_for_shutdown()
                     return
                 done = {future for future in pending if future.done()}
                 if not done:
@@ -637,7 +637,7 @@ def _run_job(job_id, symbols):
                 if pool is not None:
                     _terminate_replay_pool(pool)
                     pool = None
-                _pause_for_market_open()
+                _pause_for_shutdown()
                 return
             if pool is not None:
                 pool.shutdown(wait=True, cancel_futures=True)
@@ -648,7 +648,7 @@ def _run_job(job_id, symbols):
                 _JOB["parallel_fallback"] = type(exc).__name__
             for task in replay_tasks:
                 if _research_window_closed():
-                    _pause_for_market_open()
+                    _pause_for_shutdown()
                     return
                 symbol = task[0]
                 if symbol in completed_symbols:
@@ -660,7 +660,7 @@ def _run_job(job_id, symbols):
                     completed_symbols.add(symbol)
 
     if _research_window_closed():
-        _pause_for_market_open()
+        _pause_for_shutdown()
         return
 
     with _LOCK:
