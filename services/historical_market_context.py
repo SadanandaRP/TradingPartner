@@ -71,7 +71,7 @@ def build_historical_regime_timeline(
     index_5m_prefix = []
     timeline = {}
     diagnostics = {
-        "status": "COMPLETE" if index_rows and vix_by_timestamp else "MISSING_MARKET_HISTORY",
+        "status": "LOADED_PENDING_COVERAGE_VALIDATION" if index_rows and vix_by_timestamp else "MISSING_MARKET_HISTORY",
         "index_5m_rows": len(index_rows),
         "vix_5m_rows": len(vix_by_timestamp),
         "timestamps_evaluated": 0,
@@ -229,4 +229,6 @@ def build_historical_regime_timeline(
         diagnostics["status"] = "MISSING_MARKET_HISTORY"
     elif not timeline:
         diagnostics["status"] = "EMPTY_MARKET_TIMELINE"
+    else:
+        diagnostics["status"] = "BUILT_COVERAGE_VALIDATION_RECORDED_SEPARATELY"
     return timeline, diagnostics
