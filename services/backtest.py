@@ -158,16 +158,23 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         bar_end=(datetime.fromtimestamp(ts,timezone.utc)+timedelta(minutes=5)).astimezone(IST)
         day=bar_end.date().isoformat()
         daily_start_equity.setdefault(day,equity)
+        # Resolve prior-session positions before incorporating any candle from
+        # the new session. Otherwise the first next-session close can overwrite
+        # the last verified mark from the position's own session.
+        for p in list(open_trades):
+            if p["session_date"] < day:
+                prior_session_mark = last_close_by_symbol.get(p["symbol"])
+                unresolved_overnight.append({
+                    **p,
+                    "mark_price": prior_session_mark,
+                    "reason": "NO_VERIFIED_EOD_EXIT_CANDLE",
+                    "mark_basis": "LAST_OBSERVED_CLOSE_BEFORE_NEXT_SESSION",
+                })
+                open_trades.remove(p)
         for symbol, indexed in indexes.items():
             candle_at_time = indexed.get(ts)
             if candle_at_time is not None:
                 last_close_by_symbol[symbol] = dec(candle_at_time["close"])
-        # Do not carry an unresolved position into a later exchange session.
-        for p in list(open_trades):
-            if p["session_date"]<day:
-                unresolved_overnight.append({**p,"mark_price":last_close_by_symbol.get(p["symbol"]),
-                    "reason":"NO_VERIFIED_EOD_EXIT_CANDLE"})
-                open_trades.remove(p)
         # Existing exits are evaluated before new signals at the same bar close.
         for p in list(open_trades):
             c=indexes[p["symbol"]].get(ts)
