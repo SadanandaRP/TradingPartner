@@ -532,6 +532,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "evaluation_bars_seen": 0, "evaluation_setup_evaluations": 0,
                    "setup_status_counts": {}, "setup_failure_counts": {},
                    "independent_validation_failures": {},
+                   "market_regime_block_reasons": {},
                    "independent_validation_failure_samples": [],
                    "runway_failure_samples": [],
                    "runway_validation_samples": [],
@@ -601,7 +602,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             diagnostics["symbols_valid"] += diag["symbols_valid"]
             for key in ("bars_seen", "evaluation_bars_seen", "evaluation_setup_evaluations"):
                 diagnostics[key] += diag.get(key, 0)
-            for key in ("setup_status_counts", "setup_failure_counts", "independent_validation_failures", "independent_indicator_failures", "prefilter_rejections", "evaluation_dispositions", "rvol_unavailable_reasons", "setup_stage_totals"):
+            for key in ("setup_status_counts", "setup_failure_counts", "independent_validation_failures", "market_regime_block_reasons", "independent_indicator_failures", "prefilter_rejections", "evaluation_dispositions", "rvol_unavailable_reasons", "setup_stage_totals"):
                 for label, count in diag.get(key, {}).items():
                     diagnostics[key][label] = diagnostics[key].get(label, 0) + count
             _merge_directional_setup_funnels(
@@ -656,6 +657,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "runway_validation_samples": diagnostics["runway_validation_samples"][:10],
             "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
             "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
+            "market_regime_block_reasons": dict(diagnostics["market_regime_block_reasons"]),
             "rvol_unavailable_reasons": dict(diagnostics["rvol_unavailable_reasons"]),
             "evaluation_dispositions": dict(diagnostics["evaluation_dispositions"]),
             "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
@@ -676,6 +678,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                     "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                     "The baseline applies 75 points in strong regimes and 82 points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
+                    "All four directional regimes are broad-market entry-eligible when their volatility and confirmation gates pass; no separate symbol-side-to-market-regime alignment filter is applied. A LONG in STRONG_BEARISH is not automatically a regime-gate bypass.",
                     "Daily NIFTY proxy is retained as a separate diagnostic only; entry gating uses the reconstructed intraday regime.",
                 ],
                 "entry_authorized": False, "live_orders_enabled": False}
@@ -774,7 +777,28 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 reject_evaluation_bar("HISTORICAL_MARKET_CONTEXT_UNAVAILABLE")
                 continue
             if market_state.get("entries_allowed") is not True:
-                reject_evaluation_bar("HISTORICAL_MARKET_REGIME_BLOCKED:" + str(market_state.get("regime") or "UNKNOWN"))
+                regime_label = str(market_state.get("regime") or "UNKNOWN")
+                reject_evaluation_bar("HISTORICAL_MARKET_REGIME_BLOCKED:" + regime_label)
+                block_details = list(
+                    market_state.get("block_reasons")
+                    or market_state.get("classification_reasons")
+                    or []
+                )
+                if market_state.get("confirmed") is not True:
+                    confirmations = market_state.get("confirmations")
+                    required = market_state.get("required_confirmations")
+                    block_details.append(
+                        f"REGIME_CONFIRMATION_NOT_SATISFIED:{confirmations}/{required}"
+                    )
+                if not block_details:
+                    block_details.append(
+                        str(market_state.get("reason") or "ENTRY_NOT_ALLOWED")
+                    )
+                for detail in block_details:
+                    key = f"{regime_label}:{str(detail)}"
+                    diagnostics["market_regime_block_reasons"][key] = (
+                        diagnostics["market_regime_block_reasons"].get(key, 0) + 1
+                    )
                 continue
             live_score_threshold = (
                 WEAK_REGIME_SCORE_THRESHOLD
