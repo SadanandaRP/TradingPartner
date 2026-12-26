@@ -179,7 +179,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
 
     Intraday regime and two-bar confirmation are reconstructed from completed
     NIFTY/VIX/equity candles. Historical quote freshness, bid/ask and depth are
-    unavailable; the configured spread remains an explicit research assumption.
+    unavailable; spread is treated as unknown rather than fabricated.
     """
     from services.historical_market_context import build_historical_regime_timeline
     market_context_diagnostics = None
@@ -193,6 +193,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "bars_seen": 0, "bars_evaluated": 0,
                    "evaluation_bars_seen": 0, "evaluation_setup_evaluations": 0,
                    "setup_status_counts": {}, "setup_failure_counts": {},
+                   "independent_validation_failures": {},
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
                    "per_symbol_evaluation": {}, "setup_stage_totals": {},
                    "signals": 0, "symbols_skipped": {},
@@ -255,7 +256,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             diagnostics["symbols_valid"] += diag["symbols_valid"]
             for key in ("bars_seen", "evaluation_bars_seen", "evaluation_setup_evaluations"):
                 diagnostics[key] += diag.get(key, 0)
-            for key in ("setup_status_counts", "setup_failure_counts", "prefilter_rejections", "evaluation_dispositions", "setup_stage_totals"):
+            for key in ("setup_status_counts", "setup_failure_counts", "independent_validation_failures", "prefilter_rejections", "evaluation_dispositions", "setup_stage_totals"):
                 for label, count in diag.get(key, {}).items():
                     diagnostics[key][label] = diagnostics[key].get(label, 0) + count
             for symbol, values in diag.get("per_symbol_evaluation", {}).items():
@@ -279,6 +280,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
+            "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
             "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
             "evaluation_dispositions": dict(diagnostics["evaluation_dispositions"]),
             "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
