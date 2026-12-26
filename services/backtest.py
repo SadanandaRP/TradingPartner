@@ -498,7 +498,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             traded_symbols[day].add(symbol)
             entered_signals+=1
 
-        # Existing exits are evaluated before new signals at the same bar close.
+        # After all open-time entries are decided, evaluate the bar's OHLC
+        # movement for existing and newly opened positions exactly once.
         for p in list(open_trades):
             c=indexes[p["symbol"]].get(ts)
             if not c:continue
