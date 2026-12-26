@@ -7,6 +7,7 @@ scanner state, or the persisted live regime guard.
 from decimal import Decimal
 
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
+from services.exchange_calendar import load_nse_holidays, nse_session_schedule
 from services.market_context import market_regime
 from services.strategy_engine import aggregate_15m
 from services.historical_replay_policy import (
@@ -67,6 +68,9 @@ def build_historical_regime_timeline(
         symbol: sorted(rows, key=lambda row: normalize_epoch_seconds(row["timestamp"]))
         for symbol, rows in (daily_by_symbol or {}).items()
     }
+    calendar = load_nse_holidays()
+    holidays = calendar.get("holidays") or set()
+    special_sessions = calendar.get("special_sessions") or {}
     previous_close_cache = {}
 
     def prior_close(symbol, session_date):
@@ -107,6 +111,7 @@ def build_historical_regime_timeline(
         "regime_calculation_source": "services.market_context.market_regime_READ_ONLY",
         "quote_data_available": False,
         "hysteresis_required_distinct_15m_bars": REGIME_CONFIRMATION_BARS,
+        "unsupported_special_session_timestamps": 0,
     }
     candidate_regime = None
     confirmations = 0
@@ -156,7 +161,22 @@ def build_historical_regime_timeline(
 
         vix_bar = vix_by_timestamp.get(timestamp)
         raw = None
-        if breadth_observations >= MINIMUM_BREADTH_OBSERVATIONS:
+        schedule = nse_session_schedule(session_date, holidays, special_sessions)
+        # The shared live regime function explicitly requires a 09:15 first
+        # candle. Do not mislabel a verified evening/short special session as
+        # missing market data: it is outside the live regime function's
+        # supported session assumptions and must remain blocked in research.
+        if schedule is not None and schedule.get("kind") != "REGULAR":
+            raw = {
+                "regime": "ABNORMAL_MARKET",
+                "entries_allowed": False,
+                "reason": "SPECIAL_SESSION_UNSUPPORTED_BY_SHARED_LIVE_REGIME_RULES",
+                "classification_reasons": [
+                    "SPECIAL_SESSION_UNSUPPORTED_BY_SHARED_LIVE_REGIME_RULES"
+                ],
+            }
+            diagnostics["unsupported_special_session_timestamps"] += 1
+        elif breadth_observations >= MINIMUM_BREADTH_OBSERVATIONS:
             try:
                 raw = market_regime(
                     index_5m_prefix,
