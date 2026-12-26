@@ -15,7 +15,8 @@ from services.historical_validation import (
 from services.backtest import simulate_trades
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
-    HISTORY_REQUEST_CALENDAR_DAYS, EVALUATION_SESSION_COUNT, REQUIRED_PRIOR_DAILY_SESSIONS,
+    HISTORY_REQUEST_CALENDAR_DAYS, DAILY_HISTORY_PROVIDER_DAYS,
+    INTRADAY_HISTORY_PROVIDER_DAYS, EVALUATION_SESSION_COUNT, REQUIRED_PRIOR_DAILY_SESSIONS,
     historical_simulation_kwargs, historical_policy_snapshot,
 )
 from services.strategy_diagnostics import run_strategy_diagnostics
@@ -262,14 +263,14 @@ def _run():
                     detail=f"Loading completed daily history for {symbol}")
             try:
                 rows = fetch_history(
-                    symbol, "D", 35, use_cache=True, budget_wait_seconds=65,
+                    symbol, "D", DAILY_HISTORY_PROVIDER_DAYS, use_cache=True, budget_wait_seconds=65,
                     cache_validator=lambda cached: _daily_history_is_ready(
                         _completed_nse_daily_rows(cached, as_of_date=local_date, holidays=nse_holidays, special_sessions=nse_special_sessions),
                         as_of_date=local_date, holidays=nse_holidays,
                         special_sessions=nse_special_sessions),
                     cancel_check=_check_research_window,
                 )
-                history_integrity["daily"][symbol] = history_diagnostics(symbol, "D", 35)
+                history_integrity["daily"][symbol] = history_diagnostics(symbol, "D", DAILY_HISTORY_PROVIDER_DAYS)
                 daily_by_symbol[symbol] = _completed_nse_daily_rows(
                     rows, as_of_date=local_date, holidays=nse_holidays,
                     special_sessions=nse_special_sessions
@@ -311,11 +312,11 @@ def _run():
                         special_sessions=nse_special_sessions,
                     )["status"] == "COMPLETE"
                 rows = fetch_history(
-                    symbol, "5", 36, use_cache=True, budget_wait_seconds=65,
+                    symbol, "5", INTRADAY_HISTORY_PROVIDER_DAYS, use_cache=True, budget_wait_seconds=65,
                     cache_validator=intraday_cache_is_complete,
                     cancel_check=_check_research_window,
                 )
-                history_integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", 36)
+                history_integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", INTRADAY_HISTORY_PROVIDER_DAYS)
                 candles_by_symbol[symbol] = [
                     x for x in rows if candle_is_complete(x["timestamp"], 300, now=now)
                 ]
@@ -387,7 +388,7 @@ def _run():
                 ) for value in daily_by_symbol.values()),
                 "intraday_5m_symbols_loaded": intraday_symbols_with_data,
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
-                "history_request_calendar_days": 72,
+                "history_request_calendar_days": HISTORY_REQUEST_CALENDAR_DAYS,
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
                 "intraday_5m_coverage_end": local_date.isoformat(),
                 "evaluation_session_days": len(evaluation_sessions),
@@ -408,7 +409,7 @@ def _run():
                         "non-session intraday candles"))
         _check_research_window()
         index_daily_raw = fetch_history(
-            "NSE:NIFTY50-INDEX", "D", 35, use_cache=True, budget_wait_seconds=65,
+            "NSE:NIFTY50-INDEX", "D", DAILY_HISTORY_PROVIDER_DAYS, use_cache=True, budget_wait_seconds=65,
             cache_validator=lambda cached: _daily_history_is_ready(
                 _completed_nse_daily_rows(cached, as_of_date=local_date, holidays=nse_holidays,
                     special_sessions=nse_special_sessions),
@@ -417,7 +418,7 @@ def _run():
             cancel_check=_check_research_window,
         )
         history_integrity["index_daily"]["NSE:NIFTY50-INDEX"] = history_diagnostics(
-            "NSE:NIFTY50-INDEX", "D", 35
+            "NSE:NIFTY50-INDEX", "D", DAILY_HISTORY_PROVIDER_DAYS
         )
         index_daily = _completed_nse_daily_rows(
             index_daily_raw, as_of_date=local_date, holidays=nse_holidays,
@@ -796,7 +797,7 @@ def _run():
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
                 "symbols_skipped_by_replay": replay.get("diagnostics", {}).get("symbols_skipped", {}),
                 "daily_required_sessions": REQUIRED_PRIOR_DAILY_SESSIONS,
-                "history_request_calendar_days": 72,
+                "history_request_calendar_days": HISTORY_REQUEST_CALENDAR_DAYS,
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
                 "intraday_5m_coverage_end": local_date.isoformat(),
                 "nifty_daily_context_status": "COMPLETE",
