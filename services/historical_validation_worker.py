@@ -467,10 +467,40 @@ def _run():
                     discovery_candidates_completed=done,
                     discovery_candidates_total=total,
                 )
+            daily_symbols_valid = sum(
+                _daily_history_is_ready(value, as_of_date=local_date, holidays=nse_holidays)
+                for value in daily_by_symbol.values()
+            )
+            missing_or_invalid_symbols = sorted(
+                set(history_failures["daily"])
+                | set(history_failures["intraday_5m"])
+                | set(coverage_gap_symbols)
+                | {
+                    symbol for symbol in symbols
+                    if not candles_by_symbol.get(symbol)
+                    or not _daily_history_is_ready(
+                        daily_by_symbol.get(symbol, []),
+                        as_of_date=local_date, holidays=nse_holidays,
+                    )
+                }
+            )
+            discovery_coverage_complete = (
+                valid_intraday_symbols == len(symbols)
+                and daily_symbols_valid == len(symbols)
+                and not missing_or_invalid_symbols
+            )
             strategy_discovery = discover_strategies(
                 candles_by_symbol, master["tick_sizes"],
                 simulation_kwargs=historical_simulation_kwargs(),
                 progress_callback=discovery_progress,
+                coverage_context={
+                    "complete": discovery_coverage_complete,
+                    "status": "COMPLETE" if discovery_coverage_complete else "PARTIAL",
+                    "symbols_expected": len(symbols),
+                    "symbols_with_valid_intraday": valid_intraday_symbols,
+                    "symbols_with_valid_daily": daily_symbols_valid,
+                    "symbols_missing_or_invalid": missing_or_invalid_symbols,
+                },
             )
         except _ResearchWindowClosed:
             raise
