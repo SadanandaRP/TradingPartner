@@ -194,6 +194,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "evaluation_bars_seen": 0, "evaluation_setup_evaluations": 0,
                    "setup_status_counts": {}, "setup_failure_counts": {},
                    "independent_validation_failures": {},
+                   "independent_indicator_failures": {},
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
                    "per_symbol_evaluation": {}, "setup_stage_totals": {},
                    "signals": 0, "symbols_skipped": {},
@@ -256,7 +257,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             diagnostics["symbols_valid"] += diag["symbols_valid"]
             for key in ("bars_seen", "evaluation_bars_seen", "evaluation_setup_evaluations"):
                 diagnostics[key] += diag.get(key, 0)
-            for key in ("setup_status_counts", "setup_failure_counts", "independent_validation_failures", "prefilter_rejections", "evaluation_dispositions", "setup_stage_totals"):
+            for key in ("setup_status_counts", "setup_failure_counts", "independent_validation_failures", "independent_indicator_failures", "prefilter_rejections", "evaluation_dispositions", "setup_stage_totals"):
                 for label, count in diag.get(key, {}).items():
                     diagnostics[key][label] = diagnostics[key].get(label, 0) + count
             for symbol, values in diag.get("per_symbol_evaluation", {}).items():
@@ -281,6 +282,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
             "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
+            "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
             "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
             "evaluation_dispositions": dict(diagnostics["evaluation_dispositions"]),
             "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
@@ -496,6 +498,21 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "detail": f"Replaying {symbol} ({symbol_index}/{total_symbols}) · {symbol_bars_evaluated} evaluated bars"})
             if result.get("status") != "SIGNAL":
                 continue
+            from services.historical_indicator_parity import verify_historical_indicators
+            independent_indicator_validation = verify_historical_indicators(
+                prefix, prefix15, result.get("indicators") or {}
+            )
+            if independent_indicator_validation.get("valid") is not True:
+                failure_reason = str(
+                    independent_indicator_validation.get("failure_reason")
+                    or "HISTORICAL_INDICATOR_PARITY_FAILED"
+                )
+                diagnostics["independent_indicator_failures"][failure_reason] = (
+                    diagnostics["independent_indicator_failures"].get(failure_reason, 0) + 1
+                )
+                if is_evaluation_bar:
+                    reject_evaluation_bar("HISTORICAL_INDICATOR_PARITY_FAILED:" + failure_reason)
+                continue
             independent_decision_validation = validate_setup_decision(
                 result,
                 session_rows,
@@ -531,6 +548,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "tod_rvol": str(tod_rvol),
                 "india_vix": market_state.get("india_vix"),
                 "minimum_score_required": minimum_score_required,
+                "indicator_validation": independent_indicator_validation,
                 "decision_validation": independent_decision_validation,
                 "signal_reason": "POINT_IN_TIME_STRATEGY_ENGINE_REPLAY",
             })
