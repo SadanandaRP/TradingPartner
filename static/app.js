@@ -2336,24 +2336,65 @@ function renderHistorical(payload){
  const invalidTimestampRows=Object.entries(sessionFilter.invalid_by_symbol||{}).map(([symbol,count])=>symbol+' '+count).join(', ');
  const filterNote='NSE session data filter: '+String(sessionFilter.accepted_candles??'—')+' accepted · '+excluded+' non-session candles excluded · '+invalidExcluded+' invalid/misaligned timestamp rows excluded'+(misalignedRows?' · misaligned: '+misalignedRows:'')+(invalidTimestampRows?' · invalid timestamps: '+invalidTimestampRows:'')+(sessionFilter.excluded_by_symbol&&Object.keys(sessionFilter.excluded_by_symbol).length?' · affected symbols: '+Object.keys(sessionFilter.excluded_by_symbol).join(', '):'')+'.';
  const coverage=result.history_coverage||{};
- const coverageRange=coverage.intraday_5m_coverage_start&&coverage.intraday_5m_coverage_end
-  ?' · 5M range '+coverage.intraday_5m_coverage_start+' to '+coverage.intraday_5m_coverage_end:'';
- const evaluationRange=coverage.evaluation_session_start&&coverage.evaluation_session_end
-  ?' · evaluation '+(coverage.evaluation_session_days??'—')+' NSE sessions ('+coverage.evaluation_session_start+' to '+coverage.evaluation_session_end+')':'';
  const niftyCoverage=coverage.nifty_intraday_5m_coverage||{},vixCoverage=coverage.india_vix_intraday_5m_coverage||{};
  const chunkPolicy=coverage.provider_chunk_policy||{};
- const chunkNote=coverage.status?'FYERS request chunks: 5M ≤'+String(chunkPolicy.intraday_max_calendar_day_span??'—')+' calendar-day span · daily ≤'+String(chunkPolicy.daily_max_calendar_day_span??'—')+' calendar-day span.':'';
- const coverageNote=coverage.status?('History coverage: '+(coverage.history_request_calendar_days??'—')+' calendar days fetched · '+(coverage.intraday_5m_symbols_replay_eligible??'—')+'/'+coverage.symbols_expected+' replay-eligible intraday symbols · '+coverage.daily_symbols_loaded+'/'+coverage.symbols_expected+' complete daily histories · NIFTY daily '+(coverage.nifty_daily_sessions_available??'—')+' sessions · NIFTY 5M '+String(coverage.nifty_intraday_5m_status||'UNKNOWN')+' ('+(niftyCoverage.missing_candles??'—')+' missing) · India VIX 5M '+String(coverage.india_vix_intraday_5m_status||'UNKNOWN')+' ('+(vixCoverage.missing_candles??'—')+' missing) · '+String(coverage.status)+coverageRange+evaluationRange):'';
- const failureNote=[
-  ...Object.entries(coverage.daily_failures||{}).map(([symbol,reason])=>'DAILY '+symbol+': '+reason),
-  ...Object.entries(coverage.intraday_5m_failures||{}).map(([symbol,reason])=>'5M '+symbol+': '+reason),
-  ...Object.entries(coverage.index_intraday_5m_failures||{}).map(([symbol,reason])=>'INDEX 5M '+symbol+': '+reason),
-  ...Object.entries(coverage.vix_intraday_5m_failures||{}).map(([symbol,reason])=>'VIX 5M '+symbol+': '+reason),
-  ...Object.entries(coverage.symbols_skipped_by_replay||{}).map(([symbol,reason])=>'REPLAY '+symbol+': '+reason)
- ].join(' · ');
- const duplicateNote='Duplicate FYERS candle rows collapsed: '+(coverage.duplicate_diagnostics_complete?String(coverage.duplicate_rows_collapsed??0):String(coverage.duplicate_rows_collapsed??0)+' confirmed; cached series have no original provider duplicate count')+'.';
- const limits=[filterNote,coverageNote,chunkNote,duplicateNote,failureNote,...(replay.limitations||[]),result.parameter_sensitivity?.warning||'',result.walk_forward?.reason||'',result.paper_comparison?.warning||'',result.outcome_validation?.warning||'',result.research_warning||''];
- const list=$('historical-limitations');if(list)list.innerHTML=limits.filter(Boolean).map(x=>'<li>'+esc(x)+'</li>').join('');
+ const dailyBySymbol=coverage.daily_history_coverage_by_symbol||{};
+ const intradayBySymbol=coverage.intraday_5m_by_symbol||{};
+ const coverageStatus=String(coverage.status||'NOT_REPORTED').toUpperCase();
+ const coverageTone=coverageStatus==='COMPLETE'?'good':coverageStatus==='PARTIAL'?'warn':'neutral';
+ const coverageRows=[...new Set([...Object.keys(dailyBySymbol),...Object.keys(intradayBySymbol)])].sort().map(symbol=>{
+  const d=dailyBySymbol[symbol]||{},m=intradayBySymbol[symbol]||{};
+  const dailyState=String(d.status||'NOT_REPORTED').toUpperCase();
+  const intradayState=String(m.status||'NOT_REPORTED').toUpperCase();
+  const issues=[];
+  if(d.missing_sessions)issues.push(d.missing_sessions+' missing daily sessions');
+  if(d.duplicate_sessions)issues.push(d.duplicate_sessions+' duplicate daily sessions');
+  if(d.invalid_rows)issues.push(d.invalid_rows+' invalid daily rows');
+  if(m.missing_candles)issues.push(m.missing_candles+' missing 5M candles');
+  if(m.duplicate_timestamps)issues.push(m.duplicate_timestamps+' duplicate timestamps');
+  if(m.unexpected_timestamps)issues.push(m.unexpected_timestamps+' unexpected timestamps');
+  if(m.invalid_rows)issues.push(m.invalid_rows+' invalid rows');
+  if(d.prior_warmup_sessions_ready===false)issues.push('daily warm-up not ready');
+  const eligible= m.status==='COMPLETE' && d.status==='COMPLETE' && d.prior_warmup_sessions_ready!==false && !(coverage.daily_failures||{})[symbol] && !(coverage.intraday_5m_failures||{})[symbol];
+  return '<tr><td>'+esc(symbol)+'</td><td>'+esc(dailyState)+' · '+esc(d.observed_sessions??'—')+'/'+esc(d.expected_sessions??'—')+'</td><td>'+esc(intradayState)+' · '+esc(m.observed_candles??'—')+'/'+esc(m.expected_candles??'—')+'</td><td>'+esc(eligible?'REPLAY ELIGIBLE':'EXCLUDED / REVIEW')+'</td><td>'+esc(issues.join('; ')||'No reported coverage issue')+'</td></tr>';
+ }).join('');
+ const gapSamples=Object.entries(intradayBySymbol).flatMap(([symbol,item])=>(item.missing_timestamp_samples||item.gap_samples||[]).map(row=>({symbol,...row}))).slice(0,30);
+ const dailyMissingSamples=Object.entries(dailyBySymbol).flatMap(([symbol,item])=>(item.missing_date_samples||[]).map(date=>({symbol,date}))).slice(0,30);
+ const timestampSamples=Object.entries(intradayBySymbol).flatMap(([symbol,item])=>[
+  ...(item.duplicate_timestamp_samples||[]).map(row=>({symbol,type:'DUPLICATE',at:row.timestamp_ist||row.timestamp})),
+  ...(item.unexpected_timestamp_samples||[]).map(row=>({symbol,type:'UNEXPECTED',at:row.timestamp_ist||row.timestamp}))
+ ]).slice(0,30);
+ const failureRows=[
+  ...Object.entries(coverage.daily_failures||{}).map(([symbol,reason])=>({kind:'DAILY',symbol,reason,impact:'EXCLUDES SYMBOL'})),
+  ...Object.entries(coverage.intraday_5m_failures||{}).map(([symbol,reason])=>({kind:'5M',symbol,reason,impact:'EXCLUDES SYMBOL'})),
+  ...Object.entries(coverage.index_intraday_5m_failures||{}).map(([symbol,reason])=>({kind:'NIFTY 5M',symbol,reason,impact:'BLOCKS REPLAY'})),
+  ...Object.entries(coverage.vix_intraday_5m_failures||{}).map(([symbol,reason])=>({kind:'VIX 5M',symbol,reason,impact:'REDUCES CONFIDENCE'})),
+  ...Object.entries(coverage.symbols_skipped_by_replay||{}).map(([symbol,reason])=>({kind:'REPLAY',symbol,reason,impact:'EXCLUDES SYMBOL'}))
+ ];
+ const marketRows=[
+  ['NIFTY daily context',coverage.nifty_daily_context_status||'UNKNOWN',coverage.nifty_daily_sessions_available??'—','Daily context required; failure blocks historical regime context.'],
+  ['NIFTY 5M context',coverage.nifty_intraday_5m_status||'UNKNOWN',niftyCoverage.observed_candles??'—', 'Missing or invalid expected NIFTY timestamps block the replay.'],
+  ['India VIX 5M context',coverage.india_vix_intraday_5m_status||'UNKNOWN',vixCoverage.observed_candles??'—','Unavailable VIX observations fail closed for affected regime decisions; inspect reported failures.']
+ ];
+ const duplicateKnown=coverage.duplicate_diagnostics_complete===true;
+ const duplicateText='Duplicate provider rows collapsed: '+String(coverage.duplicate_rows_collapsed??'—')+(duplicateKnown?' (diagnostics complete).':' (original duplicate counts are not fully available for every cached series).');
+ const limitationItems=[filterNote,...(replay.limitations||[]),result.parameter_sensitivity?.warning||'',result.walk_forward?.reason||'',result.paper_comparison?.warning||'',result.outcome_validation?.warning||'',result.research_warning||''].filter(Boolean);
+ const list=$('historical-limitations');
+ if(list){
+  const dailyWarmupStart=coverage.daily_warmup_start||'—';
+  const requestedStart=coverage.requested_period_start||'—',requestedEnd=coverage.requested_period_end||'—';
+  const dailyRequired=coverage.daily_warmup_sessions_required??coverage.daily_required_sessions??'—';
+  const summary=(label,value)=>'<div class="metric-card"><div class="metric-label">'+esc(label)+'</div><div class="metric-value metric-value-small">'+esc(value)+'</div></div>';
+  const missingIntraday=Number(coverage.intraday_5m_missing_candles||0),expectedIntraday=Number(coverage.intraday_5m_expected_candles||0),observedIntraday=Number(coverage.intraday_5m_observed_candles||0);
+  const dailyWarmupRows=Object.values(dailyBySymbol);
+  const warmupReady=dailyWarmupRows.filter(x=>x.prior_warmup_sessions_ready===true).length;
+  const warmupNotReady=dailyWarmupRows.filter(x=>x.prior_warmup_sessions_ready===false).length;
+  const warmupSummary='Required prior daily sessions: '+dailyRequired+' · symbols meeting warm-up: '+(warmupReady||'—')+'/'+(coverage.symbols_expected??'—')+' · not ready: '+warmupNotReady+'.';
+  const failureHtml=failureRows.length?'<div class="table-scroll"><table class="wide-table"><thead><tr><th>SERIES</th><th>SYMBOL</th><th>REASON</th><th>IMPACT</th></tr></thead><tbody>'+failureRows.map(x=>'<tr><td>'+esc(x.kind)+'</td><td>'+esc(x.symbol)+'</td><td>'+esc(x.reason)+'</td><td>'+esc(x.impact)+'</td></tr>').join('')+'</tbody></table></div>':'<p class="scanner-panel-copy">No explicit history retrieval or replay-exclusion failures were reported.</p>';
+  const symbolHtml=coverageRows?'<div class="table-scroll"><table class="wide-table"><thead><tr><th>SYMBOL</th><th>DAILY COVERAGE</th><th>5M COVERAGE</th><th>REPLAY STATUS</th><th>ISSUES</th></tr></thead><tbody>'+coverageRows+'</tbody></table></div>':'<p class="scanner-panel-copy">Per-symbol coverage has not been published.</p>';
+  const sampleHtml=(title,rows,render)=>rows.length?'<h4>'+esc(title)+'</h4><ul class="research-limitations">'+rows.map(render).map(x=>'<li>'+x+'</li>').join('')+'</ul>':'';
+  list.innerHTML='<section class="research-coverage-section"><h4>1 · Replay window and overall coverage</h4><div class="metric-grid">'+summary('COVERAGE STATUS',coverageStatus)+' '+summary('REQUESTED PERIOD',String(coverage.requested_period||result.replay_period?.key||'—'))+' '+summary('EVALUATION DATES',requestedStart+' → '+requestedEnd)+' '+summary('NSE SESSIONS',String(coverage.evaluation_session_days??'—'))+' '+summary('5M CANDLE COVERAGE',observedIntraday+'/'+(expectedIntraday||'—'))+' '+summary('MISSING 5M CANDLES',String(missingIntraday))+'</div><p class="scanner-panel-copy">Actual 5M range: '+esc(coverage.intraday_5m_coverage_start||'—')+' → '+esc(coverage.intraday_5m_coverage_end||'—')+' · NSE evaluation sessions: '+esc(coverage.evaluation_session_start||'—')+' → '+esc(coverage.evaluation_session_end||'—')+'. FYERS request chunks: 5M up to '+esc(chunkPolicy.intraday_max_calendar_day_span??'—')+' calendar days; daily up to '+esc(chunkPolicy.daily_max_calendar_day_span??'—')+' calendar days. Synthetic candle fill: '+(chunkPolicy.no_synthetic_candle_fill===true?'DISABLED':'not confirmed')+'.</p><h4>2 · Daily warm-up and indicator readiness</h4><p class="scanner-panel-copy">Daily warm-up begins '+esc(dailyWarmupStart)+'. '+esc(warmupSummary)+' Daily history complete: '+esc(coverage.daily_symbols_loaded??'—')+'/'+esc(coverage.symbols_expected??'—')+' symbols. Prior-session readiness is shown per symbol below; missing warm-up data is not silently treated as valid.</p><h4>3 · Per-symbol coverage and eligibility</h4>'+symbolHtml+'<h4>4 · Market-context evidence</h4><div class="table-scroll"><table class="wide-table"><thead><tr><th>SERIES</th><th>STATUS</th><th>OBSERVATIONS / SESSIONS</th><th>INTERPRETATION</th></tr></thead><tbody>'+marketRows.map(x=>'<tr>'+x.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div><p class="scanner-panel-copy">NIFTY daily and 5M are shared market-context dependencies. Missing or discontinuous NIFTY 5M history blocks the baseline replay. India VIX is handled fail-closed when unavailable; the report does not fabricate a substitute series.</p><h4>5 · Integrity samples and limitations</h4><p class="scanner-panel-copy">'+esc(duplicateText)+'</p>'+sampleHtml('Missing 5M timestamp samples (IST)',gapSamples,x=>esc(x.symbol)+' · '+esc(x.timestamp_ist||x.timestamp||'timestamp unavailable'))+sampleHtml('Missing daily session samples',dailyMissingSamples,x=>esc(x.symbol)+' · '+esc(x.date))+sampleHtml('Duplicate / unexpected timestamp samples',timestampSamples,x=>esc(x.symbol)+' · '+esc(x.type)+' · '+esc(x.at))+'<h4>Retrieval failures and their impact</h4>'+failureHtml+'<h4>Replay assumptions and evidence not available historically</h4><ul class="research-limitations">'+limitationItems.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>';
+ }
  const rejects=(bt.rejected_signals||[]).reduce((acc,x)=>(acc[x.reason]=(acc[x.reason]||0)+1,acc),{});
  const rejectText=Object.entries(rejects).map(([k,v])=>k.replaceAll('_',' ')+' '+v).join(' · ');
  const runActive=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());
