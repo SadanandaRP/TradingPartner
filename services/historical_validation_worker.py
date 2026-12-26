@@ -15,7 +15,7 @@ from services.historical_validation import (
 from services.backtest import simulate_trades
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
-    HISTORY_REQUEST_CALENDAR_DAYS, EVALUATION_SESSION_COUNT,
+    HISTORY_REQUEST_CALENDAR_DAYS, EVALUATION_SESSION_COUNT, REQUIRED_PRIOR_DAILY_SESSIONS,
     historical_simulation_kwargs, historical_policy_snapshot,
 )
 from services.strategy_diagnostics import run_strategy_diagnostics
@@ -373,7 +373,7 @@ def _run():
         # Define the chronological evaluation window before publishing coverage;
         # the coverage payload below reports these exact sessions and replay reuses them.
         evaluation_sessions = _expected_nse_sessions(
-            local_date + timedelta(days=1), nse_holidays, 20, nse_special_sessions
+            local_date + timedelta(days=1), nse_holidays, EVALUATION_SESSION_COUNT, nse_special_sessions
         )
         evaluation_session_dates = {day.isoformat() for day in evaluation_sessions}
         _publish_partial_result(
@@ -795,7 +795,7 @@ def _run():
                 "intraday_5m_symbols_loaded": intraday_symbols_with_data,
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
                 "symbols_skipped_by_replay": replay.get("diagnostics", {}).get("symbols_skipped", {}),
-                "daily_required_sessions": 21,
+                "daily_required_sessions": REQUIRED_PRIOR_DAILY_SESSIONS,
                 "history_request_calendar_days": 72,
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
                 "intraday_5m_coverage_end": local_date.isoformat(),
