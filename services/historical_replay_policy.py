@@ -15,6 +15,7 @@ HISTORICAL_POLICY_VERSION = "historical-replay-parity-v2"
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
 BASELINE_SCORE_THRESHOLD = 75
+WEAK_REGIME_SCORE_THRESHOLD = 82
 SENSITIVITY_SCORE_THRESHOLDS = (70, 75, 80, 82)
 DAILY_REGIME_PROXY_CHANGE_PCT = Decimal("1.5")
 
@@ -146,6 +147,7 @@ def historical_policy_snapshot():
     return {
         "version": HISTORICAL_POLICY_VERSION,
         "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
+        "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
         "sensitivity_score_thresholds": list(SENSITIVITY_SCORE_THRESHOLDS),
         "daily_regime_proxy_change_pct": str(DAILY_REGIME_PROXY_CHANGE_PCT),
         "spread_assumption_pct": None,
