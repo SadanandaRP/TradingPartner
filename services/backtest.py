@@ -1,6 +1,6 @@
 """Deterministic OHLC replay of supplied point-in-time signals (5-minute candle timestamps)."""
 from collections import defaultdict
-from decimal import Decimal,ROUND_FLOOR
+from decimal import Decimal,ROUND_FLOOR,ROUND_CEILING
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
@@ -16,6 +16,7 @@ from services.historical_replay_policy import (
     ENTRY_WINDOWS, EOD_CUTOFF, MAX_HISTORICAL_RISK_FRACTION,
     MAX_HISTORICAL_DAILY_LOSS_FRACTION, RESIDUAL_STOP_RISK_FALLBACK_R,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
+    TRAILING_STOP_MINIMUM_IMPROVEMENT_R, TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
 )
 from services.trading_costs import calculate_equity_intraday_charges
 from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
@@ -25,6 +26,18 @@ IST=ZoneInfo("Asia/Kolkata")
 def _round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=Decimal("0")):
     charge = calculate_equity_intraday_charges(entry_price=entry, exit_price=exit_price, quantity=int(qty), side=side)
     return Decimal(charge["total_charges"]) + fixed + slippage * Decimal(qty), charge
+
+def _round_historical_protective_stop(price, tick_size, side):
+    """Round a historical trailing stop in the same adverse direction as live."""
+    value = dec(price)
+    if tick_size is None:
+        return value
+    tick = dec(tick_size)
+    if tick <= 0 or side not in {"LONG", "SHORT"}:
+        raise ValueError("invalid historical protective-stop tick or side")
+    rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
+    return (value / tick).to_integral_value(rounding=rounding) * tick
+
 
 def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     risk_pct=str(RISK_PER_TRADE_PCT), max_slots=None,
@@ -307,8 +320,18 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 p["peak_r"]=max(dec(p["peak_r"]),net_peak)
                 trailing=target_stop_r(p["peak_r"],entry,one_r,p["side"],friction_per_share=friction)
                 if trailing:
-                    candidate=dec(trailing["stop_price"]);old=dec(p["stop"])
-                    tightened = candidate>old if p["side"]=="LONG" else candidate<old
+                    candidate=_round_historical_protective_stop(
+                        trailing["stop_price"], p.get("tick_size"), p["side"])
+                    old=dec(p["stop"])
+                    improvement=candidate-old if p["side"]=="LONG" else old-candidate
+                    minimum_step=max(
+                        one_r*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
+                        TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
+                    )
+                    tightened = (
+                        (candidate>old if p["side"]=="LONG" else candidate<old)
+                        and improvement>=minimum_step
+                    )
                     if tightened:
                         p["stop"]=str(candidate)
                         p.setdefault("stop_history", []).append(
@@ -516,6 +539,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 continue
             position={"symbol":symbol,"side":side,"entry":str(entry),"stop":str(stop),
                 "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
+                "tick_size":signal.get("tick_size"),
                 "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
                 "stop_history":[{"timestamp":ts,"price":str(stop),"kind":"INITIAL"}],
                 "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
@@ -609,8 +633,17 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 position["peak_r"]=net_peak
                 trailing=target_stop_r(net_peak,entry,one_r,side,friction_per_share=friction)
                 if trailing:
-                    candidate=dec(trailing["stop_price"])
-                    tightens=candidate>stop if side=="LONG" else candidate<stop
+                    candidate=_round_historical_protective_stop(
+                        trailing["stop_price"], position.get("tick_size"), side)
+                    improvement=candidate-stop if side=="LONG" else stop-candidate
+                    minimum_step=max(
+                        one_r*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
+                        TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
+                    )
+                    tightens=(
+                        (candidate>stop if side=="LONG" else candidate<stop)
+                        and improvement>=minimum_step
+                    )
                     trailing_hit=(entry_bar_low<=candidate if side=="LONG" else entry_bar_high>=candidate)
                     if tightens:
                         position["stop"]=str(candidate)
