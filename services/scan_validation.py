@@ -317,8 +317,12 @@ def verify_indicators(candles_5m, candles_15m, *, indicator_snapshot=None):
                 "method": "ROLLING_SNAPSHOT_VS_INDEPENDENT_DECIMAL_REFERENCE"}
 
 def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None,
-                            reference_indicators=None):
-    """Independently verify the arithmetic and trigger conditions of a SIGNAL."""
+                            reference_indicators=None, historical_runway_policy=False):
+    """Independently verify the arithmetic and trigger conditions of a SIGNAL.
+
+    The optional historical policy validates the replay-only total-session ADR
+    boundary and direction-filtered obstacle set. The default path is unchanged.
+    """
     if str((result or {}).get("status", "")).upper() != "SIGNAL":
         return {"status": "NOT_APPLICABLE", "valid": True, "checks": {}}
     checks = {}
@@ -479,7 +483,21 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         if reported_structure != expected_structure:
             raise ValueError("INTRADAY_STRUCTURE_EVIDENCE_DOES_NOT_MATCH_COMPLETED_CANDLES")
         obstacle_values = set(obstacles)
-        if any(price not in obstacle_values for _tf, _kind, _stamp, price in expected_structure):
+        if historical_runway_policy:
+            directional_kinds = (
+                {"CONFIRMED_SWING_HIGH", "PROVISIONAL_RECENT_HIGH"}
+                if side == "LONG" else
+                {"CONFIRMED_SWING_LOW", "PROVISIONAL_RECENT_LOW"}
+            )
+            required_directional_prices = {
+                price for _tf, kind, _stamp, price in expected_structure
+                if kind in directional_kinds
+            }
+            if not required_directional_prices.issubset(obstacle_values):
+                raise ValueError("DIRECTIONAL_INTRADAY_STRUCTURE_MISSING_FROM_RUNWAY_OBSTACLES")
+            if spread_raw is not None:
+                raise ValueError("HISTORICAL_SPREAD_MUST_REMAIN_UNKNOWN")
+        elif any(price not in obstacle_values for _tf, _kind, _stamp, price in expected_structure):
             raise ValueError("INTRADAY_STRUCTURE_MISSING_FROM_RUNWAY_OBSTACLES")
         if atr14 <= 0 or adr_abs <= 0 or day_open <= 0 or session_high < session_low or spread_pct < 0:
             raise ValueError("RUNWAY_CONSTRAINT_INPUT_INVALID")
@@ -512,8 +530,26 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         travelled = (max(D(0), entry - day_open) if side == "LONG"
                      else max(D(0), day_open - entry))
         session_range_consumed = session_high - session_low
-        adr_remaining = max(D(0), D("0.85") * adr_abs - session_range_consumed)
-        obstacle_buffer = max(tick, entry * spread_pct / D(100))
+        adr_capacity = D("0.85") * adr_abs
+        if historical_runway_policy:
+            # Historical replay has no bid/ask or depth. Spread stays unknown,
+            # so the only obstacle/ADR-boundary buffer is one instrument tick.
+            if session_range_consumed >= adr_capacity:
+                adr_remaining = D(0)
+            else:
+                adr_boundary = (
+                    session_low + adr_capacity if side == "LONG"
+                    else session_high - adr_capacity
+                )
+                raw_adr_runway = (
+                    max(D(0), adr_boundary - entry) if side == "LONG"
+                    else max(D(0), entry - adr_boundary)
+                )
+                adr_remaining = max(D(0), raw_adr_runway - tick)
+            obstacle_buffer = tick
+        else:
+            adr_remaining = max(D(0), adr_capacity - session_range_consumed)
+            obstacle_buffer = max(tick, entry * spread_pct / D(100))
         forward = ([max(D(0), level - entry - obstacle_buffer) for level in obstacles if level > entry]
                    if side == "LONG" else
                    [max(D(0), entry - level - obstacle_buffer) for level in obstacles if level < entry])
