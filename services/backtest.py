@@ -328,11 +328,15 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                         one_r*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
                         TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
                     )
-                    tightened = (
-                        (candidate>old if p["side"]=="LONG" else candidate<old)
-                        and improvement>=minimum_step
+                    candidate_tightens = candidate>old if p["side"]=="LONG" else candidate<old
+                    # Live closes immediately if the executable mark has crossed
+                    # a newly calculated tighter stop, even when the move is too
+                    # small to persist as a routine stop update.
+                    trailing_stop_hit = (
+                        candidate_tightens
+                        and (lo<=candidate if p["side"]=="LONG" else hi>=candidate)
                     )
-                    if tightened:
+                    if candidate_tightens and (trailing_stop_hit or improvement>=minimum_step):
                         p["stop"]=str(candidate)
                         p.setdefault("stop_history", []).append(
                             {"timestamp": ts, "price": str(candidate), "kind": "TRAILING"}
@@ -341,7 +345,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                         # extreme happened first. Use the conservative ordering:
                         # assume the favorable extreme activates the trail first,
                         # then test the same bar's adverse extreme against it.
-                        trailing_stop_hit = lo<=candidate if p["side"]=="LONG" else hi>=candidate
                         if trailing_stop_hit:
                             # The trailing stop is created only after the bar's
                             # favorable extreme; the opening price predates that stop.
@@ -640,12 +643,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                         one_r*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
                         TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
                     )
-                    tightens=(
-                        (candidate>stop if side=="LONG" else candidate<stop)
-                        and improvement>=minimum_step
+                    candidate_tightens=candidate>stop if side=="LONG" else candidate<stop
+                    trailing_hit=(
+                        candidate_tightens
+                        and (entry_bar_low<=candidate if side=="LONG" else entry_bar_high>=candidate)
                     )
-                    trailing_hit=(entry_bar_low<=candidate if side=="LONG" else entry_bar_high>=candidate)
-                    if tightens:
+                    if candidate_tightens and (trailing_hit or improvement>=minimum_step):
                         position["stop"]=str(candidate)
                         position["stop_history"].append(
                             {"timestamp": ts, "price": str(candidate), "kind": "TRAILING"}
