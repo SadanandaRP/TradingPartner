@@ -1716,7 +1716,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             )
         result["available_sections"] = [
             "history_loading", "history_coverage", "point_in_time_replay",
-            "trade_simulation", "strategy_discovery", "parameter_sensitivity",
+            "trade_simulation", "strategy_diagnostics", "strategy_discovery", "parameter_sensitivity",
             "existing_strategy_enhancement", "scanner_reconciliation",
         ]
         result["is_partial"] = coverage_partial
