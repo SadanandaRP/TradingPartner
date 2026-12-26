@@ -2250,7 +2250,7 @@ function renderHistorical(payload){
  const split=discovery.sessions||{};
  const selectedDiscovery=discovery.selected_candidate||{};
  set('strategy-discovery-summary',discoveryReady
-  ?String(discovery.status||'NOT AVAILABLE').replaceAll('_',' ')+' · '+(discovery.candidates_tested??0)+' candidates · '+(split.development??0)+' development / '+(split.validation??0)+' validation / '+(split.locked_holdout??0)+' locked holdout sessions'
+  ?String(discovery.status||'NOT AVAILABLE').replaceAll('_',' ')+' · '+(discovery.candidates_tested??0)+' candidates · '+(split.development??0)+' development / '+(split.validation??0)+' validation / '+(split.locked_holdout??0)+' locked holdout sessions · evaluation '+String(split.evaluation_window_start||'—')+' → '+String(split.evaluation_window_end||'—')+' · warm-up sessions excluded '+String(split.warmup_sessions_excluded??'—')
    +(selectedDiscovery.id?' · development leader: '+selectedDiscovery.id:'')+'. '+String(discovery.recommendation||discovery.error||discovery.warning||'')
   :runStatus==='ERROR'?'Not completed: the historical run failed before independent strategy discovery finished.'
   :'Independent discovery is queued after baseline trade simulation.');
