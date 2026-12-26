@@ -1875,7 +1875,7 @@ function renderHistoricalTradeChart(trade,index){
  points.forEach((p,i)=>{
   if(p.ts<entryTs)return;
   stopHistory.forEach(item=>{if(Number(item.timestamp)<=p.ts&&Number.isFinite(Number(item.price)))activeStop=Number(item.price);});
-  stopSegments.push((stopSegments.length===0?'M':'L')+x(i).toFixed(1)+' '+y(activeStop).toFixed(1));
+  stopSegments.push(stopSegments.length===0?('M'+x(i).toFixed(1)+' '+y(activeStop).toFixed(1)):('H'+x(i).toFixed(1)+'V'+y(activeStop).toFixed(1)));
  });
  const stopPath=stopSegments.length?'<path class="historical-chart-stop" d="'+stopSegments.join(' ')+'"/>':'';
  const targetLine=Number.isFinite(target)?'<line class="historical-chart-target" x1="'+left+'" y1="'+y(target).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(target).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(target)-5).toFixed(1)+'">TARGET '+fmt(target)+'</text>':'';
@@ -1955,7 +1955,7 @@ function renderHistorical(payload){
   tradeLedgerSummary.textContent=!haveBacktest
    ?(runStatus==='ERROR'?'Trade simulation failed; no replay trade ledger is available.':'Waiting for trade simulation to publish closed replay trades.')
    :tradeRows.length
-    ?tradeRows.length+' closed replay trades · unresolved positions are excluded · charges are estimated from the configured historical cost model.'
+    ?tradeRows.length+' closed replay trades · select a symbol to open its historical 5M chart · unresolved positions are excluded · charges are estimated from the configured historical cost model.'
     :'Trade simulation completed with no closed trades. Any unresolved end-of-replay positions are shown separately in the outcome metrics.';
  }
  if(tradeLedger){
