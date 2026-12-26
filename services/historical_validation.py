@@ -20,7 +20,7 @@ from services.scan_validation import validate_candles, evaluate_two_r_outcome, s
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
-    DAILY_REGIME_PROXY_CHANGE_PCT, HISTORICAL_SPREAD_ASSUMPTION_PCT,
+    DAILY_REGIME_PROXY_CHANGE_PCT,
     REQUIRED_PRIOR_DAILY_SESSIONS,
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
     INDICATOR_WARMUP_5M_BARS, SESSION_WARMUP_5M_BARS,
@@ -290,7 +290,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         return {"signals": signals, "diagnostics": diagnostics,
                 "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
                 "limitations": [
-                    "Historical bid/ask, L2 depth and executable liquidity are unavailable; the configured historical spread assumption is used as a score input, not as an observed spread.",
+                    "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown, receives neutral strategy scoring, and contributes only the one-tick obstacle buffer.",
                     "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                     "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                     "The baseline applies 75 points in strong regimes and 82 points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
@@ -448,7 +448,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 continue
             # Match the live scanner's pure ranking components. Historical
             # spread is unavailable and is not fabricated into the liquidity score.
-            spread = HISTORICAL_SPREAD_ASSUMPTION_PCT
+            spread = None
             liquidity = liquidity_score_from_average_turnover(context["average_turnover"])
             adr_score = adr_score_from_average_range_pct(context["adr_pct"])
             if adr_score is None:
@@ -468,7 +468,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 symbol, prefix, prefix15, tick_size=tick, obstacles=context["obstacles"],
                 adr_abs=context["adr_abs"], day_range=day_range, day_open=context["day_open"],
                 relative_strength=context["relative_strength"], liquidity=liquidity,
-                spread_pct=str(spread), minimum_score=minimum_score,
+                spread_pct=str(spread) if spread is not None else None, minimum_score=minimum_score,
                 session_candles=session_rows, time_of_day_rvol=tod_rvol)
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
