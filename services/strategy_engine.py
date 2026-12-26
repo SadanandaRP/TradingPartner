@@ -847,13 +847,27 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 session_consumed_override=session_consumed_override,
                 adr_boundary_override=adr_boundary_override)
             adr_capacity_for_attempt = D("0.85") * dec(adr_abs)
-            adr_runway_before_obstacles = (
-                max(D(0), dec(adr_boundary_override) - entry)
-                if adr_boundary_override is not None and side == "LONG" else
-                max(D(0), entry - dec(adr_boundary_override))
-                if adr_boundary_override is not None and side == "SHORT" else
-                max(D(0), adr_capacity_for_attempt - consumed)
+            adr_budget_exhausted = (
+                adr_boundary_override is not None
+                and consumed >= adr_capacity_for_attempt
             )
+            if adr_boundary_override is not None:
+                raw_boundary_runway = (
+                    max(D(0), dec(adr_boundary_override) - entry)
+                    if side == "LONG" else
+                    max(D(0), entry - dec(adr_boundary_override))
+                )
+                adr_runway_before_obstacles = (
+                    D(0) if adr_budget_exhausted else
+                    max(D(0), raw_boundary_runway - max(
+                        dec(tick_size),
+                        entry * (D(0) if spread_pct is None else dec(spread_pct)) / D(100),
+                    ))
+                )
+            else:
+                adr_runway_before_obstacles = max(
+                    D(0), adr_capacity_for_attempt - consumed
+                )
             attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14_value),
                 "stop_distance_policy":"STRUCTURAL_STOP_ATR_FLOOR_0_45_PERCENT_MINIMUM_1_50_PERCENT_MAXIMUM",
                 "day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,
@@ -862,6 +876,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 "adr_consumed_range":str(consumed),
                 "adr_consumption_basis":"ENTRY_TO_DIRECTIONAL_ADR_BOUNDARY" if adr_boundary_override is not None else ("DIRECTIONAL_SESSION_EXTREME_FROM_OPEN" if session_consumed_override is not None else "FULL_SESSION_HIGH_LOW_RANGE"),
                 "adr_capacity":str(adr_capacity_for_attempt),
+                "adr_budget_exhausted":adr_budget_exhausted,
                 "adr_boundary_price":str(adr_boundary_override) if adr_boundary_override is not None else None,
                 "adr_runway_before_obstacles":str(adr_runway_before_obstacles),
                 "adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
@@ -907,6 +922,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     "adr_consumed_range":str(session_range_consumed if session_consumed_override is None else dec(session_consumed_override)),
                     "adr_boundary_price":str(adr_boundary_override) if adr_boundary_override is not None else None,
                     "adr_runway_from_entry":str(levels["adr_runway"]),
+                    "adr_budget_exhausted":levels["adr_budget_exhausted"],
                     "adr_consumption_basis":"ENTRY_TO_DIRECTIONAL_ADR_BOUNDARY" if adr_boundary_override is not None else ("FULL_SESSION_HIGH_LOW_RANGE" if session_consumed_override is None else "DIRECTIONAL_SESSION_EXTREME_FROM_OPEN"),
                     "spread_pct":str(dec(spread_pct)) if spread_pct is not None else None,
                     "obstacles":[str(x) for x in obstacles],
