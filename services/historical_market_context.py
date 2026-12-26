@@ -51,12 +51,17 @@ def build_historical_regime_timeline(
                 row for row in daily_rows.get(symbol, [])
                 if epoch_ist_date(row["timestamp"]) < session_date
             ]
-            previous_close_cache[key] = (
-                Decimal(str(eligible[-1]["close"])) if eligible else None
-            )
+            try:
+                value = Decimal(str(eligible[-1]["close"])) if eligible else None
+                previous_close_cache[key] = value if value is not None and value.is_finite() and value > 0 else None
+            except (TypeError, ValueError, ArithmeticError, KeyError):
+                previous_close_cache[key] = None
         return previous_close_cache[key]
 
-    index_15m_all = aggregate_15m(index_rows) if index_rows else []
+    try:
+        index_15m_all = aggregate_15m(index_rows) if index_rows else []
+    except (TypeError, ValueError, ArithmeticError, KeyError):
+        index_15m_all = []
     index_15m_cursor = 0
     index_15m_prefix = []
     index_5m_prefix = []
