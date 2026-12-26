@@ -10,7 +10,9 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
-from services.strategy_engine import evaluate_setup, aggregate_15m, dec
+from services.strategy_engine import (
+    evaluate_setup, aggregate_15m, confirmed_intraday_structure, dec,
+)
 from services.market_context import (
     relative_strength_score, time_of_day_relative_volume_diagnostic,
     liquidity_score_from_average_turnover, adr_score_from_average_range_pct,
@@ -519,12 +521,20 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 )
                 symbol_eval["accounted"] += 1
                 symbol_eval["setup_evaluations"] += 1
+            # Reconstruct the same confirmed 5m/15m structural levels used by
+            # the shared pure strategy engine. Keep this read-only: historical
+            # replay supplies its own completed-candle prefix and never touches
+            # the live Candle Store or socket pipeline.
+            intraday_obstacle_evidence = confirmed_intraday_structure(prefix, prefix15)
+            historical_obstacles = list(context["obstacles"])
+            historical_obstacles.extend(item["price"] for item in intraday_obstacle_evidence)
             result = evaluate_setup(
-                symbol, prefix, prefix15, tick_size=tick, obstacles=context["obstacles"],
+                symbol, prefix, prefix15, tick_size=tick, obstacles=historical_obstacles,
                 adr_abs=context["adr_abs"], day_range=day_range, day_open=context["day_open"],
                 relative_strength=context["relative_strength"], liquidity=liquidity,
                 spread_pct=str(spread) if spread is not None else None, minimum_score=minimum_score,
-                session_candles=session_rows, time_of_day_rvol=tod_rvol)
+                session_candles=session_rows, time_of_day_rvol=tod_rvol,
+                obstacle_evidence=intraday_obstacle_evidence)
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
                 for stage in ("windows_tested", "directional_impulses", "pullbacks_in_range",
