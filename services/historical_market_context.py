@@ -129,12 +129,12 @@ def build_historical_regime_timeline(
 
         vix_bar = vix_by_timestamp.get(timestamp)
         raw = None
-        if vix_bar is not None and breadth_observations >= MINIMUM_BREADTH_OBSERVATIONS:
+        if breadth_observations >= MINIMUM_BREADTH_OBSERVATIONS:
             try:
                 raw = market_regime(
                     index_5m_prefix,
                     index_15m_prefix,
-                    vix_bar.get("close"),
+                    vix_bar.get("close") if vix_bar is not None else None,
                     breadth_up,
                     breadth_down,
                     breadth_observations,
@@ -151,12 +151,14 @@ def build_historical_regime_timeline(
                 "regime": "ABNORMAL_MARKET",
                 "entries_allowed": False,
                 "reason": (
-                    "HISTORICAL_VIX_UNAVAILABLE" if vix_bar is None
-                    else "BREADTH_OBSERVATIONS_BELOW_LIVE_MINIMUM"
+                    "BREADTH_OBSERVATIONS_BELOW_LIVE_MINIMUM"
+                    if breadth_observations < MINIMUM_BREADTH_OBSERVATIONS
+                    else "HISTORICAL_MARKET_CONTEXT_CALCULATION_UNAVAILABLE"
                 ),
                 "classification_reasons": [(
-                    "HISTORICAL_VIX_UNAVAILABLE" if vix_bar is None
-                    else "BREADTH_OBSERVATIONS_BELOW_LIVE_MINIMUM"
+                    "BREADTH_OBSERVATIONS_BELOW_LIVE_MINIMUM"
+                    if breadth_observations < MINIMUM_BREADTH_OBSERVATIONS
+                    else "HISTORICAL_MARKET_CONTEXT_CALCULATION_UNAVAILABLE"
                 )],
             }
         elif current_15m_timestamp is not None and current_15m_timestamp != last_confirmation_bar:
