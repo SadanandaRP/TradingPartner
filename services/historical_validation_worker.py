@@ -249,8 +249,8 @@ def _run():
         nse_special_sessions = calendar.get("special_sessions") or {}
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
-        history_failures = {"daily": {}, "intraday_5m": {}}
-        history_integrity = {"daily": {}, "intraday_5m": {}, "index_daily": {}}
+        history_failures = {"daily": {}, "intraday_5m": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}}
+        history_integrity = {"daily": {}, "intraday_5m": {}, "index_daily": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}}
         expected = len(symbols) + len(symbols) + 1
         completed_requests = 0
         # Each call can wait for a shared FYERS REST slot. This job deliberately
@@ -427,6 +427,41 @@ def _run():
         if not _daily_history_is_ready(index_daily, as_of_date=local_date, holidays=nse_holidays,
                                       special_sessions=nse_special_sessions):
             raise RuntimeError("INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_NIFTY_DAILY_HISTORY")
+        # Historical intraday index and India VIX are required for the same
+        # market-regime calculation used by the live scanner. Missing series
+        # are retained as explicit failures; replay must not fall back to the
+        # former daily-only regime proxy for entry authorization.
+        index_intraday_5m = []
+        vix_intraday_5m = []
+        for market_symbol, failure_key, integrity_key in (
+            ("NSE:NIFTY50-INDEX", "index_intraday_5m", "index_intraday_5m"),
+            ("NSE:INDIAVIX-INDEX", "vix_intraday_5m", "vix_intraday_5m"),
+        ):
+            _check_research_window()
+            try:
+                raw_market_rows = fetch_history(
+                    market_symbol, "5", INTRADAY_HISTORY_PROVIDER_DAYS,
+                    use_cache=True, budget_wait_seconds=65,
+                    cancel_check=_check_research_window,
+                )
+                history_integrity[integrity_key][market_symbol] = history_diagnostics(
+                    market_symbol, "5", INTRADAY_HISTORY_PROVIDER_DAYS
+                )
+                completed_market_rows = [
+                    row for row in raw_market_rows
+                    if candle_is_complete(row["timestamp"], 300, now=now)
+                ]
+                filtered_market, _ = filter_nse_session_candles(
+                    {market_symbol: completed_market_rows}, nse_holidays, nse_special_sessions
+                )
+                if market_symbol == "NSE:NIFTY50-INDEX":
+                    index_intraday_5m = filtered_market.get(market_symbol, [])
+                else:
+                    vix_intraday_5m = filtered_market.get(market_symbol, [])
+                if not filtered_market.get(market_symbol):
+                    history_failures[failure_key][market_symbol] = "NO_VERIFIED_COMPLETED_INTRADAY_CANDLES"
+            except MarketDataUnavailable as exc:
+                history_failures[failure_key][market_symbol] = str(exc)[:240]
         _check_research_window()
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
                 detail="Replaying each completed 5-minute candle using prefix-only inputs")
@@ -449,6 +484,7 @@ def _run():
             minimum_score=SENSITIVITY_SCORE_THRESHOLDS[0], progress_callback=replay_progress,
             evaluation_session_dates=evaluation_session_dates,
             holidays=nse_holidays, special_sessions=nse_special_sessions,
+            index_5m=index_intraday_5m, vix_5m=vix_intraday_5m,
         )
         baseline_signals = [
             row for row in replay_at_70["signals"]
@@ -772,6 +808,7 @@ def _run():
         coverage_partial = bool(
             history_failures["daily"] or history_failures["intraday_5m"]
             or coverage_gap_symbols or replay_skipped_symbols
+            or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"]
             or valid_intraday_symbols != len(symbols)
             or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
         )
@@ -802,6 +839,13 @@ def _run():
                 "intraday_5m_coverage_end": local_date.isoformat(),
                 "nifty_daily_context_status": "COMPLETE",
                 "nifty_daily_sessions_available": len(index_daily),
+                "nifty_intraday_5m_rows": len(index_intraday_5m),
+                "nifty_intraday_5m_status": "AVAILABLE" if index_intraday_5m else "UNAVAILABLE",
+                "india_vix_intraday_5m_rows": len(vix_intraday_5m),
+                "india_vix_intraday_5m_status": "AVAILABLE" if vix_intraday_5m else "UNAVAILABLE",
+                "historical_market_context": replay.get("diagnostics", {}).get("historical_market_context"),
+                "index_intraday_5m_failures": history_failures["index_intraday_5m"],
+                "vix_intraday_5m_failures": history_failures["vix_intraday_5m"],
                 "intraday_5m_by_symbol": intraday_5m_coverage,
                 "intraday_5m_gap_symbols": coverage_gap_symbols,
                 "intraday_5m_expected_candles": sum(x["expected_candles"] for x in intraday_5m_coverage.values()),
@@ -830,6 +874,7 @@ def _run():
                 ),
                 "status": ("PARTIAL" if (
                                history_failures["daily"] or history_failures["intraday_5m"]
+                               or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"]
                                or coverage_gap_symbols or replay.get("diagnostics", {}).get("symbols_skipped")
                                or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
                            ) else "COMPLETE"),
@@ -858,8 +903,7 @@ def _run():
             "entry_authorized": False, "live_orders_enabled": False,
             "research_warning": (
                 "This is a research approximation, not a reproduction of live eligibility. "
-                "Historical spread/depth, intraday breadth, VIX, production regime hysteresis, "
-                "and historical portfolio observations are not reconstructed. Historical fill slippage "
+                "Historical spread/depth and executable quote data are unavailable. Breadth is reconstructed from completed equity 5m OHLC versus prior daily closes; India VIX and the live pure regime calculation with two-bar confirmation use completed historical candles. Historical fill slippage "
                 "uses the configured HISTORICAL_SLIPPAGE_PER_SHARE assumption (default ₹0.05/share/side), not observed bid/ask data; actual execution friction may differ. "
                 "No live or paper orders are created by this workflow."
             ),
