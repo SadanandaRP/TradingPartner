@@ -1,4 +1,4 @@
-"""Chronological walk-forward and untouched-tail holdout metrics for timestamped trades."""
+"""Chronological fixed-strategy validation folds and untouched-tail holdout metrics."""
 from datetime import datetime,timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -130,4 +130,4 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
       "holdout_timestamp_groups":len(holdout_groups),
       "same_timestamp_groups_kept_intact":True,
       "folds":results,"locked_holdout":locked,
-      "warning":"Chronological timestamp-group slices only; trades sharing an exit timestamp remain together. This does not purge overlapping labels, tune parameters, prove stationarity or satisfy independent release evidence."}
+      "warning":"Fixed-strategy chronological timestamp-group slices only; no per-fold parameter re-optimisation is performed. Trades sharing an exit timestamp remain together, but overlapping holding windows are not purged. This does not prove stationarity or satisfy independent release evidence."}

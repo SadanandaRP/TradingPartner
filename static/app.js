@@ -1975,6 +1975,11 @@ function renderHistorical(payload){
   const finalSummary=$('historical-final-summary');if(finalSummary)finalSummary.innerHTML='<div class="empty-cell">Final trade outcomes will appear when simulation completes.</div>';
   const scorecard=$('historical-profitability-scorecard');if(scorecard)scorecard.innerHTML='<div class="empty-cell">Profitability metrics will appear when trade simulation completes.</div>';
   const monthlySummary=$('historical-monthly-summary');if(monthlySummary)monthlySummary.textContent='Monthly marked-to-market performance and closed-trade realised P&L will be shown separately.';
+  set('historical-enhancement-summary','No sensitivity or enhancement report is available for the current run.');
+  set('strategy-discovery-summary','Independent strategy discovery has not run for the current replay.');
+  set('strategy-discovery-limitations','Discovery assumptions and chronological validation limitations will appear with the report.');
+  set('historical-scanner-warning','No scanner reconciliation report is available for the current run.');
+  set('historical-trade-ledger-summary','Individual closed replay trades will appear after trade simulation completes.');
   const wfNote=$('historical-walk-forward-note');if(wfNote)wfNote.textContent='Fold-level metrics and the untouched chronological holdout will appear when validation completes.';
   const emptyTables=[
    ['historical-outcomes',2],['historical-monthly-performance',8],['historical-walk-forward-folds',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',14],
@@ -2202,6 +2207,7 @@ function renderHistorical(payload){
  const enhancementReady=availableSections.has('existing_strategy_enhancement')||!result.is_partial;
  set('historical-enhancement-summary',enhancementReady
   ?String(enhancement.status||'NOT AVAILABLE').replaceAll('_',' ')+' · '+String(enhancement.warning||'')
+  :runStatus==='ERROR'?'Not completed: the historical run failed before threshold sensitivity finished.'
   :'Existing-strategy enhancement comparison will appear after threshold sensitivity completes.');
  const enhancementBody=$('historical-enhancement');
  if(enhancementBody){
@@ -2221,7 +2227,16 @@ function renderHistorical(payload){
  set('strategy-discovery-summary',discoveryReady
   ?String(discovery.status||'NOT AVAILABLE').replaceAll('_',' ')+' · '+(discovery.candidates_tested??0)+' candidates · '+(split.development??0)+' development / '+(split.validation??0)+' validation / '+(split.locked_holdout??0)+' locked holdout sessions'
    +(selectedDiscovery.id?' · development leader: '+selectedDiscovery.id:'')+'. '+String(discovery.recommendation||discovery.error||discovery.warning||'')
+  :runStatus==='ERROR'?'Not completed: the historical run failed before independent strategy discovery finished.'
   :'Independent discovery is queued after baseline trade simulation.');
+ const discoveryCaveats=[
+  discovery.method?'Method: '+discovery.method.replaceAll('_',' '):'',
+  discovery.simulation_assumptions?.interpretation||'',
+  ...(Array.isArray(discovery.limitations)?discovery.limitations:[]),
+  'Development data determines candidate ranking. Validation and locked-holdout metrics are shown as checks, not as selection inputs; repeated runs can overfit the same holdout.'
+ ].filter(Boolean);
+ set('strategy-discovery-limitations',discoveryReady?discoveryCaveats.join(' '):
+  runStatus==='ERROR'?'Discovery limitations are unavailable because the discovery stage did not complete.':'Discovery assumptions will appear after the discovery stage completes.');
  const discoveryBody=$('strategy-discovery-table');
  if(discoveryBody){
   const rows=Array.isArray(discovery.leaderboard)?discovery.leaderboard:[];
@@ -2251,7 +2266,7 @@ function renderHistorical(payload){
    +' · symbol scanned but no matching trigger: '+(reconciliation.symbol_scanned_no_matching_trigger??0)
    +' · no recorded scanner evidence: '+(reconciliation.without_recorded_evidence??0)
    +' · status: '+String(reconciliation.status||'NOT AVAILABLE').replaceAll('_',' ')
-  :'Scanner reconciliation will appear after replay and sensitivity are complete.');
+  :runStatus==='ERROR'?'Scanner reconciliation did not complete because the historical run failed.':'Scanner reconciliation will appear after replay and sensitivity are complete.');
  const scannerBody=$('historical-scanner-trades');
  if(scannerBody){
   scannerBody.innerHTML=scannerRows.length?scannerRows.map(row=>{
