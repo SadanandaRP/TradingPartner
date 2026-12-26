@@ -566,7 +566,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         intraday_history_start_date = history_start_date - timedelta(
             days=INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS
         )
-        requested_calendar_days = (local_date - history_start_date).days + 1
         _check_research_window()
         master = load_instrument_tick_sizes()
         if not master.get("valid"):
@@ -1027,7 +1026,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         )
         index_intraday_coverage = _five_minute_coverage(
             index_intraday_5m,
-            start_date=history_start_date, end_date=local_date,
+            start_date=history_start_date, end_date=evaluation_end_date,
             holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
         )
         vix_intraday_coverage = _five_minute_coverage(
@@ -1487,7 +1486,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "daily_required_sessions": REQUIRED_PRIOR_DAILY_SESSIONS,
                 "requested_period": period,
                 "requested_period_start": history_start_date.isoformat(),
-                "requested_period_end": local_date.isoformat(),
+                "requested_period_end": evaluation_end_date.isoformat(),
                 "requested_calendar_days": requested_calendar_days,
                 "daily_warmup_start": daily_history_start_date.isoformat(),
                 "intraday_5m_warmup_start": intraday_history_start_date.isoformat(),
@@ -1508,7 +1507,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 },
                 "history_request_calendar_days": requested_calendar_days,
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
-                "intraday_5m_coverage_end": local_date.isoformat(),
+                "intraday_5m_coverage_end": evaluation_end_date.isoformat(),
                 "evaluation_session_days": len(evaluation_sessions),
                 "evaluation_session_policy": "ALL_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD",
                 "evaluation_session_start": evaluation_sessions[0].isoformat(),
