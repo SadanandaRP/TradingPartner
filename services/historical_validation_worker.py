@@ -347,19 +347,23 @@ def _run():
                         rows, as_of_date=local_date, holidays=nse_holidays,
                         special_sessions=nse_special_sessions
                     )
-                daily_integrity = validate_candles(daily_by_symbol[symbol])
-                if not daily_integrity["valid"]:
-                    history_failures["daily"][symbol] = (
-                        "INVALID_DAILY_OHLCV_HISTORY: "
-                        + str(daily_integrity.get("errors") or [])[:240]
-                    )
-                    # Invalid daily rows must not contribute to historical
-                    # breadth, ADR, relative strength, or signal context.
-                    daily_by_symbol[symbol] = []
-                elif not _daily_history_is_ready(daily_by_symbol[symbol],
-                                                  as_of_date=local_date, holidays=nse_holidays,
-                                                  special_sessions=nse_special_sessions):
-                    history_failures["daily"][symbol] = "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
+                    daily_integrity = validate_candles(daily_by_symbol[symbol])
+                    if not daily_by_symbol[symbol]:
+                        history_failures["daily"][symbol] = (
+                            "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
+                        )
+                    elif not daily_integrity["valid"]:
+                        history_failures["daily"][symbol] = (
+                            "INVALID_DAILY_OHLCV_HISTORY: "
+                            + str(daily_integrity.get("errors") or [])[:240]
+                        )
+                        # Invalid daily rows must not contribute to historical
+                        # breadth, ADR, relative strength, or signal context.
+                        daily_by_symbol[symbol] = []
+                    elif not _daily_history_is_ready(daily_by_symbol[symbol],
+                                                      as_of_date=local_date, holidays=nse_holidays,
+                                                      special_sessions=nse_special_sessions):
+                        history_failures["daily"][symbol] = "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
             except MarketDataUnavailable as exc:
                 history_failures["daily"][symbol] = str(exc)[:240]
                 daily_by_symbol[symbol] = []
@@ -553,6 +557,8 @@ def _run():
             index_daily_raw, as_of_date=local_date, holidays=nse_holidays,
             special_sessions=nse_special_sessions
         )
+        if not index_daily:
+            raise RuntimeError("INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_NIFTY_DAILY_HISTORY")
         index_daily_integrity = validate_candles(index_daily)
         if not index_daily_integrity["valid"]:
             raise RuntimeError(
