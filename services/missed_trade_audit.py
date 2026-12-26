@@ -91,7 +91,7 @@ def build_execution_reconciliation(decisions, opened, rejected):
         "counts_by_status": counts, "outcomes": outcomes,
         "entry_authorized": False, "live_orders_enabled": False, "automatic_retry": False}
 
-def _daily_context(daily, target_day, holidays):
+def _daily_context(daily, target_day, holidays, special_sessions=None):
     completed = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
     if len(completed) < 20:
         raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
@@ -99,7 +99,7 @@ def _daily_context(daily, target_day, holidays):
     expected_days = []
     cursor = target_day
     for _ in range(20):
-        cursor = previous_nse_session(cursor, holidays)
+        cursor = previous_nse_session(cursor, holidays, special_sessions)
         expected_days.append(cursor)
     expected_days.reverse()
     observed_days = [epoch_ist_date(row["timestamp"]) for row in completed[-20:]]
@@ -129,16 +129,25 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         raise ValueError("DAILY_CANDLE_INTEGRITY_FAILED")
     if not validate_candles(m5, interval_seconds=300)["valid"]:
         raise ValueError("INTRADAY_CANDLE_INTEGRITY_FAILED")
-    # Indicators and 15m aggregation must use regular NSE candles only.
-    # FYERS history may include known 15:30/15:35 extended bars; exclude those
-    # rather than letting them contaminate prior-session indicator prefixes.
+    from services.exchange_calendar import load_nse_holidays, nse_session_schedule
+    calendar = load_nse_holidays()
+    if not calendar.get("available"):
+        raise ValueError("NSE_HOLIDAY_CALENDAR_UNAVAILABLE_FOR_SESSION_REPLAY")
+    holidays = calendar.get("holidays") or set()
+    special_sessions = calendar.get("special_sessions") or {}
+    # Admit only bars inside a verified date-specific session. Known provider
+    # extended bars at 15:30/15:35 remain excluded from the regular cash replay.
     regular_m5 = []
     for row in m5:
         stamp = normalize_epoch_seconds(row["timestamp"])
-        clock = epoch_datetime(stamp).astimezone(IST).time().replace(tzinfo=None)
+        local = epoch_datetime(stamp).astimezone(IST)
+        clock = local.time().replace(tzinfo=None)
         if stamp % 300:
             raise ValueError("MISALIGNED_5M_CANDLE_TIMESTAMP")
-        if datetime.strptime("09:15", "%H:%M").time() <= clock <= datetime.strptime("15:25", "%H:%M").time():
+        schedule = nse_session_schedule(local.date(), holidays, special_sessions)
+        if (schedule and schedule["open_time"] <= clock < schedule["close_time"]
+                and (clock.hour * 60 + clock.minute
+                     - (schedule["open_time"].hour * 60 + schedule["open_time"].minute)) % 5 == 0):
             regular_m5.append(row)
         elif clock in {datetime.strptime("15:30", "%H:%M").time(),
                        datetime.strptime("15:35", "%H:%M").time()}:
@@ -156,37 +165,25 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         if target_day not in available_days:
             raise ValueError("COMMON_AUDIT_SESSION_MISSING_FOR_SYMBOL")
     else:
-        non_trading_day = local_day.weekday() >= 5
-        if not non_trading_day:
-            try:
-                from services.exchange_calendar import load_nse_holidays
-                calendar = load_nse_holidays()
-                non_trading_day = bool(calendar.get("available") and
-                    local_day.isoformat() in {str(day) for day in calendar.get("holidays", [])})
-            except Exception:
-                non_trading_day = False
+        current_schedule = nse_session_schedule(local_day, holidays, special_sessions)
         if local_day in available_days:
             target_day = local_day
-        elif non_trading_day:
+        elif current_schedule is None:
             target_day = available_days[-1]
         else:
             raise ValueError("NO_CURRENT_SESSION_5M_CANDLES")
     daily = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
-    from services.exchange_calendar import load_nse_holidays, previous_nse_session
-    calendar = load_nse_holidays()
-    if not calendar.get("available"):
-        raise ValueError("NSE_HOLIDAY_CALENDAR_UNAVAILABLE_FOR_DAILY_HISTORY_VALIDATION")
-    holidays = calendar.get("holidays") or set()
-    adr_abs, obstacles = _daily_context(daily, target_day, holidays)
+    adr_abs, obstacles = _daily_context(daily, target_day, holidays, special_sessions)
     session_rows = [x for x in m5 if epoch_ist_date(x["timestamp"]) == target_day]
     if not session_rows:
         raise ValueError("NO_COMPLETED_SESSION_5M_CANDLES")
-    session_open = datetime.combine(
-        target_day, datetime.min.time(), tzinfo=IST
-    ).replace(hour=9, minute=15)
+    target_schedule = nse_session_schedule(target_day, holidays, special_sessions)
+    if target_schedule is None:
+        raise ValueError("TARGET_DATE_HAS_NO_VERIFIED_NSE_SESSION_SCHEDULE")
+    session_open = datetime.combine(target_day, target_schedule["open_time"], tzinfo=IST)
     expected_session_stamps = [
         int((session_open + timedelta(minutes=5 * index)).timestamp())
-        for index in range(75)
+        for index in range(target_schedule["expected_candles"])
     ]
     observed_session_stamps = [
         normalize_epoch_seconds(row["timestamp"]) for row in session_rows
@@ -213,7 +210,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     reference_days = []
     cursor = target_day
     for _ in range(20):
-        cursor = previous_nse_session(cursor, calendar.get("holidays") or set())
+        cursor = previous_nse_session(cursor, holidays, special_sessions)
         reference_days.append(cursor)
     reference_days.reverse()
     for candle in session_rows:
@@ -566,16 +563,19 @@ def _run_job(job_id, symbols):
     if replay_tasks:
         # Select one common completed session for the entire weekend/holiday audit.
         audit_day = datetime.now(IST).date()
-        non_trading_day = audit_day.weekday() >= 5
         try:
-            from services.exchange_calendar import load_nse_holidays
+            from services.exchange_calendar import load_nse_holidays, nse_session_schedule
             calendar = load_nse_holidays()
-            if calendar.get("available") and audit_day.isoformat() in {
-                str(day) for day in calendar.get("holidays", [])
-            }:
+            if calendar.get("available"):
+                non_trading_day = nse_session_schedule(
+                    audit_day, calendar.get("holidays") or set(),
+                    calendar.get("special_sessions") or {},
+                ) is None
+            else:
                 non_trading_day = True
         except Exception:
             calendar = {"available": False}
+            non_trading_day = True
         if non_trading_day:
             if not calendar.get("available"):
                 with _LOCK:
@@ -588,7 +588,8 @@ def _run_job(job_id, symbols):
                 # never moves the entire universe backward to hide coverage gaps.
                 from services.exchange_calendar import previous_nse_session
                 shared_session = previous_nse_session(
-                    audit_day + timedelta(days=1), calendar.get("holidays") or set()
+                    audit_day + timedelta(days=1), calendar.get("holidays") or set(),
+                    calendar.get("special_sessions") or {}
                 )
                 replay_tasks = [(*task, shared_session) for task in replay_tasks]
         else:
