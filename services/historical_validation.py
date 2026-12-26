@@ -235,6 +235,52 @@ def _historical_symbol_worker(payload):
         special_sessions=special_sessions, market_context_timeline=market_context_timeline)
 
 
+def _empty_directional_setup_funnel():
+    fields = (
+        "attempts", "impulse_windows", "pullback_passes",
+        "trigger_direction_passes", "trigger_confirmation_passes",
+        "score_passes", "stop_runway_passes",
+        "indicator_validation_passes", "decision_validation_passes",
+        "validated_signals", "indicator_validation_failures",
+        "decision_validation_failures",
+    )
+    return {side: {field: 0 for field in fields} for side in ("LONG", "SHORT")}
+
+
+def _accumulate_directional_setup_funnel(funnel, setup_diagnostics):
+    """Count real directional window attempts; never split bar-level aggregates."""
+    for window in (setup_diagnostics or {}).get("window_records") or []:
+        for attempt in window.get("attempts") or []:
+            side = str(attempt.get("side") or "").upper()
+            if side not in funnel:
+                continue
+            counts = funnel[side]
+            counts["attempts"] += 1
+            counts["impulse_windows"] += 1
+            if attempt.get("pullback_in_25_60_band") is True:
+                counts["pullback_passes"] += 1
+            if attempt.get("trigger_candle_direction_match") is True:
+                counts["trigger_direction_passes"] += 1
+            trigger = attempt.get("trigger_evaluation") or {}
+            if trigger.get("passed") is True:
+                counts["trigger_confirmation_passes"] += 1
+            try:
+                score = Decimal(str(attempt.get("score")))
+                minimum = Decimal(str(attempt.get("minimum_score")))
+            except Exception:
+                score = minimum = None
+            if score is not None and minimum is not None and score >= minimum:
+                counts["score_passes"] += 1
+            if attempt.get("risk_result"):
+                counts["stop_runway_passes"] += 1
+
+
+def _merge_directional_setup_funnels(target, source):
+    for side in ("LONG", "SHORT"):
+        for field, value in (source or {}).get(side, {}).items():
+            target[side][field] = target[side].get(field, 0) + int(value or 0)
+
+
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
                                    index_daily, *, minimum_score=BASELINE_SCORE_THRESHOLD, progress_callback=None,
                                    _allow_process_pool=True, evaluation_session_dates=None,
@@ -265,6 +311,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
                    "rvol_unavailable_reasons": {},
                    "per_symbol_evaluation": {}, "setup_stage_totals": {},
+                   "directional_setup_funnel": _empty_directional_setup_funnel(),
                    "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "HISTORICAL_INTRADAY_MARKET_REGIME",
                    "regime_proxy_method": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_OHLC_BREADTH_AND_TWO_BAR_CONFIRMATION",
@@ -328,6 +375,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             for key in ("setup_status_counts", "setup_failure_counts", "independent_validation_failures", "independent_indicator_failures", "prefilter_rejections", "evaluation_dispositions", "rvol_unavailable_reasons", "setup_stage_totals"):
                 for label, count in diag.get(key, {}).items():
                     diagnostics[key][label] = diagnostics[key].get(label, 0) + count
+            _merge_directional_setup_funnels(
+                diagnostics["directional_setup_funnel"],
+                diag.get("directional_setup_funnel") or {},
+            )
             remaining_samples = max(0, 10 - len(diagnostics["independent_validation_failure_samples"]))
             diagnostics["independent_validation_failure_samples"].extend(
                 (diag.get("independent_validation_failure_samples") or [])[:remaining_samples]
@@ -367,6 +418,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
             "evaluation_bars_unaccounted": diagnostics["evaluation_bars_seen"] - sum(diagnostics["evaluation_dispositions"].values()),
             "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
+            "directional_setup_funnel": diagnostics["directional_setup_funnel"],
         }
         if progress_callback:
             progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": None,
@@ -578,6 +630,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 obstacle_evidence=intraday_obstacle_evidence)
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
+                _accumulate_directional_setup_funnel(
+                    diagnostics["directional_setup_funnel"], stage_diagnostics
+                )
                 for stage in ("windows_tested", "directional_impulses", "pullbacks_in_range",
                               "directional_trigger_bars", "valid_triggers", "score_passes", "runway_passes"):
                     value = int(stage_diagnostics.get(stage, 0) or 0)
@@ -609,7 +664,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["independent_indicator_failures"][failure_reason] = (
                     diagnostics["independent_indicator_failures"].get(failure_reason, 0) + 1
                 )
+                failed_side = str(result.get("side") or "").upper()
+                if failed_side in diagnostics["directional_setup_funnel"]:
+                    diagnostics["directional_setup_funnel"][failed_side]["indicator_validation_failures"] += 1
                 continue
+            signal_side = str(result.get("side") or "").upper()
+            if signal_side in diagnostics["directional_setup_funnel"]:
+                diagnostics["directional_setup_funnel"][signal_side]["indicator_validation_passes"] += 1
             # This replay intentionally builds a score-70 superset in one pass
             # for both baseline and sensitivity analysis. Validate the candidate
             # against that generation floor here; the worker applies the recorded
@@ -633,11 +694,14 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["independent_validation_failures"][failure_reason] = (
                     diagnostics["independent_validation_failures"].get(failure_reason, 0) + 1
                 )
+                if signal_side in diagnostics["directional_setup_funnel"]:
+                    diagnostics["directional_setup_funnel"][signal_side]["decision_validation_failures"] += 1
                 if len(diagnostics["independent_validation_failure_samples"]) < 10:
                     diagnostics["independent_validation_failure_samples"].append({
                         "symbol": symbol,
                         "trigger_timestamp": normalize_epoch_seconds(trigger["timestamp"]),
                         "failure_reason": failure_reason,
+                        "side": signal_side,
                         "validator_checks": dict(independent_decision_validation.get("checks") or {}),
                         "producer_intraday_structure": [
                             {
@@ -656,6 +720,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         "runway_r": str(result.get("runway_r")),
                     })
                 continue
+            if signal_side in diagnostics["directional_setup_funnel"]:
+                diagnostics["directional_setup_funnel"][signal_side]["decision_validation_passes"] += 1
+                diagnostics["directional_setup_funnel"][signal_side]["validated_signals"] += 1
             signal_ts = normalize_epoch_seconds(trigger["timestamp"])
             signals.append({
                 "symbol": symbol, "status": "SIGNAL", "side": result["side"],
@@ -704,6 +771,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "evaluation_bars_unaccounted": diagnostics["evaluation_bars_seen"] - sum(diagnostics["evaluation_dispositions"].values()),
         "per_symbol_evaluation": diagnostics["per_symbol_evaluation"],
         "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
+        "directional_setup_funnel": diagnostics["directional_setup_funnel"],
     }
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
