@@ -2016,6 +2016,7 @@ function renderHistorical(payload){
     ?'<details><summary>'+esc(money(row.costs))+'</summary><pre class="mono">'+esc(JSON.stringify({
       itemised_charges:row.charge_breakdown,
       entry_reference_price:row.entry_reference_price??null,
+      actual_entry_price:row.entry??null,
       entry_slippage_embedded_in_fill:row.entry_execution_slippage_cost??null,
       exit_reference_price:row.exit_reference_price??null,
       actual_exit_price:row.exit??null,
