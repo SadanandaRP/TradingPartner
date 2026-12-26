@@ -134,23 +134,31 @@ def _classify_daily_regime(index_daily):
 
 def _historical_symbol_worker(payload):
     """Process-isolated replay for one symbol; returns data only."""
-    symbol, candles, daily, tick_size, index_daily, minimum_score, evaluation_dates, holidays, special_sessions = payload
+    symbol, candles, daily, tick_size, index_daily, minimum_score, evaluation_dates, holidays, special_sessions, market_context_timeline = payload
     return generate_point_in_time_signals(
         {symbol: candles}, {symbol: daily}, {symbol: tick_size}, index_daily,
         minimum_score=minimum_score, progress_callback=None, _allow_process_pool=False,
         evaluation_session_dates=evaluation_dates, holidays=holidays,
-        special_sessions=special_sessions)
+        special_sessions=special_sessions, market_context_timeline=market_context_timeline)
 
 
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
                                    index_daily, *, minimum_score=BASELINE_SCORE_THRESHOLD, progress_callback=None,
                                    _allow_process_pool=True, evaluation_session_dates=None,
-                                   holidays=None, special_sessions=None):
+                                   holidays=None, special_sessions=None,
+                                   index_5m=None, vix_5m=None,
+                                   market_context_timeline=None):
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
 
     Historical spread/depth, live breadth, VIX and production regime are not
     reconstructed. Scores use the explicitly configured historical spread assumption.
     """
+    from services.historical_market_context import build_historical_regime_timeline
+    market_context_diagnostics = None
+    if market_context_timeline is None:
+        market_context_timeline, market_context_diagnostics = build_historical_regime_timeline(
+            candles_by_symbol, daily_by_symbol, index_5m or [], vix_5m or []
+        )
     signals = []
     evaluation_dates = set(evaluation_session_dates or [])
     diagnostics = {"symbols_requested": len(candles_by_symbol), "symbols_valid": 0,
@@ -160,8 +168,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
                    "per_symbol_evaluation": {}, "setup_stage_totals": {},
                    "signals": 0, "symbols_skipped": {},
-                   "regime_proxy": "PER_SIGNAL_POINT_IN_TIME",
-                   "regime_proxy_method": "PREVIOUS_COMPLETED_NSE_DAILY_SESSIONS_ONLY"}
+                   "regime_proxy": "HISTORICAL_INTRADAY_MARKET_REGIME",
+                   "regime_proxy_method": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_OHLC_BREADTH_AND_TWO_BAR_CONFIRMATION",
+                   "historical_market_context": market_context_diagnostics}
     from services.market_data import WATCHLIST
     max_symbols = len(WATCHLIST)
     if len(candles_by_symbol) > max_symbols:
@@ -176,7 +185,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         items = list(candles_by_symbol.items())
         tasks = [(symbol, raw5, daily_by_symbol.get(symbol, []),
                   tick_sizes.get(symbol), index_daily, minimum_score, evaluation_dates,
-                  set(holidays or []), dict(special_sessions or {}))
+                  set(holidays or []), dict(special_sessions or {}), market_context_timeline)
                  for symbol, raw5 in items]
         completed = 0
         combined = []
@@ -204,7 +213,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
                 minimum_score=minimum_score, progress_callback=progress_callback,
                 _allow_process_pool=False, evaluation_session_dates=evaluation_dates,
-                holidays=holidays, special_sessions=special_sessions)
+                holidays=holidays, special_sessions=special_sessions,
+                market_context_timeline=market_context_timeline)
             fallback["diagnostics"]["process_pool_fallback"] = {
                 "used": True, "error_type": type(exc).__name__,
                 "error": str(exc)[:240],
@@ -255,10 +265,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
                 "limitations": [
                     "Historical bid/ask, L2 depth and executable liquidity are unavailable; the configured historical spread assumption is used as a score input, not as an observed spread.",
-                    "Historical live breadth, India VIX intraday regime, production regime hysteresis and historical portfolio risk observations are not reconstructed.",
+                    "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                     "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL filters are evaluated point-in-time, but sector-cap ranking is not replayed as a synchronized cross-sectional rank at every historical bar.",
-                    "The replay uses the 75-point baseline threshold; production's weak-regime adaptive 82-point threshold is not historically reconstructed.",
-                    "The daily regime label is a simple 20-session NIFTY proxy, not the production intraday regime filter.",
+                    "The baseline applies 75 points in strong regimes and 82 points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
+                    "Daily NIFTY proxy is retained as a separate diagnostic only; entry gating uses the reconstructed intraday regime.",
                 ],
                 "entry_authorized": False, "live_orders_enabled": False}
     for symbol_index, (symbol, raw5) in enumerate(candles_by_symbol.items(), start=1):
@@ -344,6 +354,19 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if len(session_rows) < SESSION_WARMUP_5M_BARS:
                 reject_evaluation_bar("SESSION_WARMUP")
                 continue
+            signal_timestamp = normalize_epoch_seconds(candle["timestamp"])
+            market_state = market_context_timeline.get(signal_timestamp)
+            if market_state is None:
+                reject_evaluation_bar("HISTORICAL_MARKET_CONTEXT_UNAVAILABLE")
+                continue
+            if market_state.get("entries_allowed") is not True:
+                reject_evaluation_bar("HISTORICAL_MARKET_REGIME_BLOCKED:" + str(market_state.get("regime") or "UNKNOWN"))
+                continue
+            live_score_threshold = (
+                82 if market_state.get("regime") in {"WEAK_BULLISH", "WEAK_BEARISH"}
+                else BASELINE_SCORE_THRESHOLD
+            )
+            minimum_score_required = max(int(minimum_score), int(live_score_threshold))
             context = session_context[session_date]
             if context is None:
                 prior_daily = _daily_before(daily, session_date)
@@ -441,7 +464,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "timestamp": signal_ts, "entry": result["entry_reference"],
                 "stop": result["stop_loss"], "target": result["target_price"],
                 "score": result.get("score"), "runway_r": result.get("runway_r"),
-                "regime_proxy": context["regime_proxy"],
+                "regime_proxy": market_state["regime"],
+                "daily_regime_proxy": context["regime_proxy"],
+                "market_regime": market_state["regime"],
+                "regime_confirmations": market_state.get("confirmations"),
+                "breadth_pct": market_state.get("breadth_pct"),
+                "india_vix": market_state.get("india_vix"),
+                "minimum_score_required": minimum_score_required,
                 "signal_reason": "POINT_IN_TIME_STRATEGY_ENGINE_REPLAY",
             })
     signals.sort(key=lambda x: (x["timestamp"], x["symbol"]))
@@ -470,10 +499,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
             "limitations": [
                 "Historical bid/ask, L2 depth and executable liquidity are unavailable; the configured historical spread assumption is used as a score input, not as an observed spread.",
-                "Historical live breadth, India VIX intraday regime, production regime hysteresis and historical portfolio risk observations are not reconstructed.",
+                "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL filters are evaluated point-in-time, but sector-cap ranking is not replayed as a synchronized cross-sectional rank at every historical bar.",
-                "The replay uses the 75-point baseline threshold; production's weak-regime adaptive 82-point threshold is not historically reconstructed.",
-                "The daily regime label is a simple 20-session NIFTY proxy, not the production intraday regime filter.",
+                "The baseline applies 75 points in strong regimes and 82 points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
+                "Daily NIFTY proxy is retained as a separate diagnostic only; entry gating uses the reconstructed intraday regime.",
             ],
             "entry_authorized": False, "live_orders_enabled": False}
 
