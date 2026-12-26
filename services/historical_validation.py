@@ -354,7 +354,21 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                     continue
                 raw_stop = pullback_low - Decimal("0.5") * atr if side == "LONG" else pullback_high + Decimal("0.5") * atr
                 rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
-                reconstructed_stop = (raw_stop / tick).to_integral_value(rounding=rounding) * tick
+                raw_reconstructed_stop = (raw_stop / tick).to_integral_value(rounding=rounding) * tick
+                from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
+                minimum_stop_distance = max(
+                    atr, entry * dec(MINIMUM_STOP_DISTANCE_PCT) / Decimal(100)
+                )
+                maximum_stop_distance = entry * dec(MAX_STOP_DISTANCE_PCT) / Decimal(100)
+                adjusted_raw_stop = raw_reconstructed_stop
+                if abs(entry - adjusted_raw_stop) < minimum_stop_distance:
+                    adjusted_raw_stop = (
+                        entry - minimum_stop_distance if side == "LONG"
+                        else entry + minimum_stop_distance
+                    )
+                reconstructed_stop = (
+                    adjusted_raw_stop / tick
+                ).to_integral_value(rounding=rounding) * tick
                 actual_levels = attempt.get("risk_result") or {}
                 stop = dec(actual_levels.get("stop")) if actual_levels.get("stop") is not None else reconstructed_stop
                 one_r = abs(entry - stop)
@@ -396,6 +410,11 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                         attempt_score >= baseline_floor if baseline_floor is not None else None
                     ),
                     "entry": str(entry), "structural_stop_reconstructed": str(stop),
+                    "stop_source": "ACTUAL_RISK_RESULT" if actual_levels.get("stop") is not None else "RECONSTRUCTED_WITH_MINIMUM_DISTANCE_POLICY",
+                    "raw_structural_stop_before_minimum_distance_adjustment": str(raw_reconstructed_stop),
+                    "minimum_stop_distance": str(minimum_stop_distance),
+                    "maximum_stop_distance": str(maximum_stop_distance),
+                    "stop_distance_within_maximum": one_r <= maximum_stop_distance,
                     "one_r_distance": str(one_r), "one_r_pct_of_entry": str(one_r / entry * Decimal(100)),
                     "atr14": str(atr), "pullback_low": str(pullback_low), "pullback_high": str(pullback_high),
                     "session_high_at_trigger": str(session_high) if session_high is not None else None,
@@ -408,6 +427,8 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                         str(full_session_range) if full_session_range is not None else None
                     ),
                     "adr_consumption_basis": inputs.get("adr_consumption_basis"),
+                    "adr_consumption_measure": "FULL_SESSION_HIGH_LOW_RANGE",
+                    "adr_boundary_calculation": "SESSION_LOW_PLUS_0_85_ADR_FOR_LONG_SESSION_HIGH_MINUS_0_85_ADR_FOR_SHORT",
                     "adr_14": str(adr_abs), "adr_consumed_range": str(adr_consumed),
                     "adr_capacity_0_85": str(adr_capacity), "adr_boundary_price": inputs.get("adr_boundary_price"),
                     "adr_runway_after_buffer": str(adr_runway),
@@ -421,7 +442,6 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                     "validation_outcome": "PASSED_2R_RUNWAY" if actual_levels else ("REJECTED" if reason else "REACHED_VALIDATION_NO_RESULT_RECORDED"),
                     "exact_rejection_reason": reason or None,
                     "risk_result": dict(actual_levels),
-                    "raw_structural_stop_before_minimum_distance_adjustment": str(reconstructed_stop),
                     "risk_inputs": dict(inputs),
                     "session_candle_count_at_decision": len(point_in_time_rows),
                     "last_session_candle_timestamp_at_decision": last_session_timestamp,
