@@ -11,6 +11,34 @@ from zoneinfo import ZoneInfo
 
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
 from services.strategy_engine import dec, ema, rsi, adx, atr, vwap, relative_volume
+from services.historical_replay_policy import (
+    ENTRY_WINDOWS, HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
+    DISCOVERY_EMA_FAST_PERIOD, DISCOVERY_EMA_SLOW_PERIOD, DISCOVERY_EMA_TREND_PERIOD,
+    DISCOVERY_RSI_PERIOD, DISCOVERY_ADX_PERIOD, DISCOVERY_ATR_PERIOD,
+    DISCOVERY_RVOL_PERIOD, DISCOVERY_OPENING_RANGE_BARS, DISCOVERY_MINIMUM_HISTORY_BARS,
+    DISCOVERY_ADX_FLOORS, DISCOVERY_DONCHIAN_CONFIGS, DISCOVERY_RVOL_FLOORS,
+    DISCOVERY_RSI_LEVELS, DISCOVERY_EXIT_MODES, DISCOVERY_STOP_ATR_MULTIPLE,
+    DISCOVERY_MINIMUM_STOP_PCT, DISCOVERY_MAXIMUM_STOP_PCT, DISCOVERY_TARGET_R,
+    DISCOVERY_DEFAULT_ADX_FLOOR, DISCOVERY_RSI_TREND_LONG_MIN,
+    DISCOVERY_RSI_TREND_SHORT_MAX, DISCOVERY_RSI_VWAP_LONG_MIN,
+    DISCOVERY_RSI_VWAP_SHORT_MAX, DISCOVERY_SCORE_BASE, DISCOVERY_SCORE_MAX,
+    DISCOVERY_EMA_ADX_CAP, DISCOVERY_EMA_ADX_SCALE,
+    DISCOVERY_EMA_ALIGNMENT_CAP, DISCOVERY_EMA_ALIGNMENT_SCALE,
+    DISCOVERY_EMA_RSI_CAP, DISCOVERY_EMA_RSI_SCALE,
+    DISCOVERY_DONCHIAN_EXTENSION_CAP, DISCOVERY_DONCHIAN_EXTENSION_SCALE,
+    DISCOVERY_DONCHIAN_RVOL_CAP, DISCOVERY_DONCHIAN_RVOL_SCALE,
+    DISCOVERY_DONCHIAN_ADX_CAP, DISCOVERY_DONCHIAN_ADX_SCALE,
+    DISCOVERY_VWAP_RECLAIM_CAP, DISCOVERY_VWAP_RECLAIM_SCALE,
+    DISCOVERY_VWAP_RVOL_CAP, DISCOVERY_VWAP_RVOL_SCALE,
+    DISCOVERY_VWAP_ALIGNMENT_CAP, DISCOVERY_VWAP_ALIGNMENT_SCALE,
+    DISCOVERY_RSI_REVERSAL_CAP, DISCOVERY_RSI_REVERSAL_SCALE,
+    DISCOVERY_RSI_PENETRATION_CAP, DISCOVERY_RSI_PENETRATION_SCALE,
+    DISCOVERY_OPENING_EXTENSION_CAP, DISCOVERY_OPENING_EXTENSION_SCALE,
+    DISCOVERY_OPENING_RVOL_CAP, DISCOVERY_OPENING_RVOL_SCALE,
+    DISCOVERY_DEVELOPMENT_FRACTION, DISCOVERY_VALIDATION_END_FRACTION,
+    MINIMUM_DISCOVERY_DEVELOPMENT_TRADES, MINIMUM_DISCOVERY_VALIDATION_TRADES,
+    MINIMUM_DISCOVERY_HOLDOUT_TRADES,
+)
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -21,9 +49,9 @@ def _session_time(row):
 
 def _features(rows):
     closes = [dec(x["close"]) for x in rows]
-    ema9, ema21, ema50 = ema(closes, 9), ema(closes, 21), ema(closes, 50)
-    rsi14, adx14, atr14 = rsi(closes, 14), adx(rows, 14), atr(rows, 14)
-    vwap_values, rvol = vwap(rows), relative_volume(rows, 20)
+    ema9, ema21, ema50 = ema(closes, DISCOVERY_EMA_FAST_PERIOD), ema(closes, DISCOVERY_EMA_SLOW_PERIOD), ema(closes, DISCOVERY_EMA_TREND_PERIOD)
+    rsi14, adx14, atr14 = rsi(closes, DISCOVERY_RSI_PERIOD), adx(rows, DISCOVERY_ADX_PERIOD), atr(rows, DISCOVERY_ATR_PERIOD)
+    vwap_values, rvol = vwap(rows), relative_volume(rows, DISCOVERY_RVOL_PERIOD)
     session_vwap = vwap_values
     opening_ranges = []
     active_day = None
@@ -37,7 +65,7 @@ def _features(rows):
             opening_count = 0
         # Snapshot only bars already completed before this trigger candle.
         opening_ranges.append((opening_high, opening_low, opening_count))
-        if opening_count < 3:
+        if opening_count < DISCOVERY_OPENING_RANGE_BARS:
             high, low = dec(row["high"]), dec(row["low"])
             opening_high = high if opening_high is None else max(opening_high, high)
             opening_low = low if opening_low is None else min(opening_low, low)
@@ -52,51 +80,51 @@ def _features(rows):
 def _candidate_specs():
     """Small, explicit, auditable discovery space; no arbitrary black-box search."""
     specs = []
-    for adx_floor in (16, 20, 24):
+    for adx_floor in DISCOVERY_ADX_FLOORS:
         specs.append({
             "id": f"EMA_TREND_ADX_{adx_floor}",
             "family": "EMA_TREND_CROSS",
-            "params": {"adx_min": adx_floor, "fast_ema": 9, "slow_ema": 21},
+            "params": {"adx_min": adx_floor, "fast_ema": DISCOVERY_EMA_FAST_PERIOD, "slow_ema": DISCOVERY_EMA_SLOW_PERIOD},
         })
-    for lookback, rvol_floor in ((12, 1.2), (20, 1.5)):
+    for lookback, rvol_floor in DISCOVERY_DONCHIAN_CONFIGS:
         specs.append({
             "id": f"DONCHIAN_{lookback}_RVOL_{rvol_floor}",
             "family": "DONCHIAN_BREAKOUT",
-            "params": {"lookback": lookback, "rvol_min": rvol_floor, "adx_min": 16},
+            "params": {"lookback": lookback, "rvol_min": rvol_floor, "adx_min": DISCOVERY_DEFAULT_ADX_FLOOR},
         })
-    for rvol_floor in (1.0, 1.3):
+    for rvol_floor in DISCOVERY_RVOL_FLOORS:
         specs.append({
             "id": f"VWAP_RECLAIM_RVOL_{rvol_floor}",
             "family": "VWAP_RECLAIM",
             "params": {"rvol_min": rvol_floor},
         })
-    for rsi_level in (25, 30, 35):
+    for rsi_level in DISCOVERY_RSI_LEVELS:
         specs.append({
             "id": f"RSI_REVERSAL_{rsi_level}",
             "family": "RSI_MEAN_REVERSION",
             "params": {"oversold": rsi_level, "overbought": 100-rsi_level},
         })
-    for rvol_floor in (1.0, 1.3):
+    for rvol_floor in DISCOVERY_RVOL_FLOORS:
         specs.append({
             "id": f"OPENING_RANGE_RVOL_{rvol_floor}",
             "family": "OPENING_RANGE_BREAKOUT",
-            "params": {"opening_bars": 3, "rvol_min": rvol_floor},
+            "params": {"opening_bars": DISCOVERY_OPENING_RANGE_BARS, "rvol_min": rvol_floor},
         })
     expanded = []
     for spec in specs:
-        for exit_mode in ("TRAILING_STOP_EOD", "FIXED_TARGET"):
+        for exit_mode in DISCOVERY_EXIT_MODES:
             expanded.append({
                 "id": spec["id"] + "_" + exit_mode,
                 "family": spec["family"],
-                "params": {**spec["params"], "stop_atr_multiple": 1.2,
-                           "minimum_stop_pct": 0.45, "maximum_stop_pct": 1.5,
-                           "target_r": 2, "exit_mode": exit_mode},
+                "params": {**spec["params"], "stop_atr_multiple": str(DISCOVERY_STOP_ATR_MULTIPLE),
+                           "minimum_stop_pct": str(DISCOVERY_MINIMUM_STOP_PCT), "maximum_stop_pct": str(DISCOVERY_MAXIMUM_STOP_PCT),
+                           "target_r": str(DISCOVERY_TARGET_R), "exit_mode": exit_mode},
             })
     return expanded
 
 
 def _signal_side(spec, i, rows, f):
-    if i < 51 or i == 0:
+    if i < DISCOVERY_MINIMUM_HISTORY_BARS or i == 0:
         return None
     c, p = f["close"][i], f["close"][i-1]
     e9, e21, e50 = f["ema9"][i], f["ema21"][i], f["ema50"][i]
@@ -109,9 +137,9 @@ def _signal_side(spec, i, rows, f):
     if family == "EMA_TREND_CROSS":
         if ax < Decimal(str(params["adx_min"])):
             return None
-        if pe9 <= pe21 and e9 > e21 and c > e50 and rsi_now >= 50:
+        if pe9 <= pe21 and e9 > e21 and c > e50 and rsi_now >= DISCOVERY_RSI_TREND_LONG_MIN:
             return "LONG"
-        if pe9 >= pe21 and e9 < e21 and c < e50 and rsi_now <= 50:
+        if pe9 >= pe21 and e9 < e21 and c < e50 and rsi_now <= DISCOVERY_RSI_TREND_SHORT_MAX:
             return "SHORT"
     elif family == "DONCHIAN_BREAKOUT":
         n = int(params["lookback"])
@@ -125,9 +153,9 @@ def _signal_side(spec, i, rows, f):
     elif family == "VWAP_RECLAIM":
         if rv < Decimal(str(params["rvol_min"])):
             return None
-        if p <= pvw and c > vw and e9 > e21 and rsi_now >= 48:
+        if p <= pvw and c > vw and e9 > e21 and rsi_now >= DISCOVERY_RSI_VWAP_LONG_MIN:
             return "LONG"
-        if p >= pvw and c < vw and e9 < e21 and rsi_now <= 52:
+        if p >= pvw and c < vw and e9 < e21 and rsi_now <= DISCOVERY_RSI_VWAP_SHORT_MAX:
             return "SHORT"
     elif family == "RSI_MEAN_REVERSION":
         oversold = Decimal(str(params["oversold"]))
@@ -156,41 +184,41 @@ def _signal_priority_score(spec, i, rows, f, side):
     rv, ax = f["rvol"][i] or Decimal(0), f["adx"][i] or Decimal(0)
     e9, e21 = f["ema9"][i], f["ema21"][i]
     rsi_now = f["rsi"][i]
-    score = Decimal(50)
+    score = DISCOVERY_SCORE_BASE
     if family == "EMA_TREND_CROSS":
         alignment = max(Decimal(0), (e9-e21 if side == "LONG" else e21-e9) / volatility)
         rsi_alignment = max(Decimal(0), (rsi_now-50 if side == "LONG" else 50-rsi_now))
-        score += min(Decimal(20), max(Decimal(0), ax-Decimal(str(params["adx_min"]))) * Decimal(".8"))
-        score += min(Decimal(15), alignment * Decimal(20))
-        score += min(Decimal(10), rsi_alignment * Decimal(".5"))
+        score += min(DISCOVERY_EMA_ADX_CAP, max(Decimal(0), ax-Decimal(str(params["adx_min"]))) * DISCOVERY_EMA_ADX_SCALE)
+        score += min(DISCOVERY_EMA_ALIGNMENT_CAP, alignment * DISCOVERY_EMA_ALIGNMENT_SCALE)
+        score += min(DISCOVERY_EMA_RSI_CAP, rsi_alignment * DISCOVERY_EMA_RSI_SCALE)
     elif family == "DONCHIAN_BREAKOUT":
         n = int(params["lookback"])
         boundary = max(dec(x["high"]) for x in rows[i-n:i]) if side == "LONG" else min(dec(x["low"]) for x in rows[i-n:i])
         extension = max(Decimal(0), (close-boundary if side == "LONG" else boundary-close) / volatility)
-        score += min(Decimal(20), extension * Decimal(20))
-        score += min(Decimal(15), rv * Decimal(7))
-        score += min(Decimal(10), ax * Decimal(".35"))
+        score += min(DISCOVERY_DONCHIAN_EXTENSION_CAP, extension * DISCOVERY_DONCHIAN_EXTENSION_SCALE)
+        score += min(DISCOVERY_DONCHIAN_RVOL_CAP, rv * DISCOVERY_DONCHIAN_RVOL_SCALE)
+        score += min(DISCOVERY_DONCHIAN_ADX_CAP, ax * DISCOVERY_DONCHIAN_ADX_SCALE)
     elif family == "VWAP_RECLAIM":
         vw = f["vwap"][i]
         reclaim = max(Decimal(0), (close-vw if side == "LONG" else vw-close) / volatility)
         alignment = max(Decimal(0), (e9-e21 if side == "LONG" else e21-e9) / volatility)
-        score += min(Decimal(20), reclaim * Decimal(20))
-        score += min(Decimal(15), rv * Decimal(8))
-        score += min(Decimal(10), alignment * Decimal(15))
+        score += min(DISCOVERY_VWAP_RECLAIM_CAP, reclaim * DISCOVERY_VWAP_RECLAIM_SCALE)
+        score += min(DISCOVERY_VWAP_RVOL_CAP, rv * DISCOVERY_VWAP_RVOL_SCALE)
+        score += min(DISCOVERY_VWAP_ALIGNMENT_CAP, alignment * DISCOVERY_VWAP_ALIGNMENT_SCALE)
     elif family == "RSI_MEAN_REVERSION":
         threshold = Decimal(str(params["oversold"] if side == "LONG" else params["overbought"]))
         previous = f["rsi"][i-1]
         reversal = max(Decimal(0), (rsi_now-threshold if side == "LONG" else threshold-rsi_now))
         penetration = max(Decimal(0), (threshold-previous if side == "LONG" else previous-threshold))
-        score += min(Decimal(25), reversal * Decimal("1.5"))
-        score += min(Decimal(15), penetration * Decimal(".75"))
+        score += min(DISCOVERY_RSI_REVERSAL_CAP, reversal * DISCOVERY_RSI_REVERSAL_SCALE)
+        score += min(DISCOVERY_RSI_PENETRATION_CAP, penetration * DISCOVERY_RSI_PENETRATION_SCALE)
     elif family == "OPENING_RANGE_BREAKOUT":
         high, low, _ = f["opening_range"][i]
         boundary = high if side == "LONG" else low
         extension = max(Decimal(0), (close-boundary if side == "LONG" else boundary-close) / volatility)
-        score += min(Decimal(25), extension * Decimal(25))
-        score += min(Decimal(15), rv * Decimal(8))
-    return max(Decimal(0), min(Decimal(100), score)).quantize(Decimal(".01"))
+        score += min(DISCOVERY_OPENING_EXTENSION_CAP, extension * DISCOVERY_OPENING_EXTENSION_SCALE)
+        score += min(DISCOVERY_VWAP_RVOL_CAP, rv * DISCOVERY_VWAP_RVOL_SCALE)
+    return max(Decimal(0), min(DISCOVERY_SCORE_MAX, score)).quantize(Decimal(".01"))
 
 
 def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates, feature_cache=None):
@@ -230,8 +258,8 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
                 skipped["UNVERIFIED_OR_NON_SESSION_DATE"] += 1
                 continue
             if schedule["kind"] == "REGULAR":
-                window_open = datetime.strptime("09:45", "%H:%M").time()
-                window_close = datetime.strptime("14:45", "%H:%M").time()
+                window_open = ENTRY_WINDOWS[0][0]
+                window_close = ENTRY_WINDOWS[0][1]
             else:
                 # Short special sessions need a smaller warm-up and end buffer;
                 # keep the first three opening-range bars out of signal generation.
@@ -250,15 +278,15 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
             if volatility is None or volatility <= 0:
                 skipped["ATR_UNAVAILABLE"] += 1
                 continue
-            stop_atr_multiple = Decimal(str(spec["params"].get("stop_atr_multiple", 1.2)))
-            minimum_stop_pct = Decimal(str(spec["params"].get("minimum_stop_pct", 0.45)))
-            maximum_stop_pct = Decimal(str(spec["params"].get("maximum_stop_pct", 1.5)))
+            stop_atr_multiple = Decimal(str(spec["params"].get("stop_atr_multiple", str(DISCOVERY_STOP_ATR_MULTIPLE))))
+            minimum_stop_pct = Decimal(str(spec["params"].get("minimum_stop_pct", str(DISCOVERY_MINIMUM_STOP_PCT))))
+            maximum_stop_pct = Decimal(str(spec["params"].get("maximum_stop_pct", str(DISCOVERY_MAXIMUM_STOP_PCT))))
             distance = max(volatility * stop_atr_multiple, close * minimum_stop_pct / Decimal(100))
             if distance > close * maximum_stop_pct / Decimal(100):
                 skipped["STOP_DISTANCE_OVER_1_50_PERCENT"] += 1
                 continue
             stop_raw = close - distance if side == "LONG" else close + distance
-            target_r = Decimal(str(spec["params"].get("target_r", 2)))
+            target_r = Decimal(str(spec["params"].get("target_r", str(DISCOVERY_TARGET_R))))
             target_raw = close + distance * target_r if side == "LONG" else close - distance * target_r
             stop_round = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
             target_round = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
@@ -326,7 +354,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
     kwargs = dict(simulation_kwargs or historical_simulation_kwargs())
     kwargs.pop("max_slots", None)
     kwargs.pop("max_daily_losses", None)
-    kwargs.setdefault("slippage_per_share", "0.05")
+    kwargs.setdefault("slippage_per_share", str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT))
 
     all_dates = sorted({
         epoch_ist_date(row["timestamp"]).isoformat()
@@ -341,8 +369,8 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
             "warning": "At least 15 distinct NSE sessions are required for chronological discovery.",
             "entry_authorized": False, "live_orders_enabled": False,
         }
-    train_end = max(1, int(len(all_dates) * 0.60))
-    validation_end = max(train_end + 1, int(len(all_dates) * 0.80))
+    train_end = max(1, int(len(all_dates) * float(DISCOVERY_DEVELOPMENT_FRACTION)))
+    validation_end = max(train_end + 1, int(len(all_dates) * float(DISCOVERY_VALIDATION_END_FRACTION)))
     validation_end = min(validation_end, len(all_dates)-1)
     train_dates = set(all_dates[:train_end])
     validation_dates = set(all_dates[train_end:validation_end])
@@ -416,7 +444,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
     # Selection uses development data only. Validation/holdout are evidence,
     # never ranking inputs. A low sample count cannot produce a recommendation.
     eligible = [row for row in results
-                if row["development"]["trades"] >= 5
+                if row["development"]["trades"] >= MINIMUM_DISCOVERY_DEVELOPMENT_TRADES
                 and row["development"]["average_net_r"] is not None]
     eligible.sort(
         key=lambda row: (
@@ -434,8 +462,8 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
     robust = bool(
         coverage_complete
         and selected
-        and selected["validation"]["trades"] >= 20
-        and selected["locked_holdout"]["trades"] >= 20
+        and selected["validation"]["trades"] >= MINIMUM_DISCOVERY_VALIDATION_TRADES
+        and selected["locked_holdout"]["trades"] >= MINIMUM_DISCOVERY_HOLDOUT_TRADES
         and Decimal(str(selected["validation"]["average_net_r"] or "-999")) > 0
         and Decimal(str(selected["locked_holdout"]["average_net_r"] or "-999")) > 0
     )
