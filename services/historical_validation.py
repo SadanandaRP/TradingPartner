@@ -712,12 +712,15 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             session_low = min((dec(row["low"]) for row in session_rows), default=dec(context["day_open"]))
             session_open = dec(context["day_open"])
             adr_capacity = Decimal("0.85") * dec(context["adr_abs"])
-            # ADR is projected from the session open. Runway must be measured
-            # from the actual trigger close to that directional boundary, not
-            # by subtracting the session's favourable extreme from ADR capacity.
+            # ADR is a total session high-low range budget. At the trigger
+            # close, the remaining LONG boundary is session_low + capacity;
+            # the remaining SHORT boundary is session_high - capacity.
+            # Measuring from entry preserves pullback runway without resetting
+            # the range budget at the session open or ignoring the opposite
+            # excursion already consumed.
             directional_adr_boundaries = {
-                "LONG": session_open + adr_capacity,
-                "SHORT": session_open - adr_capacity,
+                "LONG": session_low + adr_capacity,
+                "SHORT": session_high - adr_capacity,
             }
             result = evaluate_setup(
                 symbol, prefix, prefix15, tick_size=tick, obstacles=historical_obstacles,
@@ -735,6 +738,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 runway_inputs["excluded_opposite_type_obstacle_evidence"] = [
                     dict(item) for item in excluded_obstacle_evidence
                 ]
+                runway_inputs["adr_basis"] = (
+                    "14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_AS_TOTAL_SESSION_RANGE_BUDGET"
+                )
+                runway_inputs["adr_boundary_basis"] = (
+                    "SESSION_LOW_PLUS_0_85_ADR_FOR_LONG_SESSION_HIGH_MINUS_0_85_ADR_FOR_SHORT"
+                )
                 runway_inputs["directional_obstacle_policy"] = (
                     "LONG_USES_HIGH_RESISTANCE_LEVELS_ONLY"
                     if runway_side == "LONG" else
