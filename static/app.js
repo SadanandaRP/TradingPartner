@@ -2362,7 +2362,7 @@ function renderHistorical(payload){
   if(mw.invalid_rows)issues.push(mw.invalid_rows+' invalid warm-up rows');
   if(!Object.keys(mw).length)issues.push('5M warm-up coverage not recorded by this report version');
   if(d.prior_warmup_sessions_ready===false)issues.push('daily warm-up not ready');
-  const warmupEligible=!Object.keys(mw).length||mw.status==='COMPLETE';
+  const warmupEligible=Object.keys(mw).length>0&&mw.status==='COMPLETE';
   const eligible= m.status==='COMPLETE' && warmupEligible && d.status==='COMPLETE' && d.prior_warmup_sessions_ready!==false && !(coverage.daily_failures||{})[symbol] && !(coverage.intraday_5m_failures||{})[symbol] && !(coverage.symbols_skipped_by_replay||{})[symbol];
   return '<tr><td>'+esc(symbol)+'</td><td>'+esc(dailyState)+' · '+esc(d.observed_sessions??'—')+'/'+esc(d.expected_sessions??'—')+'</td><td>'+esc(intradayState)+' · '+esc(m.observed_candles??'—')+'/'+esc(m.expected_candles??'—')+'</td><td>'+esc(warmupState)+' · '+esc(mw.observed_candles??'—')+'/'+esc(mw.expected_candles??'—')+'</td><td>'+esc(eligible?'REPLAY ELIGIBLE':'EXCLUDED / REVIEW')+'</td><td>'+esc(issues.join('; ')||'No reported coverage issue')+'</td></tr>';
  }).join('');
