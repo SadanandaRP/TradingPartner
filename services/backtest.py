@@ -394,12 +394,27 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if (side=="LONG" and not stop<entry<target) or (side=="SHORT" and not target<entry<stop):
                 reject(signal,"INVALID_STOP_TARGET_DIRECTION")
                 continue
-            stop_distance_pct=abs(entry-stop)/entry*100
-            if (stop_distance_pct<MINIMUM_STOP_DISTANCE_PCT
-                    or stop_distance_pct>MAX_STOP_DISTANCE_PCT):
-                reject(signal,"EXECUTABLE_STOP_DISTANCE_OUTSIDE_POLICY",
-                       stop_distance_pct=str(stop_distance_pct))
+            stop_distance=abs(entry-stop)
+            try:
+                atr14=dec(signal.get("atr14"))
+                minimum_stop_distance=max(
+                    atr14,entry*MINIMUM_STOP_DISTANCE_PCT/Decimal("100")
+                )
+                maximum_stop_distance=entry*MAX_STOP_DISTANCE_PCT/Decimal("100")
+                if (not atr14.is_finite() or atr14<=0
+                        or minimum_stop_distance>maximum_stop_distance):
+                    raise ValueError("ATR_OR_STOP_DISTANCE_POLICY_INVALID")
+            except (ArithmeticError,TypeError,ValueError):
+                reject(signal,"ATR14_UNAVAILABLE_FOR_EXECUTABLE_STOP_VALIDATION")
                 continue
+            if stop_distance<minimum_stop_distance or stop_distance>maximum_stop_distance:
+                reject(signal,"EXECUTABLE_STOP_DISTANCE_OUTSIDE_POLICY",
+                       stop_distance=str(stop_distance),
+                       minimum_stop_distance=str(minimum_stop_distance),
+                       maximum_stop_distance=str(maximum_stop_distance),
+                       atr14=str(atr14))
+                continue
+            stop_distance_pct=stop_distance/entry*100
             if abs(target-entry)/abs(entry-stop)<MINIMUM_REWARD_RISK:
                 reject(signal,"GAP_ERODED_MINIMUM_REWARD_RISK",execution_timestamp=ts,
                        actual_reward_r=str(abs(target-entry)/abs(entry-stop)))
@@ -408,7 +423,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             # percentages before sizing; position sizing and aggregate
             # stop-risk limits provide the additional risk controls.
             risk_budget=account_equity*risk_fraction
-            stop_distance=abs(entry-stop)
             if stop_distance<=0 or risk_budget<=fixed:
                 reject(signal,"ROUND_TRIP_COST_EXCEEDS_RISK_BUDGET",execution_timestamp=ts,
                        risk_budget=str(risk_budget),fixed_cost=str(fixed))
@@ -540,6 +554,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "participation_limited_quantity":participation_limited_qty,
                 "final_quantity":qty,
                 "stop_distance_pct":str(stop_distance_pct),
+                "atr14_at_signal":str(atr14),
+                "minimum_stop_distance_at_execution":str(minimum_stop_distance),
                 "trigger_bar_volume":str(trigger_volume),
                 "participation_cap_pct":str(participation_cap),
                 "daily_loss_limit_pct_applied":str(dec(daily_loss_limit_pct)),
