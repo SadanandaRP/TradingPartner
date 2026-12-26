@@ -1140,6 +1140,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 candles_by_symbol, master["tick_sizes"],
                 simulation_kwargs=historical_simulation_kwargs(),
                 progress_callback=discovery_progress,
+                evaluation_session_dates=evaluation_session_dates,
                 coverage_context={
                     "complete": discovery_coverage_complete,
                     "status": "COMPLETE" if discovery_coverage_complete else "PARTIAL",
