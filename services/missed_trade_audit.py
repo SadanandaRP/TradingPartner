@@ -653,15 +653,46 @@ def _run_job(job_id, symbols):
             "note": ("Scanner journal could not be read: " + scanner_read_error if scanner_read_error else
                      "Exact trigger-bar matches are distinguished from nearby scans and missing historical evidence. Older automatic summaries contain no per-symbol decisions."),
         }
-        _JOB["status"] = "COMPLETE" if not _JOB["failures"] else "PARTIAL"
-        _JOB["stage"] = "COMPLETE" if not _JOB["failures"] else "PARTIAL"
+        # Completion is based on actual replay coverage, never merely on the
+        # absence of raised exceptions. A returned NO_BARS_EVALUATED result is
+        # not a successful symbol replay.
+        replay_results = list(_JOB.get("results") or [])
+        evaluated_symbols = sum(
+            1 for row in replay_results
+            if int(row.get("bars_evaluated") or 0) > 0
+            and str(row.get("coverage_status") or "").upper() == "EVALUATED"
+        )
+        bars_evaluated = sum(int(row.get("bars_evaluated") or 0) for row in replay_results)
+        expected_symbols = int(_JOB.get("symbols_total") or 0)
+        all_symbols_evaluated = (
+            expected_symbols > 0
+            and evaluated_symbols == expected_symbols
+            and len(replay_results) == expected_symbols
+            and not _JOB["failures"]
+        )
+        if all_symbols_evaluated:
+            final_status = "COMPLETE"
+        elif evaluated_symbols > 0:
+            final_status = "PARTIAL"
+        else:
+            final_status = "ERROR"
+        _JOB["status"] = final_status
+        _JOB["stage"] = final_status
+        _JOB["replay_coverage"] = {
+            "expected_symbols": expected_symbols,
+            "symbols_with_evaluated_bars": evaluated_symbols,
+            "symbols_without_evaluated_bars": max(0, expected_symbols - evaluated_symbols),
+            "bars_evaluated": bars_evaluated,
+            "status": final_status,
+        }
         _JOB["progress_pct"] = 100.0
         _JOB["heartbeat_at"] = datetime.now(IST).isoformat()
         _JOB["completed_at"] = datetime.now(IST).isoformat()
         audit_payload = {
             "job_id": _JOB["job_id"], "status": _JOB["status"],
             "symbols_total": _JOB["symbols_total"], "symbols_done": _JOB["symbols_done"],
-            "results": _JOB["results"], "potential_setups": _JOB["potential_setups"],
+            "results": _JOB["results"], "replay_coverage": _JOB["replay_coverage"],
+            "potential_setups": _JOB["potential_setups"],
             "scanner_reconciliation": _JOB["scanner_reconciliation"],
             "failures": _JOB["failures"], "entry_authorized": False,
             "live_orders_enabled": False, "classification": "RESEARCH_PATTERN_ONLY",
