@@ -312,7 +312,8 @@ def time_of_day_relative_volume_diagnostic(
         return {"value": None, "diagnostics": diagnostics}
 
 
-def time_of_day_relative_volume(candles, *, lookback=20, expected_sessions=None):
+def time_of_day_relative_volume(candles, *, lookback=20, expected_sessions=None,
+                                special_sessions=None):
     """Strict RVOL value wrapper; callers may supply verified NSE sessions."""
     return time_of_day_relative_volume_diagnostic(
         candles, lookback=lookback, expected_sessions=expected_sessions,
