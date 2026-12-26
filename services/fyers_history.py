@@ -21,60 +21,6 @@ _SESSION_PREFIX_DIAGNOSTICS={}
 _DAILY_DISK_CACHE_DIR=Path("data")/"fyers_history_cache"
 
 def reset_history_cache_for_new_process():
-    """Clear ephemeral historical market data before this process starts workers.
-
-    Durable paper positions, the audit journal, risk state and operator settings
-    intentionally remain untouched. A reset failure is fatal: callers must not
-    continue startup and accidentally consume a previous run's cache.
-    """
-    global _DATABASE_CACHE_LAST_ERROR
-    removed_disk_files = 0
-    try:
-        from core.database import connect
-
-        with connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            try:
-                db.execute("DELETE FROM scanner_history_cache")
-                db.execute("DELETE FROM scanner_history_candles")
-                db.commit()
-            except Exception:
-                db.rollback()
-                raise
-
-        cache_dir = _DAILY_DISK_CACHE_DIR
-        if cache_dir.exists():
-            if not cache_dir.is_dir():
-                raise RuntimeError("HISTORY_DISK_CACHE_PATH_IS_NOT_A_DIRECTORY")
-            for path in cache_dir.iterdir():
-                if path.is_file() and (
-                    path.suffix == ".json" or path.name.endswith(".json.tmp")
-                ):
-                    path.unlink()
-                    removed_disk_files += 1
-
-        with _CACHE_LOCK:
-            _CACHE.clear()
-            _CACHE_KEY_LOCKS.clear()
-            _HISTORY_DIAGNOSTICS.clear()
-            _SESSION_PREFIX_DIAGNOSTICS.clear()
-            _GAP_RECOVERY_ATTEMPTS.clear()
-            _DATABASE_CACHE_LAST_ERROR = None
-
-        return {
-            "status": "CLEARED",
-            "sqlite_history_windows": True,
-            "sqlite_history_candles": True,
-            "disk_cache_files_removed": removed_disk_files,
-        }
-    except Exception as exc:
-        raise RuntimeError(
-            "STARTUP_MARKET_DATA_CACHE_RESET_FAILED: "
-            f"{type(exc).__name__}: {str(exc)[:200]}"
-        ) from exc
-
-
-def reset_history_cache_for_new_process():
     """Reset process-local history state while preserving durable validated caches.
 
     The application acquires its process lock before calling this function, so
@@ -103,6 +49,7 @@ def reset_history_cache_for_new_process():
             "STARTUP_MARKET_DATA_CACHE_RESET_FAILED: "
             f"{type(exc).__name__}: {str(exc)[:200]}"
         ) from exc
+
 
 def _daily_cache_path(key):
     symbol,resolution,days,end_iso=key
