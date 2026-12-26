@@ -737,7 +737,8 @@ def _run():
             "history_coverage": {
                 "symbols_expected": len(symbols),
                 "daily_symbols_loaded": sum(_daily_history_is_ready(
-                    value, as_of_date=local_date, holidays=nse_holidays
+                    value, as_of_date=local_date, holidays=nse_holidays,
+                    special_sessions=nse_special_sessions
                 ) for value in daily_by_symbol.values()),
                 "intraday_5m_symbols_loaded": intraday_symbols_with_data,
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
