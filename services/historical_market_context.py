@@ -4,7 +4,6 @@ This module is historical-only. It reuses the live regime's pure calculation
 function but never reads or writes live quote stores, database state, locks,
 scanner state, or the persisted live regime guard.
 """
-from collections import Counter
 from decimal import Decimal
 
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
@@ -67,6 +66,7 @@ def build_historical_regime_timeline(
         "index_5m_rows": len(index_rows),
         "vix_5m_rows": len(vix_by_timestamp),
         "timestamps_evaluated": 0,
+        "entry_allowed_timestamps": 0,
         "regime_counts": {},
         "blocked_reasons": {},
         "breadth_observations_min": None,
@@ -109,7 +109,12 @@ def build_historical_regime_timeline(
             previous = prior_close(symbol, session_date)
             if previous is None or previous <= 0:
                 continue
-            close = Decimal(str(stock_bar["close"]))
+            try:
+                close = Decimal(str(stock_bar["close"]))
+                if not close.is_finite() or close <= 0:
+                    continue
+            except (TypeError, ValueError, ArithmeticError):
+                continue
             breadth_observations += 1
             if close > previous:
                 breadth_up += 1
@@ -119,14 +124,17 @@ def build_historical_regime_timeline(
         vix_bar = vix_by_timestamp.get(timestamp)
         raw = None
         if vix_bar is not None and breadth_observations:
-            raw = market_regime(
-                index_5m_prefix,
-                index_15m_prefix,
-                vix_bar.get("close"),
-                breadth_up,
-                breadth_down,
-                breadth_observations,
-            )
+            try:
+                raw = market_regime(
+                    index_5m_prefix,
+                    index_15m_prefix,
+                    vix_bar.get("close"),
+                    breadth_up,
+                    breadth_down,
+                    breadth_observations,
+                )
+            except (TypeError, ValueError, ArithmeticError, KeyError, IndexError):
+                raw = None
 
         current_15m_timestamp = (
             normalize_epoch_seconds(index_15m_prefix[-1]["timestamp"])
@@ -181,7 +189,9 @@ def build_historical_regime_timeline(
         diagnostics["timestamps_evaluated"] += 1
         regime = str(row.get("regime") or "UNKNOWN")
         diagnostics["regime_counts"][regime] = diagnostics["regime_counts"].get(regime, 0) + 1
-        if not entry_allowed:
+        if entry_allowed:
+            diagnostics["entry_allowed_timestamps"] += 1
+        else:
             reasons = row.get("classification_reasons") or [row.get("reason") or "REGIME_NOT_CONFIRMED"]
             for reason in reasons:
                 diagnostics["blocked_reasons"][str(reason)] = (
