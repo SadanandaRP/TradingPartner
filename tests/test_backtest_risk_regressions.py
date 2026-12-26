@@ -19,7 +19,7 @@ def _candle(stamp, open_, high, low, close):
     }
 
 
-def test_trailing_stop_activated_and_hit_in_same_ohlc_bar_exits_conservatively():
+def test_new_trailing_stop_becomes_active_on_next_ohlc_bar():
     t0, t1, t2 = _epoch(9, 40), _epoch(9, 45), _epoch(9, 50)
     result = simulate_trades(
         {"ABC": [
@@ -31,11 +31,15 @@ def test_trailing_stop_activated_and_hit_in_same_ohlc_bar_exits_conservatively()
           "timestamp": t0, "entry": "102", "stop": "101.5", "target": "110"}],
         starting_equity="100000", risk_pct=".5",
     )
-    assert result["closed_trades"] == 1
-    trade = result["trades"][0]
-    assert trade["exit_reason"] == "TRAILING_STOP_SAME_BAR"
-    assert trade["exit"] > trade["entry"]
-    assert result["trailing_stop_exits"] == 1
+    assert result["closed_trades"] == 0
+    assert result["open_at_end"] == 1
+    assert result["trailing_stop_exits"] == 0
+    position = result["unresolved_positions"][0]
+    trailing_updates = [item for item in position.get("stop_history", [])
+                        if item.get("kind") == "TRAILING"]
+    assert trailing_updates
+    assert trailing_updates[-1]["activation"] == "NEXT_5M_BAR"
+    assert trailing_updates[-1]["effective_from_timestamp"] == t2 + 300
 
 
 def test_open_position_is_marked_to_market_for_equity_and_drawdown():
