@@ -478,6 +478,14 @@ def _run():
                     history_failures[failure_key][market_symbol] = "NO_VERIFIED_COMPLETED_INTRADAY_CANDLES"
             except MarketDataUnavailable as exc:
                 history_failures[failure_key][market_symbol] = str(exc)[:240]
+        index_intraday_coverage = _five_minute_coverage(
+            {"NSE:NIFTY50-INDEX": index_intraday_5m},
+            evaluation_sessions, nse_holidays, nse_special_sessions,
+        )
+        vix_intraday_coverage = _five_minute_coverage(
+            {"NSE:INDIAVIX-INDEX": vix_intraday_5m},
+            evaluation_sessions, nse_holidays, nse_special_sessions,
+        )
         _check_research_window()
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
                 detail="Replaying each completed 5-minute candle using prefix-only inputs")
@@ -827,6 +835,8 @@ def _run():
             history_failures["daily"] or history_failures["intraday_5m"]
             or coverage_gap_symbols or replay_skipped_symbols
             or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"]
+            or index_intraday_coverage.get("missing_candles", 0) > 0
+            or vix_intraday_coverage.get("missing_candles", 0) > 0
             or valid_intraday_symbols != len(symbols)
             or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
         )
@@ -861,6 +871,8 @@ def _run():
                 "nifty_intraday_5m_status": "AVAILABLE" if index_intraday_5m else "UNAVAILABLE",
                 "india_vix_intraday_5m_rows": len(vix_intraday_5m),
                 "india_vix_intraday_5m_status": "AVAILABLE" if vix_intraday_5m else "UNAVAILABLE",
+                "nifty_intraday_5m_coverage": index_intraday_coverage,
+                "india_vix_intraday_5m_coverage": vix_intraday_coverage,
                 "historical_market_context": replay.get("diagnostics", {}).get("historical_market_context"),
                 "index_intraday_5m_failures": history_failures["index_intraday_5m"],
                 "vix_intraday_5m_failures": history_failures["vix_intraday_5m"],
@@ -899,6 +911,8 @@ def _run():
                 "status": ("PARTIAL" if (
                                history_failures["daily"] or history_failures["intraday_5m"]
                                or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"]
+                               or index_intraday_coverage.get("missing_candles", 0) > 0
+                               or vix_intraday_coverage.get("missing_candles", 0) > 0
                                or coverage_gap_symbols or replay.get("diagnostics", {}).get("symbols_skipped")
                                or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
                            ) else "COMPLETE"),
