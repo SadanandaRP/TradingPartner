@@ -2284,16 +2284,16 @@ function renderHistorical(payload){
  set('historical-paper-compare',haveReconciliation
   ?'Closed paper trades: '+(compare.paper_closed_trades??0)+' · matched: '+(compare.matched??0)+' · unmatched: '+(compare.unmatched_paper_trades??0)
   :'Pending scanner and paper-ledger reconciliation');
- const reconciliation=result.scanner_reconciliation||{};
- const scannerRows=Array.isArray(reconciliation.trades)?reconciliation.trades:[];
+ const scannerReconciliation=result.scanner_scannerReconciliation||{};
+ const scannerRows=Array.isArray(scannerReconciliation.trades)?scannerReconciliation.trades:[];
  set('historical-scanner-summary',haveReconciliation
-  ?'Replay trades checked: '+(reconciliation.trades_checked??0)
-   +' · exact scanner trigger matches: '+(reconciliation.exact_trigger_matches??0)
-   +' · nearby-only evidence: '+(reconciliation.nearby_scan_matches??0)
-   +' · symbol scanned but no matching trigger: '+(reconciliation.symbol_scanned_no_matching_trigger??0)
-   +' · no recorded scanner evidence: '+(reconciliation.without_recorded_evidence??0)
-   +' · status: '+String(reconciliation.status||'NOT AVAILABLE').replaceAll('_',' ')
-  :runStatus==='ERROR'?'Scanner reconciliation did not complete because the historical run failed.':'Scanner reconciliation will appear after replay and sensitivity are complete.');
+  ?'Replay trades checked: '+(scannerReconciliation.trades_checked??0)
+   +' · exact scanner trigger matches: '+(scannerReconciliation.exact_trigger_matches??0)
+   +' · nearby-only evidence: '+(scannerReconciliation.nearby_scan_matches??0)
+   +' · symbol scanned but no matching trigger: '+(scannerReconciliation.symbol_scanned_no_matching_trigger??0)
+   +' · no recorded scanner evidence: '+(scannerReconciliation.without_recorded_evidence??0)
+   +' · status: '+String(scannerReconciliation.status||'NOT AVAILABLE').replaceAll('_',' ')
+  :runStatus==='ERROR'?'Scanner scannerReconciliation did not complete because the historical run failed.':'Scanner scannerReconciliation will appear after replay and sensitivity are complete.');
  const scannerBody=$('historical-scanner-trades');
  if(scannerBody){
   scannerBody.innerHTML=scannerRows.length?scannerRows.map(row=>{
@@ -2303,9 +2303,9 @@ function renderHistorical(payload){
     +'<td>'+esc(row.trade_result||'—')+' · '+esc(money(row.net_pnl))+'</td>'
     +'<td><span class="depth-pill '+(row.scanner_status==='EXACT_TRIGGER_RECORDED'?'good':row.scanner_status==='NO_RECORDED_SCANNER_EVIDENCE'?'warn':'bad')+'">'+esc(label)+'</span></td>'
     +'<td>'+esc(row.scanner_reason||'—')+'</td></tr>';
-  }).join(''):'<tr><td colspan="6" class="empty-cell">'+(haveReconciliation?'No closed replay trades to reconcile.':'Waiting for scanner reconciliation.')+'</td></tr>';
+  }).join(''):'<tr><td colspan="6" class="empty-cell">'+(haveReconciliation?'No closed replay trades to reconcile.':'Waiting for scanner scannerReconciliation.')+'</td></tr>';
  }
- set('historical-scanner-warning',reconciliation.warning||'Scanner journal evidence is observational. Missing records are unknown, not proof of a missed signal.');
+ set('historical-scanner-warning',scannerReconciliation.warning||'Scanner journal evidence is observational. Missing records are unknown, not proof of a missed signal.');
 
  const wf=result.walk_forward||{};
  const wfReady=!result.is_partial||Object.prototype.hasOwnProperty.call(result,'walk_forward');
