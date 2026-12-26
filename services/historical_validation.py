@@ -48,6 +48,19 @@ def _daily_context(rows, session_date, holidays=None, special_sessions=None):
 def _same_session(rows, session_date):
     return [x for x in rows if epoch_ist_date(x["timestamp"]) == session_date]
 
+
+def _expected_regular_rvol_sessions(session_date, holidays, special_sessions, count=20):
+    """Select comparable regular sessions; special shortened sessions are not RVOL baselines."""
+    from services.exchange_calendar import previous_nse_session, nse_session_schedule
+    result = []
+    cursor = session_date
+    while len(result) < count:
+        cursor = previous_nse_session(cursor, holidays or set(), special_sessions or {})
+        schedule = nse_session_schedule(cursor, holidays or set(), special_sessions or {})
+        if schedule and schedule.get("kind") == "REGULAR":
+            result.append(cursor.isoformat())
+    return list(reversed(result))
+
 def filter_nse_session_candles(candles_by_symbol, holidays, special_sessions=None):
     """Keep only verified 5m candles inside the date-specific NSE cash session."""
     from datetime import time as clock_time
@@ -374,8 +387,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if context["gap_pct"] > max(Decimal("3.5"), Decimal("2") * context["adr_pct"]):
                 reject_evaluation_bar("OPENING_GAP_EXCEEDS_LIMIT")
                 continue
+            rvol_reference_sessions = _expected_regular_rvol_sessions(
+                session_date, holidays, special_sessions, count=20
+            )
             tod_rvol = time_of_day_relative_volume(
-                prefix, lookback=20, special_sessions=special_sessions
+                prefix, lookback=20, expected_sessions=rvol_reference_sessions,
+                special_sessions=special_sessions
             )
             if tod_rvol is None:
                 reject_evaluation_bar("TIME_OF_DAY_RVOL_UNAVAILABLE")
