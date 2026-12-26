@@ -22,8 +22,11 @@ from services.strategy_engine import aggregate_15m, evaluate_setup
 from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
     ADR_LOOKBACK_SESSIONS, MISSED_AUDIT_DAILY_CONTEXT_SESSIONS,
-    TIME_OF_DAY_RVOL_SESSIONS, BASELINE_SCORE_THRESHOLD,
-    FIVE_MINUTE_INTERVAL_MINUTES, FIVE_MINUTE_INTERVAL_SECONDS,
+    MISSED_AUDIT_INTRADAY_HISTORY_DAYS,
+    MISSED_AUDIT_SPECIAL_SESSION_ENTRY_BUFFER_MINUTES,
+    DAILY_HISTORY_PROVIDER_DAYS, TIME_OF_DAY_RVOL_SESSIONS,
+    BASELINE_SCORE_THRESHOLD, FIVE_MINUTE_INTERVAL_MINUTES,
+    FIVE_MINUTE_INTERVAL_SECONDS, FIFTEEN_MINUTE_INTERVAL_SECONDS,
     FIVE_MINUTE_BARS_PER_15M, INDICATOR_WARMUP_5M_BARS,
     MINIMUM_15M_CONTEXT_BARS, SESSION_WARMUP_5M_BARS,
 )
@@ -134,7 +137,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
                 key=lambda x: x["timestamp"])
     if not validate_candles(daily)["valid"]:
         raise ValueError("DAILY_CANDLE_INTEGRITY_FAILED")
-    if not validate_candles(m5, interval_seconds=300)["valid"]:
+    if not validate_candles(m5, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS)["valid"]:
         raise ValueError("INTRADAY_CANDLE_INTEGRITY_FAILED")
     from services.exchange_calendar import load_nse_holidays, nse_session_schedule
     calendar = load_nse_holidays()
@@ -275,13 +278,13 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             reason = str(decision.get("reason") or decision.get("status") or "UNCLASSIFIED_REJECTION")
             decision_reasons[reason] = decision_reasons.get(reason, 0) + 1
             continue
-        close_time = epoch_datetime(candle["timestamp"]) + timedelta(minutes=5)
+        close_time = epoch_datetime(candle["timestamp"]) + timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES)
         if target_schedule.get("kind") == "REGULAR":
             clock = session_policy(close_time)
             clock_entry_allowed = bool(clock.get("new_entries_allowed_by_clock"))
         else:
             session_day = close_time.astimezone(IST).date()
-            entry_window_start = datetime.combine(session_day, target_schedule["open_time"]) + timedelta(minutes=15)
+            entry_window_start = datetime.combine(session_day, target_schedule["open_time"]) + timedelta(minutes=MISSED_AUDIT_SPECIAL_SESSION_ENTRY_BUFFER_MINUTES)
             entry_window_end = datetime.combine(session_day, target_schedule["close_time"]) - timedelta(minutes=15)
             entry_clock = close_time.astimezone(IST).time().replace(tzinfo=None)
             clock_entry_allowed = entry_window_start.time() <= entry_clock < entry_window_end.time()
@@ -363,7 +366,7 @@ def reconcile_scanner_pattern(setup, scan_records):
             delta = observed - target
             if delta == 0:
                 exact.append((record, outcome))
-            elif abs(delta) <= 900:
+            elif abs(delta) <= FIFTEEN_MINUTE_INTERVAL_SECONDS:
                 nearby.append((abs(delta), record, outcome, delta))
     if exact:
         record, outcome = sorted(exact, key=lambda x: x[0].get("scan_completed_at") or "")[-1]
@@ -526,7 +529,7 @@ def _run_job(job_id, symbols):
             for attempt in range(3):
                 try:
                     daily = fetch_history(
-                        symbol, "D", 35, budget_wait_seconds=65.0,
+                        symbol, "D", DAILY_HISTORY_PROVIDER_DAYS, budget_wait_seconds=65.0,
                         cancel_check=_raise_if_research_shutdown,
                     )
                     break
@@ -541,7 +544,7 @@ def _run_job(job_id, symbols):
                     sleep(1.0 + attempt * 2.0)
             if daily is None:
                 raise MarketDataUnavailable("DAILY_HISTORY_NOT_AVAILABLE_AFTER_BOUNDED_RETRY")
-            intraday = fetch_strategy_history(symbol, "5", 20, now=now, budget_wait_seconds=5.5)
+            intraday = fetch_strategy_history(symbol, "5", MISSED_AUDIT_INTRADAY_HISTORY_DAYS, now=now, budget_wait_seconds=5.5
             replay_tasks.append((symbol, daily, intraday, master["tick_sizes"][symbol], now))
         except InterruptedError:
             # The REST adapter's cancellation callback uses this only when
