@@ -147,6 +147,52 @@ def _signal_side(spec, i, rows, f):
     return None
 
 
+def _signal_priority_score(spec, i, rows, f, side):
+    """Causal family-specific priority for same-bar allocation; not an entry filter."""
+    family, params = spec["family"], spec["params"]
+    close, volatility = f["close"][i], f["atr"][i]
+    if volatility is None or volatility <= 0:
+        return Decimal(0)
+    rv, ax = f["rvol"][i] or Decimal(0), f["adx"][i] or Decimal(0)
+    e9, e21 = f["ema9"][i], f["ema21"][i]
+    rsi_now = f["rsi"][i]
+    score = Decimal(50)
+    if family == "EMA_TREND_CROSS":
+        alignment = max(Decimal(0), (e9-e21 if side == "LONG" else e21-e9) / volatility)
+        rsi_alignment = max(Decimal(0), (rsi_now-50 if side == "LONG" else 50-rsi_now))
+        score += min(Decimal(20), max(Decimal(0), ax-Decimal(str(params["adx_min"]))) * Decimal(".8"))
+        score += min(Decimal(15), alignment * Decimal(20))
+        score += min(Decimal(10), rsi_alignment * Decimal(".5"))
+    elif family == "DONCHIAN_BREAKOUT":
+        n = int(params["lookback"])
+        boundary = max(dec(x["high"]) for x in rows[i-n:i]) if side == "LONG" else min(dec(x["low"]) for x in rows[i-n:i])
+        extension = max(Decimal(0), (close-boundary if side == "LONG" else boundary-close) / volatility)
+        score += min(Decimal(20), extension * Decimal(20))
+        score += min(Decimal(15), rv * Decimal(7))
+        score += min(Decimal(10), ax * Decimal(".35"))
+    elif family == "VWAP_RECLAIM":
+        vw = f["vwap"][i]
+        reclaim = max(Decimal(0), (close-vw if side == "LONG" else vw-close) / volatility)
+        alignment = max(Decimal(0), (e9-e21 if side == "LONG" else e21-e9) / volatility)
+        score += min(Decimal(20), reclaim * Decimal(20))
+        score += min(Decimal(15), rv * Decimal(8))
+        score += min(Decimal(10), alignment * Decimal(15))
+    elif family == "RSI_MEAN_REVERSION":
+        threshold = Decimal(str(params["oversold"] if side == "LONG" else params["overbought"]))
+        previous = f["rsi"][i-1]
+        reversal = max(Decimal(0), (rsi_now-threshold if side == "LONG" else threshold-rsi_now))
+        penetration = max(Decimal(0), (threshold-previous if side == "LONG" else previous-threshold))
+        score += min(Decimal(25), reversal * Decimal("1.5"))
+        score += min(Decimal(15), penetration * Decimal(".75"))
+    elif family == "OPENING_RANGE_BREAKOUT":
+        high, low, _ = f["opening_range"][i]
+        boundary = high if side == "LONG" else low
+        extension = max(Decimal(0), (close-boundary if side == "LONG" else boundary-close) / volatility)
+        score += min(Decimal(25), extension * Decimal(25))
+        score += min(Decimal(15), rv * Decimal(8))
+    return max(Decimal(0), min(Decimal(100), score)).quantize(Decimal(".01"))
+
+
 def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates, feature_cache=None):
     signals = []
     skipped = defaultdict(int)
@@ -203,7 +249,7 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
             signals.append({
                 "symbol": symbol, "status": "SIGNAL", "side": side,
                 "timestamp": stamp, "entry": str(close), "stop": str(stop),
-                "target": str(target), "score": 0, "runway_r": "2.0",
+                "target": str(target), "score": str(_signal_priority_score(spec, i, rows, f, side)), "runway_r": "2.0",
                 "regime_proxy": "DISCOVERY_UNCLASSIFIED",
                 "signal_reason": spec["family"],
             })
