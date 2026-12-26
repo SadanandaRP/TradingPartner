@@ -514,13 +514,19 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 if is_evaluation_bar:
                     reject_evaluation_bar("HISTORICAL_INDICATOR_PARITY_FAILED:" + failure_reason)
                 continue
+            decision_validation_score = (
+                minimum_score_required
+                if dec(result.get("score", 0)) >= Decimal(str(minimum_score_required))
+                else minimum_score
+            )
             independent_decision_validation = validate_setup_decision(
                 result,
                 prefix,
-                minimum_score=minimum_score,
+                minimum_score=decision_validation_score,
                 tick_size=tick,
                 candles_15m=prefix15,
             )
+            independent_decision_validation["minimum_score_checked"] = decision_validation_score
             if independent_decision_validation.get("valid") is not True:
                 failure_reason = str(
                     independent_decision_validation.get("failure_reason")
