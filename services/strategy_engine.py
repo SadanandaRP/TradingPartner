@@ -319,9 +319,7 @@ def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,
     )
     forward=[max(D(0),x-e-obstacle_buffer) for x in levels if x>e] if side=="LONG" else [max(D(0),e-x-obstacle_buffer) for x in levels if x<e]
     adr_capacity=D("0.85")*adr
-    adr_budget_exhausted=(
-        adr_boundary_override is not None and consumed>=adr_capacity
-    )
+    adr_budget_exhausted=consumed>=adr_capacity
     if adr_boundary_override is not None:
         if adr_budget_exhausted:
             adr_runway=D(0)
@@ -853,10 +851,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 session_consumed_override=session_consumed_override,
                 adr_boundary_override=adr_boundary_override)
             adr_capacity_for_attempt = D("0.85") * dec(adr_abs)
-            adr_budget_exhausted = (
-                adr_boundary_override is not None
-                and consumed >= adr_capacity_for_attempt
-            )
+            adr_budget_exhausted = consumed >= adr_capacity_for_attempt
             # Keep diagnostic ADR runway arithmetic identical to the helper:
             # historical boundary overrides use one tick; ordinary mode uses
             # the greater of one tick and the observed spread buffer.
@@ -919,10 +914,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 "setup_window":{"impulse_bars":impulse_len,"pullback_bars":pull_len},
                 "context_scores":{"liquidity":str(dec(liquidity))},
                 "entry_reference":str(entry),"stop_loss":str(levels["stop"]),
-                "target_price":str(round_target_to_tick(
-                    entry+(levels["one_r"]*levels["r_available"]
-                    if side=="LONG" else -levels["one_r"]*levels["r_available"]),
-                    tick_size,side)),
+                "target_price":str(levels["target"]),
                 "one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]),
                 "indicators":{"ema20":str(e20_value),"atr14":str(a14_value),"vwap":str(vw_value),
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
