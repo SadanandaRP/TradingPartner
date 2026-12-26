@@ -426,6 +426,13 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                     "symbol": symbol,
                     "session_date": datetime.fromtimestamp(trigger_ts, timezone.utc).astimezone(IST).date().isoformat(),
                     "trigger_timestamp": trigger_ts, "side": side,
+                    "setup_window": {
+                        "impulse_bars": window.get("impulse_bars"),
+                        "pullback_bars": window.get("pullback_bars"),
+                        "impulse_direction": window.get("impulse_direction"),
+                        "trigger_candle_timestamp": window.get("trigger_candle_timestamp"),
+                        "retracement": attempt.get("retracement"),
+                    },
                     "score": attempt.get("score"),
                     "minimum_score": candidate_score_floor,
                     "candidate_generation_score_floor": candidate_score_floor,
