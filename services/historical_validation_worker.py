@@ -408,6 +408,24 @@ def _run():
             {symbol: rows for symbol, rows in candles_by_symbol.items() if rows},
             nse_holidays, nse_special_sessions
         )
+        # Invalid or misaligned source timestamps are integrity failures even
+        # when all expected session bars also exist; do not silently discard
+        # suspicious provider rows and call the resulting series complete.
+        invalid_timestamp_symbols = set(
+            (candle_session_diagnostics.get("invalid_by_symbol") or {}).keys()
+        )
+        misaligned_timestamp_symbols = set(
+            (candle_session_diagnostics.get("misaligned_by_symbol") or {}).keys()
+        )
+        for symbol in invalid_timestamp_symbols | misaligned_timestamp_symbols:
+            history_failures["intraday_5m"][symbol] = (
+                "INVALID_OR_MISALIGNED_5M_SOURCE_TIMESTAMP: "
+                + str({
+                    "invalid": (candle_session_diagnostics.get("invalid_by_symbol") or {}).get(symbol, 0),
+                    "misaligned": (candle_session_diagnostics.get("misaligned_by_symbol") or {}).get(symbol, 0),
+                })
+            )
+            candles_by_symbol[symbol] = []
         # Validate OHLCV before constructing the shared breadth timeline.
         # A symbol rejected later in signal generation must not still affect
         # the market-regime denominator or advancer/decliner counts.
@@ -540,15 +558,27 @@ def _run():
                     row for row in raw_market_rows
                     if candle_is_complete(row["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
                 ]
-                filtered_market, _ = filter_nse_session_candles(
+                filtered_market, market_filter_diagnostics = filter_nse_session_candles(
                     {market_symbol: completed_market_rows}, nse_holidays, nse_special_sessions
                 )
+                invalid_market_timestamps = (
+                    (market_filter_diagnostics.get("invalid_by_symbol") or {}).get(market_symbol, 0)
+                    or (market_filter_diagnostics.get("misaligned_by_symbol") or {}).get(market_symbol, 0)
+                )
+                if invalid_market_timestamps:
+                    history_failures[failure_key][market_symbol] = (
+                        "INVALID_OR_MISALIGNED_MARKET_5M_SOURCE_TIMESTAMP: "
+                        + str(market_filter_diagnostics)
+                    )
+                    filtered_market[market_symbol] = []
                 if market_symbol == "NSE:NIFTY50-INDEX":
                     index_intraday_5m = filtered_market.get(market_symbol, [])
                 else:
                     vix_intraday_5m = filtered_market.get(market_symbol, [])
                 if not filtered_market.get(market_symbol):
-                    history_failures[failure_key][market_symbol] = "NO_VERIFIED_COMPLETED_INTRADAY_CANDLES"
+                    history_failures[failure_key].setdefault(
+                        market_symbol, "NO_VERIFIED_COMPLETED_INTRADAY_CANDLES"
+                    )
             except MarketDataUnavailable as exc:
                 history_failures[failure_key][market_symbol] = str(exc)[:240]
             finally:
