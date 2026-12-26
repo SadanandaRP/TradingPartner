@@ -296,9 +296,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     for ts in timeline:
         bar_end=(datetime.fromtimestamp(ts,timezone.utc)+timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES)).astimezone(IST)
         day=bar_end.date().isoformat()
-        session_close = (session_schedules.get(day) or {}).get("close_time")
+        session_schedule = session_schedules.get(day) or {}
+        session_close = session_schedule.get("close_time")
         effective_eod_cutoff = (
-            min(EOD_CUTOFF, session_close) if session_close is not None
+            EOD_CUTOFF if session_schedule.get("kind") == "REGULAR"
+            else session_close if session_close is not None
             else EOD_CUTOFF
         )
         # Resolve prior-session positions before incorporating any candle from
