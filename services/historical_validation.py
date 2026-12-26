@@ -714,8 +714,8 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE), entry_windows=entry_windows)
         closed_rows = list(backtest.get("trades") or [])
         net_r_values = [
-            dec(row.get("net_pnl", 0)) / dec(row.get("estimated_stop_risk", 0))
-            for row in closed_rows if dec(row.get("estimated_stop_risk", 0)) > 0
+            dec(row.get("realised_r"))
+            for row in closed_rows if row.get("realised_r") is not None
         ]
         runs[str(threshold)] = {
             "signals": len(selected),
