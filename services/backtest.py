@@ -421,9 +421,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        realized_net_pnl=str(daily_net[day]),
                        unrealized_net_pnl=str(unrealized_net_pnl(day)))
                 continue
-            # Live session authority checks the wall-clock time after the
-            # completed trigger candle. Use bar_end, not the candle's start.
-            entry_time=bar_end.time().replace(tzinfo=None)
+            # The signal is available when its trigger candle closes.
+            # ts is the next execution candle's start and therefore the
+            # trigger-close timestamp; bar_end would shift this gate by 5 minutes.
+            entry_time=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST).time().replace(tzinfo=None)
             permitted_windows = ENTRY_WINDOWS if active_entry_windows is None else active_entry_windows
             if not any(start<=entry_time<end for start,end in permitted_windows):
                 reject(signal,"OUTSIDE_ENTRY_WINDOW",execution_time=entry_time.isoformat())
