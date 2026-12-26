@@ -35,6 +35,15 @@
   ],
   "special_sessions": [
     {
+      "date": "2026-02-01",
+      "session": "REGULAR",
+      "event": "UNION_BUDGET_SPECIAL_TRADING_DAY",
+      "status": "VERIFIED",
+      "open_time": "09:15",
+      "close_time": "15:30",
+      "source": "NSE/CMTR/72349"
+    },
+    {
       "date": "2026-11-08",
       "session": "MUHURAT",
       "status": "VERIFIED",
