@@ -2012,7 +2012,7 @@ function renderHistorical(payload){
   ['Average MFE / MAE',String(excursion.average_mfe_r??'—')+'R / '+String(excursion.average_mae_r??'—')+'R'],
   ['Average realised R / giveback',String(excursion.average_realised_r??'—')+'R / '+String(excursion.average_profit_given_back_r??'—')+'R'],
   ['Time in R ranges',bucketText],
-  ['Closed wins / losses / breakeven',String(bt.wins??0)+' / '+String(bt.losses??0)+' / '+String(bt.breakeven_trades??0)],
+  ['Closed wins / losses / breakeven',String(bt.wins??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)>0).length:0))+' / '+String(bt.losses??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)<0).length:0))+' / '+String(bt.breakeven_trades??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)===0).length:0))],
   ['Win rate',pct(bt.win_rate_pct)],['Profit factor',String(bt.profit_factor??'—')],
   ['Expectancy / trade',money(bt.expectancy_net_per_trade)],['Expectancy (R)',String(bt.expectancy_r??'—')],
   ['Average win / loss',money(bt.average_win_net)+' / '+money(bt.average_loss_net)],
@@ -2051,7 +2051,7 @@ function renderHistorical(payload){
  if(reconciliationNode)reconciliationNode.textContent=haveBacktest
   ?'Generated '+generated+' = entered '+entered+' + rejected '+rejectedCount+' + unclassified '+unclassified+' (delta '+signalDelta+'). Entered '+entered+' = closed '+closedCount+' + unresolved '+unresolvedCount+' + terminal mismatch '+terminalMismatch+'. '+(signalDelta===0&&terminalMismatch===0?'All generated signals and accepted entries have a reported disposition.':'RECONCILIATION WARNING · review the underlying ledger; counts do not fully reconcile.')
   :'Signal dispositions will be reconciled after trade simulation completes.';
- const exitBreakdown=$('historical-exit-breakdown'),exitReasons=bt.exit_reason_breakdown||{};
+ const exitBreakdown=$('historical-exit-breakdown'),exitReasons=bt.exit_reason_breakdown||tradeRows.reduce((acc,row)=>{const reason=String(row.exit_reason||'UNKNOWN');acc[reason]=(acc[reason]||0)+1;return acc;},{});
  if(exitBreakdown)exitBreakdown.innerHTML=Object.keys(exitReasons).length
   ?Object.entries(exitReasons).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([reason,count])=>'<tr><td>'+esc(String(reason).replaceAll('_',' '))+'</td><td>'+esc(count)+'</td></tr>').join('')
   :'<tr><td colspan="2" class="empty-cell">'+(haveBacktest?'No closed trades with an exit reason.':'Waiting for trade simulation.')+'</td></tr>';
