@@ -482,7 +482,8 @@ def _run():
                     discovery_candidates_total=total,
                 )
             daily_symbols_valid = sum(
-                _daily_history_is_ready(value, as_of_date=local_date, holidays=nse_holidays)
+                _daily_history_is_ready(value, as_of_date=local_date, holidays=nse_holidays,
+                    special_sessions=nse_special_sessions)
                 for value in daily_by_symbol.values()
             )
             missing_or_invalid_symbols = sorted(
@@ -495,6 +496,7 @@ def _run():
                     or not _daily_history_is_ready(
                         daily_by_symbol.get(symbol, []),
                         as_of_date=local_date, holidays=nse_holidays,
+                        special_sessions=nse_special_sessions,
                     )
                 }
             )
