@@ -131,6 +131,11 @@ DISCOVERY_OPENING_RVOL_SCALE = Decimal("8")
 MAX_HISTORICAL_RISK_FRACTION = Decimal("0.05")
 MAX_HISTORICAL_DAILY_LOSS_FRACTION = Decimal("0.10")
 RESIDUAL_STOP_RISK_FALLBACK_R = Decimal("0.35")
+
+# Mirrors live protective-management minimum stop-improvement defaults.
+# Kept historical-side so replay never imports or mutates live management state.
+TRAILING_STOP_MINIMUM_IMPROVEMENT_R = Decimal("0.25")
+TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS = Decimal("0.15")
 ENTRY_WINDOWS = (
     (datetime.strptime("09:45", "%H:%M").time(), datetime.strptime("14:45", "%H:%M").time()),
 )
@@ -215,6 +220,8 @@ def historical_policy_snapshot():
         "entry_windows_ist": [["09:45", "14:45"]],
         "eod_cutoff_ist": "15:12",
         "residual_stop_risk_fallback_r": str(RESIDUAL_STOP_RISK_FALLBACK_R),
+        "trailing_stop_minimum_improvement_r": str(TRAILING_STOP_MINIMUM_IMPROVEMENT_R),
+        "trailing_stop_minimum_improvement_abs": str(TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS),
         "risk_configuration": _paper_policy.historical_simulation_kwargs(),
         "weekly_loss_warning_pct": str(_paper_policy.WEEKLY_LOSS_WARNING_PCT),
         "weekly_loss_limit_pct": str(_paper_policy.WEEKLY_LOSS_LIMIT_PCT),
