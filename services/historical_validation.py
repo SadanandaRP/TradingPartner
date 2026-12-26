@@ -90,16 +90,43 @@ def filter_nse_session_candles(candles_by_symbol, holidays, special_sessions=Non
 
     filtered = {}
     diagnostics = {"input_candles": 0, "accepted_candles": 0,
-                   "excluded_non_session_candles": 0, "excluded_by_symbol": {},
-                   "excluded_samples": []}
+                   "excluded_non_session_candles": 0, "excluded_invalid_candles": 0,
+                   "excluded_by_symbol": {}, "invalid_by_symbol": {},
+                   "misaligned_by_symbol": {}, "excluded_samples": []}
     for symbol, rows in candles_by_symbol.items():
         accepted = []
         excluded = 0
+        excluded_non_session = 0
+        excluded_invalid = 0
         for row in rows:
-            ts = normalize_epoch_seconds(row["timestamp"])
+            diagnostics["input_candles"] += 1
+            try:
+                ts = normalize_epoch_seconds(row["timestamp"])
+                local = datetime.fromtimestamp(ts, timezone.utc).astimezone(IST)
+            except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                excluded += 1
+                excluded_invalid += 1
+                diagnostics["invalid_by_symbol"][symbol] = (
+                    diagnostics["invalid_by_symbol"].get(symbol, 0) + 1
+                )
+                if len(diagnostics["excluded_samples"]) < COVERAGE_GAP_SAMPLE_LIMIT:
+                    diagnostics["excluded_samples"].append({
+                        "symbol": symbol, "timestamp": None,
+                        "local_time": None, "reason": "INVALID_CANDLE_TIMESTAMP",
+                    })
+                continue
             if ts % FIVE_MINUTE_INTERVAL_SECONDS:
-                raise ValueError(f"Misaligned 5-minute candle for {symbol}: {ts}")
-            local = datetime.fromtimestamp(ts, timezone.utc).astimezone(IST)
+                excluded += 1
+                excluded_invalid += 1
+                diagnostics["misaligned_by_symbol"][symbol] = (
+                    diagnostics["misaligned_by_symbol"].get(symbol, 0) + 1
+                )
+                if len(diagnostics["excluded_samples"]) < COVERAGE_GAP_SAMPLE_LIMIT:
+                    diagnostics["excluded_samples"].append({
+                        "symbol": symbol, "timestamp": ts,
+                        "local_time": local.isoformat(), "reason": "MISALIGNED_5M_TIMESTAMP",
+                    })
+                continue
             schedule = nse_session_schedule(local.date(), holidays, special_sessions)
             clock = local.time().replace(tzinfo=None)
             in_session = bool(
@@ -109,9 +136,9 @@ def filter_nse_session_candles(candles_by_symbol, holidays, special_sessions=Non
                 and (clock.hour * 60 + clock.minute
                      - (schedule["open_time"].hour * 60 + schedule["open_time"].minute)) % FIVE_MINUTE_INTERVAL_MINUTES == 0
             )
-            diagnostics["input_candles"] += 1
             if not in_session:
                 excluded += 1
+                excluded_non_session += 1
                 if len(diagnostics["excluded_samples"]) < COVERAGE_GAP_SAMPLE_LIMIT:
                     diagnostics["excluded_samples"].append({
                         "symbol": symbol, "timestamp": ts,
@@ -124,8 +151,10 @@ def filter_nse_session_candles(candles_by_symbol, holidays, special_sessions=Non
         filtered[symbol] = accepted
         if excluded:
             diagnostics["excluded_by_symbol"][symbol] = excluded
+        if excluded_invalid:
+            diagnostics["excluded_invalid_candles"] += excluded_invalid
         diagnostics["accepted_candles"] += len(accepted)
-        diagnostics["excluded_non_session_candles"] += excluded
+        diagnostics["excluded_non_session_candles"] += excluded_non_session
     return filtered, diagnostics
 
 
