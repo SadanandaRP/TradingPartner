@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from services import paper_risk_config as _paper_policy
 
-HISTORICAL_POLICY_VERSION = "historical-replay-parity-v9"
+HISTORICAL_POLICY_VERSION = "historical-replay-parity-v10"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -175,6 +175,10 @@ TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS = Decimal("0.15")
 MAX_CONSECUTIVE_LOSSES = 3
 ENTRY_WINDOWS = (
     (datetime.strptime("09:45", "%H:%M").time(), datetime.strptime("14:45", "%H:%M").time()),
+)
+# Deliberate morning-only counterfactual; it differs from the 14:45 baseline.
+ENTRY_WINDOW_COUNTERFACTUAL = (
+    (datetime.strptime("09:45", "%H:%M").time(), datetime.strptime("11:30", "%H:%M").time()),
 )
 EOD_CUTOFF = datetime.strptime("15:12", "%H:%M").time()
 
