@@ -71,6 +71,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     enforce_daily_loss_count=True,
                     daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fixed_cost="0",
                     slippage_per_share="0", entry_windows=None,
+                    entry_windows_by_date=None,
                     leverage_factor=str(MIS_MAX_LEVERAGE),
                     cash_utilization_cap=str(CASH_UTILIZATION_CAP),
                     max_participation_pct=str(MAX_PARTICIPATION_PCT),
@@ -101,6 +102,18 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     if active_entry_windows is not None and (
             not active_entry_windows or any(start >= end for start, end in active_entry_windows)):
         raise ValueError("entry_windows must contain valid (start, end) time pairs")
+    if entry_windows_by_date is not None and not isinstance(entry_windows_by_date, dict):
+        raise ValueError("entry_windows_by_date must be a date-to-windows mapping")
+    active_entry_windows_by_date = {}
+    for session_key, windows in (entry_windows_by_date or {}).items():
+        try:
+            parsed_date = datetime.strptime(str(session_key), "%Y-%m-%d").date()
+            normalized_windows = tuple(windows)
+            if any(start >= end for start, end in normalized_windows):
+                raise ValueError("invalid date-specific entry window")
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"invalid entry windows for session {session_key}") from exc
+        active_entry_windows_by_date[parsed_date.isoformat()] = normalized_windows
     if (not fixed.is_finite() or fixed < 0
             or not slippage.is_finite() or slippage < 0):
         raise ValueError("fixed_cost and slippage_per_share must be finite and non-negative")
@@ -356,7 +369,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             # ts is the next execution candle's start and therefore the
             # trigger-close timestamp; bar_end would shift this gate by 5 minutes.
             entry_time=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST).time().replace(tzinfo=None)
-            permitted_windows = ENTRY_WINDOWS if active_entry_windows is None else active_entry_windows
+            permitted_windows = active_entry_windows_by_date.get(
+                day,
+                ENTRY_WINDOWS if active_entry_windows is None else active_entry_windows,
+            )
             if not any(start<=entry_time<end for start,end in permitted_windows):
                 reject(signal,"OUTSIDE_ENTRY_WINDOW",execution_time=entry_time.isoformat())
                 continue
