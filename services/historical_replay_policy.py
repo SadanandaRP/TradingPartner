@@ -136,6 +136,9 @@ RESIDUAL_STOP_RISK_FALLBACK_R = Decimal("0.35")
 # Kept historical-side so replay never imports or mutates live management state.
 TRAILING_STOP_MINIMUM_IMPROVEMENT_R = Decimal("0.25")
 TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS = Decimal("0.15")
+
+# Live paper broker blocks new entries after three consecutive account losses.
+MAX_CONSECUTIVE_LOSSES = 3
 ENTRY_WINDOWS = (
     (datetime.strptime("09:45", "%H:%M").time(), datetime.strptime("14:45", "%H:%M").time()),
 )
@@ -222,6 +225,7 @@ def historical_policy_snapshot():
         "residual_stop_risk_fallback_r": str(RESIDUAL_STOP_RISK_FALLBACK_R),
         "trailing_stop_minimum_improvement_r": str(TRAILING_STOP_MINIMUM_IMPROVEMENT_R),
         "trailing_stop_minimum_improvement_abs": str(TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS),
+        "max_consecutive_losses": MAX_CONSECUTIVE_LOSSES,
         "risk_configuration": _paper_policy.historical_simulation_kwargs(),
         "weekly_loss_warning_pct": str(_paper_policy.WEEKLY_LOSS_WARNING_PCT),
         "weekly_loss_limit_pct": str(_paper_policy.WEEKLY_LOSS_LIMIT_PCT),
