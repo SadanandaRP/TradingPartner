@@ -340,12 +340,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                                 "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                                 "exit_reason":"TRAILING_STOP_SAME_BAR"})
                             open_trades.remove(p)
-            schedule = session_schedules.get(day)
-            eod_cutoff = EOD_CUTOFF
-            if schedule:
-                session_close = datetime.combine(bar_end.date(), schedule["close_time"])
-                eod_cutoff = (session_close - timedelta(minutes=18)).time()
-            if p in open_trades and bar_end.time().replace(tzinfo=None)>=eod_cutoff:
+            if p in open_trades and bar_end.time().replace(tzinfo=None)>=EOD_CUTOFF:
                 entry=dec(p["entry"])
                 px=dec(c["close"])
                 gross=(px-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
@@ -405,18 +400,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        realized_net_pnl=str(daily_net[day]),
                        unrealized_net_pnl=str(unrealized_net_pnl(day)))
                 continue
-            entry_time=local_dt.time().replace(tzinfo=None)
-            if active_entry_windows is None:
-                schedule = session_schedules.get(day)
-                if schedule and schedule.get("kind") != "REGULAR":
-                    session_day = local_dt.date()
-                    window_start = datetime.combine(session_day, schedule["open_time"]) + timedelta(minutes=15)
-                    window_end = datetime.combine(session_day, schedule["close_time"]) - timedelta(minutes=15)
-                    permitted_windows = ((window_start.time(), window_end.time()),)
-                else:
-                    permitted_windows = ENTRY_WINDOWS
-            else:
-                permitted_windows = active_entry_windows
+            # Live session authority checks the wall-clock time after the
+            # completed trigger candle. Use bar_end, not the candle's start.
+            entry_time=bar_end.time().replace(tzinfo=None)
+            permitted_windows = ENTRY_WINDOWS if active_entry_windows is None else active_entry_windows
             if not any(start<=entry_time<end for start,end in permitted_windows):
                 reject(signal,"OUTSIDE_ENTRY_WINDOW",execution_time=entry_time.isoformat())
                 continue
