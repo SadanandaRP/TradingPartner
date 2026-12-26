@@ -392,7 +392,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             )
             tod_rvol = time_of_day_relative_volume(
                 prefix, lookback=20, expected_sessions=rvol_reference_sessions,
-                special_sessions=special_sessions
+                special_sessions=special_sessions, holidays=holidays
             )
             if tod_rvol is None:
                 reject_evaluation_bar("TIME_OF_DAY_RVOL_UNAVAILABLE")
