@@ -1981,6 +1981,8 @@ function renderHistorical(payload){
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
   state.selectedHistoricalTradeIndex=null;
   state.selectedHistoricalTrade=null;
+  state.historicalTradeChartMode='full';
+  state.historicalTradeChartVisibleBars=1;
   state.historicalTradeRows=[];
   const entryEvidence=$('historical-trade-entry-evidence');if(entryEvidence)entryEvidence.textContent='Run a historical replay and select a closed trade to inspect its recorded entry evidence.';
   const tradeOutcome=$('historical-trade-outcome-details');if(tradeOutcome)tradeOutcome.textContent='No trade selected.';
