@@ -315,8 +315,8 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
 
 def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_size,
                                     spread_pct, day_open, adr_abs, session_rows,
-                                    limit=10):
-    """Capture point-in-time historical setup attempts rejected by the 2R runway gate."""
+                                    limit=10, failure_only=True):
+    """Capture point-in-time attempts entering structural stop / 2R runway validation."""
     from decimal import ROUND_FLOOR, ROUND_CEILING
 
     samples = []
@@ -331,7 +331,9 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
         pullback_high = max(dec(row["high"]) for row in pullback_rows)
         for attempt in window.get("attempts") or []:
             reason = str(attempt.get("rejection_reason") or "")
-            if reason not in {"MINIMUM_2R_RUNWAY_NOT_AVAILABLE", "RUNWAY_OBSTACLE_UNAVAILABLE"}:
+            if failure_only and reason not in {"MINIMUM_2R_RUNWAY_NOT_AVAILABLE", "RUNWAY_OBSTACLE_UNAVAILABLE"}:
+                continue
+            if not (attempt.get("risk_inputs") or {}):
                 continue
             inputs = attempt.get("risk_inputs") or {}
             try:
@@ -341,7 +343,9 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                     continue
                 raw_stop = pullback_low - Decimal("0.5") * atr if side == "LONG" else pullback_high + Decimal("0.5") * atr
                 rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
-                stop = (raw_stop / tick).to_integral_value(rounding=rounding) * tick
+                reconstructed_stop = (raw_stop / tick).to_integral_value(rounding=rounding) * tick
+                actual_levels = attempt.get("risk_result") or {}
+                stop = dec(actual_levels.get("stop")) if actual_levels.get("stop") is not None else reconstructed_stop
                 one_r = abs(entry - stop)
                 if one_r <= 0:
                     continue
@@ -377,7 +381,12 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                     "spread_policy": "UNKNOWN_SPREAD_ONE_TICK_BUFFER" if spread_pct is None else "OBSERVED_SPREAD_OR_ONE_TICK_BUFFER",
                     "execution_buffer": str(buffer), "available_runway": str(available),
                     "available_runway_r": str(available / one_r),
-                    "exact_rejection_reason": reason, "risk_inputs": dict(inputs),
+                    "validation_outcome": "PASSED_2R_RUNWAY" if actual_levels else ("REJECTED" if reason else "REACHED_VALIDATION_NO_RESULT_RECORDED"),
+                    "exact_rejection_reason": reason or None,
+                    "risk_result": dict(actual_levels),
+                    "raw_structural_stop_before_minimum_distance_adjustment": str(reconstructed_stop),
+                    "risk_inputs": dict(inputs),
+                    "session_candles_used": session_rows,
                     "pullback_candles": pullback_rows, "trigger_candle": window.get("trigger_candle"),
                     "calculation_note": "Stop/1R and available runway are reconstructed from the recorded attempt inputs for diagnosis; no strategy threshold or decision is changed.",
                 })
@@ -421,6 +430,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "independent_validation_failures": {},
                    "independent_validation_failure_samples": [],
                    "runway_failure_samples": [],
+                   "runway_validation_samples": [],
                    "independent_indicator_failures": {},
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
                    "rvol_unavailable_reasons": {},
@@ -504,6 +514,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             diagnostics["runway_failure_samples"].extend(
                 (diag.get("runway_failure_samples") or [])[:remaining_runway_samples]
             )
+            remaining_validation_samples = max(0, 10 - len(diagnostics["runway_validation_samples"]))
+            diagnostics["runway_validation_samples"].extend(
+                (diag.get("runway_validation_samples") or [])[:remaining_validation_samples]
+            )
             for symbol, values in diag.get("per_symbol_evaluation", {}).items():
                 target = diagnostics["per_symbol_evaluation"].setdefault(symbol, {
                     "evaluation_bars_seen": 0, "accounted": 0, "setup_evaluations": 0,
@@ -533,7 +547,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
             "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
         "runway_failure_samples": diagnostics["runway_failure_samples"][:10],
+        "runway_validation_samples": diagnostics["runway_validation_samples"][:10],
             "runway_failure_samples": diagnostics["runway_failure_samples"][:10],
+            "runway_validation_samples": diagnostics["runway_validation_samples"][:10],
             "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
             "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
             "rvol_unavailable_reasons": dict(diagnostics["rvol_unavailable_reasons"]),
@@ -845,6 +861,16 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                             str(spread) if spread is not None else None,
                             context.get("day_open"), context.get("adr_abs"), session_rows,
                             limit=10 - len(diagnostics["runway_failure_samples"]),
+                        )
+                    )
+                if len(diagnostics["runway_validation_samples"]) < 10:
+                    diagnostics["runway_validation_samples"].extend(
+                        _capture_runway_failure_samples(
+                            symbol, trigger, stage_diagnostics, tick,
+                            str(spread) if spread is not None else None,
+                            context.get("day_open"), context.get("adr_abs"), session_rows,
+                            limit=10 - len(diagnostics["runway_validation_samples"]),
+                            failure_only=False,
                         )
                     )
                 adx_value = (stage_diagnostics.get("indicator_values") or {}).get("adx14_15m")
