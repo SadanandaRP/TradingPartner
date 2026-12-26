@@ -1118,7 +1118,7 @@ def _run():
             "trade_simulation", "strategy_discovery", "parameter_sensitivity",
             "existing_strategy_enhancement", "scanner_reconciliation",
         ]
-        result["is_partial"] = False
+        result["is_partial"] = coverage_partial
         _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,
                 stage="PARTIAL" if coverage_partial else "COMPLETE",
                 completed_at=datetime.now(timezone.utc).isoformat(),
