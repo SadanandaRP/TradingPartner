@@ -2,6 +2,7 @@
 from datetime import datetime
 
 from services.backtest import ENTRY_WINDOWS, simulate_trades
+from services.strategy_engine import dec
 from services.paper_risk_config import historical_simulation_kwargs
 
 
@@ -11,7 +12,7 @@ def _summary(result):
         "closed_trades": result.get("closed_trades", 0),
         "starting_equity": result.get("starting_equity"),
         "ending_equity": result.get("ending_equity"),
-        "net_pnl": str(float(result.get("ending_equity", 0)) - float(result.get("starting_equity", 0))),
+        "net_pnl": str(dec(result.get("ending_equity", 0)) - dec(result.get("starting_equity", 0))),
         "win_rate_pct": result.get("win_rate_pct"),
         "profit_factor": result.get("profit_factor"),
         "expectancy_net_per_trade": result.get("expectancy_net_per_trade"),
