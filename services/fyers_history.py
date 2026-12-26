@@ -227,11 +227,16 @@ def _read_database_history_cache(key, start, end):
         from core.database import connect
         with connect() as db:
             row = db.execute(
-                "SELECT candles_json FROM scanner_history_cache "
+                "SELECT candles_json, saved_at_epoch FROM scanner_history_cache "
                 "WHERE symbol=? AND resolution=? AND days=? AND end_date=?",
                 key,
             ).fetchone()
             if row:
+                # Match the durable disk-cache policy: a validated window may
+                # survive restarts, but it must be refreshed at least daily.
+                saved_at = float(row["saved_at_epoch"] or 0)
+                if saved_at <= 0 or time.time() - saved_at > 24 * 60 * 60 or saved_at > time.time() + 60:
+                    return None
                 rows = json.loads(row["candles_json"])
             else:
                 start_epoch, end_epoch = _history_epoch_bounds(start, end)
