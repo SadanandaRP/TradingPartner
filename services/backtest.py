@@ -369,6 +369,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             ),
         ):
             governance = update_risk_governance(ts, bar_end)
+            account_equity = governance["account_marked_equity"]
+            if account_equity <= 0:
+                reject(signal,"PAPER_ACCOUNT_EQUITY_DEPLETED",
+                       account_equity=str(account_equity))
+                continue
             if unresolved_overnight:
                 reject(signal,"UNRESOLVED_PRIOR_SESSION_POSITION")
                 continue
@@ -454,7 +459,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             # Enforce the configured minimum and maximum stop-distance
             # percentages before sizing; position sizing and aggregate
             # stop-risk limits provide the additional risk controls.
-            risk_budget=equity*risk_fraction
+            risk_budget=account_equity*risk_fraction
             stop_distance=abs(entry-stop)
             if stop_distance<=0 or risk_budget<=fixed:
                 reject(signal,"ROUND_TRIP_COST_EXCEEDS_RISK_BUDGET",execution_timestamp=ts,
@@ -486,7 +491,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 if not Decimal(1)<=position_leverage<=leverage:
                     raise ValueError("INVALID_OPEN_POSITION_MIS_LEVERAGE")
                 committed_margin += dec(position["entry"])*Decimal(position["qty"])/position_leverage
-            margin_budget=max(Decimal(0),equity*cash_cap-committed_margin)
+            margin_budget=max(Decimal(0),account_equity*cash_cap-committed_margin)
             margin_limited_qty=int((margin_budget*leverage/entry).to_integral_value(rounding=ROUND_FLOOR))
             trigger_bar=indexes[symbol][signal["_signal_timestamp"]]
             trigger_volume=dec(trigger_bar.get("volume",0))
@@ -513,7 +518,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             risk_budget_utilization_pct = (
                 proposed_stop_risk / risk_budget * Decimal(100) if risk_budget > 0 else Decimal(0)
             )
-            cash_margin_capacity = equity * cash_cap
+            cash_margin_capacity = account_equity * cash_cap
             margin_reserved = entry * Decimal(qty) / leverage
             margin_utilization_pct = (
                 margin_reserved / cash_margin_capacity * Decimal(100)
@@ -527,7 +532,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 if residual<=0:
                     residual=dec(position["one_r"])*RESIDUAL_STOP_RISK_FALLBACK_R
                 existing_stop_risk += residual*p_qty+_round_trip_cost(p_entry,p_stop,int(p_qty),position["side"],fixed,slippage)[0]
-            active_stop_risk_cap=equity*GLOBAL_ACTIVE_STOP_RISK_PCT/100
+            active_stop_risk_cap=account_equity*GLOBAL_ACTIVE_STOP_RISK_PCT/100
             if existing_stop_risk+proposed_stop_risk>active_stop_risk_cap:
                 reject(signal,"GLOBAL_ACTIVE_STOP_RISK_LIMIT",execution_timestamp=ts,
                        existing_active_stop_risk=str(existing_stop_risk),
