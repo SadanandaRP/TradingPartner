@@ -339,13 +339,23 @@ def _running_code_provenance():
             ["git", "rev-parse", "HEAD"], cwd=root, check=True,
             capture_output=True, text=True, timeout=2,
         ).stdout.strip()
-        status = subprocess.run(
-            ["git", "status", "--porcelain"], cwd=root, check=True,
+        tracked_status = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"], cwd=root, check=True,
             capture_output=True, text=True, timeout=2,
         ).stdout
+        untracked_status = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard"], cwd=root, check=True,
+            capture_output=True, text=True, timeout=2,
+        ).stdout
+        working_tree_status = (
+            "TRACKED_AND_UNTRACKED_CHANGES" if tracked_status.strip() and untracked_status.strip()
+            else "TRACKED_CHANGES" if tracked_status.strip()
+            else "UNTRACKED_FILES" if untracked_status.strip()
+            else "CLEAN"
+        )
         return {
             "commit": revision or "UNAVAILABLE",
-            "working_tree_status": "CLEAN" if not status.strip() else "DIRTY_OR_UNTRACKED",
+            "working_tree_status": working_tree_status,
             "source": "LOCAL_GIT",
         }
     except (OSError, subprocess.SubprocessError):
