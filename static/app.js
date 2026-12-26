@@ -2365,8 +2365,14 @@ function renderHistorical(payload){
  const reportStatus=String(payload?.status||'').toUpperCase();
  const reportPrefix=reportStatus==='ERROR'?'ERROR AFTER REPORT PUBLICATION · ':reportStatus==='PARTIAL'?'PARTIAL COVERAGE · ':'Completed ';
  const reportFailure=reportStatus==='ERROR'?(payload?.last_error||payload?.detail||'A later historical research stage failed.')+' · ':'';
+ const requestedPeriodKey=String(payload?.requested_period||'').toUpperCase();
+ const displayedPeriodKey=String(result.replay_period?.key||result.requested_period||'').toUpperCase();
+ const previousReportRetained=runActive&&requestedPeriodKey&&displayedPeriodKey&&requestedPeriodKey!==displayedPeriodKey;
+ const periodNames={'1M':'1 month','3M':'3 months','6M':'6 months','1Y':'1 year'};
  set('historical-warning',runActive
-  ?'LIVE PARTIAL REPORT · '+(historyLabel?historyLabel+' · ':'')+(available.length?'Available: '+available.join(' · '):'Waiting for the first completed section')+' · Remaining sections will appear as each stage finishes. Research only; no execution authority.'
+  ?previousReportRetained
+   ?'NEW REPLAY QUEUED · '+(periodNames[requestedPeriodKey]||requestedPeriodKey)+' is waiting to start. The metrics currently displayed belong to the previous '+(periodNames[displayedPeriodKey]||displayedPeriodKey)+' report and are not results of this run. '+(historyLabel?historyLabel+' · ':'')+'Research only; no execution authority.'
+   :'LIVE PARTIAL REPORT · '+(historyLabel?historyLabel+' · ':'')+(available.length?'Available: '+available.join(' · '):'Waiting for the first completed section')+' · Remaining sections will appear as each stage finishes. Research only; no execution authority.'
   :reportPrefix+time(result.created_at)+' · '+String(replay.method||'')+' · '+reportFailure+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
 }
 let scannerProgressBusy=false;
