@@ -1,7 +1,10 @@
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
 
-from services.historical_validation_worker import _five_minute_coverage, _daily_history_is_ready
+from services.historical_validation_worker import (
+    _five_minute_coverage, _daily_history_is_ready,
+    _last_completed_session_end_date,
+)
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -84,3 +87,15 @@ def test_daily_history_requires_the_last_21_completed_nse_sessions():
     assert _daily_history_is_ready(rows, as_of_date=as_of, holidays={holiday.isoformat()})
     assert not _daily_history_is_ready(rows[:-1], as_of_date=as_of,
                                        holidays={holiday.isoformat()})
+
+
+def test_active_nse_session_is_excluded_until_scheduled_close():
+    session = date(2026, 12, 14)
+    before_close = datetime(2026, 12, 14, 12, 0, tzinfo=IST).astimezone(
+        __import__("datetime").timezone.utc
+    )
+    after_close = datetime(2026, 12, 14, 16, 0, tzinfo=IST).astimezone(
+        __import__("datetime").timezone.utc
+    )
+    assert _last_completed_session_end_date(session, before_close, set()) == date(2026, 12, 11)
+    assert _last_completed_session_end_date(session, after_close, set()) == session
