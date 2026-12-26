@@ -302,7 +302,8 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
             signals.append({
                 "symbol": symbol, "status": "SIGNAL", "side": side,
                 "timestamp": stamp, "entry": str(close), "stop": str(stop),
-                "target": str(target), "score": str(_signal_priority_score(spec, i, rows, f, side)), "runway_r": "2.0",
+                "target": str(target), "tick_size": str(tick),
+                "score": str(_signal_priority_score(spec, i, rows, f, side)), "runway_r": "2.0",
                 "regime_proxy": "DISCOVERY_UNCLASSIFIED",
                 "signal_reason": spec["family"],
             })
