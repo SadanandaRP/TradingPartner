@@ -68,6 +68,12 @@ NSE_REGULAR_SESSION_OPEN_MINUTES = 9 * 60 + 15
 NSE_REGULAR_SESSION_CLOSE_MINUTES = 15 * 60 + 30
 MINIMUM_WALK_FORWARD_TRADES = 150
 WALK_FORWARD_FOLDS = 3
+WALK_FORWARD_MIN_FOLDS = 2
+WALK_FORWARD_MAX_FOLDS = 5
+WALK_FORWARD_MINIMUM_TRADES_PER_FOLD = 30
+WALK_FORWARD_MINIMUM_HOLDOUT_TRADES = 30
+WALK_FORWARD_FOLD_BOOTSTRAP_SAMPLES = 500
+WALK_FORWARD_HOLDOUT_BOOTSTRAP_SAMPLES = 1000
 WALK_FORWARD_HOLDOUT_FRACTION = Decimal("0.20")
 WALK_FORWARD_EMBARGO_TRADES = 5
 MINIMUM_HOLDOUT_FRACTION = Decimal("0.10")
@@ -208,6 +214,10 @@ def historical_policy_snapshot():
         "outcome_ruin_per_trade_floor": str(OUTCOME_RUIN_PER_TRADE_FLOOR),
         "minimum_sensitivity_comparison_trades": MINIMUM_SENSITIVITY_COMPARISON_TRADES,
         "minimum_walk_forward_trades": MINIMUM_WALK_FORWARD_TRADES,
+        "walk_forward_minimum_trades_per_fold": WALK_FORWARD_MINIMUM_TRADES_PER_FOLD,
+        "walk_forward_minimum_holdout_trades": WALK_FORWARD_MINIMUM_HOLDOUT_TRADES,
+        "walk_forward_fold_bootstrap_samples": WALK_FORWARD_FOLD_BOOTSTRAP_SAMPLES,
+        "walk_forward_holdout_bootstrap_samples": WALK_FORWARD_HOLDOUT_BOOTSTRAP_SAMPLES,
         "walk_forward_folds": WALK_FORWARD_FOLDS,
         "walk_forward_holdout_fraction": str(WALK_FORWARD_HOLDOUT_FRACTION),
         "walk_forward_embargo_trades": WALK_FORWARD_EMBARGO_TRADES,
