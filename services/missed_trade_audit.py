@@ -102,7 +102,12 @@ def _daily_context(daily, target_day):
 
 
 def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
-    """Replay every completed current-session 5m close without future bars."""
+    """Replay the latest available completed NSE session without future bars.
+
+    On weekends and exchange holidays, the latest session in the supplied
+    verified history is used rather than treating the calendar date as a
+    trading session with missing candles.
+    """
     moment = now or datetime.now(timezone.utc)
     local_day = moment.astimezone(IST).date()
     daily = sorted((dict(x) for x in daily), key=lambda x: x["timestamp"])
@@ -114,11 +119,13 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None):
         raise ValueError("DAILY_CANDLE_INTEGRITY_FAILED")
     if not validate_candles(m5, interval_seconds=300)["valid"]:
         raise ValueError("INTRADAY_CANDLE_INTEGRITY_FAILED")
-    available_days = [epoch_ist_date(x["timestamp"]) for x in m5]
-    if local_day not in available_days:
-        raise ValueError("NO_CURRENT_SESSION_5M_CANDLES")
-    # Never silently audit yesterday (or another cached session) as today's missed trades.
-    target_day = local_day
+    available_days = sorted({epoch_ist_date(x["timestamp"]) for x in m5
+                             if epoch_ist_date(x["timestamp"]) <= local_day})
+    if not available_days:
+        raise ValueError("NO_COMPLETED_NSE_SESSION_5M_CANDLES_IN_HISTORY")
+    # The audit is explicitly scoped to this latest available session. The
+    # returned session_date makes the weekend/holiday fallback visible.
+    target_day = available_days[-1]
     daily = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
     if len(daily) < 20:
         raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
