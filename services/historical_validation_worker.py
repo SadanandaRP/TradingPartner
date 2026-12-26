@@ -1048,7 +1048,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             index_intraday_5m = []
             index_intraday_coverage = _five_minute_coverage(
                 index_intraday_5m,
-                start_date=history_start_date, end_date=local_date,
+                start_date=history_start_date, end_date=evaluation_end_date,
                 holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
             )
         elif index_intraday_coverage.get("status") != "COMPLETE":
