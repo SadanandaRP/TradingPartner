@@ -2163,7 +2163,7 @@ function renderHistorical(payload){
   common('ADX 15M ≥18 passed','evaluations',candidateFunnel.adx_gate_counts?.passes);
   common('ADX 15M below 18 rejected','evaluations',candidateFunnel.adx_gate_counts?.failures);
   Object.entries(candidateFunnel.prefilter_rejections||{}).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Prefilter rejected · '+key.replaceAll('_',' '),'bars',value));
-  Object.entries(candidateFunnel.setup_failure_counts||{}).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Setup evaluation result · '+key.replaceAll('_',' '),'bars',value));
+  Object.entries(candidateFunnel.setup_failure_counts||{}).filter(([key])=>key!=='ADX_BELOW_18').sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Setup evaluation result · '+key.replaceAll('_',' '),'bars',value));
   section('2 · DIRECTIONAL SETUP FUNNEL — WINDOW ATTEMPTS');
   if(directional){
    directionalRow('Directional impulse / setup attempt','window attempts','attempts');
