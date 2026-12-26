@@ -303,12 +303,15 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
             if stop <= 0 or target <= 0:
                 skipped["INVALID_TICK_ROUNDED_LEVELS"] += 1
                 continue
+            priority_score = _signal_priority_score(spec, i, rows, f, side)
             signals.append({
                 "symbol": symbol, "status": "SIGNAL", "side": side,
                 "timestamp": stamp, "entry": str(close), "stop": str(stop),
                 "target": str(target), "tick_size": str(tick),
                 "atr14": str(volatility),
-                "score": str(_signal_priority_score(spec, i, rows, f, side)), "runway_r": "2.0",
+                "score": str(priority_score),
+                "candidate_composite_score": str(priority_score),
+                "runway_r": "2.0",
                 "regime_proxy": "DISCOVERY_UNCLASSIFIED",
                 "signal_reason": spec["family"],
             })
