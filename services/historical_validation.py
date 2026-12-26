@@ -460,7 +460,10 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                     "adr_consumption_basis": "FULL_SESSION_HIGH_LOW_RANGE",
                     "adr_consumption_measure": "FULL_SESSION_HIGH_LOW_RANGE",
                     "adr_consumption_matches_session_range": adr_consumption_matches_session_range,
-                    "original_strategy_engine_adr_consumption_label": inputs.get("adr_consumption_basis"),
+                    "original_strategy_engine_adr_consumption_label": (
+                        inputs.get("original_strategy_engine_adr_consumption_label")
+                        or inputs.get("adr_consumption_basis")
+                    ),
                     "adr_boundary_basis": "SESSION_LOW_PLUS_0_85_ADR_FOR_LONG_SESSION_HIGH_MINUS_0_85_ADR_FOR_SHORT",
                     "adr_boundary_calculation": "SESSION_LOW_PLUS_0_85_ADR_FOR_LONG_SESSION_HIGH_MINUS_0_85_ADR_FOR_SHORT",
                     "risk_call_inputs": risk_call_inputs,
@@ -643,12 +646,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[0]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[0]))),
             "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
             "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
+            "candidate_generation_score_floor": int(minimum_score),
+            "baseline_score_policy": "75_STRONG_REGIME_82_WEAK_REGIME",
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
             "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
             "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
-        "runway_failure_samples": diagnostics["runway_failure_samples"][:10],
-        "runway_validation_samples": diagnostics["runway_validation_samples"][:10],
             "runway_failure_samples": diagnostics["runway_failure_samples"][:10],
             "runway_validation_samples": diagnostics["runway_validation_samples"][:10],
             "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
@@ -951,6 +954,23 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
+                # Historical ADR boundary overrides consume the full session
+                # high-low range. Normalize only historical diagnostic evidence;
+                # never modify the shared strategy engine or its calculations.
+                for window_record in stage_diagnostics.get("window_records") or []:
+                    for attempt_record in window_record.get("attempts") or []:
+                        risk_inputs = attempt_record.get("risk_inputs")
+                        if not isinstance(risk_inputs, dict) or risk_inputs.get("adr_boundary_price") is None:
+                            continue
+                        risk_inputs.setdefault(
+                            "original_strategy_engine_adr_consumption_label",
+                            risk_inputs.get("adr_consumption_basis"),
+                        )
+                        risk_inputs["adr_consumption_basis"] = "FULL_SESSION_HIGH_LOW_RANGE"
+                        risk_inputs["adr_consumption_measure"] = "FULL_SESSION_HIGH_LOW_RANGE"
+                        risk_inputs["adr_boundary_basis"] = (
+                            "SESSION_LOW_PLUS_0_85_ADR_FOR_LONG_SESSION_HIGH_MINUS_0_85_ADR_FOR_SHORT"
+                        )
                 _accumulate_directional_setup_funnel(
                     diagnostics["directional_setup_funnel"], stage_diagnostics,
                     minimum_score_required,
@@ -1164,10 +1184,14 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[0]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[0]))),
         "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
         "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
+        "candidate_generation_score_floor": int(minimum_score),
+        "baseline_score_policy": "75_STRONG_REGIME_82_WEAK_REGIME",
         "setup_status_counts": dict(diagnostics["setup_status_counts"]),
         "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
         "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
         "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
+        "runway_failure_samples": diagnostics["runway_failure_samples"][:10],
+        "runway_validation_samples": diagnostics["runway_validation_samples"][:10],
         "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
         "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
         "rvol_unavailable_reasons": dict(diagnostics["rvol_unavailable_reasons"]),
