@@ -132,6 +132,10 @@ def time_of_day_relative_volume_diagnostic(
         current_schedule = nse_session_schedule(
             current_local.date(), holidays, special_sessions
         ) if special_sessions is not None or holidays is not None else None
+        if ((special_sessions is not None or holidays is not None)
+                and current_schedule is None):
+            diagnostics["reason"] = "CURRENT_DATE_IS_NOT_A_VERIFIED_NSE_SESSION"
+            return {"value": None, "diagnostics": diagnostics}
         current_open = current_schedule["open_time"] if current_schedule else time(9, 15)
         current_close = current_schedule["close_time"] if current_schedule else time(15, 30)
         start_minutes = current_open.hour * 60 + current_open.minute
