@@ -1961,6 +1961,7 @@ function renderHistorical(payload){
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
   state.selectedHistoricalTradeIndex=null;
+  state.historicalTradeRows=[];
   const chartHost=$('historical-trade-chart');if(chartHost)chartHost.innerHTML='<div class="empty-cell">Run a historical replay to load individual trade charts.</div>';
   set('historical-trade-chart-title','Select a completed trade');set('historical-trade-chart-meta','Historical 5-minute candles will appear here.');set('historical-trade-chart-status','NO TRADE SELECTED');
   const limitations=$('historical-limitations');if(limitations)limitations.innerHTML='';
@@ -1999,6 +2000,7 @@ function renderHistorical(payload){
  ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
  const tradeLedger=$('historical-trade-ledger');
  const tradeRows=Array.isArray(bt.trades)?bt.trades:[];
+ state.historicalTradeRows=tradeRows;
  const tradeLedgerSummary=$('historical-trade-ledger-summary');
  if(tradeLedgerSummary){
   tradeLedgerSummary.textContent=!haveBacktest
@@ -2039,12 +2041,13 @@ function renderHistorical(payload){
     const button=event.target.closest('[data-historical-trade-index]');
     if(!button)return;
     const selected=Number(button.dataset.historicalTradeIndex);
-    if(!Number.isInteger(selected))return;
+    const currentRows=Array.isArray(state.historicalTradeRows)?state.historicalTradeRows:[];
+    if(!Number.isInteger(selected)||selected<0||selected>=currentRows.length)return;
     stopHistoricalTradePlayback();
     state.historicalTradeChartMode='full';
     state.historicalTradeChartVisibleBars=1;
     state.selectedHistoricalTradeIndex=selected;
-    renderHistoricalTradeChart(tradeRows[selected],selected);
+    renderHistoricalTradeChart(currentRows[selected],selected);
     tradeLedger.querySelectorAll('[data-historical-trade-row]').forEach(row=>row.classList.toggle('historical-trade-row-selected',Number(row.dataset.historicalTradeRow)===selected));
    });
   }
