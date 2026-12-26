@@ -54,6 +54,11 @@ COVERAGE_GAP_SAMPLE_LIMIT = 20
 MINIMUM_OUTCOME_SAMPLE_TRADES = 30
 MINIMUM_SENSITIVITY_COMPARISON_TRADES = 10
 OUTCOME_BOOTSTRAP_SAMPLES = 1000
+OUTCOME_BOOTSTRAP_SEED = 1729
+OUTCOME_RUIN_SIMULATION_TRADES = 250
+OUTCOME_RUIN_RISK_FRACTION = Decimal("0.005")
+OUTCOME_RUIN_CAPITAL_FLOOR = Decimal("0.10")
+OUTCOME_RUIN_PER_TRADE_FLOOR = Decimal("0.000001")
 OUTCOME_TIME_BUCKET_MINUTES = 30
 PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE = Decimal("0")
 NSE_REGULAR_SESSION_OPEN_MINUTES = 9 * 60 + 15
@@ -191,6 +196,11 @@ def historical_policy_snapshot():
         "coverage_gap_sample_limit": COVERAGE_GAP_SAMPLE_LIMIT,
         "minimum_outcome_sample_trades": MINIMUM_OUTCOME_SAMPLE_TRADES,
         "outcome_bootstrap_samples": OUTCOME_BOOTSTRAP_SAMPLES,
+        "outcome_bootstrap_seed": OUTCOME_BOOTSTRAP_SEED,
+        "outcome_ruin_simulation_trades": OUTCOME_RUIN_SIMULATION_TRADES,
+        "outcome_ruin_risk_fraction": str(OUTCOME_RUIN_RISK_FRACTION),
+        "outcome_ruin_capital_floor": str(OUTCOME_RUIN_CAPITAL_FLOOR),
+        "outcome_ruin_per_trade_floor": str(OUTCOME_RUIN_PER_TRADE_FLOOR),
         "minimum_sensitivity_comparison_trades": MINIMUM_SENSITIVITY_COMPARISON_TRADES,
         "minimum_walk_forward_trades": MINIMUM_WALK_FORWARD_TRADES,
         "walk_forward_folds": WALK_FORWARD_FOLDS,
