@@ -801,6 +801,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "per_symbol_evaluation": diagnostics["per_symbol_evaluation"],
         "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
         "directional_setup_funnel": diagnostics["directional_setup_funnel"],
+            "adx_gate_counts": diagnostics["adx_gate_counts"],
     }
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
