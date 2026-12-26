@@ -485,7 +485,7 @@ def _run():
         )
         vix_intraday_coverage = _five_minute_coverage(
             vix_intraday_5m,
-            start_date=evaluation_sessions[0], end_date=evaluation_sessions[-1],
+            start_date=history_start_date, end_date=local_date,
             holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
         )
         _check_research_window()
