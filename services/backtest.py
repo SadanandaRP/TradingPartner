@@ -1137,6 +1137,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "closed_trade_net_pnl":str(monthly_closed_pnl.get(month_key,Decimal(0))),
             "closed_trades":monthly_closed_counts.get(month_key,0),
             "profitable_month":month_change>0,
+            "month_result":"PROFITABLE" if month_change>0 else "LOSING" if month_change<0 else "BREAKEVEN",
             "basis":"MONTH_END_MARKED_EQUITY_WITH_CLOSED_TRADE_PNL_SHOWN_SEPARATELY",
         })
         previous_month_end=month_end

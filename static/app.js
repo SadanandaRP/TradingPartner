@@ -2020,8 +2020,8 @@ function renderHistorical(payload){
   ['Average winning / losing R',(bt.average_winning_realised_r==null?'—':Number(bt.average_winning_realised_r).toFixed(3)+'R')+' / '+(bt.average_losing_realised_r==null?'—':Number(bt.average_losing_realised_r).toFixed(3)+'R')],
   ['Payoff ratio (average winning R / absolute losing R)',bt.payoff_ratio_r==null?'—':Number(bt.payoff_ratio_r).toFixed(3)],
   ['Win rate',pct(bt.win_rate_pct)],['Profit factor',String(bt.profit_factor??'—')],
-  ['Expectancy / trade',money(bt.expectancy_net_per_trade)],['Expectancy (R)',String(bt.expectancy_r??'—')],
-  ['Cost-inclusive expectancy (planned stop-risk R)',String(bt.expectancy_on_estimated_stop_risk??'—')+'R'],
+  ['Net expectancy per closed trade',money(bt.expectancy_net_per_trade)],
+  ['Cost-inclusive expectancy (planned stop-risk R)',bt.expectancy_on_estimated_stop_risk==null?'—':Number(bt.expectancy_on_estimated_stop_risk).toFixed(3)+'R'],
   ['Average win / loss',money(bt.average_win_net)+' / '+money(bt.average_loss_net)],
   ['Return on starting capital (realised)',bt.realised_return_on_starting_capital_pct==null?'—':pct(bt.realised_return_on_starting_capital_pct)],
   ['Return on starting capital (mark-to-market)',bt.mark_to_market_return_on_starting_capital_pct==null?'—':pct(bt.mark_to_market_return_on_starting_capital_pct)],
@@ -2044,7 +2044,7 @@ function renderHistorical(payload){
  if(scorecard&&haveBacktest){
   const cards=[
    ['MEAN REALISED R',bt.mean_realised_r==null?'—':Number(bt.mean_realised_r).toFixed(3)+'R',String(bt.realised_r_coverage_count??0)+' / '+String(bt.closed_trades??tradeRows.length)+' closed trades have R evidence'],
-   ['NET EXPECTANCY',bt.expectancy_r==null?'—':Number(bt.expectancy_r).toFixed(3)+'R','Mean realised R, net of estimated costs'],
+   ['NET EXPECTANCY / TRADE',money(bt.expectancy_net_per_trade),'Average net ₹ per closed trade after estimated costs'],
    ['PROFIT FACTOR',String(bt.profit_factor??'—'),'Net winning P&L divided by net losing P&L'],
    ['WIN RATE',pct(bt.win_rate_pct),'Based on closed-trade net P&L'],
    ['MAX DRAWDOWN',pct(bt.max_drawdown_pct),money(bt.max_drawdown_amount)+' peak-to-trough'],
@@ -2055,7 +2055,7 @@ function renderHistorical(payload){
  }else if(scorecard){scorecard.innerHTML='<div class="empty-cell">Profitability metrics will appear when trade simulation completes.</div>';}
  const monthly=$('historical-monthly-performance');
  const monthlyRows=Array.isArray(bt.monthly_performance)?bt.monthly_performance:[];
- if(monthly)monthly.innerHTML=monthlyRows.length?monthlyRows.map(row=>'<tr><td class="mono">'+esc(row.month)+'</td><td>'+esc(money(row.starting_marked_equity))+'</td><td>'+esc(money(row.ending_marked_equity))+'</td><td>'+esc(money(row.mark_to_market_net_change))+'</td><td>'+esc(row.mark_to_market_return_pct==null?'—':pct(row.mark_to_market_return_pct))+'</td><td>'+esc(row.closed_trades)+'</td><td>'+esc(money(row.closed_trade_net_pnl))+'</td><td>'+esc(row.profitable_month?'PROFITABLE':'NOT PROFITABLE')+'</td></tr>').join('')
+ if(monthly)monthly.innerHTML=monthlyRows.length?monthlyRows.map(row=>'<tr><td class="mono">'+esc(row.month)+'</td><td>'+esc(money(row.starting_marked_equity))+'</td><td>'+esc(money(row.ending_marked_equity))+'</td><td>'+esc(money(row.mark_to_market_net_change))+'</td><td>'+esc(row.mark_to_market_return_pct==null?'—':pct(row.mark_to_market_return_pct))+'</td><td>'+esc(row.closed_trades)+'</td><td>'+esc(money(row.closed_trade_net_pnl))+'</td><td>'+esc(row.month_result||(num(row.mark_to_market_net_change)>0?'PROFITABLE':num(row.mark_to_market_net_change)<0?'LOSING':'BREAKEVEN'))+'</td></tr>').join('')
   :'<tr><td colspan="8" class="empty-cell">'+(haveBacktest?'No daily marked-equity observations were available for monthly aggregation.':'Waiting for trade simulation.')+'</td></tr>';
  const monthlySummary=$('historical-monthly-summary');
  if(monthlySummary)monthlySummary.textContent=haveBacktest
