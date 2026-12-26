@@ -527,9 +527,24 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
             raise ValueError("STRUCTURAL_STOP_DOES_NOT_MATCH_PULLBACK_ATR_AND_MINIMUM_DISTANCE")
         if abs(entry - stop) > maximum_stop_distance:
             raise ValueError("STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM")
-        travelled = (max(D(0), entry - day_open) if side == "LONG"
-                     else max(D(0), day_open - entry))
         session_range_consumed = session_high - session_low
+        consumption_basis = str(runway_inputs.get("adr_consumption_basis") or "")
+        reported_consumed = _number(runway_inputs.get("adr_consumed_range"), "ADR_CONSUMED_RANGE")
+        if historical_runway_policy:
+            if consumption_basis != "ENTRY_TO_DIRECTIONAL_ADR_BOUNDARY":
+                raise ValueError("HISTORICAL_ADR_CONSUMPTION_BASIS_INVALID")
+            expected_consumed = session_range_consumed
+        elif consumption_basis == "FULL_SESSION_HIGH_LOW_RANGE":
+            expected_consumed = session_range_consumed
+        elif consumption_basis == "DIRECTIONAL_SESSION_EXTREME_FROM_OPEN":
+            expected_consumed = (
+                max(D(0), session_high - day_open) if side == "LONG"
+                else max(D(0), day_open - session_low)
+            )
+        else:
+            raise ValueError("ADR_CONSUMPTION_BASIS_INVALID")
+        if reported_consumed != expected_consumed:
+            raise ValueError("REPORTED_ADR_CONSUMPTION_DOES_NOT_MATCH_COMPLETED_SESSION_CANDLES")
         adr_capacity = D("0.85") * adr_abs
         if historical_runway_policy:
             # Historical replay has no bid/ask or depth. Spread stays unknown,
@@ -560,20 +575,24 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         available_runway = min(min(forward), adr_remaining) if forward else adr_remaining
         if available_runway <= 0 or available_runway / one_r < D("2"):
             raise ValueError("INDEPENDENT_MINIMUM_2R_RUNWAY_FAILED")
+        reported_adr_runway = _number(
+            runway_inputs.get("adr_runway_from_entry"), "ADR_RUNWAY_FROM_ENTRY"
+        )
+        if abs(reported_adr_runway - adr_remaining) > D("0.00000001"):
+            raise ValueError("REPORTED_ADR_RUNWAY_DOES_NOT_MATCH_INDEPENDENT_RECALCULATION")
         expected_runway_r = available_runway / one_r
         if abs(runway_r - expected_runway_r) > D("0.00000001"):
             raise ValueError("REPORTED_RUNWAY_R_DOES_NOT_MATCH_INDEPENDENT_RECALCULATION")
-        if historical_runway_policy:
-            # Independently reproduce the strategy's maximum-runway target,
-            # including conservative instrument-tick rounding. Keep this
-            # historical-only so the default/live validation path is unchanged.
-            target_raw = entry + available_runway if side == "LONG" else entry - available_runway
-            target_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
-            expected_target = (
-                (target_raw / tick).to_integral_value(rounding=target_rounding) * tick
-            )
-            if target != expected_target:
-                raise ValueError("TARGET_DOES_NOT_MATCH_TICK_ALIGNED_MAXIMUM_RUNWAY")
+        # Independently reproduce the strategy helper's maximum-runway
+        # target for both live and historical decisions. LONG targets round
+        # down and SHORT targets round up to avoid exceeding available runway.
+        target_raw = entry + available_runway if side == "LONG" else entry - available_runway
+        target_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
+        expected_target = (
+            (target_raw / tick).to_integral_value(rounding=target_rounding) * tick
+        )
+        if target != expected_target:
+            raise ValueError("TARGET_DOES_NOT_MATCH_TICK_ALIGNED_MAXIMUM_RUNWAY")
         target_distance = abs(target - entry)
         if target_distance < D("2") * one_r or target_distance > available_runway:
             raise ValueError("TARGET_OUTSIDE_INDEPENDENT_2R_RUNWAY_BOUNDARY")
