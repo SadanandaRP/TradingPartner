@@ -150,6 +150,13 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     session_rows = [x for x in m5 if epoch_ist_date(x["timestamp"]) == target_day]
     if not session_rows:
         raise ValueError("NO_COMPLETED_SESSION_5M_CANDLES")
+    session_open = datetime.combine(
+        target_day, datetime.min.time(), tzinfo=IST
+    ).replace(hour=9, minute=15)
+    expected_open_stamp = int(session_open.timestamp())
+    first_session_stamp = normalize_epoch_seconds(session_rows[0]["timestamp"])
+    if first_session_stamp != expected_open_stamp:
+        raise ValueError("SESSION_OPENING_CANDLE_MISSING_OR_MISALIGNED")
     adr_abs, obstacles = _daily_context(daily, target_day)
     found = []
     evaluated = 0
@@ -234,7 +241,10 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             "decision_reasons": dict(sorted(decision_reasons.items(), key=lambda item: (-item[1], item[0]))),
             "skipped_bars": sum(skipped_reasons.values()),
             "skipped_reasons": dict(sorted(skipped_reasons.items(), key=lambda item: (-item[1], item[0]))),
-            "coverage_status": "EVALUATED" if evaluated else "NO_BARS_EVALUATED",
+            "coverage_status": (
+                "EVALUATED" if evaluated and session_contiguous else
+                "PARTIAL_SESSION" if evaluated else "NO_BARS_EVALUATED"
+            ),
             "potential_setup_count": len(found),
             "potential_setups": found}
 
@@ -660,13 +670,19 @@ def _run_job(job_id, symbols):
         evaluated_symbols = sum(
             1 for row in replay_results
             if int(row.get("bars_evaluated") or 0) > 0
+            and str(row.get("coverage_status") or "").upper()
+                in {"EVALUATED", "PARTIAL_SESSION"}
+        )
+        fully_covered_symbols = sum(
+            1 for row in replay_results
+            if int(row.get("bars_evaluated") or 0) > 0
             and str(row.get("coverage_status") or "").upper() == "EVALUATED"
         )
         bars_evaluated = sum(int(row.get("bars_evaluated") or 0) for row in replay_results)
         expected_symbols = int(_JOB.get("symbols_total") or 0)
         all_symbols_evaluated = (
             expected_symbols > 0
-            and evaluated_symbols == expected_symbols
+            and fully_covered_symbols == expected_symbols
             and len(replay_results) == expected_symbols
             and not _JOB["failures"]
         )
@@ -681,6 +697,11 @@ def _run_job(job_id, symbols):
         _JOB["replay_coverage"] = {
             "expected_symbols": expected_symbols,
             "symbols_with_evaluated_bars": evaluated_symbols,
+            "symbols_fully_covered": fully_covered_symbols,
+            "symbols_with_partial_session_coverage": sum(
+                1 for row in replay_results
+                if str(row.get("coverage_status") or "").upper() == "PARTIAL_SESSION"
+            ),
             "symbols_without_evaluated_bars": max(0, expected_symbols - evaluated_symbols),
             "bars_evaluated": bars_evaluated,
             "status": final_status,
