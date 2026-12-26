@@ -41,8 +41,7 @@ MAX_HISTORICAL_RISK_FRACTION = Decimal("0.05")
 MAX_HISTORICAL_DAILY_LOSS_FRACTION = Decimal("0.10")
 RESIDUAL_STOP_RISK_FALLBACK_R = Decimal("0.35")
 ENTRY_WINDOWS = (
-    (datetime.strptime("09:45", "%H:%M").time(), datetime.strptime("11:30", "%H:%M").time()),
-    (datetime.strptime("13:30", "%H:%M").time(), datetime.strptime("14:45", "%H:%M").time()),
+    (datetime.strptime("09:45", "%H:%M").time(), datetime.strptime("14:45", "%H:%M").time()),
 )
 EOD_CUTOFF = datetime.strptime("15:12", "%H:%M").time()
 
@@ -77,7 +76,7 @@ def historical_policy_snapshot():
         "intraday_history_provider_days": INTRADAY_HISTORY_PROVIDER_DAYS,
         "five_minute_bars_per_15m": FIVE_MINUTE_BARS_PER_15M,
         "simulator_risk_policy_source": "services.paper_risk_config (read-only)",
-        "entry_windows_ist": [["09:45", "11:30"], ["13:30", "14:45"]],
+        "entry_windows_ist": [["09:45", "14:45"]],
         "eod_cutoff_ist": "15:12",
         "residual_stop_risk_fallback_r": str(RESIDUAL_STOP_RISK_FALLBACK_R),
         "risk_configuration": _paper_policy.historical_simulation_kwargs(),
