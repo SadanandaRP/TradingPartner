@@ -519,20 +519,15 @@ def _run_job(job_id, symbols):
                     _JOB["failures"].append({"reason": "VERIFIED_NSE_CALENDAR_REQUIRED_FOR_COMMON_NON_TRADING_DAY_SESSION"})
                 replay_tasks = []
             else:
-                common_dates = None
-                cutoff = datetime.now(timezone.utc)
-                for task in replay_tasks:
-                    dates = {epoch_ist_date(row["timestamp"]) for row in task[2]
-                             if epoch_datetime(row["timestamp"]) + timedelta(minutes=5) <= cutoff}
-                    common_dates = dates if common_dates is None else common_dates.intersection(dates)
-                candidates = sorted((day for day in (common_dates or set()) if day < audit_day), reverse=True)
-                if candidates:
-                    shared_session = candidates[0]
-                    replay_tasks = [(*task, shared_session) for task in replay_tasks]
-                else:
-                    with _LOCK:
-                        _JOB["failures"].append({"reason": "NO_COMMON_COMPLETED_NSE_SESSION_ACROSS_SYMBOL_HISTORY"})
-                    replay_tasks = []
+                # The verified exchange calendar, not the intersection of
+                # observed per-symbol data, defines the one target session.
+                # Symbols missing this exact date fail individually; the audit
+                # never moves the entire universe backward to hide coverage gaps.
+                from services.exchange_calendar import previous_nse_session
+                shared_session = previous_nse_session(
+                    audit_day + timedelta(days=1), calendar.get("holidays") or set()
+                )
+                replay_tasks = [(*task, shared_session) for task in replay_tasks]
         else:
             replay_tasks = [(*task, None) for task in replay_tasks]
     if replay_tasks:
