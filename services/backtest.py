@@ -195,9 +195,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         nonlocal peak_drawdown_was_active
         iso_week = bar_end.date().isocalendar()
         week_key = f"{iso_week.year}-W{iso_week.week:02d}"
-        weekly_start_equity.setdefault(week_key, equity)
         account_unrealized = unrealized_net_pnl()
         account_marked_equity = equity + account_unrealized
+        weekly_start_equity.setdefault(week_key, account_marked_equity)
         peak_equity = max(peak_equity, account_marked_equity)
         peak_drawdown_pct = (
             max(Decimal(0), (peak_equity-account_marked_equity)/peak_equity*Decimal(100))
@@ -245,7 +245,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     for ts in timeline:
         bar_end=(datetime.fromtimestamp(ts,timezone.utc)+timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES)).astimezone(IST)
         day=bar_end.date().isoformat()
-        daily_start_equity.setdefault(day,equity)
         # Resolve prior-session positions before incorporating any candle from
         # the new session. Otherwise the first next-session close can overwrite
         # the last verified mark from the position's own session.
@@ -259,6 +258,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "mark_basis": "LAST_OBSERVED_CLOSE_BEFORE_NEXT_SESSION",
                 })
                 open_trades.remove(p)
+        daily_start_equity.setdefault(day, equity + unrealized_net_pnl(day))
         governance = update_risk_governance(ts, bar_end)
         # When simultaneous signals compete for limited slots, use the live
         # scanner's final candidate ranking: 60/40 liquidity/ADR, then RVOL,
@@ -618,10 +618,17 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 last_close_by_symbol[symbol] = dec(candle_at_time["close"])
         open_unrealized = unrealized_net_pnl()
         marked_equity = equity + open_unrealized
+        # Recompute risk state at the completed bar close for accurate weekly
+        # halt and peak-drawdown reporting, including the final replay candle.
+        # Entry decisions for this bar have already used the pre-bar snapshot.
+        closing_governance = update_risk_governance(int(bar_end.timestamp()), bar_end)
         equity_curve.append({"timestamp":ts,"bar_end_timestamp":int(bar_end.timestamp()),
             "equity":str(marked_equity),"realized_equity":str(equity),
             "unrealized_net_pnl":str(open_unrealized),
-            "open_positions":len(open_trades)})
+            "open_positions":len(open_trades),
+            "peak_drawdown_pct":str(closing_governance["peak_drawdown_pct"]),
+            "weekly_loss_pct":str(closing_governance["weekly_loss_pct"]),
+            "weekly_loss_halted":closing_governance["week_key"] in weekly_halted})
     # A replay can end before a verified EOD square-off candle exists. Preserve
     # the last in-sample mark and classify those positions as unresolved rather
     # than leaving them in the ordinary open-trade bucket.
