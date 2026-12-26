@@ -348,7 +348,8 @@ def _evaluate_period(candles_by_symbol, signals, simulation_kwargs, target_mode)
         return _metrics({}), {"signals": 0, "rejected": 0}
     result = simulate_trades(
         candles_by_symbol, signals, **simulation_kwargs, fixed_cost="0",
-        target_mode=target_mode,
+        target_mode=target_mode, enforce_slot_limit=False,
+        enforce_daily_loss_count=False,
     )
     return _metrics(result), {
         "signals": len(signals),
@@ -363,6 +364,8 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
     kwargs = dict(simulation_kwargs or historical_simulation_kwargs())
     kwargs.pop("max_slots", None)
     kwargs.pop("max_daily_losses", None)
+    kwargs.pop("enforce_slot_limit", None)
+    kwargs.pop("enforce_daily_loss_count", None)
     kwargs.setdefault("slippage_per_share", str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT))
 
     all_dates = sorted({
@@ -526,14 +529,18 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
         "simulation_assumptions": {
             "max_concurrent_positions": None,
             "maximum_daily_losses": None,
-            "portfolio_capacity_governance": "DISABLED_FOR_INDEPENDENT_CANDIDATE_RESEARCH",
+            "slot_and_daily_loss_count_governance": "DISABLED_FOR_INDEPENDENT_CANDIDATE_RESEARCH",
+            "other_risk_controls": (
+                "PER_TRADE_RISK_MARGIN_PARTICIPATION_AGGREGATE_STOP_RISK_DAILY_LOSS_PERCENTAGE_WEEKLY_LOSS_PEAK_DRAWDOWN_AND_CONSECUTIVE_LOSS_CONTROLS_REMAIN_ENABLED"
+            ),
             "interpretation": (
-                "Candidate metrics isolate signal and exit behaviour; they do not "
-                "represent deployable portfolio results under live slot or daily-loss limits."
+                "Candidate metrics omit concurrent-slot and daily losing-trade-count halts, "
+                "but retain other simulator risk, margin, and participation controls. They "
+                "are not deployable portfolio performance estimates."
             ),
         },
         "limitations": [
-            "Independent discovery simulations deliberately omit max concurrent positions and maximum daily-loss entry halts. Candidate metrics are not portfolio-capacity or live-governance performance estimates.",
+            "Independent discovery simulations deliberately omit the concurrent-slot limit and maximum daily losing-trade-count halt. Other simulator risk, margin, participation, daily percentage-loss, weekly-loss, drawdown, and consecutive-loss controls remain enabled.",
             "This is an independent research signal generator, not a replica of the production scanner.",
             "Only five interpretable intraday strategy families and a small declared parameter grid are searched; it is not an exhaustive search of all possible strategies.",
             "Historical bid/ask spread, depth, queue position, intraday VIX/breadth, and broker-specific fills are unavailable.",
