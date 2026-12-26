@@ -679,8 +679,9 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                           progress_callback=None, replay_at_70=None, entry_windows=None):
     """Compare 70/75/80/82 thresholds from one score-70 point-in-time replay.
 
-    Higher-threshold subsets reuse the same scored signals; 82 is a score-only
-    sensitivity and does not claim to reconstruct the production weak regime.
+    Higher-threshold subsets reuse the same scored signals. Sensitivity varies score
+    floors only; its 82-point result does not isolate weak-regime trades or independently
+    validate the adaptive 75/82 baseline rule.
     """
     from services.backtest import simulate_trades
     def replay_progress(info):
@@ -736,7 +737,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             })
     return {"baseline_threshold": str(BASELINE_SCORE_THRESHOLD), "thresholds": runs,
             "replay_passes": 1,
-            "warning": "Sensitivity is diagnostic only. 82 is a score-only threshold, not a reconstructed weak-regime rule. All thresholds use one score-70 point-in-time replay; do not select a threshold from the same sample used to report performance."}
+            "warning": "Sensitivity is diagnostic only: thresholds vary the score floor across the same score-70 point-in-time signal set. The 82-point sensitivity result does not isolate weak-regime trades or validate the adaptive 75/82 baseline rule. Do not select a threshold from the same sample used to report performance."}
 
 
 def compare_paper_to_backtest(paper_positions, backtest_trades):
