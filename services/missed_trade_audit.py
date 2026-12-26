@@ -30,6 +30,9 @@ from services.historical_replay_policy import (
     FIVE_MINUTE_BARS_PER_15M, INDICATOR_WARMUP_5M_BARS,
     MINIMUM_15M_CONTEXT_BARS, SESSION_WARMUP_5M_BARS,
     MISSED_AUDIT_NEARBY_SCAN_TOLERANCE_SECONDS,
+    MISSED_AUDIT_NEUTRAL_CONTEXT_SCORE,
+    MISSED_AUDIT_SHUTDOWN_POLL_ATTEMPTS,
+    MISSED_AUDIT_SHUTDOWN_POLL_INTERVAL_SECONDS,
     NSE_REGULAR_SESSION_CLOSE_MINUTES,
 )
 
@@ -282,8 +285,8 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             "obstacles": obstacles + [day_high, day_low],
             "adr_abs": str(adr_abs),
             "day_range": str(day_high - day_low),
-            "relative_strength": "50",
-            "liquidity": "50",
+            "relative_strength": str(MISSED_AUDIT_NEUTRAL_CONTEXT_SCORE),
+            "liquidity": str(MISSED_AUDIT_NEUTRAL_CONTEXT_SCORE),
             "minimum_score": BASELINE_SCORE_THRESHOLD,
             "session_candles": session_prefix,
             "time_of_day_rvol": tod_rvol,
@@ -606,11 +609,11 @@ def _run_job(job_id, symbols):
             # Both historical replay jobs are explicitly market-hours independent.
             # Preserve the established REST pacing, but remain responsive to
             # application shutdown rather than the scheduler's market-window flag.
-            for _ in range(51):
+            for _ in range(MISSED_AUDIT_SHUTDOWN_POLL_ATTEMPTS):
                 if _research_window_closed():
                     _pause_for_shutdown()
                     return
-                sleep(0.1)
+                sleep(MISSED_AUDIT_SHUTDOWN_POLL_INTERVAL_SECONDS)
 
     if _research_window_closed():
         _pause_for_shutdown()
