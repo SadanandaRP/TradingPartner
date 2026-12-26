@@ -314,10 +314,15 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             ),
             "session_schedule_complete": session_schedule_complete,
             "expected_session_bars": len(expected_session_stamps),
-            "expected_regular_session_bars": len(expected_session_stamps),
+            "expected_regular_session_bars": (
+                len(expected_session_stamps)
+                if target_schedule.get("kind") == "REGULAR" else None
+            ),
             "session_kind": target_schedule.get("kind"),
-            "observed_regular_session_bars": sum(
-                stamp in expected_stamp_set for stamp in observed_session_stamps
+            "observed_session_bars": len(observed_session_stamps),
+            "observed_regular_session_bars": (
+                sum(stamp in expected_stamp_set for stamp in observed_session_stamps)
+                if target_schedule.get("kind") == "REGULAR" else None
             ),
             "potential_setup_count": len(found),
             "potential_setups": found}
