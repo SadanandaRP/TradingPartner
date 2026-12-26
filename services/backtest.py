@@ -263,6 +263,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         # When simultaneous signals compete for limited slots, use the live
         # scanner's final candidate ranking: 60/40 liquidity/ADR, then RVOL,
         # then symbol. The same ordering is applied again before each entry.
+        # Freeze account-level governance at the last completed bar close.
+        # New entries at this bar's open must not be marked using the prior
+        # close, and this bar's later OHLC must not influence entry authority.
+        account_equity = governance["account_marked_equity"]
         for signal in sorted(
             by_time.get(ts, []),
             key=lambda row: (
@@ -271,8 +275,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 str(row.get("symbol", "")),
             ),
         ):
-            governance = update_risk_governance(ts, bar_end)
-            account_equity = governance["account_marked_equity"]
             if account_equity <= 0:
                 reject(signal,"PAPER_ACCOUNT_EQUITY_DEPLETED",
                        account_equity=str(account_equity))
