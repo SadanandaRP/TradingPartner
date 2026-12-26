@@ -494,6 +494,24 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "detail": f"Replaying {symbol} ({symbol_index}/{total_symbols}) · {symbol_bars_evaluated} evaluated bars"})
             if result.get("status") != "SIGNAL":
                 continue
+            independent_decision_validation = validate_setup_decision(
+                result,
+                session_rows,
+                minimum_score=minimum_score,
+                tick_size=tick,
+                candles_15m=prefix15,
+            )
+            if independent_decision_validation.get("valid") is not True:
+                failure_reason = str(
+                    independent_decision_validation.get("failure_reason")
+                    or "INDEPENDENT_DECISION_VALIDATION_FAILED"
+                )
+                diagnostics["independent_validation_failures"][failure_reason] = (
+                    diagnostics["independent_validation_failures"].get(failure_reason, 0) + 1
+                )
+                if is_evaluation_bar:
+                    reject_evaluation_bar("INDEPENDENT_DECISION_VALIDATION_FAILED:" + failure_reason)
+                continue
             signal_ts = normalize_epoch_seconds(trigger["timestamp"])
             signals.append({
                 "symbol": symbol, "status": "SIGNAL", "side": result["side"],
@@ -511,6 +529,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "tod_rvol": str(tod_rvol),
                 "india_vix": market_state.get("india_vix"),
                 "minimum_score_required": minimum_score_required,
+                "decision_validation": independent_decision_validation,
                 "signal_reason": "POINT_IN_TIME_STRATEGY_ENGINE_REPLAY",
             })
     signals = _apply_historical_candidate_ranking(signals)
@@ -538,7 +557,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
             "limitations": [
-                "Historical bid/ask, L2 depth and executable liquidity are unavailable; the configured historical spread assumption is used as a score input, not as an observed spread.",
+                "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown, receives neutral strategy scoring, and contributes only the one-tick obstacle buffer.",
                 "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 "The baseline applies 75 points in strong regimes and 82 points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
