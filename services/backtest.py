@@ -357,9 +357,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "exit_reason":"EOD_SQUARE_OFF"})
                 open_trades.remove(p)
         governance = update_risk_governance(ts, bar_end)
-        # When simultaneous symbols compete for limited portfolio slots,
-        # allocate by the point-in-time signal score, not alphabetical symbol order.
-        # Symbol is a deterministic tie-breaker when scores are equal/missing.
+        # When simultaneous signals compete for limited slots, use the live
+        # scanner's final candidate ranking: 60/40 liquidity/ADR, then RVOL,
+        # then symbol. The same ordering is applied again before each entry.
         for signal in sorted(
             by_time.get(ts, []),
             key=lambda row: (
@@ -545,6 +545,13 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "stop_history":[{"timestamp":ts,"price":str(stop),"kind":"INITIAL"}],
                 "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),
+                "market_regime":signal.get("market_regime",signal.get("regime_proxy","UNCLASSIFIED")),
+                "candidate_rank":signal.get("candidate_rank"),
+                "candidate_composite_score":signal.get("candidate_composite_score"),
+                "tod_rvol":signal.get("tod_rvol"),
+                "minimum_score_required":signal.get("minimum_score_required"),
+                "breadth_pct":signal.get("breadth_pct"),
+                "india_vix":signal.get("india_vix"),
                 "risk_per_trade_pct_applied":str(dec(risk_pct)),
                 "risk_budget":str(risk_budget),
                 "risk_budget_utilization_pct":str(risk_budget_utilization_pct),
