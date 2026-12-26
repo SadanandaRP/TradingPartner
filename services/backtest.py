@@ -629,9 +629,22 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         # halt and peak-drawdown reporting, including the final replay candle.
         # Entry decisions for this bar have already used the pre-bar snapshot.
         closing_governance = update_risk_governance(int(bar_end.timestamp()), bar_end)
+        daily_session_pnl = daily_net[day] + unrealized_net_pnl(day)
+        daily_loss_pct = (
+            max(Decimal(0), -daily_session_pnl) / daily_start_equity[day] * Decimal(100)
+            if daily_start_equity[day] > 0 else Decimal(0)
+        )
+        daily_loss_halted = (
+            daily_session_pnl <= -daily_start_equity[day] * daily_loss_fraction
+            if daily_start_equity[day] > 0 else True
+        )
         equity_curve.append({"timestamp":ts,"bar_end_timestamp":int(bar_end.timestamp()),
             "equity":str(marked_equity),"realized_equity":str(equity),
             "unrealized_net_pnl":str(open_unrealized),
+            "daily_net_pnl":str(daily_session_pnl),
+            "daily_loss_pct":str(daily_loss_pct),
+            "daily_loss_halted":daily_loss_halted,
+            "daily_loss_count_halted":daily_losses[day] >= max_daily_losses,
             "open_positions":len(open_trades),
             "peak_drawdown_pct":str(closing_governance["peak_drawdown_pct"]),
             "peak_drawdown_active":closing_governance["peak_drawdown_active"],
@@ -747,4 +760,4 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "fixed_round_trip_adjustment":str(fixed),"slippage_per_share_per_side":str(slippage),
         "slippage_source":"HISTORICAL_SLIPPAGE_PER_SHARE environment setting (default ₹0.05); scenario assumption, not measured historical spread",
         "note":"Estimated from FYERS published NSE equity intraday rates plus the explicitly configured adverse slippage assumption. Entry and exit fills are penalized; paise rounding and contract-note clearing adjustments may differ. Reconcile actual broker charges against FYERS contract notes."},
-      "warning":"Replay uses supplied timestamped signals. Entries execute at the next 5-minute bar open with adverse slippage, before that bar's subsequent OHLC exits are evaluated. Existing positions retain their slots and risk capacity through the opening decision; exits later in the same bar cannot retroactively free capacity for another entry at that bar's open. Entry governance uses only marks from the prior completed bar. The entry candle high/low is then evaluated for initial and newly activated trailing stops. Entry-window eligibility uses the trigger candle close. 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop/target ambiguity assumes stop first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit. Excursion MFE/MAE use bar extremes; time-in-R buckets count only complete 5-minute observations through bar close, while intrabar exit bars are excluded because their exact holding duration is unknowable from OHLC."}
+      "warning":"Replay uses supplied timestamped signals. Weekly loss is measured as the change in marked equity from the first observed bar of each ISO week; daily loss is measured from the first observed session equity. Peak drawdown and weekly halt state are refreshed after each completed bar, including the final bar, while entry authority uses the pre-bar snapshot. Entries execute at the next 5-minute bar open with adverse slippage, before that bar's subsequent OHLC exits are evaluated. Existing positions retain their slots and risk capacity through the opening decision; exits later in the same bar cannot retroactively free capacity for another entry at that bar's open. Entry governance uses only marks from the prior completed bar. The entry candle high/low is then evaluated for initial and newly activated trailing stops. Entry-window eligibility uses the trigger candle close. 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop/target ambiguity assumes stop first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit. Excursion MFE/MAE use bar extremes; time-in-R buckets count only complete 5-minute observations through bar close, while intrabar exit bars are excluded because their exact holding duration is unknowable from OHLC."}
