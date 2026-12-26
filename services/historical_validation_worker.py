@@ -18,6 +18,7 @@ from services.historical_replay_policy import (
     HISTORY_REQUEST_CALENDAR_DAYS, DAILY_HISTORY_PROVIDER_DAYS,
     INTRADAY_HISTORY_PROVIDER_DAYS, EVALUATION_SESSION_COUNT, REQUIRED_PRIOR_DAILY_SESSIONS,
     COVERAGE_GAP_SAMPLE_LIMIT, FIFTEEN_MINUTE_INTERVAL_SECONDS,
+    FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
     MINIMUM_OUTCOME_SAMPLE_TRADES, OUTCOME_BOOTSTRAP_SAMPLES,
     MINIMUM_WALK_FORWARD_TRADES, WALK_FORWARD_FOLDS,
     WALK_FORWARD_HOLDOUT_FRACTION, WALK_FORWARD_EMBARGO_TRADES,
@@ -184,7 +185,7 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
             session_close = datetime.combine(day, schedule["close_time"], tzinfo=IST)
             session_stamps = []
             candle_open = session_open
-            while candle_open + timedelta(minutes=5) <= session_close:
+            while candle_open + timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES) <= session_close:
                 if candle_open + timedelta(minutes=5) <= now_ist:
                     session_stamps.append(int(candle_open.timestamp()))
                 candle_open += timedelta(minutes=5)
@@ -462,7 +463,7 @@ def _run():
                 )
                 completed_market_rows = [
                     row for row in raw_market_rows
-                    if candle_is_complete(row["timestamp"], 300, now=now)
+                    if candle_is_complete(row["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
                 ]
                 filtered_market, _ = filter_nse_session_candles(
                     {market_symbol: completed_market_rows}, nse_holidays, nse_special_sessions
