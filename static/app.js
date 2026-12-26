@@ -2159,10 +2159,10 @@ function renderHistorical(payload){
   const directionalRow=(label,unit,field)=>rows.push('<tr><td>'+esc(label)+'</td><td>'+esc(unit)+'</td><td class="mono">'+esc(count(long[field]))+'</td><td class="mono">'+esc(count(short[field]))+'</td><td class="mono">'+esc(total(field))+'</td></tr>');
   section('1 · PRE-ENTRY GATES — BAR LEVEL');
   common('Evaluation bars seen','bars',candidateFunnel.bars_seen);
+  Object.entries(candidateFunnel.prefilter_rejections||{}).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Prefilter rejected · '+key.replaceAll('_',' '),'bars',value));
   common('Setup evaluations entered','bars',candidateFunnel.setup_evaluations);
   common('ADX 15M ≥18 passed','evaluations',candidateFunnel.adx_gate_counts?.passes);
   common('ADX 15M below 18 rejected','evaluations',candidateFunnel.adx_gate_counts?.failures);
-  Object.entries(candidateFunnel.prefilter_rejections||{}).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Prefilter rejected · '+key.replaceAll('_',' '),'bars',value));
   Object.entries(candidateFunnel.setup_failure_counts||{}).filter(([key])=>key!=='ADX_BELOW_18').sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Setup evaluation result · '+key.replaceAll('_',' '),'bars',value));
   section('2 · DIRECTIONAL SETUP FUNNEL — WINDOW ATTEMPTS');
   if(directional){
