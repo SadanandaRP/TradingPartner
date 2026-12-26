@@ -1,7 +1,7 @@
 (()=>{
 'use strict';
 const $=id=>document.getElementById(id);
-const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,dataFeedQuality:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set(),snapshotMeta:{}};
+const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,dataFeedQuality:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set(),snapshotMeta:{},historicalTradeChartMode:'full',historicalTradeChartVisibleBars:1,historicalTradeChartPlaying:false,historicalTradeChartSpeed:1,historicalTradeChartTimer:null};
 const panelRequestSeq={datafeed:0,journal:0};
 const pages={
  overview:['Portfolio overview','Account and market status'],
@@ -1801,14 +1801,54 @@ function formatReportTimestamp(value){
  if(Number.isNaN(date.getTime()))return'—';
  return new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(date)+' IST';
 }
+function stopHistoricalTradePlayback(){
+ if(state.historicalTradeChartTimer!==null){window.clearInterval(state.historicalTradeChartTimer);state.historicalTradeChartTimer=null;}
+ state.historicalTradeChartPlaying=false;
+}
 function renderHistoricalTradeChart(trade,index){
  const host=$('historical-trade-chart');
  const title=$('historical-trade-chart-title');
  const meta=$('historical-trade-chart-meta');
  const badge=$('historical-trade-chart-status');
  if(!host)return;
+ const bindButton=(id,handler)=>{
+  const button=$(id);
+  if(button&&!button.dataset.bound){button.dataset.bound='1';button.addEventListener('click',handler);}
+ };
+ const bindControls=()=>{
+  bindButton('historical-trade-chart-zoom-in',()=>{state.historicalTradeChartScale=Math.min(2.4,(Number(state.historicalTradeChartScale)||1)+.2);renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);});
+  bindButton('historical-trade-chart-zoom-out',()=>{state.historicalTradeChartScale=Math.max(.6,(Number(state.historicalTradeChartScale)||1)-.2);renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);});
+  bindButton('historical-trade-chart-zoom-reset',()=>{state.historicalTradeChartScale=1;renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);});
+  bindButton('historical-trade-chart-full',()=>{stopHistoricalTradePlayback();state.historicalTradeChartMode='full';renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);});
+  bindButton('historical-trade-chart-playback',()=>{stopHistoricalTradePlayback();state.historicalTradeChartMode='playback';state.historicalTradeChartVisibleBars=1;renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);});
+  bindButton('historical-trade-chart-play-pause',()=>{
+   if(state.historicalTradeChartPlaying){stopHistoricalTradePlayback();renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);return;}
+   const current=state.selectedHistoricalTrade;
+   const total=Array.isArray(current?.chart_candles)?current.chart_candles.length:0;
+   if(!total)return;
+   if(state.historicalTradeChartVisibleBars>=total)state.historicalTradeChartVisibleBars=1;
+   state.historicalTradeChartPlaying=true;
+   const advance=()=>{
+    const count=Array.isArray(state.selectedHistoricalTrade?.chart_candles)?state.selectedHistoricalTrade.chart_candles.length:0;
+    state.historicalTradeChartVisibleBars=Math.min(count,(Number(state.historicalTradeChartVisibleBars)||1)+1);
+    if(state.historicalTradeChartVisibleBars>=count)stopHistoricalTradePlayback();
+    renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);
+   };
+   const delay=Math.max(80,700/(Number(state.historicalTradeChartSpeed)||1));
+   state.historicalTradeChartTimer=window.setInterval(advance,delay);
+   renderHistoricalTradeChart(current,state.selectedHistoricalTradeIndex||0);
+  });
+  bindButton('historical-trade-chart-step-back',()=>{stopHistoricalTradePlayback();state.historicalTradeChartMode='playback';state.historicalTradeChartVisibleBars=Math.max(1,(Number(state.historicalTradeChartVisibleBars)||1)-1);renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);});
+  bindButton('historical-trade-chart-step-forward',()=>{stopHistoricalTradePlayback();state.historicalTradeChartMode='playback';const count=state.selectedHistoricalTrade?.chart_candles?.length||1;state.historicalTradeChartVisibleBars=Math.min(count,(Number(state.historicalTradeChartVisibleBars)||1)+1);renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);});
+  const speed=$('historical-trade-chart-speed');
+  if(speed&&!speed.dataset.bound){speed.dataset.bound='1';speed.addEventListener('change',()=>{
+   state.historicalTradeChartSpeed=Number(speed.value)||1;
+   if(state.historicalTradeChartPlaying){stopHistoricalTradePlayback();const play=$('historical-trade-chart-play-pause');if(play)play.click();}
+  });}
+ };
+ bindControls();
  if(!trade){
-  state.selectedHistoricalTrade=null;
+  stopHistoricalTradePlayback();state.selectedHistoricalTrade=null;
   if(title)title.textContent='Select a completed trade';
   if(meta)meta.textContent='Choose a row in the historical replay ledger.';
   if(badge)badge.textContent='NO TRADE SELECTED';
@@ -1816,25 +1856,9 @@ function renderHistoricalTradeChart(trade,index){
   return;
  }
  state.selectedHistoricalTrade=trade;
- const bindZoom=(id,action)=>{
-  const button=$(id);
-  if(button&&!button.dataset.bound){
-   button.dataset.bound='1';
-   button.addEventListener('click',()=>{
-    const current=Number(state.historicalTradeChartScale)||1;
-    state.historicalTradeChartScale=action==='reset'?1:Math.max(.6,Math.min(2.4,current+(action==='in'?.2:-.2)));
-    renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);
-    const reset=$('historical-trade-chart-zoom-reset');if(reset)reset.textContent=Math.round(state.historicalTradeChartScale*100)+'%';
-   });
-  }
- };
- bindZoom('historical-trade-chart-zoom-in','in');
- bindZoom('historical-trade-chart-zoom-out','out');
- bindZoom('historical-trade-chart-zoom-reset','reset');
- const scale=Math.max(.6,Math.min(2.4,Number(state.historicalTradeChartScale)||1));
- const resetButton=$('historical-trade-chart-zoom-reset');if(resetButton)resetButton.textContent=Math.round(scale*100)+'%';
  const candles=Array.isArray(trade.chart_candles)?trade.chart_candles:[];
  if(!candles.length){
+  stopHistoricalTradePlayback();
   if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'');
   if(meta)meta.textContent='The ledger is available, but this report does not contain the candle series required to draw its chart. Run a new historical replay to generate chart data.';
   if(badge)badge.textContent='CANDLE DATA UNAVAILABLE';
@@ -1845,14 +1869,27 @@ function renderHistoricalTradeChart(trade,index){
  const points=candles.map((c,i)=>({c,i,ts:Number(c.timestamp),o:Number(c.open),h:Number(c.high),l:Number(c.low),cl:Number(c.close)}))
   .filter(p=>Number.isFinite(p.ts)&&[p.o,p.h,p.l,p.cl].every(Number.isFinite)&&p.h>=Math.max(p.o,p.cl)&&p.l<=Math.min(p.o,p.cl));
  if(!points.length){host.innerHTML='<div class="empty-cell">No valid OHLC candles are available for this trade.</div>';return;}
- const levels=[Number(trade.entry),Number(trade.exit),Number(trade.initial_stop),Number(trade.target),
-  ...((trade.stop_history||[]).map(x=>Number(x.price)))].filter(Number.isFinite);
- const allPrices=points.flatMap(p=>[p.h,p.l]).concat(levels);
- let low=Math.min(...allPrices),high=Math.max(...allPrices);
+ const nearest=ts=>{let best=0,distance=Infinity;points.forEach((p,i)=>{const d=Math.abs(p.ts-ts);if(d<distance){distance=d;best=i;}});return best;};
+ const entryIndex=nearest(entryTs),exitIndex=nearest(exitTs);
+ const fullMode=state.historicalTradeChartMode!=='playback';
+ const visibleCount=fullMode?points.length:Math.max(1,Math.min(points.length,Number(state.historicalTradeChartVisibleBars)||1));
+ if(!fullMode)state.historicalTradeChartVisibleBars=visibleCount;
+ const shown=points.slice(0,visibleCount),lastShown=shown[shown.length-1];
+ const entryReached=fullMode||visibleCount>entryIndex;
+ const exitReached=fullMode||visibleCount>exitIndex;
+ const visibleStops=(trade.stop_history||[]).filter(item=>fullMode||Number(item.timestamp)<=lastShown.ts);
+ const levels=shown.flatMap(p=>[p.h,p.l]);
+ if(entryReached)levels.push(Number(trade.entry),Number(trade.initial_stop),Number(trade.target));
+ if(exitReached)levels.push(Number(trade.exit));
+ visibleStops.forEach(item=>levels.push(Number(item.price)));
+ const validLevels=levels.filter(Number.isFinite);
+ let low=Math.min(...validLevels),high=Math.max(...validLevels);
  const spread=Math.max(high-low,Math.abs(high)*0.001,0.01),pad=spread*0.10;
  low-=pad;high+=pad;
+ const scale=Math.max(.6,Math.min(2.4,Number(state.historicalTradeChartScale)||1));
+ const resetButton=$('historical-trade-chart-zoom-reset');if(resetButton)resetButton.textContent=Math.round(scale*100)+'%';
  const left=72,top=28,bottom=370,step=15*scale,candleWidth=7*scale;
- const width=Math.max(980,left+points.length*step+80),plotRight=left+points.length*step;
+ const width=Math.max(980,left+shown.length*step+80),plotRight=left+shown.length*step;
  const y=value=>top+(high-value)/(high-low)*(bottom-top);
  const x=i=>left+i*step+step/2;
  const fmt=value=>Number.isFinite(Number(value))?Number(value).toFixed(2):'—';
@@ -1861,30 +1898,37 @@ function renderHistoricalTradeChart(trade,index){
   const value=high-(high-low)*i/4,yy=y(value);
   return '<line class="historical-chart-grid" x1="'+left+'" y1="'+yy.toFixed(1)+'" x2="'+plotRight+'" y2="'+yy.toFixed(1)+'"/><text class="historical-chart-axis" x="'+(left-9)+'" y="'+(yy+4).toFixed(1)+'" text-anchor="end">'+fmt(value)+'</text>';
  }).join('');
- const bars=points.map((p,i)=>{
+ const bars=shown.map((p,i)=>{
   const xx=x(i),up=p.cl>=p.o,bodyTop=y(Math.max(p.o,p.cl)),bodyBottom=y(Math.min(p.o,p.cl));
   const bodyHeight=Math.max(1,bodyBottom-bodyTop);
   const detail=fmtTime(p.ts)+' · O '+fmt(p.o)+' H '+fmt(p.h)+' L '+fmt(p.l)+' C '+fmt(p.cl);
   return '<g><title>'+esc(detail)+'</title><line class="'+(up?'historical-chart-candle-up':'historical-chart-candle-down')+'" x1="'+xx+'" y1="'+y(p.h).toFixed(1)+'" x2="'+xx+'" y2="'+y(p.l).toFixed(1)+'" stroke-width="1.5"/><rect class="'+(up?'historical-chart-candle-up':'historical-chart-candle-down')+'" x="'+(xx-candleWidth/2)+'" y="'+bodyTop.toFixed(1)+'" width="'+candleWidth+'" height="'+bodyHeight.toFixed(1)+'" rx="1"/></g>';
  }).join('');
- const nearest=ts=>{let best=0,distance=Infinity;points.forEach((p,i)=>{const d=Math.abs(p.ts-ts);if(d<distance){distance=d;best=i;}});return best;};
- const entryIndex=nearest(entryTs),exitIndex=nearest(exitTs),entryX=x(entryIndex),exitX=x(exitIndex);
- const target=Number(trade.target),stopHistory=Array.isArray(trade.stop_history)?trade.stop_history:[];
- let activeStop=Number(trade.initial_stop);
- const stopSegments=[];
- points.forEach((p,i)=>{
-  if(p.ts<entryTs)return;
-  stopHistory.forEach(item=>{if(Number(item.timestamp)<=p.ts&&Number.isFinite(Number(item.price)))activeStop=Number(item.price);});
+ const entryX=entryReached?x(entryIndex):null,exitX=exitReached?x(exitIndex):null;
+ let activeStop=Number(trade.initial_stop),stopSegments=[];
+ shown.forEach((p,i)=>{
+  if(p.ts<entryTs||!entryReached)return;
+  visibleStops.forEach(item=>{if(Number(item.timestamp)<=p.ts&&Number.isFinite(Number(item.price)))activeStop=Number(item.price);});
   stopSegments.push(stopSegments.length===0?('M'+x(i).toFixed(1)+' '+y(activeStop).toFixed(1)):('H'+x(i).toFixed(1)+'V'+y(activeStop).toFixed(1)));
  });
  const stopPath=stopSegments.length?'<path class="historical-chart-stop" d="'+stopSegments.join(' ')+'"/>':'';
- const targetLine=Number.isFinite(target)?'<line class="historical-chart-target" x1="'+left+'" y1="'+y(target).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(target).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(target)-5).toFixed(1)+'">TARGET '+fmt(target)+'</text>':'';
- const markers='<line class="historical-chart-marker" stroke="#55c69a" x1="'+entryX+'" y1="'+top+'" x2="'+entryX+'" y2="'+bottom+'"/><line class="historical-chart-marker" stroke="#df7b85" x1="'+exitX+'" y1="'+top+'" x2="'+exitX+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+entryX+'" y="17" text-anchor="middle" fill="#55c69a">ENTRY</text><text class="historical-chart-axis" x="'+exitX+'" y="17" text-anchor="middle" fill="#df7b85">EXIT</text>';
- const labels=points.map((p,i)=>i%Math.max(1,Math.ceil(points.length/9))===0?'<text class="historical-chart-axis" x="'+x(i)+'" y="398" text-anchor="middle">'+fmtTime(p.ts)+'</text>':'').join('');
- host.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Historical five-minute candlestick chart for '+esc(trade.symbol)+' '+esc(trade.side)+' replay trade" width="'+width+'" height="420" viewBox="0 0 '+width+' 420">'+grid+targetLine+bars+stopPath+markers+labels+'</svg>';
+ const target=Number(trade.target);
+ const targetLine=entryReached&&Number.isFinite(target)?'<line class="historical-chart-target" x1="'+left+'" y1="'+y(target).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(target).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(target)-5).toFixed(1)+'">TARGET '+fmt(target)+'</text>':'';
+ const markers=(entryReached?'<line class="historical-chart-marker" stroke="#55c69a" x1="'+entryX+'" y1="'+top+'" x2="'+entryX+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+entryX+'" y="17" text-anchor="middle" fill="#55c69a">ENTRY</text>':'')
+  +(exitReached?'<line class="historical-chart-marker" stroke="#df7b85" x1="'+exitX+'" y1="'+top+'" x2="'+exitX+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+exitX+'" y="17" text-anchor="middle" fill="#df7b85">EXIT</text>':'');
+ const labels=shown.map((p,i)=>i%Math.max(1,Math.ceil(shown.length/9))===0?'<text class="historical-chart-axis" x="'+x(i)+'" y="398" text-anchor="middle">'+fmtTime(p.ts)+'</text>':'').join('');
+ host.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="'+(fullMode?'Full historical':'Historical playback')+' five-minute candlestick chart for '+esc(trade.symbol)+' '+esc(trade.side)+' replay trade" width="'+width+'" height="420" viewBox="0 0 '+width+' 420">'+grid+targetLine+bars+stopPath+markers+labels+'</svg>';
+ const playButton=$('historical-trade-chart-play-pause');
+ if(playButton)playButton.textContent=state.historicalTradeChartPlaying?'Pause':(visibleCount>=points.length?'Replay':'Play');
+ const speed=$('historical-trade-chart-speed');if(speed)speed.value=String(state.historicalTradeChartSpeed||1);
+ const fullButton=$('historical-trade-chart-full'),playbackButton=$('historical-trade-chart-playback');
+ if(fullButton)fullButton.classList.toggle('active',fullMode);
+ if(playbackButton)playbackButton.classList.toggle('active',!fullMode);
+ const controls=$('historical-trade-playback-controls');if(controls)controls.hidden=fullMode;
  if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'')+' · '+String(trade.exit_reason||'CLOSED').replaceAll('_',' ');
- if(meta)meta.textContent='Entry '+fmtTime(entryTs)+' @ '+fmt(trade.entry)+' · Exit '+fmtTime(exitTs)+' @ '+fmt(trade.exit)+' · Qty '+trade.qty+' · Net P&L '+money(trade.net_pnl)+' · candles are historical 5-minute bars, not live data.';
- if(badge)badge.textContent='TRADE '+(index+1)+' · '+points.length+' BARS · HISTORICAL';
+ const progress=fullMode?'FULL CHART · '+points.length+'/'+points.length+' BARS':'PLAYBACK · '+visibleCount+'/'+points.length+' BARS';
+ if(meta)meta.textContent='Entry '+fmtTime(entryTs)+' @ '+fmt(trade.entry)+' · Exit '+fmtTime(exitTs)+' @ '+fmt(trade.exit)+' · Qty '+trade.qty+' · Net P&L '+money(trade.net_pnl)+' · '+progress+' · original historical 5-minute candles; recorded trade decisions are not recalculated.';
+ if(badge)badge.textContent='TRADE '+(index+1)+' · '+progress+' · HISTORICAL';
 }
 function renderHistorical(payload){
  state.historical=payload||{};
@@ -1983,6 +2027,9 @@ function renderHistorical(payload){
     if(!button)return;
     const selected=Number(button.dataset.historicalTradeIndex);
     if(!Number.isInteger(selected))return;
+    stopHistoricalTradePlayback();
+    state.historicalTradeChartMode='full';
+    state.historicalTradeChartVisibleBars=1;
     state.selectedHistoricalTradeIndex=selected;
     renderHistoricalTradeChart(tradeRows[selected],selected);
     tradeLedger.querySelectorAll('[data-historical-trade-row]').forEach(row=>row.classList.toggle('historical-trade-row-selected',Number(row.dataset.historicalTradeRow)===selected));
