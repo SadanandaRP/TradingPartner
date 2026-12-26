@@ -345,6 +345,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     target["rvol_unavailable_reasons"][reason] = target["rvol_unavailable_reasons"].get(reason, 0) + count
             diagnostics["bars_evaluated"] += diag["bars_evaluated"]
             diagnostics["symbols_skipped"].update(diag["symbols_skipped"])
+        diagnostics["independent_validation_failure_samples"].sort(
+            key=lambda item: (str(item.get("symbol") or ""), int(item.get("trigger_timestamp") or 0))
+        )
         signals = _apply_historical_candidate_ranking(signals)
         diagnostics["signals"] = len(signals)
         diagnostics["candidate_funnel"] = {
@@ -640,7 +643,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                             {
                                 "timeframe": str(item.get("timeframe")),
                                 "kind": str(item.get("kind")),
-                                "timestamp": int(item.get("timestamp")),
+                                "timestamp": str(item.get("timestamp")),
                                 "price": str(item.get("price")),
                             }
                             for item in intraday_obstacle_evidence
