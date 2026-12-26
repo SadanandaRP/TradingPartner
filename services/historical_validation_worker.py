@@ -32,7 +32,7 @@ from services.historical_replay_policy import (
 )
 from services.strategy_diagnostics import run_strategy_diagnostics
 from services.paper_broker import positions
-from core.time_utils import candle_is_complete
+from core.time_utils import candle_is_complete, epoch_ist_date
 from services.exchange_calendar import load_nse_holidays
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -737,6 +737,17 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         if not evaluation_sessions:
             raise RuntimeError("NO_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD")
         evaluation_session_dates = {day.isoformat() for day in evaluation_sessions}
+        # Keep warm-up candles in the indicator/research feature prefix, but
+        # isolate the selected replay window for every portfolio simulation.
+        # Otherwise flat pre-window bars inflate daily observations and can
+        # distort Sharpe/Sortino and other period-level accounting.
+        evaluation_candles_by_symbol = {
+            symbol: [
+                row for row in rows
+                if epoch_ist_date(row["timestamp"]).isoformat() in evaluation_session_dates
+            ]
+            for symbol, rows in candles_by_symbol.items()
+        }
         _publish_partial_result(
             "history_coverage",
             universe=symbols,
@@ -1038,7 +1049,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         simulation_kwargs.pop("max_slots", None)
         simulation_kwargs.pop("max_daily_losses", None)
         backtest = simulate_trades(
-            candles_by_symbol, replay["signals"], **simulation_kwargs,
+            evaluation_candles_by_symbol, replay["signals"], **simulation_kwargs,
             fixed_cost="0",
         )
         _check_research_window()
@@ -1080,7 +1091,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         _check_research_window()
         try:
             strategy_diagnostics = run_strategy_diagnostics(
-                candles_by_symbol, baseline_signals, baseline_result=backtest
+                evaluation_candles_by_symbol, baseline_signals, baseline_result=backtest
             )
         except _ResearchWindowClosed:
             raise
@@ -1189,7 +1200,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     sensitivity_symbols_total=info.get("symbols_total", len(symbols)))
 
         sensitivity = parameter_sensitivity(
-            candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
+            evaluation_candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
             progress_callback=sensitivity_progress, replay_at_70=replay_at_70
         )
         _publish_partial_result(
