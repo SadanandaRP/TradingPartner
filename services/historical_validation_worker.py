@@ -18,7 +18,8 @@ from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
     DEFAULT_HISTORICAL_REPLAY_PERIOD, HISTORICAL_REPLAY_PERIOD_MONTHS,
-    DAILY_HISTORY_WARMUP_CALENDAR_DAYS, FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
+    DAILY_HISTORY_WARMUP_CALENDAR_DAYS, INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+    FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
     FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS, REQUIRED_PRIOR_DAILY_SESSIONS,
     COVERAGE_GAP_SAMPLE_LIMIT, FIFTEEN_MINUTE_INTERVAL_SECONDS,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
@@ -512,6 +513,12 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         daily_history_start_date = history_start_date - timedelta(
             days=DAILY_HISTORY_WARMUP_CALENDAR_DAYS
         )
+        # Intraday warm-up is separate from the selected evaluation window.
+        # It supplies the 20 prior regular sessions required by same-time RVOL
+        # and enough completed NIFTY 5m/15m history to initialize regime indicators.
+        intraday_history_start_date = history_start_date - timedelta(
+            days=INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS
+        )
         requested_calendar_days = (local_date - history_start_date).days + 1
         _check_research_window()
         master = load_instrument_tick_sizes()
@@ -619,7 +626,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 # download bypassed both caches and queued unnecessary per-symbol REST requests
                 # behind the shared FYERS quota limiter.
                 rows, range_diagnostics, range_errors = _fetch_history_range(
-                    symbol, "5", start_date=history_start_date, end_date=local_date,
+                    symbol, "5", start_date=intraday_history_start_date, end_date=local_date,
                     max_request_calendar_days=FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
                     now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
                 )
@@ -747,6 +754,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "requested_period_end": local_date.isoformat(),
                 "requested_calendar_days": requested_calendar_days,
                 "daily_warmup_start": daily_history_start_date.isoformat(),
+                "intraday_5m_warmup_start": intraday_history_start_date.isoformat(),
+                "intraday_5m_warmup_end": (history_start_date - timedelta(days=1)).isoformat(),
+                "intraday_5m_warmup_calendar_days": INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                "intraday_5m_request_start": intraday_history_start_date.isoformat(),
                 "daily_history_coverage_status": "COMPLETE" if not history_failures["daily"] else "PARTIAL",
                 "daily_history_coverage_by_symbol": daily_coverage_by_symbol,
                 "daily_warmup_sessions_required": REQUIRED_PRIOR_DAILY_SESSIONS,
@@ -754,10 +765,12 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     "intraday_max_calendar_day_span": FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
                     "daily_max_calendar_day_span": FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
                     "intraday_resolution": "5m",
+                    "intraday_warmup_calendar_days": INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
                     "no_synthetic_candle_fill": True,
                 },
                 "history_request_calendar_days": requested_calendar_days,
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
+                "intraday_5m_request_start": intraday_history_start_date.isoformat(),
                 "intraday_5m_coverage_end": local_date.isoformat(),
                 "evaluation_session_days": len(evaluation_sessions),
                 "evaluation_session_policy": "ALL_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD",
@@ -838,7 +851,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             _check_research_window()
             try:
                 raw_market_rows, market_range_diagnostics, market_range_errors = _fetch_history_range(
-                    market_symbol, "5", start_date=history_start_date, end_date=local_date,
+                    market_symbol, "5", start_date=intraday_history_start_date, end_date=local_date,
                     max_request_calendar_days=FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
                     now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
                 )
@@ -1331,6 +1344,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "end_date": local_date.isoformat(),
                 "requested_calendar_days": requested_calendar_days,
                 "daily_warmup_start": daily_history_start_date.isoformat(),
+                "intraday_5m_warmup_start": intraday_history_start_date.isoformat(),
+                "intraday_5m_warmup_end": (history_start_date - timedelta(days=1)).isoformat(),
+                "intraday_5m_warmup_calendar_days": INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                "intraday_5m_request_start": intraday_history_start_date.isoformat(),
             },
             "universe": symbols,
             "intraday_session_filter": candle_session_diagnostics,
@@ -1351,6 +1368,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "requested_period_end": local_date.isoformat(),
                 "requested_calendar_days": requested_calendar_days,
                 "daily_warmup_start": daily_history_start_date.isoformat(),
+                "intraday_5m_warmup_start": intraday_history_start_date.isoformat(),
+                "intraday_5m_warmup_end": (history_start_date - timedelta(days=1)).isoformat(),
+                "intraday_5m_warmup_calendar_days": INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                "intraday_5m_request_start": intraday_history_start_date.isoformat(),
                 "daily_history_coverage_status": "COMPLETE" if not history_failures["daily"] else "PARTIAL",
                 "daily_history_coverage_by_symbol": daily_coverage_by_symbol,
                 "daily_warmup_sessions_required": REQUIRED_PRIOR_DAILY_SESSIONS,
@@ -1358,10 +1379,12 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     "intraday_max_calendar_day_span": FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
                     "daily_max_calendar_day_span": FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
                     "intraday_resolution": "5m",
+                    "intraday_warmup_calendar_days": INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
                     "no_synthetic_candle_fill": True,
                 },
                 "history_request_calendar_days": requested_calendar_days,
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
+                "intraday_5m_request_start": intraday_history_start_date.isoformat(),
                 "intraday_5m_coverage_end": local_date.isoformat(),
                 "evaluation_session_days": len(evaluation_sessions),
                 "evaluation_session_policy": "ALL_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD",
