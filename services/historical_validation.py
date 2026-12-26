@@ -25,7 +25,8 @@ from services.historical_replay_policy import (
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
     INDICATOR_WARMUP_5M_BARS, SESSION_WARMUP_5M_BARS,
     MINIMUM_15M_CONTEXT_BARS, FIVE_MINUTE_BARS_PER_15M,
-    FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES, RELATIVE_STRENGTH_LONG_LOOKBACK,
+    FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES, COVERAGE_GAP_SAMPLE_LIMIT,
+    RELATIVE_STRENGTH_LONG_LOOKBACK,
     RELATIVE_STRENGTH_SHORT_LOOKBACK, PROGRESS_BAR_REPORT_INTERVAL,
     HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
     historical_simulation_kwargs,
@@ -91,7 +92,7 @@ def filter_nse_session_candles(candles_by_symbol, holidays, special_sessions=Non
         excluded = 0
         for row in rows:
             ts = normalize_epoch_seconds(row["timestamp"])
-            if ts % 300:
+            if ts % FIVE_MINUTE_INTERVAL_SECONDS:
                 raise ValueError(f"Misaligned 5-minute candle for {symbol}: {ts}")
             local = datetime.fromtimestamp(ts, timezone.utc).astimezone(IST)
             schedule = nse_session_schedule(local.date(), holidays, special_sessions)
@@ -106,7 +107,7 @@ def filter_nse_session_candles(candles_by_symbol, holidays, special_sessions=Non
             diagnostics["input_candles"] += 1
             if not in_session:
                 excluded += 1
-                if len(diagnostics["excluded_samples"]) < 20:
+                if len(diagnostics["excluded_samples"]) < COVERAGE_GAP_SAMPLE_LIMIT:
                     diagnostics["excluded_samples"].append({
                         "symbol": symbol, "timestamp": ts,
                         "local_time": local.isoformat(),
