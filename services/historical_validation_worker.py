@@ -35,6 +35,7 @@ from services.exchange_calendar import load_nse_holidays
 
 IST = ZoneInfo("Asia/Kolkata")
 _LOCK = threading.RLock()
+_START_LOCK = threading.Lock()
 _THREAD = None
 _WINDOW_CHECK_LOCK = threading.Lock()
 _LAST_WINDOW_CHECK_MONOTONIC = 0.0
@@ -1618,22 +1619,27 @@ def start(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
     period = str(period or DEFAULT_HISTORICAL_REPLAY_PERIOD).upper()
     if period not in HISTORICAL_REPLAY_PERIOD_MONTHS:
         raise ValueError("UNSUPPORTED_HISTORICAL_REPLAY_PERIOD")
-    with _LOCK:
-        current_status = str(_STATE.get("status") or "IDLE").upper()
-        active_statuses = {
-            "QUEUED", "RUNNING", "QUEUED_FOR_SAFE_WINDOW",
-            "QUEUED_UNTIL_MARKET_CLOSE",
-        }
-        if (_THREAD and _THREAD.is_alive()) or current_status in active_statuses:
-            return {
-                "status": current_status,
-                "requested_period": _STATE.get("requested_period"),
-                "message": (
-                    "A historical replay is already queued or running; "
-                    "wait for it to finish before selecting another period."
-                ),
+    # Serialize operator requests across the period assignment and durable queue
+    # publication. Otherwise two concurrent requests can overwrite requested_period
+    # before the scheduler snapshots it, so the first caller may run the second
+    # caller's selected window.
+    with _START_LOCK:
+        with _LOCK:
+            current_status = str(_STATE.get("status") or "IDLE").upper()
+            active_statuses = {
+                "QUEUED", "RUNNING", "QUEUED_FOR_SAFE_WINDOW",
+                "QUEUED_UNTIL_MARKET_CLOSE",
             }
-        _STATE["requested_period"] = period
-    from services.deferred_research_scheduler import request
-    result = request("historical_validation")
-    return {**result, "requested_period": period}
+            if (_THREAD and _THREAD.is_alive()) or current_status in active_statuses:
+                return {
+                    "status": current_status,
+                    "requested_period": _STATE.get("requested_period"),
+                    "message": (
+                        "A historical replay is already queued or running; "
+                        "wait for it to finish before selecting another period."
+                    ),
+                }
+            _STATE["requested_period"] = period
+        from services.deferred_research_scheduler import request
+        result = request("historical_validation")
+        return {**result, "requested_period": period}
