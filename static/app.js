@@ -1982,7 +1982,7 @@ function renderHistorical(payload){
  if(outcome&&haveBacktest){const excursion=bt.excursion_summary||{},bucketLabels={'BELOW_MINUS_1R':'< -1R','MINUS_1_TO_0R':'-1 to 0R','0_TO_1R':'0 to 1R','1_TO_2R':'1 to 2R','2_TO_3R':'2 to 3R','3_TO_5R':'3 to 5R','5R_PLUS':'5R+'};
  const bucketText=Object.entries(excursion.time_in_r_buckets_seconds||{}).map(([k,v])=>(bucketLabels[k]||k)+' '+Math.round(Number(v)/60)+'m').join(' · ')||'—';
  const rows=[
-  ['Starting equity',money(bt.starting_equity)],['Ending equity',money(bt.ending_equity)],
+  ['Starting equity',money(bt.starting_equity)],['Ending realised equity',money(bt.ending_equity)],['Ending equity (mark-to-market)',money(bt.ending_equity_mark_to_market)],['Ending unrealised net P&L',money(bt.ending_unrealized_net_pnl)],
   ['Closed-trade estimated costs',money(bt.total_estimated_costs)],['Entry slippage (embedded in fill)',money(bt.total_entry_execution_slippage_cost)],['Closed-trade exit slippage',money(bt.total_exit_execution_slippage_cost)],['Total execution slippage impact',money(bt.total_execution_slippage_cost)],['Itemised charges (included in closed-trade costs)',money(bt.total_itemised_charges)],
   ['Average MFE / MAE',String(excursion.average_mfe_r??'—')+'R / '+String(excursion.average_mae_r??'—')+'R'],
   ['Average realised R / giveback',String(excursion.average_realised_r??'—')+'R / '+String(excursion.average_profit_given_back_r??'—')+'R'],
