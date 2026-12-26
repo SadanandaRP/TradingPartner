@@ -736,45 +736,21 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                         TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
                     )
                     candidate_tightens = candidate>old if p["side"]=="LONG" else candidate<old
-                    # Live closes immediately if the executable mark has crossed
-                    # a newly calculated tighter stop, even when the move is too
-                    # small to persist as a routine stop update.
-                    trailing_stop_hit = (
-                        candidate_tightens
-                        and (lo<=candidate if p["side"]=="LONG" else hi>=candidate)
-                    )
-                    if candidate_tightens and (trailing_stop_hit or improvement>=minimum_step):
+                    # A trailing stop calculated from this bar's favourable
+                    # extreme is not assumed to have been active during the same
+                    # OHLC bar. The intrabar order of high/low is unknown; applying
+                    # the new stop to this bar can manufacture a favourable exit.
+                    # The pre-existing stop was already checked above. Persist a
+                    # qualifying ratchet for the next completed 5m bar only.
+                    if candidate_tightens and improvement>=minimum_step:
                         p["stop"]=str(candidate)
-                        p.setdefault("stop_history", []).append(
-                            {"timestamp": ts, "price": str(candidate), "kind": "TRAILING"}
-                        )
-                        # OHLC bars do not reveal whether the favorable or adverse
-                        # extreme happened first. Use the conservative ordering:
-                        # assume the favorable extreme activates the trail first,
-                        # then test the same bar's adverse extreme against it.
-                        if trailing_stop_hit:
-                            # The trailing stop is created only after the bar's
-                            # favorable extreme; the opening price predates that stop.
-                            exit_price = _round_historical_protective_stop(
-                                candidate-slippage if p["side"]=="LONG" else candidate+slippage,
-                                p.get("tick_size"),p["side"]
-                            )
-                            raw_trailing_exit=candidate
-                            gross=(raw_trailing_exit-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                            execution_slippage_cost=abs(raw_trailing_exit-exit_price)*Decimal(p["qty"])
-                            base_costs, charge_breakdown = _round_trip_cost(
-                                entry,exit_price,p["qty"],p["side"],fixed,Decimal("0")
-                            )
-                            costs=base_costs+execution_slippage_cost
-                            net=gross-costs;equity+=net;daily_net[day]+=net
-                            if net<0:daily_losses[day]+=1
-                            closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_reference_price":str(raw_trailing_exit),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
-                                "gross_pnl":str(gross),"costs":str(costs),
-                                "execution_slippage_cost":str(execution_slippage_cost),
-                                "exit_execution_slippage_cost":str(execution_slippage_cost),
-                                "charge_breakdown":charge_breakdown,"net_pnl":str(net),
-                                "exit_reason":"TRAILING_STOP_SAME_BAR"})
-                            open_trades.remove(p)
+                        p.setdefault("stop_history", []).append({
+                            "timestamp": ts,
+                            "effective_from_timestamp": ts + FIVE_MINUTE_INTERVAL_SECONDS,
+                            "price": str(candidate),
+                            "kind": "TRAILING",
+                            "activation": "NEXT_5M_BAR",
+                        })
             if p in open_trades and bar_end.time().replace(tzinfo=None)>=effective_eod_cutoff:
                 buckets=p.setdefault("time_in_r_buckets",{})
                 buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
