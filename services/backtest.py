@@ -879,9 +879,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         dec(x["net_pnl"])/dec(x["estimated_stop_risk"])
         for x in closed if dec(x.get("estimated_stop_risk",0))>0
     ]
+    cost_inclusive_r_coverage_count=len(cost_inclusive_r_values)
+    cost_inclusive_r_missing_count=max(0,len(closed)-cost_inclusive_r_coverage_count)
     expectancy_on_estimated_stop_risk=(
         sum(cost_inclusive_r_values,Decimal(0))/Decimal(len(cost_inclusive_r_values))
-        if cost_inclusive_r_values else Decimal(0)
+        if closed and cost_inclusive_r_missing_count==0 else None
     )
     gross_pnl_total=sum((dec(x.get("gross_pnl",0)) for x in closed),Decimal(0))
     total_estimated_costs=sum((dec(x.get("costs",0)) for x in closed),Decimal(0))
@@ -966,11 +968,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     ]
     average_winning_realised_r=(
         sum(winning_r_values,Decimal(0))/Decimal(len(winning_r_values))
-        if winning_r_values else None
+        if winning_r_values and realised_r_missing_count==0 else None
     )
     average_losing_realised_r=(
         sum(losing_r_values,Decimal(0))/Decimal(len(losing_r_values))
-        if losing_r_values else None
+        if losing_r_values and realised_r_missing_count==0 else None
     )
     payoff_ratio_r=(
         average_winning_realised_r/abs(average_losing_realised_r)
@@ -1207,10 +1209,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "average_win_net":str(avg_win) if wins else None,
       "average_loss_net":str(avg_loss) if losses else None,
       "expectancy_net_per_trade":str(expectancy) if closed else None,
-      "expectancy_r":str(expectancy_r) if r_values else None,
+      "expectancy_r":str(expectancy_r) if closed and realised_r_missing_count==0 else None,
       "mean_realised_r":str(mean_realised_r) if mean_realised_r is not None else None,
       "realised_r_coverage_count":realised_r_coverage_count,
       "realised_r_missing_count":realised_r_missing_count,
+      "cost_inclusive_r_coverage_count":cost_inclusive_r_coverage_count,
+      "cost_inclusive_r_missing_count":cost_inclusive_r_missing_count,
       "average_winning_realised_r":str(average_winning_realised_r) if average_winning_realised_r is not None else None,
       "average_losing_realised_r":str(average_losing_realised_r) if average_losing_realised_r is not None else None,
       "payoff_ratio_r":str(payoff_ratio_r) if payoff_ratio_r is not None else None,
@@ -1244,7 +1248,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
           "sortino_target_return_assumption":"ZERO",
       },
       "expectancy_on_estimated_stop_risk":(
-          str(expectancy_on_estimated_stop_risk) if cost_inclusive_r_values else None
+          str(expectancy_on_estimated_stop_risk)
+          if closed and cost_inclusive_r_missing_count==0 else None
       ),
       "stop_exits":stop_exits,"trailing_stop_exits":trailing_stop_exits,
       "target_exits":target_exits,"eod_exits":eod_exits,

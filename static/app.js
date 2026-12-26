@@ -2028,6 +2028,7 @@ function renderHistorical(payload){
   ['Payoff ratio (average winning R / absolute losing R)',bt.payoff_ratio_r==null?'—':Number(bt.payoff_ratio_r).toFixed(3)],
   ['Win rate',pct(bt.win_rate_pct)],['Profit factor',String(bt.profit_factor??'—')],
   ['Net expectancy per closed trade',money(bt.expectancy_net_per_trade)],
+  ['Cost-inclusive R coverage',String(bt.cost_inclusive_r_coverage_count??'—')+' / '+String(bt.closed_trades??tradeRows.length)],
   ['Cost-inclusive expectancy (planned stop-risk R)',bt.expectancy_on_estimated_stop_risk==null?'—':Number(bt.expectancy_on_estimated_stop_risk).toFixed(3)+'R'],
   ['Average win / loss',money(bt.average_win_net)+' / '+money(bt.average_loss_net)],
   ['Return on starting capital (realised)',bt.realised_return_on_starting_capital_pct==null?'—':pct(bt.realised_return_on_starting_capital_pct)],
