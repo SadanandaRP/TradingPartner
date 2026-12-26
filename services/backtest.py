@@ -583,9 +583,15 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             stop_hit=lo<=stop if p["side"]=="LONG" else hi>=stop
             if stop_hit:
                 raw_open=dec(c["open"])
-                px=min(stop,raw_open) if p["side"]=="LONG" else max(stop,raw_open)
+                raw_stop_exit=min(stop,raw_open) if p["side"]=="LONG" else max(stop,raw_open)
+                px=_round_historical_protective_stop(
+                    raw_stop_exit-slippage if p["side"]=="LONG" else raw_stop_exit+slippage,
+                    p.get("tick_size"),p["side"]
+                )
                 gross=(px-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
+                costs, charge_breakdown = _round_trip_cost(
+                    dec(p["entry"]),px,p["qty"],p["side"],fixed,Decimal("0")
+                )
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
                 closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
@@ -645,9 +651,14 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                         if trailing_stop_hit:
                             # The trailing stop is created only after the bar's
                             # favorable extreme; the opening price predates that stop.
-                            exit_price = candidate
+                            exit_price = _round_historical_protective_stop(
+                                candidate-slippage if p["side"]=="LONG" else candidate+slippage,
+                                p.get("tick_size"),p["side"]
+                            )
                             gross=(exit_price-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                            costs, charge_breakdown = _round_trip_cost(entry,exit_price,p["qty"],p["side"],fixed,slippage)
+                            costs, charge_breakdown = _round_trip_cost(
+                                entry,exit_price,p["qty"],p["side"],fixed,Decimal("0")
+                            )
                             net=gross-costs;equity+=net;daily_net[day]+=net
                             if net<0:daily_losses[day]+=1
                             closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
@@ -757,6 +768,20 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     total_itemised_charges=sum((dec(value) for value in charge_breakdown_totals.values()),Decimal(0))
     ending_unrealized = unrealized_net_pnl()
     ending_marked_equity = equity + ending_unrealized
+    ending_reserved_notional = sum(
+        (dec(position["entry"])*Decimal(position["qty"])
+         for position in unresolved_overnight),Decimal(0)
+    )
+    ending_reserved_margin = sum(
+        (dec(position["entry"])*Decimal(position["qty"])
+         /dec(position.get("mis_leverage_factor","1"))
+         for position in unresolved_overnight),Decimal(0)
+    )
+    ending_margin_capacity = max(Decimal(0),ending_marked_equity*cash_cap)
+    ending_margin_utilization_pct = (
+        ending_reserved_margin/ending_margin_capacity*Decimal(100)
+        if ending_margin_capacity>0 else None
+    )
     excursion_fields=("mfe_r","mae_r","realised_r","profit_given_back_r")
     excursion_summary={}
     for field in excursion_fields:
@@ -771,6 +796,13 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     return {"mode":"HISTORICAL_RESEARCH_ONLY","excursion_summary":excursion_summary,"starting_equity":str(starting_equity),"ending_equity":str(equity),
       "ending_equity_mark_to_market":str(ending_marked_equity),
       "ending_unrealized_net_pnl":str(ending_unrealized),
+      "ending_reserved_notional":str(ending_reserved_notional),
+      "ending_reserved_margin":str(ending_reserved_margin),
+      "ending_margin_capacity":str(ending_margin_capacity),
+      "ending_margin_utilization_pct":(
+          str(ending_margin_utilization_pct)
+          if ending_margin_utilization_pct is not None else None
+      ),
       "closed_trades":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
       "gross_pnl_total":str(gross_pnl_total),
       "total_estimated_costs":str(total_estimated_costs),
