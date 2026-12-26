@@ -420,7 +420,8 @@ def _evaluate_period(candles_by_symbol, signals, simulation_kwargs, target_mode)
 
 
 def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None,
-                        progress_callback=None, coverage_context=None):
+                        progress_callback=None, coverage_context=None,
+                        evaluation_session_dates=None):
     """Rank candidates on development sessions, then report untouched later windows."""
     from services.paper_risk_config import historical_simulation_kwargs
     kwargs = dict(simulation_kwargs or historical_simulation_kwargs())
@@ -430,10 +431,25 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
     kwargs.pop("enforce_daily_loss_count", None)
     kwargs.setdefault("slippage_per_share", str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT))
 
-    all_dates = sorted({
+    all_available_dates = sorted({
         epoch_ist_date(row["timestamp"]).isoformat()
         for rows in candles_by_symbol.values() for row in rows
     })
+    if evaluation_session_dates is None:
+        all_dates = all_available_dates
+    else:
+        requested_dates = {
+            value.isoformat() if hasattr(value, "isoformat") else str(value)
+            for value in evaluation_session_dates
+        }
+        # Keep the full candle prefix for point-in-time feature warm-up, but
+        # form development/validation/holdout partitions only from selected
+        # evaluation sessions. Warm-up sessions must never become outcomes.
+        all_dates = [
+            session_date for session_date in all_available_dates
+            if session_date in requested_dates
+        ]
+    warmup_sessions_excluded = len(set(all_available_dates) - set(all_dates))
     if len(all_dates) < DISCOVERY_MINIMUM_SESSIONS:
         return {
             "status": "INSUFFICIENT_HISTORY",
@@ -566,7 +582,11 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
             ),
         },
         "sessions": {
-            "total": len(all_dates), "development": len(train_dates),
+            "total": len(all_dates),
+            "evaluation_window_start": all_dates[0],
+            "evaluation_window_end": all_dates[-1],
+            "warmup_sessions_excluded": warmup_sessions_excluded,
+            "development": len(train_dates),
             "validation": len(validation_dates), "locked_holdout": len(holdout_dates),
             "development_start": all_dates[0],
             "development_end": all_dates[train_end-1],
