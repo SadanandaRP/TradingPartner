@@ -1824,12 +1824,12 @@ function renderHistoricalTradeChart(trade,index){
   bindButton('historical-trade-chart-play-pause',()=>{
    if(state.historicalTradeChartPlaying){stopHistoricalTradePlayback();renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);return;}
    const current=state.selectedHistoricalTrade;
-   const total=Array.isArray(current?.chart_candles)?current.chart_candles.length:0;
+   const total=Number(state.historicalTradeChartPlaybackTotal)||0;
    if(!total)return;
    if(state.historicalTradeChartVisibleBars>=total)state.historicalTradeChartVisibleBars=1;
    state.historicalTradeChartPlaying=true;
    const advance=()=>{
-    const count=Array.isArray(state.selectedHistoricalTrade?.chart_candles)?state.selectedHistoricalTrade.chart_candles.length:0;
+    const count=Number(state.historicalTradeChartPlaybackTotal)||0;
     state.historicalTradeChartVisibleBars=Math.min(count,(Number(state.historicalTradeChartVisibleBars)||1)+1);
     if(state.historicalTradeChartVisibleBars>=count)stopHistoricalTradePlayback();
     renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);
@@ -1839,7 +1839,7 @@ function renderHistoricalTradeChart(trade,index){
    renderHistoricalTradeChart(current,state.selectedHistoricalTradeIndex||0);
   });
   bindButton('historical-trade-chart-step-back',()=>{stopHistoricalTradePlayback();state.historicalTradeChartMode='playback';state.historicalTradeChartVisibleBars=Math.max(1,(Number(state.historicalTradeChartVisibleBars)||1)-1);renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);});
-  bindButton('historical-trade-chart-step-forward',()=>{stopHistoricalTradePlayback();state.historicalTradeChartMode='playback';const count=state.selectedHistoricalTrade?.chart_candles?.length||1;state.historicalTradeChartVisibleBars=Math.min(count,(Number(state.historicalTradeChartVisibleBars)||1)+1);renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);});
+  bindButton('historical-trade-chart-step-forward',()=>{stopHistoricalTradePlayback();state.historicalTradeChartMode='playback';const count=Number(state.historicalTradeChartPlaybackTotal)||1;state.historicalTradeChartVisibleBars=Math.min(count,(Number(state.historicalTradeChartVisibleBars)||1)+1);renderHistoricalTradeChart(state.selectedHistoricalTrade,state.selectedHistoricalTradeIndex||0);});
   const speed=$('historical-trade-chart-speed');
   if(speed&&!speed.dataset.bound){speed.dataset.bound='1';speed.addEventListener('change',()=>{
    state.historicalTradeChartSpeed=Number(speed.value)||1;
@@ -1872,9 +1872,12 @@ function renderHistoricalTradeChart(trade,index){
  const nearest=ts=>{let best=0,distance=Infinity;points.forEach((p,i)=>{const d=Math.abs(p.ts-ts);if(d<distance){distance=d;best=i;}});return best;};
  const entryIndex=nearest(entryTs),exitIndex=nearest(exitTs);
  const fullMode=state.historicalTradeChartMode!=='playback';
- const visibleCount=fullMode?points.length:Math.max(1,Math.min(points.length,Number(state.historicalTradeChartVisibleBars)||1));
+ const playbackTotal=exitIndex+1;
+ state.historicalTradeChartPlaybackTotal=playbackTotal;
+ const timeline=fullMode?points:points.slice(0,playbackTotal);
+ const visibleCount=fullMode?points.length:Math.max(1,Math.min(playbackTotal,Number(state.historicalTradeChartVisibleBars)||1));
  if(!fullMode)state.historicalTradeChartVisibleBars=visibleCount;
- const shown=points.slice(0,visibleCount),lastShown=shown[shown.length-1];
+ const shown=timeline.slice(0,visibleCount),lastShown=shown[shown.length-1];
  const entryReached=fullMode||visibleCount>entryIndex;
  const exitReached=fullMode||visibleCount>exitIndex;
  const visibleStops=(trade.stop_history||[]).filter(item=>fullMode||Number(item.timestamp)<=lastShown.ts);
