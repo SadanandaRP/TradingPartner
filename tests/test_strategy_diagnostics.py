@@ -27,7 +27,12 @@ def test_entry_window_override_does_not_change_default_policy():
     assert ENTRY_WINDOWS[0][1].strftime("%H:%M") == "14:45"
 
 
-def test_diagnostics_hold_risk_controls_constant():
+def test_diagnostics_hold_risk_controls_constant(monkeypatch):
+    monkeypatch.setattr("services.strategy_diagnostics.historical_simulation_kwargs", lambda: {
+        "risk_pct": ".10", "max_slots": 4, "max_daily_losses": 3,
+        "daily_loss_limit_pct": "1.5", "fixed_cost": "0",
+        "slippage_per_share": "0",
+    })
     t0,t1,t2 = _epoch(9,40),_epoch(9,45),_epoch(9,50)
     candles={"ABC":[_candle(t0,100,101,99,100.5),_candle(t1,100,101,99,100.5),_candle(t2,102,105,101,104)]}
     signals=[{"status":"SIGNAL","symbol":"ABC","side":"LONG","timestamp":t0,"entry":"100.5","stop":"99","target":"104"}]
