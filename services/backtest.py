@@ -621,6 +621,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             position["mfe_r"]=str(max(Decimal(0),(favorable_move-favorable_cost)/one_r))
             position["mae_r"]=str(min(Decimal(0),(adverse_move-adverse_cost)/one_r))
             entry_stop_hit=entry_bar_low<=stop if side=="LONG" else entry_bar_high>=stop
+            entry_close=dec(candle["close"])
+            entry_close_move=(entry_close-entry) if side=="LONG" else (entry-entry_close)
+            entry_close_cost=_round_trip_cost(entry,entry_close,qty,side,fixed,slippage)[0]/Decimal(qty)
+            entry_close_r=(entry_close_move-entry_close_cost)/one_r
+            entry_bucket=bucket_for_r(entry_close_r)
+            position["time_in_r_buckets"][entry_bucket]=float(FIVE_MINUTE_INTERVAL_SECONDS)
             if entry_stop_hit:
                 exit_price=stop
                 gross=(exit_price-entry)*qty*(1 if side=="LONG" else -1)
@@ -628,11 +634,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 net=gross-costs
                 equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
-                close_move=(dec(candle["close"])-entry) if side=="LONG" else (entry-dec(candle["close"]))
-                close_cost=_round_trip_cost(entry,dec(candle["close"]),qty,side,fixed,slippage)[0]/Decimal(qty)
-                close_r=(close_move-close_cost)/one_r
-                bucket=bucket_for_r(close_r)
-                position["time_in_r_buckets"][bucket]=float(FIVE_MINUTE_INTERVAL_SECONDS)
                 closed.append({**position,**exit_excursion_metrics(position,net),
                     "exit":str(exit_price),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
                     "costs":str(costs),"charge_breakdown":charge_breakdown,
@@ -724,16 +725,29 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     trailing_stop_exits=sum(1 for x in closed if x.get("exit_reason")=="TRAILING_STOP_SAME_BAR")
     target_exits=sum(1 for x in closed if x.get("exit_reason")=="TARGET")
     eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
-    r_values=[dec(x["net_pnl"])/dec(x["estimated_stop_risk"]) for x in closed if dec(x.get("estimated_stop_risk",0))>0]
+    # R is consistently measured against the original entry-to-initial-stop
+    # price distance, matching trade-level realised_r and excursion analytics.
+    r_values=[dec(x["realised_r"]) for x in closed if x.get("realised_r") is not None]
     expectancy_r=sum(r_values,Decimal(0))/Decimal(len(r_values)) if r_values else Decimal(0)
+    # Keep a separate cost-inclusive planned-risk ratio for sizing/risk-budget
+    # reconciliation; it is not the same denominator as the strategy's 1R.
+    cost_inclusive_r_values=[
+        dec(x["net_pnl"])/dec(x["estimated_stop_risk"])
+        for x in closed if dec(x.get("estimated_stop_risk",0))>0
+    ]
+    expectancy_on_estimated_stop_risk=(
+        sum(cost_inclusive_r_values,Decimal(0))/Decimal(len(cost_inclusive_r_values))
+        if cost_inclusive_r_values else Decimal(0)
+    )
     gross_pnl_total=sum((dec(x.get("gross_pnl",0)) for x in closed),Decimal(0))
-    total_charges=sum((dec(x.get("costs",0)) for x in closed),Decimal(0))
+    total_estimated_costs=sum((dec(x.get("costs",0)) for x in closed),Decimal(0))
     charge_fields=("brokerage","exchange_transaction_charges","clearing_charges",
                    "sebi_turnover_fee","nse_ipft","stt","stamp_duty","gst")
     charge_breakdown_totals={
         name:str(sum((dec(x.get("charge_breakdown",{}).get(name,0)) for x in closed),Decimal(0)))
         for name in charge_fields
     }
+    total_itemised_charges=sum((dec(value) for value in charge_breakdown_totals.values()),Decimal(0))
     ending_unrealized = unrealized_net_pnl()
     ending_marked_equity = equity + ending_unrealized
     excursion_fields=("mfe_r","mae_r","realised_r","profit_given_back_r")
@@ -751,13 +765,19 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "ending_equity_mark_to_market":str(ending_marked_equity),
       "ending_unrealized_net_pnl":str(ending_unrealized),
       "closed_trades":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
-      "gross_pnl_total":str(gross_pnl_total),"total_charges":str(total_charges),
-      "net_pnl_total":str(gross_pnl_total-total_charges),"charge_breakdown_totals":charge_breakdown_totals,
+      "gross_pnl_total":str(gross_pnl_total),
+      "total_estimated_costs":str(total_estimated_costs),
+      "total_itemised_charges":str(total_itemised_charges),
+      "total_charges":str(total_estimated_costs),
+      "net_pnl_total":str(gross_pnl_total-total_estimated_costs),
+      "charge_breakdown_totals":charge_breakdown_totals,
       "unresolved_overnight":unresolved_overnight,"rejected_signals":rejected_signals,"wins":wins,"losses":losses,
       "win_rate_pct":str(Decimal(wins)/len(closed)*100 if closed else Decimal(0)),
       "profit_factor":str(gross_profit/gross_loss if gross_loss else Decimal("Infinity") if gross_profit else Decimal(0)),
       "average_win_net":str(avg_win),"average_loss_net":str(avg_loss),
-      "expectancy_net_per_trade":str(expectancy),"expectancy_r":str(expectancy_r),
+      "expectancy_net_per_trade":str(expectancy),
+      "expectancy_r":str(expectancy_r),
+      "expectancy_on_estimated_stop_risk":str(expectancy_on_estimated_stop_risk),
       "stop_exits":stop_exits,"trailing_stop_exits":trailing_stop_exits,
       "target_exits":target_exits,"eod_exits":eod_exits,
       "max_drawdown_pct":str(max_dd),"drawdown_basis":"MARK_TO_MARKET_NET_OF_ESTIMATED_EXIT_CHARGES",
