@@ -285,7 +285,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         else:
             session_day = close_time.astimezone(IST).date()
             entry_window_start = datetime.combine(session_day, target_schedule["open_time"]) + timedelta(minutes=MISSED_AUDIT_SPECIAL_SESSION_ENTRY_BUFFER_MINUTES)
-            entry_window_end = datetime.combine(session_day, target_schedule["close_time"]) - timedelta(minutes=15)
+            entry_window_end = datetime.combine(session_day, target_schedule["close_time"]) - timedelta(minutes=MISSED_AUDIT_SPECIAL_SESSION_ENTRY_BUFFER_MINUTES)
             entry_clock = close_time.astimezone(IST).time().replace(tzinfo=None)
             clock_entry_allowed = entry_window_start.time() <= entry_clock < entry_window_end.time()
         found.append({
@@ -544,7 +544,7 @@ def _run_job(job_id, symbols):
                     sleep(1.0 + attempt * 2.0)
             if daily is None:
                 raise MarketDataUnavailable("DAILY_HISTORY_NOT_AVAILABLE_AFTER_BOUNDED_RETRY")
-            intraday = fetch_strategy_history(symbol, "5", MISSED_AUDIT_INTRADAY_HISTORY_DAYS, now=now, budget_wait_seconds=5.5
+            intraday = fetch_strategy_history(symbol, "5", MISSED_AUDIT_INTRADAY_HISTORY_DAYS, now=now, budget_wait_seconds=5.5)
             replay_tasks.append((symbol, daily, intraday, master["tick_sizes"][symbol], now))
         except InterruptedError:
             # The REST adapter's cancellation callback uses this only when
