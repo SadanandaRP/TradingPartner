@@ -9,7 +9,10 @@ from decimal import Decimal
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 from services.market_context import market_regime
 from services.strategy_engine import aggregate_15m
-from services.historical_replay_policy import MINIMUM_BREADTH_OBSERVATIONS
+from services.historical_replay_policy import (
+    MINIMUM_BREADTH_OBSERVATIONS, FIFTEEN_MINUTE_INTERVAL_SECONDS,
+    FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS, REGIME_CONFIRMATION_BARS,
+)
 
 _ALLOWED_ENTRY_REGIMES = {
     "STRONG_BULLISH", "WEAK_BULLISH", "STRONG_BEARISH", "WEAK_BEARISH",
@@ -79,7 +82,7 @@ def build_historical_regime_timeline(
         "breadth_observations_max": 0,
         "breadth_basis": "COMPLETED_5M_CLOSE_VS_PRIOR_COMPLETED_DAILY_CLOSE",
         "quote_data_available": False,
-        "hysteresis_required_distinct_15m_bars": 2,
+        "hysteresis_required_distinct_15m_bars": REGIME_CONFIRMATION_BARS,
     }
     candidate_regime = None
     confirmations = 0
@@ -100,7 +103,7 @@ def build_historical_regime_timeline(
             completed = index_15m_all[index_15m_cursor]
             # A 15m candle stamped at its first 5m bucket is complete only
             # after its third 5m candle has closed.
-            if normalize_epoch_seconds(completed["timestamp"]) + 600 > timestamp:
+            if normalize_epoch_seconds(completed["timestamp"]) + FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS > timestamp:
                 break
             index_15m_prefix.append(completed)
             index_15m_cursor += 1
@@ -166,7 +169,7 @@ def build_historical_regime_timeline(
             if raw_regime in _ALLOWED_ENTRY_REGIMES and raw.get("entries_allowed") is True:
                 if (
                     last_confirmation_bar is not None
-                    and current_15m_timestamp - last_confirmation_bar == 900
+                    and current_15m_timestamp - last_confirmation_bar == FIFTEEN_MINUTE_INTERVAL_SECONDS
                     and candidate_regime == raw_regime
                 ):
                     confirmations += 1
@@ -181,7 +184,7 @@ def build_historical_regime_timeline(
         confirmed = (
             raw.get("regime") in _ALLOWED_ENTRY_REGIMES
             and candidate_regime == raw.get("regime")
-            and confirmations >= 2
+            and confirmations >= REGIME_CONFIRMATION_BARS
         )
         entry_allowed = raw.get("entries_allowed") is True and confirmed
         row = {
@@ -190,7 +193,7 @@ def build_historical_regime_timeline(
             "raw_regime": raw.get("regime"),
             "confirmed": confirmed,
             "confirmations": confirmations,
-            "required_confirmations": 2,
+            "required_confirmations": REGIME_CONFIRMATION_BARS,
             "entries_allowed": entry_allowed,
             "breadth_advancers": breadth_up,
             "breadth_decliners": breadth_down,
