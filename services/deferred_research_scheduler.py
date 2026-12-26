@@ -152,13 +152,17 @@ def request(job):
                                 "This research job is already active; no duplicate was queued."),
                     "entry_authorized": False, "live_orders_enabled": False}
         items = _read_queue()
+        now = datetime.now(IST).isoformat()
         existing = next((item for item in items if item.get("job") == job), None)
         if not existing:
-            now = datetime.now(IST).isoformat()
             items.append({"job": job, "queued_at": now,
                           "status": "QUEUED"})
             _write_queue(items)
         else:
+            # A deduplicated queue item represents this new operator request,
+            # not the age of an earlier abandoned request. Refresh its timestamp
+            # so the UI can reliably distinguish a retained report from this run.
+            existing["queued_at"] = now
             existing["status"] = "QUEUED"
             _write_queue(items)
     _publish_queued_state(job)
