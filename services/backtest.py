@@ -250,6 +250,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     tightened = candidate>old if p["side"]=="LONG" else candidate<old
                     if tightened:
                         p["stop"]=str(candidate)
+                        p.setdefault("stop_history", []).append(
+                            {"timestamp": ts, "price": str(candidate), "kind": "TRAILING"}
+                        )
                         # OHLC bars do not reveal whether the favorable or adverse
                         # extreme happened first. Use the conservative ordering:
                         # assume the favorable extreme activates the trail first,
@@ -433,6 +436,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             position={"symbol":symbol,"side":side,"entry":str(entry),"stop":str(stop),
                 "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
                 "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
+                "stop_history":[{"timestamp":ts,"price":str(stop),"kind":"INITIAL"}],
                 "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),"risk_budget":str(risk_budget),
                 "mis_leverage_factor":str(leverage),
@@ -504,6 +508,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     trailing_hit=(entry_bar_low<=candidate if side=="LONG" else entry_bar_high>=candidate)
                     if tightens:
                         position["stop"]=str(candidate)
+                        position["stop_history"].append(
+                            {"timestamp": ts, "price": str(candidate), "kind": "TRAILING"}
+                        )
                         if trailing_hit:
                             gross=(candidate-entry)*qty*(1 if side=="LONG" else -1)
                             costs,charge_breakdown=_round_trip_cost(entry,candidate,qty,side,fixed,slippage)
