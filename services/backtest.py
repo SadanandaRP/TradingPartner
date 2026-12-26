@@ -879,7 +879,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             planned_risk=dec(trade.get("estimated_stop_risk",0))
             net_result=dec(trade.get("net_pnl",0))
             if planned_risk.is_finite() and planned_risk>0 and net_result.is_finite():
-                cost_inclusive_r_values.append(net_result/planned_risk)
+                ratio = net_result / planned_risk
+                if ratio.is_finite():
+                    cost_inclusive_r_values.append(ratio)
         except (TypeError,ValueError,ArithmeticError):
             continue
     cost_inclusive_r_coverage_count=len(cost_inclusive_r_values)
