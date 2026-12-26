@@ -955,6 +955,84 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             row["mark_to_market_charge_breakdown"]=None
             row["mark_status"]="NO_VERIFIED_MARK"
         unresolved_positions.append(row)
+
+    # Persist a canonical per-trade accounting audit. Entry slippage is already
+    # embedded in the adverse entry fill; exit slippage is a separate cost.
+    accounting_reconciliation_counts = {"PASS": 0, "FAIL": 0, "INCOMPLETE": 0}
+    charge_fields_for_audit = (
+        "brokerage", "exchange_transaction_charges", "clearing_charges",
+        "sebi_turnover_fee", "nse_ipft", "stt", "stamp_duty", "gst",
+    )
+    for trade in closed:
+        gross = dec(trade.get("gross_pnl", 0))
+        costs = dec(trade.get("costs", 0))
+        net = dec(trade.get("net_pnl", 0))
+        entry_fill = dec(trade.get("entry", 0))
+        exit_reference = trade.get("exit_reference_price")
+        quantity = int(trade.get("qty", 0))
+        side_sign = Decimal(1) if trade.get("side") == "LONG" else Decimal(-1)
+        expected_gross = None
+        if exit_reference is not None and quantity > 0 and entry_fill.is_finite():
+            expected_gross = (
+                (dec(exit_reference) - entry_fill) * Decimal(quantity) * side_sign
+            )
+        gross_ok = expected_gross is not None and expected_gross == gross
+        net_ok = gross - costs == net
+        breakdown = trade.get("charge_breakdown") or {}
+        itemised_charges = sum(
+            (dec(breakdown.get(name, 0)) for name in charge_fields_for_audit),
+            Decimal(0),
+        )
+        exit_slippage = dec(
+            trade.get("exit_execution_slippage_cost", trade.get("execution_slippage_cost", 0))
+        )
+        expected_costs = itemised_charges + fixed + exit_slippage
+        costs_ok = expected_costs == costs
+        accounting_status = (
+            "PASS" if gross_ok and net_ok and costs_ok
+            else "INCOMPLETE" if expected_gross is None
+            else "FAIL"
+        )
+        accounting_reconciliation_counts[accounting_status] += 1
+        trade["cost_inclusive_r"] = None
+        trade["cost_inclusive_r_status"] = "UNAVAILABLE_NONPOSITIVE_PLANNED_STOP_RISK"
+        try:
+            planned_stop_risk = dec(trade.get("estimated_stop_risk"))
+            if (
+                planned_stop_risk.is_finite() and planned_stop_risk > 0
+                and net.is_finite()
+            ):
+                ratio = net / planned_stop_risk
+                if ratio.is_finite():
+                    trade["cost_inclusive_r"] = str(ratio)
+                    trade["cost_inclusive_r_status"] = "VALID"
+        except (TypeError, ValueError, ArithmeticError):
+            pass
+        trade["accounting_reconciliation"] = {
+            "status": accounting_status,
+            "gross_pnl": {
+                "status": "PASS" if gross_ok else "FAIL" if expected_gross is not None else "INCOMPLETE",
+                "reported": str(gross),
+                "recomputed_from_entry_fill_and_exit_reference": (
+                    str(expected_gross) if expected_gross is not None else None
+                ),
+            },
+            "estimated_costs": {
+                "status": "PASS" if costs_ok else "FAIL",
+                "reported": str(costs),
+                "itemised_charges": str(itemised_charges),
+                "fixed_round_trip_adjustment": str(fixed),
+                "exit_slippage_included": str(exit_slippage),
+                "recomputed": str(expected_costs),
+                "entry_slippage_accounting": "EMBEDDED_IN_ACTUAL_ENTRY_FILL_NOT_ADDED_AGAIN",
+            },
+            "net_pnl": {
+                "status": "PASS" if net_ok else "FAIL",
+                "reported": str(net),
+                "recomputed_gross_less_estimated_costs": str(gross - costs),
+            },
+        }
+
     # Performance reporting uses closed trades only for realised trade metrics.
     # Mean R is complete-sample only: missing trade R values must not silently
     # shrink the denominator and make the strategy look better or worse.
@@ -989,10 +1067,21 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     # Mark-to-market drawdown in currency is needed for recovery factor.
     peak_equity_for_drawdown=dec(starting_equity)
     max_drawdown_amount=Decimal(0)
+    max_drawdown_peak_equity=dec(starting_equity)
+    max_drawdown_trough_equity=dec(starting_equity)
+    max_drawdown_peak_timestamp=None
+    max_drawdown_trough_timestamp=None
     for row in equity_curve:
         marked_value=dec(row["equity"])
-        peak_equity_for_drawdown=max(peak_equity_for_drawdown,marked_value)
-        max_drawdown_amount=max(max_drawdown_amount,peak_equity_for_drawdown-marked_value)
+        if marked_value > peak_equity_for_drawdown:
+            peak_equity_for_drawdown=marked_value
+            max_drawdown_peak_timestamp=row.get("bar_end_timestamp",row.get("timestamp"))
+        drawdown_amount=peak_equity_for_drawdown-marked_value
+        if drawdown_amount > max_drawdown_amount:
+            max_drawdown_amount=drawdown_amount
+            max_drawdown_peak_equity=peak_equity_for_drawdown
+            max_drawdown_trough_equity=marked_value
+            max_drawdown_trough_timestamp=row.get("bar_end_timestamp",row.get("timestamp"))
     realised_net_profit=equity-dec(starting_equity)
     mark_to_market_net_profit=ending_marked_equity-dec(starting_equity)
     return_on_starting_capital_pct=(
@@ -1196,6 +1285,13 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "unresolved_position_count":unresolved_position_count,
       "unresolved_positions":unresolved_positions,
       "final_outcome_reconciliation":final_outcome_reconciliation,
+      "accounting_reconciliation_summary":{
+          "closed_trade_count":len(closed),
+          "passed":accounting_reconciliation_counts["PASS"],
+          "failed":accounting_reconciliation_counts["FAIL"],
+          "incomplete":accounting_reconciliation_counts["INCOMPLETE"],
+          "policy":"GROSS_USES_ACTUAL_ENTRY_FILL_AND_EXIT_REFERENCE; COSTS_INCLUDE_ITEMISED_CHARGES_FIXED_ADJUSTMENT_AND_EXIT_SLIPPAGE; ENTRY_SLIPPAGE_IS_EMBEDDED_IN_ENTRY_FILL",
+      },
       "gross_pnl_total":str(gross_pnl_total),
       "total_estimated_costs":str(total_estimated_costs),
       "total_execution_slippage_cost":str(total_execution_slippage_cost),
@@ -1224,6 +1320,15 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "average_losing_realised_r":str(average_losing_realised_r) if average_losing_realised_r is not None else None,
       "payoff_ratio_r":str(payoff_ratio_r) if payoff_ratio_r is not None else None,
       "max_drawdown_amount":str(max_drawdown_amount),
+      "max_drawdown_event":{
+          "peak_equity":str(max_drawdown_peak_equity),
+          "trough_equity":str(max_drawdown_trough_equity),
+          "drawdown_amount":str(max_drawdown_amount),
+          "peak_bar_end_timestamp":max_drawdown_peak_timestamp,
+          "trough_bar_end_timestamp":max_drawdown_trough_timestamp,
+          "peak_basis":"STARTING_EQUITY" if max_drawdown_peak_timestamp is None else "COMPLETED_5M_MARKED_EQUITY",
+          "sampling":"COMPLETED_5M_BAR_CLOSE_MARKS_ONLY",
+      },
       "recovery_factor":str(recovery_factor) if recovery_factor is not None else None,
       "realised_return_on_starting_capital_pct":str(return_on_starting_capital_pct) if return_on_starting_capital_pct is not None else None,
       "mark_to_market_return_on_starting_capital_pct":str(mark_to_market_return_pct) if mark_to_market_return_pct is not None else None,
