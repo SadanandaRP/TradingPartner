@@ -290,7 +290,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "mark_basis": "LAST_OBSERVED_CLOSE_BEFORE_NEXT_SESSION",
                 })
                 open_trades.remove(p)
-        daily_start_equity.setdefault(day, equity + unrealized_net_pnl(day))
+        # Start-of-day equity is the whole marked account, including carried
+        # positions. Daily P&L below remains scoped to positions opened today,
+        # matching the live broker's day-start equity calculation.
+        daily_start_equity.setdefault(day, equity + unrealized_net_pnl())
         governance = update_risk_governance(ts, bar_end)
         # When simultaneous signals compete for limited slots, use the live
         # scanner's final candidate ranking: 60/40 liquidity/ADR, then RVOL,
