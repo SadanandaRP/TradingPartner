@@ -611,7 +611,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 costs=base_costs+execution_slippage_cost
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
-                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
+                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_reference_price":str(raw_stop_exit),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
                     "costs":str(costs),"execution_slippage_cost":str(execution_slippage_cost),
                     "charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
                 open_trades.remove(p)
@@ -621,13 +621,24 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 target_hit = hi >= target_price if p["side"] == "LONG" else lo <= target_price
                 if target_hit:
                     raw_open = dec(c["open"])
-                    px = max(target_price, raw_open) if p["side"] == "LONG" else min(target_price, raw_open)
-                    gross = (px-dec(p["entry"]))*p["qty"]*(1 if p["side"] == "LONG" else -1)
-                    costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
+                    raw_exit_reference = max(target_price, raw_open) if p["side"] == "LONG" else min(target_price, raw_open)
+                    px = _round_historical_protective_stop(
+                        raw_exit_reference-slippage if p["side"] == "LONG" else raw_exit_reference+slippage,
+                        p.get("tick_size"), p["side"],
+                    )
+                    gross = (raw_exit_reference-dec(p["entry"]))*p["qty"]*(1 if p["side"] == "LONG" else -1)
+                    execution_slippage_cost = abs(raw_exit_reference-px)*Decimal(p["qty"])
+                    base_costs, charge_breakdown = _round_trip_cost(
+                        dec(p["entry"]),px,p["qty"],p["side"],fixed,Decimal("0")
+                    )
+                    costs = base_costs + execution_slippage_cost
                     net = gross-costs;equity += net;daily_net[day] += net
                     if net < 0:daily_losses[day] += 1
-                    closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
+                    closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),
+                        "exit_reference_price":str(raw_exit_reference),
+                        "exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
                         "gross_pnl":str(gross),"costs":str(costs),
+                        "execution_slippage_cost":str(execution_slippage_cost),
                         "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                         "exit_reason":"TARGET"})
                     open_trades.remove(p)
@@ -682,7 +693,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                             costs=base_costs+execution_slippage_cost
                             net=gross-costs;equity+=net;daily_net[day]+=net
                             if net<0:daily_losses[day]+=1
-                            closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
+                            closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_reference_price":str(raw_trailing_exit),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
                                 "gross_pnl":str(gross),"costs":str(costs),
                                 "execution_slippage_cost":str(execution_slippage_cost),
                                 "charge_breakdown":charge_breakdown,"net_pnl":str(net),
@@ -692,13 +703,24 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 buckets=p.setdefault("time_in_r_buckets",{})
                 buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
                 entry=dec(p["entry"])
-                px=dec(c["close"])
-                gross=(px-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                costs, charge_breakdown = _round_trip_cost(entry,px,p["qty"],p["side"],fixed,slippage)
+                raw_exit_reference=dec(c["close"])
+                px=_round_historical_protective_stop(
+                    raw_exit_reference-slippage if p["side"]=="LONG" else raw_exit_reference+slippage,
+                    p.get("tick_size"),p["side"]
+                )
+                gross=(raw_exit_reference-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                execution_slippage_cost=abs(raw_exit_reference-px)*Decimal(p["qty"])
+                base_costs, charge_breakdown = _round_trip_cost(
+                    entry,px,p["qty"],p["side"],fixed,Decimal("0")
+                )
+                costs=base_costs+execution_slippage_cost
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
-                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
-                    "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),
+                    "exit_reference_price":str(raw_exit_reference),
+                    "exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
+                    "costs":str(costs),"execution_slippage_cost":str(execution_slippage_cost),
+                    "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                     "exit_reason":"EOD_SQUARE_OFF"})
                 open_trades.remove(p)
             if p in open_trades:
@@ -781,6 +803,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     )
     gross_pnl_total=sum((dec(x.get("gross_pnl",0)) for x in closed),Decimal(0))
     total_estimated_costs=sum((dec(x.get("costs",0)) for x in closed),Decimal(0))
+    total_execution_slippage_cost=sum((dec(x.get("execution_slippage_cost",0)) for x in closed),Decimal(0))
     charge_fields=("brokerage","exchange_transaction_charges","clearing_charges",
                    "sebi_turnover_fee","nse_ipft","stt","stamp_duty","gst")
     charge_breakdown_totals={
@@ -828,6 +851,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "closed_trades":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
       "gross_pnl_total":str(gross_pnl_total),
       "total_estimated_costs":str(total_estimated_costs),
+      "total_execution_slippage_cost":str(total_execution_slippage_cost),
       "total_itemised_charges":str(total_itemised_charges),
       "total_charges":str(total_estimated_costs),
       "net_pnl_total":str(gross_pnl_total-total_estimated_costs),
