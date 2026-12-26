@@ -512,6 +512,27 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        participation_cap_pct=str(participation_cap),
                        entry_price=str(entry),stop_distance=str(stop_distance))
                 continue
+            # Live broker performs a final 2R check using the actual proposed
+            # quantity and cost-inclusive stop/target exits. Match that gate
+            # using the historical charge + explicit per-side slippage model;
+            # historical spread remains unknown and is not fabricated.
+            stop_exit_cost, _ = _round_trip_cost(entry, stop, qty, side, fixed, slippage)
+            target_exit_cost, _ = _round_trip_cost(entry, target, qty, side, fixed, slippage)
+            net_stop_risk = stop_distance * Decimal(qty) + stop_exit_cost
+            net_target_reward = abs(target-entry) * Decimal(qty) - target_exit_cost
+            net_reward_risk = (
+                net_target_reward / net_stop_risk
+                if net_stop_risk > 0 and net_target_reward > 0 else Decimal(0)
+            )
+            if net_reward_risk < MINIMUM_REWARD_RISK:
+                reject(signal,"MINIMUM_2R_NET_REWARD_AFTER_HISTORICAL_COSTS",
+                       execution_timestamp=ts,quantity=qty,
+                       net_reward_risk=str(net_reward_risk),
+                       minimum_reward_risk=str(MINIMUM_REWARD_RISK),
+                       net_stop_risk=str(net_stop_risk),
+                       net_target_reward=str(net_target_reward),
+                       historical_spread_status="UNKNOWN_NOT_MODELED")
+                continue
             proposed_stop_risk=(
                 stop_distance*Decimal(qty)
                 +_round_trip_cost(entry,stop,qty,side,fixed,slippage)[0]
