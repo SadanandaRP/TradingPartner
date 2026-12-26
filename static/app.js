@@ -1858,6 +1858,10 @@ function renderHistoricalTradeChart(trade,index){
   return;
  }
  state.selectedHistoricalTrade=trade;
+ const earlyEvidence=$('historical-trade-entry-evidence');
+ if(earlyEvidence){const evidence=asObject(trade.entry_decision_evidence);earlyEvidence.textContent=Object.keys(evidence).length?JSON.stringify(evidence,null,2):'Original entry indicator and validation evidence was not included in this report.';}
+ const earlyOutcome=$('historical-trade-outcome-details');
+ if(earlyOutcome){const netValue=num(trade.net_pnl);const label=netValue===null?'OUTCOME UNKNOWN':netValue>0?'WIN':netValue<0?'LOSS':'BREAKEVEN';const details=[['Outcome',label],['Entry price',money(trade.entry)],['Exit price',money(trade.exit)],['Initial stop',money(trade.initial_stop)],['Final stop',money(trade.stop)],['Target',money(trade.target)],['Quantity',String(trade.qty??'—')],['Exit reason',String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')],['Gross P&L',money(trade.gross_pnl)],['Estimated costs',money(trade.costs)],['Net P&L',money(trade.net_pnl)],['Realised R',num(trade.realised_r)===null?'—':num(trade.realised_r).toFixed(2)+'R']];earlyOutcome.innerHTML=details.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');}
  const candles=Array.isArray(trade.chart_candles)?trade.chart_candles:[];
  if(!candles.length){
   stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
@@ -1873,7 +1877,7 @@ function renderHistoricalTradeChart(trade,index){
  const exitTs=Number.isFinite(exitBarStart)?exitBarStart:Number(trade.exit_timestamp)-300;
  const points=candles.map((c,i)=>({c,i,ts:Number(c.timestamp),o:Number(c.open),h:Number(c.high),l:Number(c.low),cl:Number(c.close)}))
   .filter(p=>Number.isFinite(p.ts)&&[p.o,p.h,p.l,p.cl].every(Number.isFinite)&&p.h>=Math.max(p.o,p.cl)&&p.l<=Math.min(p.o,p.cl)).sort((a,b)=>a.ts-b.ts);
- if(!points.length){stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;host.innerHTML='<div class="empty-cell">No valid OHLC candles are available for this trade.</div>';return;}
+ if(!points.length){stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;if(badge)badge.textContent='NO VALID CANDLES';if(meta)meta.textContent='The recorded trade outcome and entry evidence remain available below, but no valid OHLC candles were supplied for its chart.';host.innerHTML='<div class="empty-cell">No valid OHLC candles are available for this trade.</div>';return;}
  const nearest=ts=>{let best=0,distance=Infinity;points.forEach((p,i)=>{const d=Math.abs(p.ts-ts);if(d<distance){distance=d;best=i;}});return best;};
  const entryIndex=nearest(entryTs),exitIndex=Math.max(entryIndex,nearest(exitTs));
  const tradePoints=points.slice(0,exitIndex+1);
@@ -1976,7 +1980,10 @@ function renderHistorical(payload){
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
   state.selectedHistoricalTradeIndex=null;
+  state.selectedHistoricalTrade=null;
   state.historicalTradeRows=[];
+  const entryEvidence=$('historical-trade-entry-evidence');if(entryEvidence)entryEvidence.textContent='Run a historical replay and select a closed trade to inspect its recorded entry evidence.';
+  const tradeOutcome=$('historical-trade-outcome-details');if(tradeOutcome)tradeOutcome.textContent='No trade selected.';
   const chartHost=$('historical-trade-chart');if(chartHost)chartHost.innerHTML='<div class="empty-cell">Run a historical replay to load individual trade charts.</div>';
   set('historical-trade-chart-title','Select a completed trade');set('historical-trade-chart-meta','Historical 5-minute candles will appear here.');set('historical-trade-chart-status','NO TRADE SELECTED');
   const limitations=$('historical-limitations');if(limitations)limitations.innerHTML='';
