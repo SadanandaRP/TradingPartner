@@ -533,7 +533,8 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
         adr_capacity = D("0.85") * adr_abs
         if historical_runway_policy:
             # Historical replay has no bid/ask or depth. Spread stays unknown,
-            # so the only obstacle/ADR-boundary buffer is one instrument tick.
+            # so enforce exactly one instrument tick for obstacles and ADR.
+            obstacle_buffer = tick
             if session_range_consumed >= adr_capacity:
                 adr_remaining = D(0)
             else:
@@ -545,11 +546,14 @@ def validate_setup_decision(result, candles_5m, *, minimum_score, tick_size, can
                     max(D(0), adr_boundary - entry) if side == "LONG"
                     else max(D(0), entry - adr_boundary)
                 )
-                adr_remaining = max(D(0), raw_adr_runway - tick)
-            obstacle_buffer = tick
+                adr_remaining = max(D(0), raw_adr_runway - obstacle_buffer)
         else:
-            adr_remaining = max(D(0), adr_capacity - session_range_consumed)
             obstacle_buffer = max(tick, entry * spread_pct / D(100))
+            # Reserve the execution buffer from the remaining ADR budget too,
+            # not only from explicit structural obstacle distances.
+            adr_remaining = max(
+                D(0), adr_capacity - session_range_consumed - obstacle_buffer
+            )
         forward = ([max(D(0), level - entry - obstacle_buffer) for level in obstacles if level > entry]
                    if side == "LONG" else
                    [max(D(0), entry - level - obstacle_buffer) for level in obstacles if level < entry])
