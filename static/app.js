@@ -2355,7 +2355,7 @@ function renderHistorical(payload){
   if(m.unexpected_timestamps)issues.push(m.unexpected_timestamps+' unexpected timestamps');
   if(m.invalid_rows)issues.push(m.invalid_rows+' invalid rows');
   if(d.prior_warmup_sessions_ready===false)issues.push('daily warm-up not ready');
-  const eligible= m.status==='COMPLETE' && d.status==='COMPLETE' && d.prior_warmup_sessions_ready!==false && !(coverage.daily_failures||{})[symbol] && !(coverage.intraday_5m_failures||{})[symbol];
+  const eligible= m.status==='COMPLETE' && d.status==='COMPLETE' && d.prior_warmup_sessions_ready!==false && !(coverage.daily_failures||{})[symbol] && !(coverage.symbols_skipped_by_replay||{})[symbol];
   return '<tr><td>'+esc(symbol)+'</td><td>'+esc(dailyState)+' · '+esc(d.observed_sessions??'—')+'/'+esc(d.expected_sessions??'—')+'</td><td>'+esc(intradayState)+' · '+esc(m.observed_candles??'—')+'/'+esc(m.expected_candles??'—')+'</td><td>'+esc(eligible?'REPLAY ELIGIBLE':'EXCLUDED / REVIEW')+'</td><td>'+esc(issues.join('; ')||'No reported coverage issue')+'</td></tr>';
  }).join('');
  const gapSamples=Object.entries(intradayBySymbol).flatMap(([symbol,item])=>(item.missing_timestamp_samples||item.gap_samples||[]).map(row=>({symbol,...row}))).slice(0,30);
@@ -2366,7 +2366,7 @@ function renderHistorical(payload){
  ]).slice(0,30);
  const failureRows=[
   ...Object.entries(coverage.daily_failures||{}).map(([symbol,reason])=>({kind:'DAILY',symbol,reason,impact:'EXCLUDES SYMBOL'})),
-  ...Object.entries(coverage.intraday_5m_failures||{}).map(([symbol,reason])=>({kind:'5M',symbol,reason,impact:'EXCLUDES SYMBOL'})),
+  ...Object.entries(coverage.intraday_5m_failures||{}).map(([symbol,reason])=>({kind:'5M',symbol,reason,impact:'REVIEW EVALUATION / WARM-UP DATES'})),
   ...Object.entries(coverage.index_intraday_5m_failures||{}).map(([symbol,reason])=>({kind:'NIFTY 5M',symbol,reason,impact:'BLOCKS REPLAY'})),
   ...Object.entries(coverage.vix_intraday_5m_failures||{}).map(([symbol,reason])=>({kind:'VIX 5M',symbol,reason,impact:'REDUCES CONFIDENCE'})),
   ...Object.entries(coverage.symbols_skipped_by_replay||{}).map(([symbol,reason])=>({kind:'REPLAY',symbol,reason,impact:'EXCLUDES SYMBOL'}))
