@@ -64,40 +64,41 @@ def _publish_partial_result(section, **values):
 
 
 
-def _expected_nse_sessions(end_date, holidays, count):
-    holiday_dates = {str(value) for value in (holidays or [])}
+def _expected_nse_sessions(end_date, holidays, count, special_sessions=None):
+    from services.exchange_calendar import previous_nse_session
     result = []
-    day = end_date
-    while len(result) < count:
-        day -= timedelta(days=1)
-        if day.weekday() < 5 and day.isoformat() not in holiday_dates:
-            result.append(day)
+    cursor = end_date
+    for _ in range(count):
+        cursor = previous_nse_session(cursor, holidays, special_sessions)
+        result.append(cursor)
     return list(reversed(result))
 
 
-def _completed_nse_daily_rows(rows, *, as_of_date, holidays):
-    holiday_dates = {str(value) for value in (holidays or [])}
+def _completed_nse_daily_rows(rows, *, as_of_date, holidays, special_sessions=None):
+    from services.exchange_calendar import nse_session_schedule
     accepted = []
     for row in rows or []:
         day = datetime.fromtimestamp(
             int(row["timestamp"]), timezone.utc
         ).astimezone(IST).date()
-        if day < as_of_date and day.weekday() < 5 and day.isoformat() not in holiday_dates:
+        if day < as_of_date and nse_session_schedule(day, holidays, special_sessions):
             accepted.append(row)
     return accepted
 
 
-def _daily_history_is_ready(rows, *, as_of_date, holidays, minimum_sessions=21):
+def _daily_history_is_ready(rows, *, as_of_date, holidays, special_sessions=None,
+                            minimum_sessions=21):
     ordered = sorted(rows or [], key=lambda row: int(row["timestamp"]))
     if len(ordered) < minimum_sessions:
         return False
-    expected = _expected_nse_sessions(as_of_date, holidays, minimum_sessions)
+    expected = _expected_nse_sessions(as_of_date, holidays, minimum_sessions, special_sessions)
     actual = [datetime.fromtimestamp(int(row["timestamp"]), timezone.utc).astimezone(IST).date()
               for row in ordered[-minimum_sessions:]]
     return actual == expected
 
 
-def _five_minute_coverage(rows, *, start_date, end_date, holidays, now):
+def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
+                          special_sessions=None):
     """Compare observed completed 5m bars with NSE session timestamps.
 
     Missing bars are reported, never synthesized. The caller quarantines
@@ -109,22 +110,23 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now):
         local = datetime.fromtimestamp(stamp, IST)
         observed_by_day.setdefault(local.date(), set()).add(stamp)
 
-    holiday_dates = {str(value) for value in (holidays or [])}
+    from services.exchange_calendar import nse_session_schedule
     now_ist = now.astimezone(IST)
     sessions = []
     gap_samples = []
     expected_total = actual_total = missing_total = 0
     day = start_date
     while day <= end_date:
-        if day.weekday() < 5 and day.isoformat() not in holiday_dates:
-            session_open = datetime.combine(day, datetime.min.time(), tzinfo=IST).replace(
-                hour=9, minute=15
-            )
+        schedule = nse_session_schedule(day, holidays, special_sessions)
+        if schedule:
+            session_open = datetime.combine(day, schedule["open_time"], tzinfo=IST)
+            session_close = datetime.combine(day, schedule["close_time"], tzinfo=IST)
             session_stamps = []
-            for index in range(75):
-                candle_open = session_open + timedelta(minutes=5 * index)
+            candle_open = session_open
+            while candle_open + timedelta(minutes=5) <= session_close:
                 if candle_open + timedelta(minutes=5) <= now_ist:
                     session_stamps.append(int(candle_open.timestamp()))
+                candle_open += timedelta(minutes=5)
             if session_stamps:
                 observed = observed_by_day.get(day, set())
                 missing = [stamp for stamp in session_stamps if stamp not in observed]
@@ -196,6 +198,7 @@ def _run():
         if not calendar.get("available"):
             raise RuntimeError(str(calendar.get("reason") or "VERIFIED_NSE_HOLIDAY_CALENDAR_UNAVAILABLE"))
         nse_holidays = calendar["holidays"]
+        nse_special_sessions = calendar.get("special_sessions") or {}
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
         history_failures = {"daily": {}, "intraday_5m": {}}
@@ -214,8 +217,9 @@ def _run():
                 rows = fetch_history(
                     symbol, "D", 35, use_cache=True, budget_wait_seconds=65,
                     cache_validator=lambda cached: _daily_history_is_ready(
-                        _completed_nse_daily_rows(cached, as_of_date=local_date, holidays=nse_holidays),
-                        as_of_date=local_date, holidays=nse_holidays),
+                        _completed_nse_daily_rows(cached, as_of_date=local_date, holidays=nse_holidays, special_sessions=nse_special_sessions),
+                        as_of_date=local_date, holidays=nse_holidays,
+                        special_sessions=nse_special_sessions),
                     cancel_check=_check_research_window,
                 )
                 history_integrity["daily"][symbol] = history_diagnostics(symbol, "D", 35)
@@ -223,7 +227,8 @@ def _run():
                     rows, as_of_date=local_date, holidays=nse_holidays
                 )
                 if not _daily_history_is_ready(daily_by_symbol[symbol],
-                                               as_of_date=local_date, holidays=nse_holidays):
+                                               as_of_date=local_date, holidays=nse_holidays,
+                    special_sessions=nse_special_sessions):
                     history_failures["daily"][symbol] = "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
             except MarketDataUnavailable as exc:
                 history_failures["daily"][symbol] = str(exc)[:240]
@@ -251,10 +256,11 @@ def _run():
                 history_start = local_date - timedelta(days=72)
                 def intraday_cache_is_complete(cached):
                     completed = [x for x in cached if candle_is_complete(x["timestamp"], 300, now=now)]
-                    filtered, _ = filter_nse_session_candles({symbol: completed}, nse_holidays)
+                    filtered, _ = filter_nse_session_candles({symbol: completed}, nse_holidays, nse_special_sessions)
                     return _five_minute_coverage(
                         filtered.get(symbol, []), start_date=history_start,
                         end_date=local_date, holidays=nse_holidays, now=now,
+                        special_sessions=nse_special_sessions,
                     )["status"] == "COMPLETE"
                 rows = fetch_history(
                     symbol, "5", 36, use_cache=True, budget_wait_seconds=65,
@@ -282,7 +288,8 @@ def _run():
                 },
             )
         candles_by_symbol, candle_session_diagnostics = filter_nse_session_candles(
-            {symbol: rows for symbol, rows in candles_by_symbol.items() if rows}, nse_holidays
+            {symbol: rows for symbol, rows in candles_by_symbol.items() if rows},
+            nse_holidays, nse_special_sessions
         )
         intraday_symbols_with_data = sum(bool(rows) for rows in candles_by_symbol.values())
         # fetch_history(days=36) requests a 72-calendar-day provider range.
@@ -292,6 +299,7 @@ def _run():
                 candles_by_symbol.get(symbol, []),
                 start_date=history_start_date, end_date=local_date,
                 holidays=nse_holidays, now=now,
+                special_sessions=nse_special_sessions,
             )
             for symbol in symbols
         }
@@ -317,7 +325,7 @@ def _run():
         # Define the chronological evaluation window before publishing coverage;
         # the coverage payload below reports these exact sessions and replay reuses them.
         evaluation_sessions = _expected_nse_sessions(
-            local_date + timedelta(days=1), nse_holidays, 20
+            local_date + timedelta(days=1), nse_holidays, 20, nse_special_sessions
         )
         evaluation_session_dates = {day.isoformat() for day in evaluation_sessions}
         _publish_partial_result(
