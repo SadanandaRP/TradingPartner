@@ -393,6 +393,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     low_qty=candidate_qty+1
                 else:
                     high_qty=candidate_qty-1
+            risk_limited_qty = qty
             committed_margin=Decimal(0)
             for position in open_trades:
                 position_leverage=dec(position.get("mis_leverage_factor", "1"))
@@ -423,6 +424,15 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 stop_distance*Decimal(qty)
                 +_round_trip_cost(entry,stop,qty,side,fixed,slippage)[0]
             )
+            risk_budget_utilization_pct = (
+                proposed_stop_risk / risk_budget * Decimal(100) if risk_budget > 0 else Decimal(0)
+            )
+            cash_margin_capacity = equity * cash_cap
+            margin_reserved = entry * Decimal(qty) / leverage
+            margin_utilization_pct = (
+                margin_reserved / cash_margin_capacity * Decimal(100)
+                if cash_margin_capacity > 0 else Decimal(0)
+            )
             existing_stop_risk=Decimal(0)
             for position in open_trades:
                 p_entry=dec(position["entry"]); p_stop=dec(position["stop"])
@@ -443,9 +453,25 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
                 "stop_history":[{"timestamp":ts,"price":str(stop),"kind":"INITIAL"}],
                 "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
-                "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),"risk_budget":str(risk_budget),
+                "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),
+                "risk_per_trade_pct_applied":str(dec(risk_pct)),
+                "risk_budget":str(risk_budget),
+                "risk_budget_utilization_pct":str(risk_budget_utilization_pct),
+                "risk_limited_quantity":risk_limited_qty,
+                "margin_limited_quantity":margin_limited_qty,
+                "participation_limited_quantity":participation_limited_qty,
+                "final_quantity":qty,
+                "stop_distance_pct":str(stop_distance_pct),
+                "trigger_bar_volume":str(trigger_volume),
+                "participation_cap_pct":str(participation_cap),
+                "daily_loss_limit_pct_applied":str(dec(daily_loss_limit_pct)),
                 "mis_leverage_factor":str(leverage),
-                "margin_reserved":str(entry*qty/leverage),
+                "cash_utilization_cap_pct":str(cash_cap*100),
+                "margin_budget":str(margin_budget),
+                "margin_reserved":str(margin_reserved),
+                "margin_utilization_pct":str(margin_utilization_pct),
+                "existing_active_stop_risk":str(existing_stop_risk),
+                "aggregate_active_stop_risk_cap":str(active_stop_risk_cap),
                 "estimated_stop_risk":str(proposed_stop_risk)}
             open_trades.append(position)
             traded_symbols[day].add(symbol)
