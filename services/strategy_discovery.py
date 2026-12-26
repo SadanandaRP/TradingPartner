@@ -14,6 +14,7 @@ from services.strategy_engine import dec, ema, rsi, adx, atr, vwap, relative_vol
 from services.historical_replay_policy import (
     ENTRY_WINDOWS, HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
     DISCOVERY_EMA_FAST_PERIOD, DISCOVERY_EMA_SLOW_PERIOD, DISCOVERY_EMA_TREND_PERIOD,
+    DISCOVERY_MINIMUM_SERIES_BARS, DISCOVERY_MINIMUM_SESSIONS,
     DISCOVERY_RSI_PERIOD, DISCOVERY_ADX_PERIOD, DISCOVERY_ATR_PERIOD,
     DISCOVERY_RVOL_PERIOD, DISCOVERY_OPENING_RANGE_BARS, DISCOVERY_MINIMUM_HISTORY_BARS,
     DISCOVERY_ADX_FLOORS, DISCOVERY_DONCHIAN_CONFIGS, DISCOVERY_RVOL_FLOORS,
@@ -240,7 +241,7 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
         else:
             rows = sorted(raw_rows, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
             f = _features(rows)
-        if len(rows) < 80:
+        if len(rows) < DISCOVERY_MINIMUM_SERIES_BARS:
             skipped["INSUFFICIENT_WARMUP"] += 1
             continue
         try:
@@ -250,7 +251,7 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
         if tick <= 0:
             skipped["TICK_SIZE_UNAVAILABLE"] += 1
             continue
-        for i in range(51, len(rows)-1):
+        for i in range(DISCOVERY_MINIMUM_HISTORY_BARS, len(rows)-1):
             row = rows[i]
             stamp = normalize_epoch_seconds(row["timestamp"])
             if epoch_ist_date(stamp).isoformat() not in allowed_dates:
@@ -366,13 +367,13 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
         epoch_ist_date(row["timestamp"]).isoformat()
         for rows in candles_by_symbol.values() for row in rows
     })
-    if len(all_dates) < 15:
+    if len(all_dates) < DISCOVERY_MINIMUM_SESSIONS:
         return {
             "status": "INSUFFICIENT_HISTORY",
             "sessions_available": len(all_dates),
-            "minimum_sessions": 15,
+            "minimum_sessions": DISCOVERY_MINIMUM_SESSIONS,
             "candidates_tested": 0,
-            "warning": "At least 15 distinct NSE sessions are required for chronological discovery.",
+            "warning": f"At least {DISCOVERY_MINIMUM_SESSIONS} distinct NSE sessions are required for chronological discovery.",
             "entry_authorized": False, "live_orders_enabled": False,
         }
     train_end = max(1, int(len(all_dates) * float(DISCOVERY_DEVELOPMENT_FRACTION)))
@@ -384,7 +385,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
     if not validation_dates or not holdout_dates:
         return {
             "status": "INSUFFICIENT_HISTORY", "sessions_available": len(all_dates),
-            "minimum_sessions": 15, "candidates_tested": 0,
+            "minimum_sessions": DISCOVERY_MINIMUM_SESSIONS, "candidates_tested": 0,
             "warning": "Chronological validation and locked holdout windows could not be formed.",
             "entry_authorized": False, "live_orders_enabled": False,
         }
