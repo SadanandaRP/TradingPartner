@@ -273,7 +273,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "setup_evaluations": diagnostics["evaluation_setup_evaluations"],
             "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[0]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[0]))),
             "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
-            "signals_scoring_80": sum(1 for row in signals if dec(row.get("score", 0)) >= 80),
+            "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
             "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
@@ -292,7 +292,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "limitations": [
                     "Historical bid/ask, L2 depth and executable liquidity are unavailable; the configured historical spread assumption is used as a score input, not as an observed spread.",
                     "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
-                    "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL filters are evaluated point-in-time, but sector-cap ranking is not replayed as a synchronized cross-sectional rank at every historical bar.",
+                    "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                     "The baseline applies 75 points in strong regimes and 82 points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
                     "Daily NIFTY proxy is retained as a separate diagnostic only; entry gating uses the reconstructed intraday regime.",
                 ],
@@ -522,7 +522,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "setup_evaluations": diagnostics["evaluation_setup_evaluations"],
         "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[0]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[0]))),
         "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
-        "signals_scoring_80": sum(1 for row in signals if dec(row.get("score", 0)) >= 80),
+        "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
         "setup_status_counts": dict(diagnostics["setup_status_counts"]),
         "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
         "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
@@ -537,7 +537,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "limitations": [
                 "Historical bid/ask, L2 depth and executable liquidity are unavailable; the configured historical spread assumption is used as a score input, not as an observed spread.",
                 "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
-                "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL filters are evaluated point-in-time, but sector-cap ranking is not replayed as a synchronized cross-sectional rank at every historical bar.",
+                "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 "The baseline applies 75 points in strong regimes and 82 points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
                 "Daily NIFTY proxy is retained as a separate diagnostic only; entry gating uses the reconstructed intraday regime.",
             ],
@@ -633,9 +633,9 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
     from services.backtest import simulate_trades
     def replay_progress(info):
         if progress_callback:
-            progress_callback({**info, "threshold": 70, "threshold_index": 1,
-                "thresholds_total": 4,
-                "detail": f"Threshold 70 · {info.get('detail', '')}"})
+            progress_callback({**info, "threshold": SENSITIVITY_SCORE_THRESHOLDS[0], "threshold_index": 1,
+                "thresholds_total": len(SENSITIVITY_SCORE_THRESHOLDS),
+                "detail": f"Threshold {SENSITIVITY_SCORE_THRESHOLDS[0]} · {info.get('detail', '')}"})
 
     replay = replay_at_70 or generate_point_in_time_signals(
         candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
@@ -646,7 +646,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         if progress_callback:
             progress_callback({"stage": "SENSITIVITY_AND_RECONCILIATION",
                 "threshold": threshold, "threshold_index": threshold_index,
-                "thresholds_total": 4,
+                "thresholds_total": len(SENSITIVITY_SCORE_THRESHOLDS),
                 "detail": f"Simulating threshold {threshold} from cached score results ({threshold_index}/4)"})
         selected = [row for row in base_signals
                     if dec(row.get("score", 0)) >= Decimal(str(threshold))]
@@ -678,7 +678,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                 "stage": "SENSITIVITY_AND_RECONCILIATION",
                 "threshold": threshold,
                 "threshold_index": threshold_index,
-                "thresholds_total": 4,
+                "thresholds_total": len(SENSITIVITY_SCORE_THRESHOLDS),
                 "threshold_results": dict(runs),
                 "detail": f"Completed threshold {threshold} sensitivity ({threshold_index}/4)",
             })
