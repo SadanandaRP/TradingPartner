@@ -150,8 +150,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                                    market_context_timeline=None):
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
 
-    Historical spread/depth, live breadth, VIX and production regime are not
-    reconstructed. Scores use the explicitly configured historical spread assumption.
+    Intraday regime and two-bar confirmation are reconstructed from completed
+    NIFTY/VIX/equity candles. Historical quote freshness, bid/ask and depth are
+    unavailable; the configured spread remains an explicit research assumption.
     """
     from services.historical_market_context import build_historical_regime_timeline
     market_context_diagnostics = None
@@ -215,6 +216,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 _allow_process_pool=False, evaluation_session_dates=evaluation_dates,
                 holidays=holidays, special_sessions=special_sessions,
                 market_context_timeline=market_context_timeline)
+            fallback["diagnostics"]["historical_market_context"] = market_context_diagnostics
             fallback["diagnostics"]["process_pool_fallback"] = {
                 "used": True, "error_type": type(exc).__name__,
                 "error": str(exc)[:240],
