@@ -1952,7 +1952,7 @@ function renderHistorical(payload){
  const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.historical_validation_allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Validation running…':windowBlocked?'Research unavailable':'Run historical validation ↗';historicalButton.title=windowBlocked?'The research service is currently unavailable.':'';}
  const result=payload?.result;
  if(!result){
-  stopHistoricalTradePlayback();
+  stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
   ['historical-signals','historical-trades','historical-pnl','historical-drawdown','historical-journal',
    'historical-paper-compare','historical-scanner-summary','historical-walk-forward'].forEach(id=>set(id,'—'));
   const emptyTables=[
