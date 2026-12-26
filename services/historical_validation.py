@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from services.strategy_engine import evaluate_setup, aggregate_15m, dec
 from services.market_context import (
-    relative_strength_score, time_of_day_relative_volume,
+    relative_strength_score, time_of_day_relative_volume_diagnostic,
     liquidity_score_from_average_turnover, adr_score_from_average_range_pct,
 )
 from services.scanner import composite_score
@@ -231,6 +231,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "independent_validation_failures": {},
                    "independent_indicator_failures": {},
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
+                   "rvol_unavailable_reasons": {},
                    "per_symbol_evaluation": {}, "setup_stage_totals": {},
                    "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "HISTORICAL_INTRADAY_MARKET_REGIME",
@@ -292,18 +293,20 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             diagnostics["symbols_valid"] += diag["symbols_valid"]
             for key in ("bars_seen", "evaluation_bars_seen", "evaluation_setup_evaluations"):
                 diagnostics[key] += diag.get(key, 0)
-            for key in ("setup_status_counts", "setup_failure_counts", "independent_validation_failures", "independent_indicator_failures", "prefilter_rejections", "evaluation_dispositions", "setup_stage_totals"):
+            for key in ("setup_status_counts", "setup_failure_counts", "independent_validation_failures", "independent_indicator_failures", "prefilter_rejections", "evaluation_dispositions", "rvol_unavailable_reasons", "setup_stage_totals"):
                 for label, count in diag.get(key, {}).items():
                     diagnostics[key][label] = diagnostics[key].get(label, 0) + count
             for symbol, values in diag.get("per_symbol_evaluation", {}).items():
                 target = diagnostics["per_symbol_evaluation"].setdefault(symbol, {
                     "evaluation_bars_seen": 0, "accounted": 0, "setup_evaluations": 0,
-                    "prefilter_rejections": {},
+                    "prefilter_rejections": {}, "rvol_unavailable_reasons": {},
                 })
                 for key in ("evaluation_bars_seen", "accounted", "setup_evaluations"):
                     target[key] += values.get(key, 0)
                 for reason, count in values.get("prefilter_rejections", {}).items():
                     target["prefilter_rejections"][reason] = target["prefilter_rejections"].get(reason, 0) + count
+                for reason, count in values.get("rvol_unavailable_reasons", {}).items():
+                    target["rvol_unavailable_reasons"][reason] = target["rvol_unavailable_reasons"].get(reason, 0) + count
             diagnostics["bars_evaluated"] += diag["bars_evaluated"]
             diagnostics["symbols_skipped"].update(diag["symbols_skipped"])
         signals = _apply_historical_candidate_ranking(signals)
@@ -319,6 +322,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
             "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
             "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
+            "rvol_unavailable_reasons": dict(diagnostics["rvol_unavailable_reasons"]),
             "evaluation_dispositions": dict(diagnostics["evaluation_dispositions"]),
             "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
             "evaluation_bars_unaccounted": diagnostics["evaluation_bars_seen"] - sum(diagnostics["evaluation_dispositions"].values()),
@@ -364,7 +368,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         symbol_bars_evaluated = 0
         symbol_eval = diagnostics["per_symbol_evaluation"].setdefault(symbol, {
             "evaluation_bars_seen": 0, "accounted": 0, "setup_evaluations": 0,
-            "prefilter_rejections": {},
+            "prefilter_rejections": {}, "rvol_unavailable_reasons": {},
         })
         # Prepare immutable daily/index context once per exchange session.
         # Keep the 5m prefix and complete 15m bars incrementally rather than
@@ -482,11 +486,19 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             rvol_reference_sessions = _expected_regular_rvol_sessions(
                 session_date, holidays, special_sessions, count=TIME_OF_DAY_RVOL_SESSIONS
             )
-            tod_rvol = time_of_day_relative_volume(
+            rvol_result = time_of_day_relative_volume_diagnostic(
                 prefix, lookback=TIME_OF_DAY_RVOL_SESSIONS, expected_sessions=rvol_reference_sessions,
                 special_sessions=special_sessions, holidays=holidays
             )
+            tod_rvol = rvol_result.get("value")
             if tod_rvol is None:
+                rvol_reason = str((rvol_result.get("diagnostics") or {}).get("reason") or "UNKNOWN_RVOL_FAILURE")
+                diagnostics["rvol_unavailable_reasons"][rvol_reason] = (
+                    diagnostics["rvol_unavailable_reasons"].get(rvol_reason, 0) + 1
+                )
+                symbol_eval["rvol_unavailable_reasons"][rvol_reason] = (
+                    symbol_eval["rvol_unavailable_reasons"].get(rvol_reason, 0) + 1
+                )
                 reject_evaluation_bar("TIME_OF_DAY_RVOL_UNAVAILABLE")
                 continue
             # Match the live scanner's pure ranking components. Historical
@@ -612,6 +624,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
         "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
         "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
+        "rvol_unavailable_reasons": dict(diagnostics["rvol_unavailable_reasons"]),
         "evaluation_dispositions": dict(diagnostics["evaluation_dispositions"]),
         "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
         "evaluation_bars_unaccounted": diagnostics["evaluation_bars_seen"] - sum(diagnostics["evaluation_dispositions"].values()),
