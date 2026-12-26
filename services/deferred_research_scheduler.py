@@ -65,6 +65,7 @@ def research_window_status():
     allowed, reason = _research_window()
     return {"allowed": allowed, "reason": reason, "timezone": "Asia/Kolkata",
             "historical_validation_allowed": True,
+            "missed_trade_audit_allowed": True,
             "historical_validation_policy": "ANYTIME_SHARED_REST_QUOTA_GOVERNED",
             "missed_trade_audit_policy": "ANYTIME_SHARED_REST_QUOTA_GOVERNED",
             "market_activity_start": "09:00", "market_open": "09:15",
