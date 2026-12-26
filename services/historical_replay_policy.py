@@ -20,9 +20,6 @@ DAILY_REGIME_PROXY_CHANGE_PCT = Decimal("1.5")
 
 # Explicit research assumptions, not observed historical market data.
 HISTORICAL_SPREAD_ASSUMPTION_PCT = Decimal("0.08")
-HISTORICAL_TURNOVER_REFERENCE = Decimal("50000000")
-HISTORICAL_LIQUIDITY_TURNOVER_WEIGHT = Decimal("0.70")
-HISTORICAL_LIQUIDITY_SPREAD_WEIGHT = Decimal("0.30")
 HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT = Decimal("0.05")
 
 # Replay data sufficiency and warm-up requirements.
@@ -64,9 +61,6 @@ def historical_policy_snapshot():
         "daily_regime_proxy_change_pct": str(DAILY_REGIME_PROXY_CHANGE_PCT),
         "spread_assumption_pct": str(HISTORICAL_SPREAD_ASSUMPTION_PCT),
         "spread_is_observed": False,
-        "turnover_reference_rupees": str(HISTORICAL_TURNOVER_REFERENCE),
-        "liquidity_turnover_weight": str(HISTORICAL_LIQUIDITY_TURNOVER_WEIGHT),
-        "liquidity_spread_weight": str(HISTORICAL_LIQUIDITY_SPREAD_WEIGHT),
         "slippage_per_share_default_rupees": str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT),
         "required_prior_daily_sessions": REQUIRED_PRIOR_DAILY_SESSIONS,
         "adr_lookback_sessions": ADR_LOOKBACK_SESSIONS,
