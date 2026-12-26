@@ -1619,11 +1619,19 @@ def start(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
     if period not in HISTORICAL_REPLAY_PERIOD_MONTHS:
         raise ValueError("UNSUPPORTED_HISTORICAL_REPLAY_PERIOD")
     with _LOCK:
-        if (_THREAD and _THREAD.is_alive()) or _STATE.get("status") == "RUNNING":
+        current_status = str(_STATE.get("status") or "IDLE").upper()
+        active_statuses = {
+            "QUEUED", "RUNNING", "QUEUED_FOR_SAFE_WINDOW",
+            "QUEUED_UNTIL_MARKET_CLOSE",
+        }
+        if (_THREAD and _THREAD.is_alive()) or current_status in active_statuses:
             return {
-                "status": "RUNNING",
+                "status": current_status,
                 "requested_period": _STATE.get("requested_period"),
-                "message": "A historical replay is already running; wait for it to finish before selecting another period.",
+                "message": (
+                    "A historical replay is already queued or running; "
+                    "wait for it to finish before selecting another period."
+                ),
             }
         _STATE["requested_period"] = period
     from services.deferred_research_scheduler import request
