@@ -48,6 +48,23 @@ def _update(**values):
         _STATE["heartbeat_at"] = datetime.now(timezone.utc).isoformat()
 
 
+def _dashboard_trade_rows(trades):
+    """Return the compact, JSON-safe closed-trade ledger used by the research UI."""
+    fields = (
+        "symbol", "side", "entry_timestamp", "entry", "exit_timestamp", "exit",
+        "qty", "initial_stop", "stop", "target", "gross_pnl", "costs",
+        "charge_breakdown", "net_pnl", "realised_r", "estimated_stop_risk",
+        "exit_reason",
+    )
+    return [
+        {key: trade.get(key) for key in fields}
+        for trade in (trades or [])
+        if isinstance(trade, dict)
+        and trade.get("exit_timestamp") is not None
+        and trade.get("exit") is not None
+    ]
+
+
 def _publish_partial_result(section, **values):
     """Atomically publish completed research sections without completing the run."""
     with _LOCK:
@@ -442,8 +459,11 @@ def _run():
         # hide valid baseline trades/P&L if a sensitivity scenario fails.
         _publish_partial_result(
             "trade_simulation",
-            backtest={key: value for key, value in backtest.items()
-                      if key not in {"trades", "equity_curve"}},
+            backtest={
+                **{key: value for key, value in backtest.items()
+                   if key not in {"trades", "equity_curve"}},
+                "trades": _dashboard_trade_rows(backtest.get("trades", [])),
+            },
             regime_breakdown=regime,
         )
         _check_research_window()
@@ -851,8 +871,8 @@ def _run():
             "method": replay["method"],
         })
         result["journal_persisted"] = bool(journal.get("event_id"))
-        # Keep the status API compact: raw candle arrays, full equity curves and
-        # the complete trade ledger are not needed by the dashboard renderer.
+        # Keep the status API compact: raw candle arrays and full equity curves
+        # are omitted; a selected closed-trade ledger is rendered by the dashboard.
         result["point_in_time_replay"] = {
             "method": replay.get("method"),
             "diagnostics": replay.get("diagnostics", {}),
@@ -862,8 +882,11 @@ def _run():
             "entry_authorized": False, "live_orders_enabled": False,
         }
         result["backtest"] = {
-            key: value for key, value in backtest.items()
-            if key not in {"trades", "equity_curve"}
+            **{
+                key: value for key, value in backtest.items()
+                if key not in {"trades", "equity_curve"}
+            },
+            "trades": _dashboard_trade_rows(backtest.get("trades", [])),
         }
         result["research_warning"] += (
             " HISTORY COVERAGE IS PARTIAL: one or more FYERS symbol series failed validation or retrieval; "
