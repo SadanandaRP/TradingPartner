@@ -357,9 +357,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 reject(signal,"GAP_ERODED_MINIMUM_REWARD_RISK",execution_timestamp=ts,
                        actual_reward_r=str(abs(target-entry)/abs(entry-stop)))
                 continue
-            # Match the live paper policy: there is no fixed stop-distance
-            # percentage cap. Position sizing and aggregate stop-risk limits
-            # remain the governing risk controls.
+            # Enforce the configured minimum and maximum stop-distance
+            # percentages before sizing; position sizing and aggregate
+            # stop-risk limits provide the additional risk controls.
             risk_budget=equity*risk_fraction
             stop_distance=abs(entry-stop)
             if stop_distance<=0 or risk_budget<=fixed:
