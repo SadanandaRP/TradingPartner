@@ -28,7 +28,9 @@ from services.historical_replay_policy import (
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES, COVERAGE_GAP_SAMPLE_LIMIT,
     RELATIVE_STRENGTH_LONG_LOOKBACK,
     RELATIVE_STRENGTH_SHORT_LOOKBACK, PROGRESS_BAR_REPORT_INTERVAL,
-    HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
+    HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT, OUTCOME_TIME_BUCKET_MINUTES,
+    PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE, NSE_REGULAR_SESSION_OPEN_MINUTES,
+    NSE_REGULAR_SESSION_CLOSE_MINUTES,
     historical_simulation_kwargs,
 )
 
@@ -641,9 +643,9 @@ def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share
                 skipped["INVALID_SLIPPAGE_ADJUSTED_ENTRY"] += 1
                 continue
             local = datetime.fromtimestamp(execution_ts, timezone.utc).astimezone(IST)
-            minute = local.hour * 60 + local.minute - (9 * 60 + 15)
-            bucket_start = 9 * 60 + 15 + max(0, minute // 30) * 30
-            bucket_end = min(bucket_start + 30, 15 * 60 + 30)
+            minute = local.hour * 60 + local.minute - NSE_REGULAR_SESSION_OPEN_MINUTES
+            bucket_start = NSE_REGULAR_SESSION_OPEN_MINUTES + max(0, minute // OUTCOME_TIME_BUCKET_MINUTES) * OUTCOME_TIME_BUCKET_MINUTES
+            bucket_end = min(bucket_start + OUTCOME_TIME_BUCKET_MINUTES, NSE_REGULAR_SESSION_CLOSE_MINUTES)
             bucket = f"{bucket_start // 60:02d}:{bucket_start % 60:02d}-{bucket_end // 60:02d}:{bucket_end % 60:02d}"
             outcome_signal = {
                 "symbol": symbol, "side": side, "entry_price": str(entry),
@@ -652,7 +654,7 @@ def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share
                 "market_regime": signal.get("regime_proxy"),
             }
             result = evaluate_two_r_outcome(
-                outcome_signal, rows, costs_per_share=0)
+                outcome_signal, rows, costs_per_share=PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE)
             result["execution_timestamp"] = execution_ts
             result["entry_slippage_per_share"] = str(slippage)
             outcomes.append(result)
@@ -696,12 +698,12 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             progress_callback({"stage": "SENSITIVITY_AND_RECONCILIATION",
                 "threshold": threshold, "threshold_index": threshold_index,
                 "thresholds_total": len(SENSITIVITY_SCORE_THRESHOLDS),
-                "detail": f"Simulating threshold {threshold} from cached score results ({threshold_index}/4)"})
+                "detail": f"Simulating threshold {threshold} from cached score results ({threshold_index}/{len(SENSITIVITY_SCORE_THRESHOLDS)})"})
         selected = [row for row in base_signals
                     if dec(row.get("score", 0)) >= Decimal(str(threshold))]
         backtest = simulate_trades(
             candles_by_symbol, selected, **historical_simulation_kwargs(),
-            fixed_cost="0", entry_windows=entry_windows)
+            fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE), entry_windows=entry_windows)
         closed_rows = list(backtest.get("trades") or [])
         net_r_values = [
             dec(row.get("net_pnl", 0)) / dec(row.get("estimated_stop_risk", 0))
