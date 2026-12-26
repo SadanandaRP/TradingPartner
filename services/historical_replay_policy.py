@@ -29,6 +29,7 @@ TIME_OF_DAY_RVOL_SESSIONS = 20
 INDICATOR_WARMUP_5M_BARS = 40
 SESSION_WARMUP_5M_BARS = 5
 MINIMUM_15M_CONTEXT_BARS = 30
+MINIMUM_BREADTH_OBSERVATIONS = 20
 HISTORY_REQUEST_CALENDAR_DAYS = 72
 EVALUATION_SESSION_COUNT = 20
 DAILY_HISTORY_PROVIDER_DAYS = 35
@@ -69,6 +70,7 @@ def historical_policy_snapshot():
         "indicator_warmup_5m_bars": INDICATOR_WARMUP_5M_BARS,
         "session_warmup_5m_bars": SESSION_WARMUP_5M_BARS,
         "minimum_15m_context_bars": MINIMUM_15M_CONTEXT_BARS,
+        "minimum_breadth_observations": MINIMUM_BREADTH_OBSERVATIONS,
         "history_request_calendar_days": HISTORY_REQUEST_CALENDAR_DAYS,
         "evaluation_session_count": EVALUATION_SESSION_COUNT,
         "daily_history_provider_days": DAILY_HISTORY_PROVIDER_DAYS,
