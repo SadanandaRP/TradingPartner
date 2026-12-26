@@ -247,7 +247,7 @@ def _empty_directional_setup_funnel():
     return {side: {field: 0 for field in fields} for side in ("LONG", "SHORT")}
 
 
-def _accumulate_directional_setup_funnel(funnel, setup_diagnostics):
+def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_score_required):
     """Count real directional window attempts; never split bar-level aggregates."""
     for window in (setup_diagnostics or {}).get("window_records") or []:
         for attempt in window.get("attempts") or []:
@@ -266,7 +266,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics):
                 counts["trigger_confirmation_passes"] += 1
             try:
                 score = Decimal(str(attempt.get("score")))
-                minimum = Decimal(str(attempt.get("minimum_score")))
+                minimum = Decimal(str(minimum_score_required))
             except Exception:
                 score = minimum = None
             if score is not None and minimum is not None and score >= minimum:
@@ -631,7 +631,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
                 _accumulate_directional_setup_funnel(
-                    diagnostics["directional_setup_funnel"], stage_diagnostics
+                    diagnostics["directional_setup_funnel"], stage_diagnostics,
+                    minimum_score_required,
                 )
                 for stage in ("windows_tested", "directional_impulses", "pullbacks_in_range",
                               "directional_trigger_bars", "valid_triggers", "score_passes", "runway_passes"):
@@ -721,8 +722,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     })
                 continue
             if signal_side in diagnostics["directional_setup_funnel"]:
-                diagnostics["directional_setup_funnel"][signal_side]["decision_validation_passes"] += 1
-                diagnostics["directional_setup_funnel"][signal_side]["validated_signals"] += 1
+                side_counts = diagnostics["directional_setup_funnel"][signal_side]
+                side_counts["decision_validation_passes"] += 1
+                if dec(result.get("score") or 0) >= Decimal(str(minimum_score_required)):
+                    side_counts["validated_signals"] += 1
             signal_ts = normalize_epoch_seconds(trigger["timestamp"])
             signals.append({
                 "symbol": symbol, "status": "SIGNAL", "side": result["side"],
