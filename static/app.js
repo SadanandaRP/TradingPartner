@@ -2233,6 +2233,37 @@ function renderHistorical(payload){
  if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">'+esc(runStatus==='ERROR'?'Not available: historical trade simulation failed.':'Waiting for trade simulation.')+'</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
  const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{};
  if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.average_net_r==null?'—':Number(x.average_net_r).toFixed(3)+'R')+'</td><td>'+esc(x.profit_factor??'—')+'</td><td>'+esc(pct(x.max_drawdown_pct))+'</td></tr>').join(''): '<tr><td colspan="7" class="empty-cell">'+(runStatus==='ERROR'?'Not available: historical validation stopped before sensitivity.':result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
+ const strategyDiagnostics=result.strategy_diagnostics||{};
+ const strategyDiagnosticsReady=availableSections.has('strategy_diagnostics')||!result.is_partial;
+ const diagnosticRows=[];
+ const entrySensitivity=strategyDiagnostics.entry_window_sensitivity||{};
+ if(entrySensitivity.baseline||entrySensitivity.counterfactual){
+  diagnosticRows.push(['Entry window · baseline',entrySensitivity.baseline]);
+  diagnosticRows.push(['Entry window · morning-only',entrySensitivity.counterfactual]);
+ }
+ const exitSensitivity=strategyDiagnostics.exit_mode_sensitivity||{};
+ if(exitSensitivity.trailing_stop_eod||exitSensitivity.fixed_target){
+  diagnosticRows.push(['Exit mode · trailing stop / EOD',exitSensitivity.trailing_stop_eod]);
+  diagnosticRows.push(['Exit mode · fixed target',exitSensitivity.fixed_target]);
+ }
+ for(const [capital,scenario] of Object.entries(strategyDiagnostics.capital_sensitivity?.scenarios||{})){
+  diagnosticRows.push(['Capital sensitivity · ₹'+capital,scenario]);
+ }
+ const strategyDiagnosticsBody=$('historical-strategy-diagnostics');
+ if(strategyDiagnosticsBody){
+  strategyDiagnosticsBody.innerHTML=diagnosticRows.length?diagnosticRows.map(([label,x])=>'<tr><td>'+esc(label)+'</td><td>'+esc(x.closed_trades??'—')+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.mean_realised_r==null?'—':Number(x.mean_realised_r).toFixed(3)+'R')+'</td><td>'+esc(x.profit_factor??'—')+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(pct(x.max_drawdown_pct))+'</td></tr>').join('')
+   :'<tr><td colspan="7" class="empty-cell">'+(strategyDiagnosticsReady?'No strategy diagnostic comparisons were published.':'Waiting for baseline simulation and research diagnostics.')+'</td></tr>';
+ }
+ const strategyDiagnosticsWarnings=[
+  entrySensitivity.warning||'',
+  exitSensitivity.warning||'',
+  strategyDiagnostics.capital_sensitivity?.warning||'',
+  strategyDiagnostics.error||''
+ ].filter(Boolean);
+ set('historical-strategy-diagnostics-summary',strategyDiagnosticsReady
+  ?String(strategyDiagnostics.status||'NOT AVAILABLE').replaceAll('_',' ')+' · '+strategyDiagnosticsWarnings.join(' ')
+  :runStatus==='ERROR'?'Not completed: the historical run failed before existing-strategy diagnostics finished.'
+  :'Existing-strategy diagnostics will appear after baseline simulation.');
  const enhancement=result.existing_strategy_enhancement||{};
  const enhancementReady=availableSections.has('existing_strategy_enhancement')||!result.is_partial;
  set('historical-enhancement-summary',enhancementReady
