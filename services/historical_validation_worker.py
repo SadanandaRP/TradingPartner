@@ -928,6 +928,7 @@ def _run():
                 "market_regime": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_5M_VIX_AND_OHLC_BREADTH_PROXY",
                 "adaptive_score": "75_STRONG_REGIME_82_WEAK_REGIME",
                 "candidate_order": "LIVE_60_40_LIQUIDITY_ADR_THEN_RVOL_THEN_SYMBOL_AMONG_SIMULTANEOUS_SIGNALS",
+                "spread_score_basis": "UNKNOWN_SPREAD_NEUTRAL_SCORE; LIVE_OBSERVED_SPREAD_NOT_ARCHIVED",
                 "entry_authority": "NOT_RECONSTRUCTED",
                 "execution": "OHLC_SIMULATION_NOT_LIVE_QUOTE_EXECUTION",
                 "unavailable_historical_evidence": [
