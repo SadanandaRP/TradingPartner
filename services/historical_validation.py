@@ -711,9 +711,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             session_high = max((dec(row["high"]) for row in session_rows), default=dec(context["day_open"]))
             session_low = min((dec(row["low"]) for row in session_rows), default=dec(context["day_open"]))
             session_open = dec(context["day_open"])
-            directional_adr_consumed = {
-                "LONG": max(Decimal(0), session_high - session_open),
-                "SHORT": max(Decimal(0), session_open - session_low),
+            adr_capacity = Decimal("0.85") * dec(context["adr_abs"])
+            # ADR is projected from the session open. Runway must be measured
+            # from the actual trigger close to that directional boundary, not
+            # by subtracting the session's favourable extreme from ADR capacity.
+            directional_adr_boundaries = {
+                "LONG": session_open + adr_capacity,
+                "SHORT": session_open - adr_capacity,
             }
             result = evaluate_setup(
                 symbol, prefix, prefix15, tick_size=tick, obstacles=historical_obstacles,
@@ -722,7 +726,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 spread_pct=str(spread) if spread is not None else None, minimum_score=minimum_score,
                 session_candles=session_rows, time_of_day_rvol=tod_rvol,
                 obstacle_evidence=intraday_obstacle_evidence,
-                runway_session_consumed_by_side=directional_adr_consumed)
+                runway_adr_boundary_by_side=directional_adr_boundaries)
             if result.get("status") == "SIGNAL":
                 runway_inputs = result.setdefault("runway_constraints", {})
                 runway_inputs["historical_obstacle_evidence"] = [
