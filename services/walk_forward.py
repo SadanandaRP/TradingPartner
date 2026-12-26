@@ -31,10 +31,10 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
                              holdout_fraction=str(WALK_FORWARD_HOLDOUT_FRACTION),
                              embargo_trades=WALK_FORWARD_EMBARGO_TRADES):
     if folds<WALK_FORWARD_MIN_FOLDS or folds>WALK_FORWARD_MAX_FOLDS or embargo_trades<0:
-        raise ValueError("folds must be 2..5 and embargo_trades cannot be negative")
+        raise ValueError(f"folds must be {WALK_FORWARD_MIN_FOLDS}..{WALK_FORWARD_MAX_FOLDS} and embargo_trades cannot be negative")
     fraction=dec(holdout_fraction)
     if not MINIMUM_HOLDOUT_FRACTION<=fraction<=MAXIMUM_HOLDOUT_FRACTION:
-        raise ValueError("holdout_fraction must be between 0.10 and 0.40")
+        raise ValueError(f"holdout_fraction must be between {MINIMUM_HOLDOUT_FRACTION} and {MAXIMUM_HOLDOUT_FRACTION}")
     normalized=[]
     for row in trades:
         if "timestamp" not in row:raise ValueError("Every trade requires a valid timestamp")
