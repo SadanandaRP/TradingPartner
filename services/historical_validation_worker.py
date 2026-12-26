@@ -330,10 +330,19 @@ def _run():
                     cancel_check=_check_research_window,
                 )
                 history_integrity["daily"][symbol] = history_diagnostics(symbol, "D", DAILY_HISTORY_PROVIDER_DAYS)
-                daily_by_symbol[symbol] = _completed_nse_daily_rows(
-                    rows, as_of_date=local_date, holidays=nse_holidays,
-                    special_sessions=nse_special_sessions
-                )
+                raw_daily_integrity = validate_candles(rows)
+                history_integrity["daily"][symbol]["ohlcv_validation"] = raw_daily_integrity
+                if not raw_daily_integrity["valid"]:
+                    history_failures["daily"][symbol] = (
+                        "INVALID_RAW_DAILY_OHLCV_HISTORY: "
+                        + str(raw_daily_integrity.get("errors") or [])[:240]
+                    )
+                    daily_by_symbol[symbol] = []
+                else:
+                    daily_by_symbol[symbol] = _completed_nse_daily_rows(
+                        rows, as_of_date=local_date, holidays=nse_holidays,
+                        special_sessions=nse_special_sessions
+                    )
                 daily_integrity = validate_candles(daily_by_symbol[symbol])
                 if not daily_integrity["valid"]:
                     history_failures["daily"][symbol] = (
@@ -385,9 +394,18 @@ def _run():
                     cancel_check=_check_research_window,
                 )
                 history_integrity["intraday_5m"][symbol] = history_diagnostics(symbol, "5", INTRADAY_HISTORY_PROVIDER_DAYS)
-                candles_by_symbol[symbol] = [
-                    x for x in rows if candle_is_complete(x["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
-                ]
+                raw_intraday_integrity = validate_candles(rows)
+                history_integrity["intraday_5m"][symbol]["ohlcv_validation"] = raw_intraday_integrity
+                if not raw_intraday_integrity["valid"]:
+                    history_failures["intraday_5m"][symbol] = (
+                        "INVALID_RAW_INTRADAY_5M_OHLCV_HISTORY: "
+                        + str(raw_intraday_integrity.get("errors") or [])[:240]
+                    )
+                    candles_by_symbol[symbol] = []
+                else:
+                    candles_by_symbol[symbol] = [
+                        x for x in rows if candle_is_complete(x["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
+                    ]
             except MarketDataUnavailable as exc:
                 history_failures["intraday_5m"][symbol] = str(exc)[:240]
                 candles_by_symbol[symbol] = []
@@ -520,6 +538,13 @@ def _run():
         history_integrity["index_daily"]["NSE:NIFTY50-INDEX"] = history_diagnostics(
             "NSE:NIFTY50-INDEX", "D", DAILY_HISTORY_PROVIDER_DAYS
         )
+        index_daily_raw_integrity = validate_candles(index_daily_raw)
+        history_integrity["index_daily"]["NSE:NIFTY50-INDEX"]["ohlcv_validation"] = index_daily_raw_integrity
+        if not index_daily_raw_integrity["valid"]:
+            raise RuntimeError(
+                "INVALID_RAW_NIFTY_DAILY_OHLCV_HISTORY: "
+                + str(index_daily_raw_integrity.get("errors") or [])[:300]
+            )
         index_daily = _completed_nse_daily_rows(
             index_daily_raw, as_of_date=local_date, holidays=nse_holidays,
             special_sessions=nse_special_sessions
@@ -554,10 +579,19 @@ def _run():
                 history_integrity[integrity_key][market_symbol] = history_diagnostics(
                     market_symbol, "5", INTRADAY_HISTORY_PROVIDER_DAYS
                 )
-                completed_market_rows = [
-                    row for row in raw_market_rows
-                    if candle_is_complete(row["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
-                ]
+                raw_market_integrity = validate_candles(raw_market_rows)
+                history_integrity[integrity_key][market_symbol]["ohlcv_validation"] = raw_market_integrity
+                if not raw_market_integrity["valid"]:
+                    history_failures[failure_key][market_symbol] = (
+                        "INVALID_RAW_MARKET_5M_OHLCV_HISTORY: "
+                        + str(raw_market_integrity.get("errors") or [])[:300]
+                    )
+                    completed_market_rows = []
+                else:
+                    completed_market_rows = [
+                        row for row in raw_market_rows
+                        if candle_is_complete(row["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
+                    ]
                 filtered_market, market_filter_diagnostics = filter_nse_session_candles(
                     {market_symbol: completed_market_rows}, nse_holidays, nse_special_sessions
                 )
