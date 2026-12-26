@@ -39,6 +39,15 @@ def _round_historical_protective_stop(price, tick_size, side):
     rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
     return (value / tick).to_integral_value(rounding=rounding) * tick
 
+def _round_historical_entry_price(price, tick_size, side):
+    """Round a simulated entry adversely to a valid instrument tick."""
+    value, tick = dec(price), dec(tick_size)
+    if (not value.is_finite() or value <= 0 or not tick.is_finite()
+            or tick <= 0 or side not in {"LONG", "SHORT"}):
+        raise ValueError("invalid historical entry price, tick size, or side")
+    rounding = ROUND_CEILING if side == "LONG" else ROUND_FLOOR
+    return (value / tick).to_integral_value(rounding=rounding) * tick
+
 
 def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     risk_pct=str(RISK_PER_TRADE_PCT), max_slots=None,
@@ -345,7 +354,24 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             # Signal is known only after its trigger candle closes. Execute at the
             # next candle open with adverse entry slippage, never at the trigger close.
             raw_open=dec(candle["open"])
-            entry=raw_open+slippage if side=="LONG" else raw_open-slippage
+            tick_size=signal.get("tick_size")
+            if tick_size is None:
+                reject(signal,"INSTRUMENT_TICK_SIZE_UNAVAILABLE")
+                continue
+            try:
+                tick=dec(tick_size)
+                if (not tick.is_finite() or tick<=0
+                        or raw_open%tick!=0 or stop%tick!=0 or target%tick!=0):
+                    reject(signal,"HISTORICAL_PRICE_LEVEL_NOT_TICK_ALIGNED",
+                           tick_size=str(tick_size),raw_open=str(raw_open),
+                           stop=str(stop),target=str(target))
+                    continue
+                adverse_raw_entry=raw_open+slippage if side=="LONG" else raw_open-slippage
+                entry=_round_historical_entry_price(adverse_raw_entry,tick,side)
+            except (ArithmeticError,TypeError,ValueError):
+                reject(signal,"HISTORICAL_ENTRY_TICK_VALIDATION_FAILED",
+                       tick_size=str(tick_size))
+                continue
             if entry<=0 or stop<=0 or target<=0 or entry==stop:
                 reject(signal,"INVALID_ENTRY_STOP_OR_TARGET")
                 continue
@@ -447,8 +473,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             )
             cash_margin_capacity = account_equity * cash_cap
             margin_reserved = entry * Decimal(qty) / leverage
+            total_margin_reserved_after_entry = committed_margin + margin_reserved
             margin_utilization_pct = (
-                margin_reserved / cash_margin_capacity * Decimal(100)
+                total_margin_reserved_after_entry / cash_margin_capacity * Decimal(100)
                 if cash_margin_capacity > 0 else Decimal(0)
             )
             existing_stop_risk=Decimal(0)
@@ -458,7 +485,14 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 residual=max(Decimal(0),p_entry-p_stop) if position["side"]=="LONG" else max(Decimal(0),p_stop-p_entry)
                 if residual<=0:
                     residual=dec(position["one_r"])*RESIDUAL_STOP_RISK_FALLBACK_R
-                existing_stop_risk += residual*p_qty+_round_trip_cost(p_entry,p_stop,int(p_qty),position["side"],fixed,slippage)[0]
+                effective_risk_stop=(
+                    p_entry-residual if position["side"]=="LONG" else p_entry+residual
+                )
+                existing_stop_risk += (
+                    residual*p_qty
+                    +_round_trip_cost(p_entry,effective_risk_stop,int(p_qty),
+                                      position["side"],fixed,slippage)[0]
+                )
             active_stop_risk_cap=account_equity*GLOBAL_ACTIVE_STOP_RISK_PCT/100
             if existing_stop_risk+proposed_stop_risk>active_stop_risk_cap:
                 reject(signal,"GLOBAL_ACTIVE_STOP_RISK_LIMIT",execution_timestamp=ts,
@@ -497,6 +531,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "cash_utilization_cap_pct":str(cash_cap*100),
                 "margin_budget":str(margin_budget),
                 "margin_reserved":str(margin_reserved),
+                "committed_margin_before_entry":str(committed_margin),
+                "total_margin_reserved_after_entry":str(total_margin_reserved_after_entry),
                 "margin_utilization_pct":str(margin_utilization_pct),
                 "existing_active_stop_risk":str(existing_stop_risk),
                 "aggregate_active_stop_risk_cap":str(active_stop_risk_cap),
