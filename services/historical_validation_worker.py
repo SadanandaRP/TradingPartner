@@ -19,7 +19,6 @@ from services.historical_replay_policy import (
     INTRADAY_HISTORY_PROVIDER_DAYS, EVALUATION_SESSION_COUNT, REQUIRED_PRIOR_DAILY_SESSIONS,
     COVERAGE_GAP_SAMPLE_LIMIT, FIFTEEN_MINUTE_INTERVAL_SECONDS,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
-    R_MULTIPLE_DIVISION_EPSILON,
     MINIMUM_OUTCOME_SAMPLE_TRADES, OUTCOME_BOOTSTRAP_SAMPLES,
     MINIMUM_WALK_FORWARD_TRADES, WALK_FORWARD_FOLDS,
     WALK_FORWARD_HOLDOUT_FRACTION, WALK_FORWARD_EMBARGO_TRADES,
@@ -991,8 +990,8 @@ def _run():
         trades = backtest.get("trades", [])
         from services.validation import validate_outcomes
         r_multiples = [
-            str(Decimal(str(x.get("net_pnl", 0))) / max(Decimal(str(x.get("estimated_stop_risk", 1))), R_MULTIPLE_DIVISION_EPSILON))
-            for x in trades if float(x.get("estimated_stop_risk", 0)) > 0
+            str(x.get("realised_r"))
+            for x in trades if x.get("realised_r") is not None
         ]
         result["outcome_validation"] = (
             {"status": "BLOCKED_INCOMPLETE_HISTORY", "trades": len(r_multiples),
@@ -1009,10 +1008,7 @@ def _run():
             from services.walk_forward import chronological_validation
             wf_rows = [{
                 "timestamp": x.get("exit_timestamp"),
-                "r_multiple": str(
-                    Decimal(str(x.get("net_pnl", 0))) /
-                    max(Decimal(str(x.get("estimated_stop_risk", 1))), R_MULTIPLE_DIVISION_EPSILON)
-                ),
+                "r_multiple": str(x.get("realised_r")),
             } for x in trades]
             result["walk_forward"] = chronological_validation(
                 wf_rows, folds=WALK_FORWARD_FOLDS, holdout_fraction=str(WALK_FORWARD_HOLDOUT_FRACTION), embargo_trades=WALK_FORWARD_EMBARGO_TRADES
