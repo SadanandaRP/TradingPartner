@@ -293,7 +293,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
-                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
+                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
                     "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
                 open_trades.remove(p)
                 continue
@@ -307,7 +307,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     costs, charge_breakdown = _round_trip_cost(dec(p["entry"]),px,p["qty"],p["side"],fixed,slippage)
                     net = gross-costs;equity += net;daily_net[day] += net
                     if net < 0:daily_losses[day] += 1
-                    closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":ts,
+                    closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
                         "gross_pnl":str(gross),"costs":str(costs),
                         "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                         "exit_reason":"TARGET"})
@@ -355,7 +355,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                             costs, charge_breakdown = _round_trip_cost(entry,exit_price,p["qty"],p["side"],fixed,slippage)
                             net=gross-costs;equity+=net;daily_net[day]+=net
                             if net<0:daily_losses[day]+=1
-                            closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_timestamp":ts,
+                            closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(exit_price),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
                                 "gross_pnl":str(gross),"costs":str(costs),
                                 "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                                 "exit_reason":"TRAILING_STOP_SAME_BAR"})
@@ -367,7 +367,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 costs, charge_breakdown = _round_trip_cost(entry,px,p["qty"],p["side"],fixed,slippage)
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
-                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":ts,"gross_pnl":str(gross),
+                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
                     "costs":str(costs),"charge_breakdown":charge_breakdown,"net_pnl":str(net),
                     "exit_reason":"EOD_SQUARE_OFF"})
                 open_trades.remove(p)
@@ -634,7 +634,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 bucket=bucket_for_r(close_r)
                 position["time_in_r_buckets"][bucket]=float(FIVE_MINUTE_INTERVAL_SECONDS)
                 closed.append({**position,**exit_excursion_metrics(position,net),
-                    "exit":str(exit_price),"exit_timestamp":ts,"gross_pnl":str(gross),
+                    "exit":str(exit_price),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
                     "costs":str(costs),"charge_breakdown":charge_breakdown,
                     "net_pnl":str(net),"exit_reason":"ENTRY_BAR_STOP"})
                 open_trades.remove(position)
@@ -650,7 +650,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     equity += net;daily_net[day] += net
                     if net < 0:daily_losses[day] += 1
                     closed.append({**position,**exit_excursion_metrics(position,net),
-                        "exit":str(exit_price),"exit_timestamp":ts,"gross_pnl":str(gross),
+                        "exit":str(exit_price),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
                         "costs":str(costs),"charge_breakdown":charge_breakdown,
                         "net_pnl":str(net),"exit_reason":"TARGET"})
                     open_trades.remove(position)
@@ -688,7 +688,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                             equity+=net;daily_net[day]+=net
                             if net<0:daily_losses[day]+=1
                             closed.append({**position,**exit_excursion_metrics(position,net),
-                                "exit":str(candidate),"exit_timestamp":ts,"gross_pnl":str(gross),
+                                "exit":str(candidate),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
                                 "costs":str(costs),"charge_breakdown":charge_breakdown,
                                 "net_pnl":str(net),"exit_reason":"TRAILING_STOP_SAME_BAR"})
                             open_trades.remove(position)
