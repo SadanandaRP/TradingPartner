@@ -16,7 +16,10 @@ from services.market_context import (
     liquidity_score_from_average_turnover, adr_score_from_average_range_pct,
 )
 from services.scanner import composite_score
-from services.scan_validation import validate_candles, evaluate_two_r_outcome, summarize_two_r_outcomes
+from services.scan_validation import (
+    validate_candles, evaluate_two_r_outcome, summarize_two_r_outcomes,
+    validate_setup_decision,
+)
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, WEAK_REGIME_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
@@ -517,11 +520,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 if is_evaluation_bar:
                     reject_evaluation_bar("HISTORICAL_INDICATOR_PARITY_FAILED:" + failure_reason)
                 continue
-            decision_validation_score = (
-                minimum_score_required
-                if dec(result.get("score", 0)) >= Decimal(str(minimum_score_required))
-                else minimum_score
-            )
+            # This replay intentionally builds a score-70 superset in one pass
+            # for both baseline and sensitivity analysis. Validate the candidate
+            # against that generation floor here; the worker applies the recorded
+            # regime-specific minimum_score_required when selecting baseline trades.
+            # Do not raise this check to the adaptive floor or the 70/75/80/82
+            # sensitivity runs would no longer share the same candidate population.
+            decision_validation_score = minimum_score
             independent_decision_validation = validate_setup_decision(
                 result,
                 prefix,
