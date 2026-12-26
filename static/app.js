@@ -1999,6 +1999,7 @@ function renderHistorical(payload){
   const scorecard=$('historical-profitability-scorecard');if(scorecard)scorecard.innerHTML='<div class="empty-cell">Profitability metrics will appear when trade simulation completes.</div>';
   const monthlySummary=$('historical-monthly-summary');if(monthlySummary)monthlySummary.textContent='Monthly marked-to-market performance and closed-trade realised P&L will be shown separately.';
   set('historical-enhancement-summary','No sensitivity or enhancement report is available for the current run.');
+  set('historical-strategy-diagnostics-summary','Capital, entry-window and exit-mode comparisons will appear after baseline simulation.');
   set('strategy-discovery-summary','Independent strategy discovery has not run for the current replay.');
   set('strategy-discovery-limitations','Discovery assumptions and chronological validation limitations will appear with the report.');
   set('historical-scanner-warning','No scanner reconciliation report is available for the current run.');
@@ -2007,7 +2008,7 @@ function renderHistorical(payload){
   const emptyTables=[
    ['historical-outcomes',2],['historical-monthly-performance',8],['historical-walk-forward-folds',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',14],
    ['historical-rejected-ledger',9],['historical-signal-funnel',2],['historical-trade-ledger',16],['historical-regimes',5],['historical-sensitivity',7],
-   ['historical-enhancement',8],['strategy-discovery-table',18],['historical-scanner-trades',6]
+   ['historical-enhancement',8],['historical-strategy-diagnostics',7],['strategy-discovery-table',18],['historical-scanner-trades',6]
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
   state.selectedHistoricalTradeIndex=null;
