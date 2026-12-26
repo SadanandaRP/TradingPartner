@@ -2160,6 +2160,8 @@ function renderHistorical(payload){
   section('1 · PRE-ENTRY GATES — BAR LEVEL');
   common('Evaluation bars seen','bars',candidateFunnel.bars_seen);
   common('Setup evaluations entered','bars',candidateFunnel.setup_evaluations);
+  common('ADX 15M ≥18 passed','evaluations',candidateFunnel.adx_gate_counts?.passes);
+  common('ADX 15M below 18 rejected','evaluations',candidateFunnel.adx_gate_counts?.failures);
   Object.entries(candidateFunnel.prefilter_rejections||{}).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Prefilter rejected · '+key.replaceAll('_',' '),'bars',value));
   Object.entries(candidateFunnel.setup_failure_counts||{}).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Setup evaluation result · '+key.replaceAll('_',' '),'bars',value));
   section('2 · DIRECTIONAL SETUP FUNNEL — WINDOW ATTEMPTS');
@@ -2167,9 +2169,14 @@ function renderHistorical(payload){
    directionalRow('Directional impulse / setup attempt','window attempts','attempts');
    directionalRow('Pullback retracement 25–60% passed','window attempts','pullback_passes');
    directionalRow('Trigger candle direction passed','window attempts','trigger_direction_passes');
-   directionalRow('Trigger confirmation passed','window attempts','trigger_confirmation_passes');
-   directionalRow('Minimum strategy score passed','window attempts','score_passes');
-   directionalRow('Valid stop and minimum 2R runway passed','window attempts','stop_runway_passes');
+   directionalRow('Previous-bar break passed','window attempts','previous_bar_break_passes');
+   directionalRow('Candle body ≥50% passed','window attempts','body_passes');
+   directionalRow('Close location passed (LONG ≥70% / SHORT ≤30%)','window attempts','close_location_passes');
+   directionalRow('VWAP distance ≤2.2×ATR passed','window attempts','vwap_distance_passes');
+   directionalRow('All trigger confirmations passed','window attempts','trigger_confirmation_passes');
+   directionalRow('Adaptive strategy score passed (75 / 82)','window attempts','score_passes');
+   directionalRow('Valid structural stop passed','window attempts','stop_valid_passes');
+   directionalRow('Minimum 2R runway passed','window attempts','runway_passes');
   }else{
    rows.push('<tr><td colspan="5" class="empty-cell">Directional attempt counts are not present in this report version. Re-run the replay after updating the app to populate LONG and SHORT counts; no aggregate counts are split or estimated.</td></tr>');
   }
