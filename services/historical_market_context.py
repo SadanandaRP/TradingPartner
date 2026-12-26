@@ -19,6 +19,23 @@ _ALLOWED_ENTRY_REGIMES = {
 }
 
 
+def _assert_unique_timestamps(rows, label):
+    """Reject ambiguous duplicate bars before timestamp-keyed replay lookups."""
+    seen = set()
+    duplicates = set()
+    for row in rows or []:
+        timestamp = normalize_epoch_seconds(row["timestamp"])
+        if timestamp in seen:
+            duplicates.add(timestamp)
+        seen.add(timestamp)
+    if duplicates:
+        sample = sorted(duplicates)[:10]
+        raise ValueError(
+            f"DUPLICATE_HISTORICAL_{label}_TIMESTAMPS: "
+            f"{len(duplicates)} duplicated timestamps; sample={sample}"
+        )
+
+
 def build_historical_regime_timeline(
     candles_by_symbol, daily_by_symbol, index_5m, vix_5m
 ):
@@ -33,12 +50,16 @@ def build_historical_regime_timeline(
         list(index_5m or []),
         key=lambda row: normalize_epoch_seconds(row["timestamp"]),
     )
+    vix_rows = list(vix_5m or [])
+    _assert_unique_timestamps(index_rows, "NIFTY_5M")
+    _assert_unique_timestamps(vix_rows, "VIX_5M")
     vix_by_timestamp = {
         normalize_epoch_seconds(row["timestamp"]): row
-        for row in (vix_5m or [])
+        for row in vix_rows
     }
     symbol_rows_by_timestamp = {}
     for symbol, rows in (candles_by_symbol or {}).items():
+        _assert_unique_timestamps(rows, f"{symbol}_5M")
         symbol_rows_by_timestamp[symbol] = {
             normalize_epoch_seconds(row["timestamp"]): row for row in rows
         }
