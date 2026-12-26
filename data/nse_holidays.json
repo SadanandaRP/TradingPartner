@@ -35,8 +35,17 @@
   ],
   "special_sessions": [
     {
+      "date": "2026-11-08",
+      "session": "MUHURAT",
+      "status": "VERIFIED",
+      "open_time": "14:20",
+      "close_time": "15:30",
+      "source": "NSE/CMTR/76941"
+    },
+    {
       "date": "2027-10-29",
       "session": "MUHURAT",
+      "status": "BLOCKED",
       "policy": "BLOCKED_UNTIL_EXPLICIT_EXCHANGE_TIMINGS_AND_SESSION_SUPPORT"
     }
   ]
