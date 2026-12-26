@@ -61,7 +61,6 @@ def _historical_stop_risk(entry, stop, qty, side, tick_size, fixed, slippage):
         abs(dec(entry) - stop_fill) * Decimal(qty)
         + Decimal(charges["total_charges"])
         + dec(fixed)
-        + dec(slippage) * Decimal(qty)
     )
     return risk, stop_fill, charges
 
