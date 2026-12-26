@@ -22,6 +22,7 @@ def _summary(result):
         "average_losing_realised_r": result.get("average_losing_realised_r"),
         "expectancy_on_estimated_stop_risk": result.get("expectancy_on_estimated_stop_risk"),
         "total_estimated_costs": result.get("total_estimated_costs"),
+        "target_mode": result.get("target_mode"),
         "signals_entered": diagnostics.get("entered", 0),
         "signals_rejected": diagnostics.get("rejected", 0),
         "rejections_by_reason": diagnostics.get("rejections_by_reason", {}),
