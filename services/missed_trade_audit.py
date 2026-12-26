@@ -124,7 +124,10 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     # rather than letting them contaminate prior-session indicator prefixes.
     regular_m5 = []
     for row in m5:
-        clock = epoch_datetime(row["timestamp"]).astimezone(IST).time().replace(tzinfo=None)
+        stamp = normalize_epoch_seconds(row["timestamp"])
+        clock = epoch_datetime(stamp).astimezone(IST).time().replace(tzinfo=None)
+        if stamp % 300:
+            raise ValueError("MISALIGNED_5M_CANDLE_TIMESTAMP")
         if datetime.strptime("09:15", "%H:%M").time() <= clock <= datetime.strptime("15:25", "%H:%M").time():
             regular_m5.append(row)
         elif clock in {datetime.strptime("15:30", "%H:%M").time(),
