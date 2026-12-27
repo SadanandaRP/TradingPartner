@@ -18,7 +18,7 @@ def _candle(ts, o, h, l, c):
 def test_entry_window_override_does_not_change_default_policy():
     t0, t1, t2 = _epoch(12, 55), _epoch(13, 0), _epoch(13, 5)
     candles = {"ABC": [_candle(t0,100,101,99,100.5),_candle(t1,100,101,99,100.5),_candle(t2,102,105,101,104)]}
-    signal = [{"status":"SIGNAL","symbol":"ABC","side":"LONG","timestamp":t0,"entry":"100.5","stop":"99.5","target":"104"}]
+    signal = [{"status":"SIGNAL","symbol":"ABC","side":"LONG","timestamp":t0,"entry":"100.5","stop":"99.5"}]
     baseline = simulate_trades(candles,signal,starting_equity="50000",risk_pct=".5",fixed_cost="0")
     cf = simulate_trades(candles,signal,starting_equity="50000",risk_pct=".5",fixed_cost="0",
         entry_windows=((datetime.strptime("09:45","%H:%M").time(),datetime.strptime("14:45","%H:%M").time()),))
@@ -35,7 +35,7 @@ def test_diagnostics_hold_risk_controls_constant(monkeypatch):
     })
     t0,t1,t2 = _epoch(9,40),_epoch(9,45),_epoch(9,50)
     candles={"ABC":[_candle(t0,100,101,99,100.5),_candle(t1,100,101,99,100.5),_candle(t2,102,105,101,104)]}
-    signals=[{"status":"SIGNAL","symbol":"ABC","side":"LONG","timestamp":t0,"entry":"100.5","stop":"99","target":"104"}]
+    signals=[{"status":"SIGNAL","symbol":"ABC","side":"LONG","timestamp":t0,"entry":"100.5","stop":"99"}]
     base=simulate_trades(candles,signals,starting_equity="5000",**{
         "risk_pct":".10","max_slots":4,"max_daily_losses":3,"daily_loss_limit_pct":"1.5",
         "fixed_cost":"0","slippage_per_share":"0"})
@@ -45,5 +45,4 @@ def test_diagnostics_hold_risk_controls_constant(monkeypatch):
     assert report["controls_held_constant"]["entry_authorized"] is False
     assert report["entry_window_sensitivity"]["counterfactual"]["signals_entered"] == 1
     assert report["entry_window_sensitivity"]["counterfactual_window_ist"] == [["09:45", "11:30"]]
-    assert report["exit_mode_sensitivity"]["same_entry_signals"] is True
-    assert "fixed_target" in report["exit_mode_sensitivity"]
+    assert "exit_mode_sensitivity" not in report
