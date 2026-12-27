@@ -1291,6 +1291,15 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             time_bucket_totals[name]+=float(seconds)
     excursion_summary["time_in_r_buckets_seconds"]={k:round(v,3) for k,v in sorted(time_bucket_totals.items())}
     excursion_summary["measured_trades"]=sum(1 for trade in closed if trade.get("realised_r") is not None)
+    # Publish closed trades in chronological entry order. This sorts the report data
+    # itself, not only the dashboard presentation; it does not affect simulation
+    # decisions, equity accounting, or any trade outcome.
+    closed.sort(key=lambda trade: (
+        int(trade.get("entry_timestamp") or 0),
+        int(trade.get("exit_timestamp") or 0),
+        str(trade.get("symbol") or ""),
+        str(trade.get("side") or ""),
+    ))
     return {"mode":"HISTORICAL_RESEARCH_ONLY","excursion_summary":excursion_summary,"starting_equity":str(starting_equity),"ending_equity":str(equity),
       "ending_equity_mark_to_market":str(ending_marked_equity),
       "ending_unrealized_net_pnl":str(ending_unrealized),
