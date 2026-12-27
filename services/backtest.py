@@ -273,9 +273,21 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         # sharing one exit bar. Count all losses in a mixed same-bar group as
         # if they occurred after any wins/breakevens: a conservative upper
         # bound that avoids granting entry authority from invented ordering.
+        # Historical replay applies this entry pause within the current NSE
+        # session only. A prior session's losing streak must not permanently
+        # suppress otherwise eligible signals in later sessions. Exit timestamps
+        # are bar-end UTC epochs; convert them to IST before comparing session dates.
+        session_date = bar_end.date()
         exits_by_bar = defaultdict(list)
         for closed_trade in closed:
-            exits_by_bar[closed_trade.get("exit_timestamp")].append(closed_trade)
+            exit_timestamp = closed_trade.get("exit_timestamp")
+            if exit_timestamp is None:
+                continue
+            exit_session = datetime.fromtimestamp(
+                int(exit_timestamp), timezone.utc
+            ).astimezone(IST).date()
+            if exit_session == session_date:
+                exits_by_bar[exit_timestamp].append(closed_trade)
         consecutive_losses = 0
         for exit_bar in sorted(exits_by_bar, key=lambda value: -1 if value is None else int(value), reverse=True):
             bar_trades = exits_by_bar[exit_bar]
