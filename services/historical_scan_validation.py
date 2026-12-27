@@ -8,10 +8,9 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                             reference_indicators=None, historical_runway_policy=False):
     """Independently verify the arithmetic and trigger conditions of a SIGNAL.
 
-    The optional historical policy validates the replay-only total-session ADR
-    boundary and direction-filtered obstacle set. Both policies independently
-    reconstruct session-range consumption, ADR exhaustion, execution buffers,
-    and maximum-runway target alignment.
+    Independently verify entry, trigger, score, structural-stop and fixed-target
+    arithmetic. Runway, ADR and obstacle evidence are optional diagnostics and
+    are deliberately excluded from entry eligibility.
     """
     if str((result or {}).get("status", "")).upper() != "SIGNAL":
         return {"status": "NOT_APPLICABLE", "valid": True, "checks": {}}
@@ -32,13 +31,11 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         stop = _number(result["stop_loss"], "STOP")
         target = _number(result["target_price"], "TARGET")
         one_r = _number(result["one_r"], "ONE_R")
-        runway_r = _number(result["runway_r"], "RUNWAY_R") if result.get("runway_r") is not None else None
+        runway_diagnostic_present = result.get("runway_r") is not None
         if entry != _number(current["close"], "CLOSE"):
             raise ValueError("ENTRY_REFERENCE_DIFFERS_FROM_TRIGGER_CLOSE")
         if one_r != abs(entry - stop):
             raise ValueError("ONE_R_DOES_NOT_MATCH_STOP_DISTANCE")
-        if runway_r is not None and runway_r < D(0):
-            raise ValueError("NEGATIVE_RUNWAY_DIAGNOSTIC")
         if side == "LONG" and not (stop < entry < target):
             raise ValueError("LONG_STOP_ENTRY_TARGET_ORDER_INVALID")
         if side == "SHORT" and not (target < entry < stop):
@@ -181,7 +178,7 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             raise ValueError("TARGET_DOES_NOT_MATCH_FIXED_2R_EXIT_REFERENCE")
         checks["structural_stop"] = "PASS"
         checks["runway_diagnostic_only"] = (
-            "AVAILABLE" if runway_r is not None else "UNAVAILABLE_NON_BLOCKING"
+            "RECORDED" if runway_diagnostic_present else "UNAVAILABLE_NON_BLOCKING"
         )
         checks["fixed_2r_exit_target"] = "PASS"
 
