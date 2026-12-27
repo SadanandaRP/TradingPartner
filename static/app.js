@@ -1864,27 +1864,36 @@ function renderHistoricalTradeChart(trade,index){
   stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
   const evidenceNode=$('historical-trade-entry-evidence');if(evidenceNode){const evidence=asObject(trade.entry_decision_evidence);evidenceNode.textContent=Object.keys(evidence).length?JSON.stringify(evidence,null,2):'Original entry evidence was not included in this report.';}
   if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'');
-  if(meta)meta.textContent='The ledger and recorded entry evidence are available, but this report does not contain the candle series required to draw its chart. Run a new historical replay to generate chart data.';
+  const candleError=String(trade.chart_candles_error||'').trim();
+  if(meta)meta.textContent='Historical candle data is unavailable for this trade.'+(candleError?' Reason: '+candleError:' The replay report did not provide a candle series.');
   if(badge)badge.textContent='CANDLE DATA UNAVAILABLE';
   host.innerHTML='<div class="empty-cell">Historical candle data is unavailable for this trade.</div>';
   return;
  }
- const entryTs=Number(trade.entry_timestamp);
- const exitBarStart=Number(trade.exit_bar_start_timestamp);
- const exitTs=Number.isFinite(exitBarStart)?exitBarStart:Number(trade.exit_timestamp)-300;
+ const chartEpoch=value=>{
+  if(value===null||value===undefined||value===''||typeof value==='boolean')return NaN;
+  let stamp=Number(value);
+  if(!Number.isFinite(stamp)||stamp<=0)return NaN;
+  if(stamp>10000000000)stamp/=1000;
+  return Number.isInteger(stamp)?stamp:NaN;
+ };
+ const entryTs=chartEpoch(trade.entry_timestamp);
+ const exitBarStart=trade.exit_bar_start_timestamp==null||trade.exit_bar_start_timestamp===''
+  ?NaN:chartEpoch(trade.exit_bar_start_timestamp);
+ const exitTs=Number.isFinite(exitBarStart)?exitBarStart:chartEpoch(trade.exit_timestamp)-300;
  const entryPrice=Number(trade.entry);
  const exitPrice=Number(trade.exit);
- const points=candles.map((c,i)=>({c,i,ts:Number(c.timestamp),o:Number(c.open),h:Number(c.high),l:Number(c.low),cl:Number(c.close)}))
+ const points=candles.map((c,i)=>({c,i,ts:chartEpoch(c.timestamp),o:Number(c.open),h:Number(c.high),l:Number(c.low),cl:Number(c.close)}))
   .filter(p=>Number.isFinite(p.ts)&&[p.o,p.h,p.l,p.cl].every(Number.isFinite)&&p.h>=Math.max(p.o,p.cl)&&p.l<=Math.min(p.o,p.cl)).sort((a,b)=>a.ts-b.ts);
  if(!points.length){stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;if(badge)badge.textContent='NO VALID CANDLES';if(meta)meta.textContent='The recorded trade outcome and entry evidence remain available below, but no valid OHLC candles were supplied for its chart.';host.innerHTML='<div class="empty-cell">No valid OHLC candles are available for this trade.</div>';return;}
  const nearest=ts=>{if(!Number.isFinite(ts))return -1;let best=-1,distance=Infinity;points.forEach((p,i)=>{const d=Math.abs(p.ts-ts);if(d<distance){distance=d;best=i;}});return distance<=300?best:-1;};
  const entryIndex=nearest(entryTs),exitIndex=nearest(exitTs);
  if(entryIndex<0||exitIndex<entryIndex){stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;if(badge)badge.textContent='TRADE / CANDLE TIME MISMATCH';if(meta)meta.textContent='The recorded entry or exit time cannot be matched to the supplied five-minute candles. The trade ledger and entry evidence remain available; chart playback is withheld to avoid displaying a misleading candle sequence.';host.innerHTML='<div class="empty-cell">Trade timestamps do not align with the supplied historical candles.</div>';return;}
- const tradePoints=points.slice(0,exitIndex+1);
+ const playbackPoints=points.slice(0,exitIndex+1);
  const fullMode=state.historicalTradeChartMode!=='playback';
- const playbackTotal=tradePoints.length;
+ const timeline=fullMode?points:playbackPoints;
+ const playbackTotal=timeline.length;
  state.historicalTradeChartPlaybackTotal=playbackTotal;
- const timeline=tradePoints;
  const visibleCount=fullMode?tradePoints.length:Math.max(1,Math.min(playbackTotal,Number(state.historicalTradeChartVisibleBars)||1));
  if(!fullMode)state.historicalTradeChartVisibleBars=visibleCount;
  const shown=timeline.slice(0,visibleCount),lastShown=shown[shown.length-1];
@@ -1940,7 +1949,7 @@ function renderHistoricalTradeChart(trade,index){
  if(playbackButton)playbackButton.classList.toggle('active',!fullMode);
  const controls=$('historical-trade-playback-controls');if(controls)controls.hidden=fullMode;
  if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'')+' · '+String(trade.exit_reason||'CLOSED').replaceAll('_',' ');
- const progress=fullMode?'FULL TRADE · '+tradePoints.length+'/'+tradePoints.length+' BARS':'PLAYBACK · '+visibleCount+'/'+timeline.length+' BARS';
+ const progress=fullMode?'FULL CHART · '+points.length+' BARS':'PLAYBACK · '+visibleCount+'/'+timeline.length+' BARS';
  if(meta)meta.textContent='Entry '+fmtTime(entryTs)+' @ '+fmt(trade.entry)+' · Exit '+fmtTime(exitTs)+' @ '+fmt(trade.exit)+' · Qty '+trade.qty+' · Realised R '+(num(trade.realised_r)===null?'—':num(trade.realised_r).toFixed(2)+'R')+' · Net P&L '+money(trade.net_pnl)+' · Exit '+String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')+' · '+progress+' · original historical 5-minute candles; recorded trade decisions are not recalculated.';
  const evidenceNode=$('historical-trade-entry-evidence');
  if(evidenceNode){const evidence=asObject(trade.entry_decision_evidence);evidenceNode.textContent=Object.keys(evidence).length?JSON.stringify(evidence,null,2):'Original entry indicator and validation evidence was not included in this report.';}
