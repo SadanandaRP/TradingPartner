@@ -169,3 +169,62 @@ def test_consecutive_loss_halt_resets_at_next_nse_session():
         row["symbol"] == "DDD" and row["reason"] == "THREE_CONSECUTIVE_LOSSES"
         for row in result["rejected_signals"]
     )
+
+
+def test_max_open_positions_rejection_records_occupancy_and_next_bar_releases_slot():
+    stamps = [_epoch(9, 40), _epoch(9, 45), _epoch(9, 50), _epoch(9, 55)]
+    candles = {
+        "AAA": [
+            _candle(stamps[0], 100, 100.1, 99.9, 100),
+            _candle(stamps[1], 100, 100.1, 99.4, 99.5),
+            _candle(stamps[2], 100, 100.1, 99.9, 100),
+            _candle(stamps[3], 100, 100.1, 99.9, 100),
+        ],
+        "BBB": [
+            _candle(stamps[0], 100, 100.1, 99.9, 100),
+            _candle(stamps[1], 100, 100.1, 99.9, 100),
+            _candle(stamps[2], 100, 100.1, 99.9, 100),
+            _candle(stamps[3], 100, 100.1, 99.9, 100),
+        ],
+        "CCC": [
+            _candle(stamps[0], 100, 100.1, 99.9, 100),
+            _candle(stamps[1], 100, 100.1, 99.9, 100),
+            _candle(stamps[2], 100, 100.1, 99.9, 100),
+            _candle(stamps[3], 100, 100.1, 99.9, 100),
+        ],
+    }
+    signals = [
+        {"status": "SIGNAL", "symbol": symbol, "side": "LONG",
+         "timestamp": stamps[0], "entry": "100", "stop": "99.5"}
+        for symbol in ("AAA", "BBB")
+    ]
+    signals.append({
+        "status": "SIGNAL", "symbol": "CCC", "side": "LONG",
+        "timestamp": stamps[1], "entry": "100", "stop": "99.5",
+    })
+
+    result = simulate_trades(
+        candles, signals, starting_equity="100000", risk_pct=".5",
+        max_slots=1, enforce_daily_loss_count=False,
+    )
+
+    rejected = next(
+        row for row in result["rejected_signals"]
+        if row["reason"] == "MAX_OPEN_POSITIONS"
+    )
+    assert rejected["symbol"] == "BBB"
+    assert rejected["open_position_count"] == 1
+    assert rejected["max_open_positions"] == 1
+    assert rejected["open_positions_at_decision"][0]["symbol"] == "AAA"
+    assert rejected["slot_decision_timestamp"] == stamps[1]
+    assert rejected["slot_release_semantics"] == (
+        "EXITS_DURING_THIS_BAR_RELEASE_SLOTS_FOR_NEXT_BAR_OPEN"
+    )
+    assert result["closed_trades"] == 1
+    assert any(trade["symbol"] == "AAA" for trade in result["trades"])
+    assert result["position_capacity_diagnostics"]["max_open_positions_rejection_count"] == 1
+    assert result["position_capacity_diagnostics"]["max_simultaneous_open_positions_observed"] == 1
+    assert not any(
+        row["symbol"] == "CCC" and row["reason"] == "MAX_OPEN_POSITIONS"
+        for row in result["rejected_signals"]
+    )
