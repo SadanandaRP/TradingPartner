@@ -86,7 +86,7 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
         "daily_loss_limit_pct_applied", "mis_leverage_factor", "cash_utilization_cap_pct",
         "margin_budget", "margin_reserved", "margin_utilization_pct",
         "existing_active_stop_risk", "aggregate_active_stop_risk_cap",
-        "exit_reason", "stop_history",
+        "exit_reason", "stop_history", "peak_r", "mfe_r", "mae_r", "one_r",
     )
     result = []
     candle_map = candles_by_symbol or {}
