@@ -25,7 +25,6 @@ def test_replay_uses_only_completed_bars_and_latest_available_session(monkeypatc
         "status": "SIGNAL", "symbol": "TCS", "side": "LONG", "score": "80",
         "trigger_bar_timestamp": kwargs["session_candles"][-1]["timestamp"],
         "entry_reference": "110", "stop_loss": "109", "target_price": "112",
-        "runway_r": "2",
     })
     now = datetime(2026, 12, 7, 9, 42, tzinfo=IST)
     result = audit.replay_symbol("TCS", daily, prior_intraday + current,
