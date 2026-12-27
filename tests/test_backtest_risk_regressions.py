@@ -195,12 +195,14 @@ def test_max_open_positions_rejection_records_occupancy_and_next_bar_releases_sl
     }
     signals = [
         {"status": "SIGNAL", "symbol": symbol, "side": "LONG",
-         "timestamp": stamps[0], "entry": "100", "stop": "99.5"}
+         "timestamp": stamps[0], "entry": "100", "stop": "99.5",
+         "atr14": "0.2", "tick_size": "0.05"}
         for symbol in ("AAA", "BBB")
     ]
     signals.append({
         "status": "SIGNAL", "symbol": "CCC", "side": "LONG",
         "timestamp": stamps[1], "entry": "100", "stop": "99.5",
+        "atr14": "0.2", "tick_size": "0.05",
     })
 
     result = simulate_trades(
