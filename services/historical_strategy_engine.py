@@ -384,7 +384,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 attempt["rejection_stage"]="STOP_RUNWAY"; attempt["rejection_reason"]=level_failure
                 if level_failure and level_failure.startswith("STOP_DISTANCE_"):
                     diagnostics["stop_distance_failures"] += 1
-                elif level_failure in {"MINIMUM_2R_RUNWAY_NOT_AVAILABLE","RUNWAY_OBSTACLE_UNAVAILABLE"}:
+                elif level_failure == "RUNWAY_OBSTACLE_UNAVAILABLE":
                     diagnostics["runway_failures"] += 1
                 else:
                     diagnostics["level_validation_failures"] += 1
