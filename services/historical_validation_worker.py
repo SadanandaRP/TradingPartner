@@ -74,7 +74,7 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
         "symbol", "side", "signal_timestamp", "entry_timestamp", "entry", "entry_reference_price", "entry_execution_slippage_cost",
         "exit_timestamp", "exit_bar_start_timestamp", "exit_bar_end_timestamp",
         "exit", "exit_reference_price", "exit_execution_slippage_cost", "execution_slippage_cost",
-        "qty", "initial_stop", "stop", "target", "gross_pnl", "costs",
+        "qty", "initial_stop", "stop", "gross_pnl", "costs",
         "charge_breakdown", "net_pnl", "realised_r", "estimated_stop_risk",
         "cost_inclusive_r", "cost_inclusive_r_status", "accounting_reconciliation",
         "market_regime", "indicator_validation_status", "decision_validation_status",
@@ -1133,7 +1133,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         )
         _check_research_window()
         _update(stage="TRADE_SIMULATION", progress=86,
-                detail="Simulating next-bar entries, costs, stop/target and EOD exits")
+                detail="Simulating next-bar entries, costs, structural/trailing-stop and EOD exits")
         simulation_kwargs = historical_simulation_kwargs()
         # Let simulate_trades apply its own imported paper-policy slot and
         # daily-loss defaults. Passing a second snapshot of those same limits
