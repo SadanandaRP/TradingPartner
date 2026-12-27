@@ -2236,6 +2236,30 @@ function renderHistorical(payload){
 
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
+ const tradePicker=$('historical-trade-chart-select');
+ if(tradePicker){
+  const options=tradeRows.map((row,rowIndex)=>{
+   const pnl=num(row.net_pnl);
+   const result=pnl===null?'P&L —':(pnl>0?'WIN':pnl<0?'LOSS':'FLAT')+' · '+money(pnl);
+   return '<option value="'+rowIndex+'">#'+(rowIndex+1)+' · '+esc(row.symbol||'UNKNOWN')+' · '+esc(row.side||'—')+' · '+esc(time(row.entry_timestamp))+' · '+esc(result)+'</option>';
+  }).join('');
+  tradePicker.innerHTML=options||'<option value="">No closed trades</option>';
+  tradePicker.disabled=!tradeRows.length;
+  if(!tradePicker.dataset.bound){
+   tradePicker.dataset.bound='1';
+   tradePicker.addEventListener('change',()=>{
+    const selected=Number(tradePicker.value);
+    const currentRows=Array.isArray(state.historicalTradeRows)?state.historicalTradeRows:[];
+    if(!Number.isInteger(selected)||selected<0||selected>=currentRows.length)return;
+    stopHistoricalTradePlayback();
+    state.historicalTradeChartMode='full';
+    state.historicalTradeChartVisibleBars=1;
+    state.selectedHistoricalTradeIndex=selected;
+    renderHistoricalTradeChart(currentRows[selected],selected);
+    if(tradeLedger)tradeLedger.querySelectorAll('[data-historical-trade-row]').forEach(row=>row.classList.toggle('historical-trade-row-selected',Number(row.dataset.historicalTradeRow)===selected));
+   });
+  }
+ }
  const tradeLedgerSummary=$('historical-trade-ledger-summary');
  if(tradeLedgerSummary){
   tradeLedgerSummary.textContent=!haveBacktest
@@ -2304,13 +2328,15 @@ function renderHistorical(payload){
     tradeLedger.querySelectorAll('[data-historical-trade-row]').forEach(row=>row.classList.toggle('historical-trade-row-selected',Number(row.dataset.historicalTradeRow)===selected));
    });
   }
-  const selectedIndex=Number.isInteger(state.selectedHistoricalTradeIndex)&&state.selectedHistoricalTradeIndex<tradeRows.length?state.selectedHistoricalTradeIndex:0;
+  const selectedIndex=Number.isInteger(state.selectedHistoricalTradeIndex)&&state.selectedHistoricalTradeIndex>=0&&state.selectedHistoricalTradeIndex<tradeRows.length?state.selectedHistoricalTradeIndex:0;
   if(tradeRows.length){
    state.selectedHistoricalTradeIndex=selectedIndex;
+   if(tradePicker)tradePicker.value=String(selectedIndex);
    tradeLedger.querySelectorAll('[data-historical-trade-row]').forEach(row=>row.classList.toggle('historical-trade-row-selected',Number(row.dataset.historicalTradeRow)===selectedIndex));
    renderHistoricalTradeChart(tradeRows[selectedIndex],selectedIndex);
   }else{
    state.selectedHistoricalTradeIndex=null;
+   if(tradePicker)tradePicker.value='';
    renderHistoricalTradeChart(null,0);
   }
  }
