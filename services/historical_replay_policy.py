@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from services import paper_risk_config as _paper_policy
 
-HISTORICAL_POLICY_VERSION = "historical-replay-structural-stop-policy-v13"
+HISTORICAL_POLICY_VERSION = "historical-replay-no-2r-runway-policy-v14"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -361,7 +361,6 @@ def historical_policy_snapshot():
         "weekly_loss_limit_pct": str(_paper_policy.WEEKLY_LOSS_LIMIT_PCT),
         "max_peak_drawdown_pct": str(_paper_policy.MAX_PEAK_DRAWDOWN_PCT),
         "max_daily_losses": _paper_policy.MAX_DAILY_LOSSES,
-        "minimum_reward_risk": str(_paper_policy.MINIMUM_REWARD_RISK),
         "minimum_stop_distance_pct": str(_paper_policy.MINIMUM_STOP_DISTANCE_PCT),
         "maximum_stop_distance_pct": str(_paper_policy.MAX_STOP_DISTANCE_PCT),
         "global_active_stop_risk_pct": str(_paper_policy.GLOBAL_ACTIVE_STOP_RISK_PCT),
