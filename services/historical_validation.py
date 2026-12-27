@@ -19,9 +19,8 @@ from services.market_context import (
     liquidity_score_from_average_turnover, adr_score_from_average_range_pct,
 )
 from services.scanner import composite_score
-from services.scan_validation import (
-    validate_candles, evaluate_two_r_outcome, summarize_two_r_outcomes,
-)
+from services.scan_validation import validate_candles
+
 from services.historical_scan_validation import validate_historical_setup_decision
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
 from services.historical_replay_policy import (
@@ -34,7 +33,6 @@ from services.historical_replay_policy import (
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES, COVERAGE_GAP_SAMPLE_LIMIT,
     RELATIVE_STRENGTH_LONG_LOOKBACK,
     RELATIVE_STRENGTH_SHORT_LOOKBACK, PROGRESS_BAR_REPORT_INTERVAL,
-    HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT, OUTCOME_TIME_BUCKET_MINUTES,
     PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE, NSE_REGULAR_SESSION_OPEN_MINUTES,
     NSE_REGULAR_SESSION_CLOSE_MINUTES, EOD_CUTOFF,
     historical_simulation_kwargs,
@@ -436,7 +434,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
             "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
             "candidate_generation_score_floor": int(minimum_score),
-        "fixed_2r_target": "EXIT_REFERENCE_ONLY_NOT_ENTRY_GATE",
             "baseline_score_policy": "75_STRONG_REGIME_82_WEAK_REGIME",
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
@@ -736,7 +733,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # Do not raise this check to the adaptive floor or the 70/75/80/82
             # sensitivity runs would no longer share the same candidate population.
             decision_validation_score = minimum_score
-            # Independently verify the historical entry decision without any runway or obstacle inputs.
+            # Independently verify the historical entry decision.
             independent_decision_validation = validate_historical_setup_decision(
                 result, prefix, minimum_score=decision_validation_score,
                 tick_size=tick, candles_15m=prefix15,
@@ -762,7 +759,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         
                         "entry_reference": str(result.get("entry_reference")),
                         "stop_loss": str(result.get("stop_loss")),
-                        "target_price": str(result.get("target_price")) if result.get("target_price") is not None else None,
                         })
                 continue
             if signal_side in diagnostics["directional_setup_funnel"]:
@@ -776,7 +772,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "tick_size": str(tick),
                 "atr14": (result.get("indicators") or {}).get("atr14"),
                 "timestamp": signal_ts, "entry": result["entry_reference"],
-                "stop": result["stop_loss"], "target": result.get("target_price"),
+                "stop": result["stop_loss"],
                 "score": result.get("score"), "regime_proxy": market_state["regime"],
                 "daily_regime_proxy": context["regime_proxy"],
                 "market_regime": market_state["regime"],
@@ -855,120 +851,6 @@ def regime_breakdown(trades):
     return result
 
 
-def _historical_two_r_outcomes(candles_by_symbol, signals, *, slippage_per_share=str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT)):
-    """Measure +2R-before-initial-stop within the entry session and EOD boundary.
-
-    Entry is the next completed 5m bar open with adverse entry slippage. The
-    execution bar is included because entry occurs at its open. Later sessions
-    are excluded: this is an intraday price-path diagnostic, not an overnight
-    holding study or a take-profit simulation.
-    """
-    from datetime import timezone
-    from services.exchange_calendar import load_nse_holidays, nse_session_schedule
-
-    calendar = load_nse_holidays()
-    if not calendar.get("available"):
-        return {
-            "status": "UNAVAILABLE",
-            "signals_evaluated": 0,
-            "signals_skipped": len(signals or []),
-            "skip_reasons": {"VERIFIED_NSE_CALENDAR_UNAVAILABLE": len(signals or [])},
-            "method": "NEXT_5M_OPEN_WITH_ADVERSE_ENTRY_SLIPPAGE_PRICE_ONLY_SAME_SESSION",
-            "costs_included": False,
-            "warning": "A verified NSE calendar is required to bound intraday price paths to the session close.",
-        }
-    holidays = calendar.get("holidays") or set()
-    special_sessions = calendar.get("special_sessions") or {}
-    slippage = dec(slippage_per_share)
-    outcomes = []
-    skipped = defaultdict(int)
-    for signal in signals:
-        symbol = signal.get("symbol")
-        rows = candles_by_symbol.get(symbol, [])
-        by_stamp = {normalize_epoch_seconds(row["timestamp"]): row for row in rows}
-        try:
-            signal_ts = normalize_epoch_seconds(signal["timestamp"])
-            execution_ts = signal_ts + FIVE_MINUTE_INTERVAL_SECONDS
-            execution_bar = by_stamp.get(execution_ts)
-            if execution_bar is None:
-                skipped["NO_NEXT_BAR_FOR_EXECUTION"] += 1
-                continue
-            session_date = epoch_ist_date(execution_ts)
-            schedule = nse_session_schedule(session_date, holidays, special_sessions)
-            if schedule is None:
-                skipped["UNVERIFIED_OR_NON_SESSION_ENTRY_DATE"] += 1
-                continue
-            side = str(signal.get("side", "")).upper()
-            if side not in {"LONG", "SHORT"}:
-                skipped["INVALID_SIGNAL_OR_CANDLE_DATA"] += 1
-                continue
-            raw_open = dec(execution_bar["open"])
-            entry = raw_open + slippage if side == "LONG" else raw_open - slippage
-            if entry <= 0:
-                skipped["INVALID_SLIPPAGE_ADJUSTED_ENTRY"] += 1
-                continue
-
-            effective_eod_cutoff = (
-                EOD_CUTOFF if schedule.get("kind") == "REGULAR"
-                else schedule["close_time"]
-            )
-            session_rows = []
-            for row in sorted(rows, key=lambda item: normalize_epoch_seconds(item["timestamp"])):
-                stamp = normalize_epoch_seconds(row["timestamp"])
-                if epoch_ist_date(stamp) != session_date or stamp < execution_ts:
-                    continue
-                bar_end = datetime.fromtimestamp(
-                    stamp + FIVE_MINUTE_INTERVAL_SECONDS, timezone.utc
-                ).astimezone(IST)
-                session_rows.append(row)
-                # Include the first bar whose close reaches EOD; the simulator
-                # checks that bar for stop/target touches before squaring off.
-                if bar_end.time().replace(tzinfo=None) >= effective_eod_cutoff:
-                    break
-
-            local = datetime.fromtimestamp(execution_ts, timezone.utc).astimezone(IST)
-            session_open_minutes = schedule["open_time"].hour * 60 + schedule["open_time"].minute
-            session_close_minutes = schedule["close_time"].hour * 60 + schedule["close_time"].minute
-            minute = local.hour * 60 + local.minute - session_open_minutes
-            bucket_start = session_open_minutes + max(0, minute // OUTCOME_TIME_BUCKET_MINUTES) * OUTCOME_TIME_BUCKET_MINUTES
-            bucket_end = min(bucket_start + OUTCOME_TIME_BUCKET_MINUTES, session_close_minutes)
-            bucket = (
-                f"{bucket_start // 60:02d}:{bucket_start % 60:02d}-"
-                f"{bucket_end // 60:02d}:{bucket_end % 60:02d}"
-            )
-            outcome_signal = {
-                "symbol": symbol, "side": side, "entry_price": str(entry),
-                "stop_loss": signal["stop"], "signal_timestamp": signal_ts,
-                "entry_time_bucket": bucket,
-                "market_regime": signal.get("regime_proxy"),
-            }
-            result = evaluate_two_r_outcome(
-                outcome_signal, session_rows,
-                costs_per_share=PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE,
-            )
-            result["execution_timestamp"] = execution_ts
-            result["entry_slippage_per_share"] = str(slippage)
-            result["session_close_time"] = schedule["close_time"].strftime("%H:%M")
-            result["effective_eod_cutoff"] = effective_eod_cutoff.strftime("%H:%M")
-            result["outcome_horizon"] = "ENTRY_SESSION_ONLY_THROUGH_EOD_EXIT_BAR"
-            outcomes.append(result)
-        except (KeyError, TypeError, ValueError, ArithmeticError):
-            skipped["INVALID_SIGNAL_OR_CANDLE_DATA"] += 1
-    summary = summarize_two_r_outcomes(outcomes)
-    summary["signals_evaluated"] = len(outcomes)
-    summary["signals_skipped"] = sum(skipped.values())
-    summary["skip_reasons"] = dict(skipped)
-    summary["method"] = "NEXT_5M_OPEN_WITH_ADVERSE_ENTRY_SLIPPAGE_PRICE_ONLY_SAME_SESSION"
-    summary["costs_included"] = False
-    summary["outcome_horizon"] = "SAME_NSE_SESSION_ONLY_THROUGH_EOD_EXIT_BAR"
-    summary["warning"] = (
-        "This measures whether price reached +2R before the initial stop within "
-        "the entry session; it excludes later sessions, brokerage, taxes, exit "
-        "slippage and portfolio constraints. It is not a net win rate, take-profit "
-        "execution, or profitability estimate."
-    )
-    return summary
-
 def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
                           progress_callback=None, replay_at_70=None, entry_windows=None):
     """Compare 70/75/80/82 thresholds from one score-70 point-in-time replay.
@@ -1016,9 +898,6 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             "max_drawdown_pct": backtest.get("max_drawdown_pct") if backtest.get("closed_trades", 0) else None,
             "average_net_r": str(sum(net_r_values, Decimal(0)) / Decimal(len(net_r_values))) if net_r_values else None,
             "expectancy_net_per_trade": backtest.get("expectancy_net_per_trade") if closed_rows else None,
-            "two_r_before_initial_stop": _historical_two_r_outcomes(
-                candles_by_symbol, selected,
-                slippage_per_share=historical_simulation_kwargs().get("slippage_per_share", str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT))),
         }
         if progress_callback:
             progress_callback({
