@@ -752,23 +752,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
-                # Historical ADR boundary overrides consume the full session
-                # high-low range. Normalize only historical diagnostic evidence;
-                # never modify the shared strategy engine or its calculations.
-                for window_record in stage_diagnostics.get("window_records") or []:
-                    for attempt_record in window_record.get("attempts") or []:
-                        risk_inputs = attempt_record.get("risk_inputs")
-                        if not isinstance(risk_inputs, dict) or risk_inputs.get("adr_boundary_price") is None:
-                            continue
-                        risk_inputs.setdefault(
-                            "original_strategy_engine_adr_consumption_label",
-                            risk_inputs.get("adr_consumption_basis"),
-                        )
-                        risk_inputs["adr_consumption_basis"] = "FULL_SESSION_HIGH_LOW_RANGE"
-                        risk_inputs["adr_consumption_measure"] = "FULL_SESSION_HIGH_LOW_RANGE"
-                        risk_inputs["adr_boundary_basis"] = (
-                            "SESSION_LOW_PLUS_0_85_ADR_FOR_LONG_SESSION_HIGH_MINUS_0_85_ADR_FOR_SHORT"
-                        )
                 _accumulate_directional_setup_funnel(
                     diagnostics["directional_setup_funnel"], stage_diagnostics,
                     minimum_score_required,
