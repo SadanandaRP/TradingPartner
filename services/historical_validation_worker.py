@@ -1242,10 +1242,21 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 ),
             })
             backtest["risk_adjusted_metrics"] = risk_adjusted
-        regime = regime_breakdown(backtest.get("trades", []))
-        per_symbol_performance = _aggregate_trades_by_symbol(
-            backtest.get("trades", []), symbols
-        )
+        optional_stage_errors = {}
+        try:
+            regime = regime_breakdown(backtest.get("trades", []))
+        except Exception as regime_exc:
+            error = f"{type(regime_exc).__name__}: {str(regime_exc)[:240]}"
+            optional_stage_errors["regime_breakdown"] = error
+            regime = {"status": "ERROR", "error": error}
+        try:
+            per_symbol_performance = _aggregate_trades_by_symbol(
+                backtest.get("trades", []), symbols
+            )
+        except Exception as symbol_summary_exc:
+            error = f"{type(symbol_summary_exc).__name__}: {str(symbol_summary_exc)[:240]}"
+            optional_stage_errors["per_symbol_performance"] = error
+            per_symbol_performance = []
         backtest["per_symbol_performance"] = per_symbol_performance
         # Publish the primary replay immediately. Optional diagnostics must not
         # hide valid baseline trades/P&L if a sensitivity scenario fails.
@@ -1370,7 +1381,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     sensitivity_symbols_completed=info.get("symbols_completed", 0),
                     sensitivity_symbols_total=info.get("symbols_total", len(symbols)))
 
-        optional_stage_errors = {}
         try:
             sensitivity = parameter_sensitivity(
                 evaluation_candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
