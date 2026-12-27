@@ -516,8 +516,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 symbol_eval["prefilter_rejections"][reason] = (
                     symbol_eval["prefilter_rejections"].get(reason, 0) + 1
                 )
-        session_high = None
-        session_low = None
         for i, candle in enumerate(rows):
             trigger = candle
             prefix.append(candle)
@@ -530,20 +528,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if session_date != active_session:
                 active_session = session_date
                 session_rows = []
-                session_high = None
-                session_low = None
                 session_context.setdefault(session_date, None)
             session_rows.append(candle)
-            # Snapshot session extremes before incorporating the trigger bar.
-            # The full current-session range is still used for day_range below,
-            # but the trigger candle's own wick must not become a forward
-            # resistance/support obstacle for its own entry decision.
-            prior_session_high = session_high
-            prior_session_low = session_low
-            candle_high = dec(candle["high"])
-            candle_low = dec(candle["low"])
-            session_high = candle_high if session_high is None else max(session_high, candle_high)
-            session_low = candle_low if session_low is None else min(session_low, candle_low)
             if len(prefix) >= FIVE_MINUTE_BARS_PER_15M:
                 completed_15m = aggregate_15m(prefix[-FIVE_MINUTE_BARS_PER_15M:])
                 if completed_15m:
@@ -631,12 +617,11 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 avg_turnover = sum((dec(x["close"]) * dec(x["volume"])
                                     for x in prior_daily[-TURNOVER_LOOKBACK_SESSIONS:]), Decimal(0)) / Decimal(TURNOVER_LOOKBACK_SESSIONS)
                 prior_close = dec(prior_daily[-1]["close"])
-                day_open = dec(session_rows[0]["open"])
                 gap_pct = abs(day_open - prior_close) / prior_close * 100 if prior_close > 0 else Decimal(100)
                 context = {
                     "relative_strength": (rs20 + rs5) / Decimal(2),
                     "adr_pct": adr_pct, "average_turnover": avg_turnover,
-                    "gap_pct": gap_pct, "day_open": day_open,
+                    "gap_pct": gap_pct,
                     "regime_proxy": regime_proxy,
                 }
                 session_context[session_date] = context
@@ -646,7 +631,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if len(prefix15) < MINIMUM_15M_CONTEXT_BARS:
                 reject_evaluation_bar("15M_CONTEXT_WARMUP")
                 continue
-            day_range = session_high - session_low
             # Price, turnover, ADR and opening gap remain point-in-time context.
             # The live scanner does not apply these four historical-only hard gates;
             # candidate ranking is reconstructed separately.
@@ -688,7 +672,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 symbol_eval["setup_evaluations"] += 1
             result = evaluate_setup(
                 symbol, prefix, prefix15, tick_size=tick,
-                day_range=day_range, day_open=context["day_open"],
                 relative_strength=context["relative_strength"], liquidity=liquidity,
                 spread_pct=str(spread) if spread is not None else None, minimum_score=minimum_score,
                 session_candles=session_rows, time_of_day_rvol=tod_rvol,
@@ -750,7 +733,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # Do not raise this check to the adaptive floor or the 70/75/80/82
             # sensitivity runs would no longer share the same candidate population.
             decision_validation_score = minimum_score
-            # Independently verify the historical entry decision without obstacle context.
+            # Independently verify the historical entry decision without any runway or obstacle inputs.
             independent_decision_validation = validate_historical_setup_decision(
                 result, prefix, minimum_score=decision_validation_score,
                 tick_size=tick, candles_15m=prefix15,
