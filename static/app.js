@@ -1081,11 +1081,9 @@ function renderScanResult(r){
    else if(Number(d.directional_trigger_bars)>0&&Number(d.valid_triggers)===0)explanation='Directional candles failed trigger confirmation: prior-bar break, candle body/close location, or VWAP-distance check.';
    else if(Number(d.valid_triggers)>0&&Number(d.score_passes)===0)explanation='A trigger formed, but its composite quality score was below the minimum.';
    else if(Number(d.score_passes)>0&&Number(d.runway_passes)===0){
-    const stopFails=Number(d.stop_distance_failures||0),runwayFails=Number(d.runway_failures||0);
-    if(stopFails>0&&runwayFails>0)explanation='Quality passed, but both stop-distance ('+stopFails+') and minimum 2R runway ('+runwayFails+') checks failed.';
-    else if(stopFails>0)explanation='Quality passed, but stop distance was outside the permitted range ('+stopFails+' setup checks failed).';
-    else if(runwayFails>0)explanation='Quality passed, but available price runway was below the required 2R ('+runwayFails+' setup checks failed).';
-    else explanation='Quality passed, but stop/runway validation did not complete successfully.';
+    const stopFails=Number(d.stop_distance_failures||0);
+    if(stopFails>0)explanation='Quality passed, but structural stop distance was outside the permitted range ('+stopFails+' setup checks failed).';
+    else explanation='Quality passed, but structural stop validation did not complete successfully.';
    }
    setup=' · '+(d.windows_tested||0)+' windows / '+(d.pullbacks_in_range||0)+' pullbacks / '+(d.valid_triggers||0)+' valid triggers';
   }
@@ -2185,13 +2183,12 @@ function renderHistorical(payload){
    directionalRow('All trigger confirmations passed','window attempts','trigger_confirmation_passes');
    directionalRow('Adaptive strategy score passed (75 / 82)','window attempts','score_passes');
    directionalRow('Valid structural stop passed','window attempts','stop_valid_passes');
-   directionalRow('Minimum 2R runway passed','window attempts','runway_passes');
+   directionalRow('Structural stop valid · runway diagnostic only','window attempts','runway_passes');
    section('2A · DEDUPLICATED OPPORTUNITIES — ONE PER SYMBOL / SESSION / TRIGGER / DIRECTION');
    directionalRow('Unique directional trigger opportunities','unique opportunities','unique_trigger_opportunities');
    directionalRow('Unique opportunities passing adaptive score','unique opportunities','unique_score_passes');
    directionalRow('Unique opportunities passing structural stop','unique opportunities','unique_stop_valid_passes');
-   directionalRow('Unique opportunities passing 2R runway','unique opportunities','unique_runway_passes');
-   directionalRow('Unique opportunities rejected only by 2R runway','unique opportunities','unique_2r_rejected_opportunities');
+   directionalRow('Unique opportunities with valid structural stops','unique opportunities','unique_stop_valid_passes');
   }else{
    rows.push('<tr><td colspan="5" class="empty-cell">Directional attempt counts are not present in this report version. Re-run the replay after updating the app to populate LONG and SHORT counts; no aggregate counts are split or estimated.</td></tr>');
   }
@@ -2216,7 +2213,7 @@ function renderHistorical(payload){
   }
   funnel.innerHTML=rows.length?rows.join(''):'<tr><td colspan="5" class="empty-cell">No strategy evaluation funnel data was included in this report.</td></tr>';
  }
- const runwaySamples=Array.isArray(candidateFunnel.runway_failure_samples)?candidateFunnel.runway_failure_samples:[];
+ const runwaySamples=Array.isArray(candidateFunnel.runway_diagnostic_samples)?candidateFunnel.runway_diagnostic_samples:[];
  const groupRunwayAttempts=(samples)=>{
   const groups=new Map();
   samples.forEach(sample=>{
@@ -2237,8 +2234,8 @@ function renderHistorical(payload){
   return Array.from(groups.values());
  };
  const runwayGroups=groupRunwayAttempts(runwaySamples);
- const runwayEvidence=$('historical-runway-failure-samples');
- const runwaySummary=$('historical-runway-failure-summary');
+ const runwayEvidence=$('historical-runway-diagnostic-samples');
+ const runwaySummary=$('historical-runway-diagnostic-summary');
  if(runwayEvidence)runwayEvidence.value=runwayGroups.length
   ?JSON.stringify({
    grouping_key:'symbol + session_date + trigger_timestamp + side',
@@ -2247,10 +2244,10 @@ function renderHistorical(payload){
    duplicate_attempts_within_groups:runwaySamples.length-runwayGroups.length,
    groups:runwayGroups
   },null,2)
-  :'No qualifying 2R runway rejection samples were captured in this replay. This is not proof that no runway gate failed; check funnel counts and report version.';
+  :'No runway diagnostic samples were captured in this replay.';
  if(runwaySummary)runwaySummary.textContent=runwaySamples.length
-  ?runwaySamples.length+' raw rejected setup-window attempts grouped into '+runwayGroups.length+' distinct symbol/time/side events ('+(runwaySamples.length-runwayGroups.length)+' additional attempts in those groups). Each group preserves every window, score and rejection detail. Ctrl+A then Ctrl+C to copy.'
-  :'0 qualifying samples captured · only MINIMUM_2R_RUNWAY_NOT_AVAILABLE and RUNWAY_OBSTACLE_UNAVAILABLE attempts are included.';
+  ?runwaySamples.length+' raw score-qualified setup-window attempts grouped into '+runwayGroups.length+' distinct symbol/time/side events ('+(runwaySamples.length-runwayGroups.length)+' additional attempts in those groups). Runway is measured for analysis only; no 2R entry rejection is applied. Ctrl+A then Ctrl+C to copy.'
+  :'0 runway diagnostic samples captured.';
  const runwayValidationSamples=Array.isArray(candidateFunnel.runway_validation_samples)?candidateFunnel.runway_validation_samples:[];
  const runwayValidationGroups=groupRunwayAttempts(runwayValidationSamples);
  const runwayValidationEvidence=$('historical-runway-validation-samples');
@@ -2263,10 +2260,10 @@ function renderHistorical(payload){
    duplicate_attempts_within_groups:runwayValidationSamples.length-runwayValidationGroups.length,
    groups:runwayValidationGroups
   },null,2)
-  :'No score-qualified attempts with recorded risk inputs were captured in this replay. Confirm this report was generated by the updated app.';
+  :'No score-qualified attempts with recorded risk inputs were captured in this replay.';
  if(runwayValidationSummary)runwayValidationSummary.textContent=runwayValidationSamples.length
   ?runwayValidationSamples.length+' raw validation attempts grouped into '+runwayValidationGroups.length+' distinct symbol/time/side events ('+(runwayValidationSamples.length-runwayValidationGroups.length)+' additional attempts in those groups). Every setup-window attempt and its pass/fail evidence is retained. Ctrl+A then Ctrl+C to copy.'
-  :'0 validation-input samples captured · score-qualified attempts must reach the structural stop / runway diagnostic.';
+  :'0 validation-input samples captured · score-qualified attempts are measured after structural-stop validation; runway is not an entry gate.';
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
  const tradeLedgerSummary=$('historical-trade-ledger-summary');
