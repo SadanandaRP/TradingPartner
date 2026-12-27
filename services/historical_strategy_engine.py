@@ -2,7 +2,16 @@
 from __future__ import annotations
 from decimal import ROUND_FLOOR, ROUND_CEILING, InvalidOperation
 from services.strategy_engine import *
-from services.strategy_engine import _setup_input_diagnostics
+from services.strategy_engine import _setup_input_diagnostics as _shared_setup_input_diagnostics
+
+
+def _historical_setup_input_diagnostics(*args, **kwargs):
+    """Reuse shared candle evidence without inheriting the removed 2R runway field."""
+    result = _shared_setup_input_diagnostics(*args, **kwargs)
+    thresholds = result.get("thresholds")
+    if isinstance(thresholds, dict):
+        thresholds.pop("minimum_runway_r", None)
+    return result
 
 def build_structural_stop(side, entry, pullback, atr14, tick):
     """Construct and validate the historical structural stop."""
@@ -32,7 +41,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                    require_indicator_snapshot=False,
 ):
     if len(candles_5m)<40 or len(candles_15m)<30:
-        diagnostic = _setup_input_diagnostics(
+        diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_candles,
             failed_stage="HISTORICAL_INPUT",
             reason="INSUFFICIENT_HISTORICAL_BARS", minimum_score=minimum_score,
@@ -64,7 +73,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         )
     )
     if require_indicator_snapshot and not snapshot_matches:
-        diagnostic = _setup_input_diagnostics(
+        diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_candles,
             failed_stage="INDICATOR_SNAPSHOT",
             reason="ROLLING_INDICATOR_SNAPSHOT_NOT_SYNCED",
@@ -96,7 +105,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
     # EMA20 and per-bar RVOL are readiness prerequisites, not directional
     # entry filters. Every scanner candidate must have all five published values.
     if None in (e20_value,a14_value,vw_value,rv_value,adx_value):
-        diagnostic = _setup_input_diagnostics(
+        diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="INDICATOR_VALIDATION", reason="INDICATOR_WARMUP",
             minimum_score=minimum_score,
@@ -104,7 +113,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP",
                 "setup_diagnostics":diagnostic}
     if adx_value<D(18):
-        diagnostic = _setup_input_diagnostics(
+        diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="TREND_STRENGTH", reason="ADX_BELOW_18",
             minimum_score=minimum_score,
@@ -114,7 +123,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
     tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv_value
     indicator_values["time_of_day_rvol"] = str(tod_rvol) if tod_rvol is not None else None
     if tod_rvol is None or tod_rvol<=0:
-        diagnostic = _setup_input_diagnostics(
+        diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="RELATIVE_VOLUME", reason="TIME_OF_DAY_RVOL_UNAVAILABLE",
             minimum_score=minimum_score,
@@ -122,7 +131,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"TIME_OF_DAY_RVOL_UNAVAILABLE",
                 "setup_diagnostics":diagnostic}
     if not session_rows:
-        diagnostic = _setup_input_diagnostics(
+        diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_CANDLES", reason="NO_CURRENT_SESSION_CANDLES",
             minimum_score=minimum_score,
@@ -133,7 +142,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         session_dates={epoch_ist_date(x["timestamp"]) for x in session_rows}
         stamps=[normalize_epoch_seconds(x["timestamp"]) for x in session_rows]
     except (KeyError,ValueError,TypeError,OverflowError):
-        diagnostic = _setup_input_diagnostics(
+        diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_CANDLES", reason="INVALID_SESSION_CANDLE_TIMESTAMP",
             minimum_score=minimum_score,
@@ -141,7 +150,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         return {"symbol":symbol,"status":"REJECTED","reason":"INVALID_SESSION_CANDLE_TIMESTAMP",
                 "setup_diagnostics":diagnostic}
     if len(session_dates)!=1:
-        diagnostic = _setup_input_diagnostics(
+        diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_CANDLES", reason="CROSS_SESSION_SETUP_WINDOW",
             minimum_score=minimum_score,
@@ -149,7 +158,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         return {"symbol":symbol,"status":"REJECTED","reason":"CROSS_SESSION_SETUP_WINDOW",
                 "setup_diagnostics":diagnostic}
     if stamps!=sorted(stamps) or len(set(stamps))!=len(stamps):
-        diagnostic = _setup_input_diagnostics(
+        diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_CANDLES", reason="OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES",
             minimum_score=minimum_score,
@@ -157,7 +166,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         return {"symbol":symbol,"status":"REJECTED","reason":"OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES",
                 "setup_diagnostics":diagnostic}
     if len(session_rows)<5:
-        diagnostic = _setup_input_diagnostics(
+        diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_SETUP", reason="INSUFFICIENT_SAME_SESSION_SETUP_BARS",
             minimum_score=minimum_score,
@@ -166,7 +175,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 "setup_diagnostics":diagnostic}
     c=session_rows[-1];prev=session_rows[-2]
     diagnostics = {
-        **_setup_input_diagnostics(
+        **_historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             minimum_score=minimum_score,
         ),
