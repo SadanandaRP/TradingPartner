@@ -77,7 +77,7 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
         "qty", "initial_stop", "stop", "gross_pnl", "costs",
         "charge_breakdown", "net_pnl", "realised_r", "estimated_stop_risk",
         "cost_inclusive_r", "cost_inclusive_r_status", "accounting_reconciliation",
-        "market_regime", "indicator_validation_status", "decision_validation_status",
+        "market_regime", "regime_proxy", "daily_regime_proxy", "indicator_validation_status", "decision_validation_status",
         "entry_decision_evidence", "simultaneous_signal_rank", "candidate_composite_score", "tod_rvol",
         "minimum_score_required", "breadth_pct", "india_vix",
         "risk_per_trade_pct_applied", "risk_budget", "risk_budget_utilization_pct",
@@ -105,7 +105,7 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
             )
             entry_index = next(
                 (index for index, candle in enumerate(ordered)
-                 if int(candle["timestamp"]) >= entry_ts), 0
+                 if int(candle["timestamp"]) >= entry_ts), None
             )
             # Exit timestamps identify the completed bar end, whereas
             # chart candle timestamps identify bar starts. Select the bar
@@ -113,8 +113,12 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
             exit_index = next(
                 (index for index, candle in enumerate(ordered)
                  if int(candle["timestamp"]) + FIVE_MINUTE_INTERVAL_SECONDS >= exit_ts),
-                len(ordered) - 1,
+                None,
             )
+            # Never silently substitute the first/last candle when a trade
+            # timestamp falls outside the supplied source series.
+            if entry_index is None or exit_index is None or exit_index < entry_index:
+                raise ValueError("trade timestamps do not align with supplied 5m candles")
             start = max(0, entry_index - 8)
             end = min(len(ordered), exit_index + 7)
             row["chart_candles"] = [
