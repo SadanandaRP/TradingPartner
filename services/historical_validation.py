@@ -11,8 +11,9 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from services.strategy_engine import (
-    evaluate_setup, aggregate_15m, confirmed_intraday_structure, dec,
+    aggregate_15m, confirmed_intraday_structure, dec,
 )
+from services.historical_strategy_engine import evaluate_setup
 from services.market_context import (
     relative_strength_score, time_of_day_relative_volume_diagnostic,
     liquidity_score_from_average_turnover, adr_score_from_average_range_pct,
@@ -20,8 +21,8 @@ from services.market_context import (
 from services.scanner import composite_score
 from services.scan_validation import (
     validate_candles, evaluate_two_r_outcome, summarize_two_r_outcomes,
-    validate_setup_decision,
 )
+from services.historical_scan_validation import validate_historical_setup_decision
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, WEAK_REGIME_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
@@ -273,7 +274,7 @@ def _empty_directional_setup_funnel():
         "unique_body_passes", "unique_close_location_passes",
         "unique_vwap_distance_passes", "unique_trigger_confirmation_passes",
         "unique_score_passes", "unique_stop_valid_passes",
-        "unique_runway_passes", "unique_2r_rejected_opportunities",
+        "unique_runway_passes",
     )
     return {side: {field: 0 for field in fields} for side in ("LONG", "SHORT")}
 
@@ -331,8 +332,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 "pullback": False, "direction": False, "break": False,
                 "body": False, "close": False, "vwap": False,
                 "trigger": False, "score": False, "stop_valid": False,
-                "runway": False, "score_attempts": 0,
-                "score_attempts_all_2r_rejected": True,
+                "runway": False,
             })
             state["pullback"] |= attempt.get("pullback_in_25_60_band") is True
             state["direction"] |= attempt.get("trigger_candle_direction_match") is True
@@ -343,15 +343,9 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             state["trigger"] |= trigger.get("passed") is True
             if score_passed:
                 state["score"] = True
-                state["score_attempts"] += 1
                 if attempt.get("risk_result"):
                     state["runway"] = True
                     state["stop_valid"] = True
-                    state["score_attempts_all_2r_rejected"] = False
-                elif rejection_reason == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE":
-                    state["stop_valid"] = True
-                else:
-                    state["score_attempts_all_2r_rejected"] = False
 
     unique_field_map = {
         "pullback": "unique_pullback_passes",
@@ -371,14 +365,11 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
         for state_key, field in unique_field_map.items():
             if state[state_key]:
                 counts[field] += 1
-        if (state["score_attempts"] > 0
-                and state["score_attempts_all_2r_rejected"]):
-            counts["unique_2r_rejected_opportunities"] += 1
 
 
-def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_size,
+def _capture_runway_diagnostic_samples(symbol, trigger, setup_diagnostics, tick_size,
                                     spread_pct, day_open, adr_abs, session_rows,
-                                    limit=10, failure_only=True,
+                                    limit=10, failure_only=False,
                                     baseline_minimum_score=None):
     """Capture exact point-in-time runway inputs and distinguish research from baseline eligibility."""
     from decimal import ROUND_FLOOR, ROUND_CEILING
@@ -540,7 +531,7 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                     "spread_policy": "UNKNOWN_SPREAD_ONE_TICK_BUFFER" if spread_pct is None else "OBSERVED_SPREAD_OR_ONE_TICK_BUFFER",
                     "execution_buffer": str(buffer), "available_runway": str(available),
                     "available_runway_r": str(available / one_r),
-                    "validation_outcome": "PASSED_2R_RUNWAY" if actual_levels else ("REJECTED" if reason else "REACHED_VALIDATION_NO_RESULT_RECORDED"),
+                    "validation_outcome": "STRUCTURAL_STOP_VALID_RUNWAY_DIAGNOSTIC_ONLY" if actual_levels else ("REJECTED" if reason else "REACHED_VALIDATION_NO_RESULT_RECORDED"),
                     "exact_rejection_reason": reason or None,
                     "risk_result": dict(actual_levels),
                     "risk_inputs": dict(inputs),
@@ -555,7 +546,7 @@ def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_siz
                         dict(window["trigger_candle"])
                         if isinstance(window.get("trigger_candle"), dict) else None
                     ),
-                    "calculation_note": "Stop/1R and available runway are reconstructed from the recorded attempt inputs for diagnosis; no strategy threshold or decision is changed.",
+                    "calculation_note": "Structural stop and available runway are reconstructed for diagnostics only; runway does not reject historical candidates.",
                 })
             except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
                 continue
@@ -597,7 +588,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "independent_validation_failures": {},
                    "market_regime_block_reasons": {},
                    "independent_validation_failure_samples": [],
-                   "runway_failure_samples": [],
+                   "runway_diagnostic_samples": [],
                    "runway_validation_samples": [],
                    "independent_indicator_failures": {},
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
@@ -678,9 +669,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             diagnostics["independent_validation_failure_samples"].extend(
                 (diag.get("independent_validation_failure_samples") or [])[:remaining_samples]
             )
-            remaining_runway_samples = max(0, 10 - len(diagnostics["runway_failure_samples"]))
-            diagnostics["runway_failure_samples"].extend(
-                (diag.get("runway_failure_samples") or [])[:remaining_runway_samples]
+            remaining_runway_samples = max(0, 10 - len(diagnostics["runway_diagnostic_samples"]))
+            diagnostics["runway_diagnostic_samples"].extend(
+                (diag.get("runway_diagnostic_samples") or [])[:remaining_runway_samples]
             )
             remaining_validation_samples = max(0, 10 - len(diagnostics["runway_validation_samples"]))
             diagnostics["runway_validation_samples"].extend(
@@ -711,12 +702,15 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
             "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
             "candidate_generation_score_floor": int(minimum_score),
+        "runway_entry_gate": "DISABLED_HISTORICAL_RESEARCH_ONLY",
+        "runway_measurement": "DIAGNOSTIC_ONLY",
+        "fixed_2r_target": "EXIT_REFERENCE_ONLY_NOT_ENTRY_GATE",
             "baseline_score_policy": "75_STRONG_REGIME_82_WEAK_REGIME",
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
             "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
             "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
-            "runway_failure_samples": diagnostics["runway_failure_samples"][:10],
+            "runway_diagnostic_samples": diagnostics["runway_diagnostic_samples"][:10],
             "runway_validation_samples": diagnostics["runway_validation_samples"][:10],
             "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
             "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
@@ -1078,19 +1072,19 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     diagnostics["directional_setup_funnel"], stage_diagnostics,
                     minimum_score_required,
                 )
-                if len(diagnostics["runway_failure_samples"]) < 10:
-                    diagnostics["runway_failure_samples"].extend(
-                        _capture_runway_failure_samples(
+                if len(diagnostics["runway_diagnostic_samples"]) < 10:
+                    diagnostics["runway_diagnostic_samples"].extend(
+                        _capture_runway_diagnostic_samples(
                             symbol, trigger, stage_diagnostics, tick,
                             str(spread) if spread is not None else None,
                             context.get("day_open"), context.get("adr_abs"), session_rows,
-                            limit=10 - len(diagnostics["runway_failure_samples"]),
+                            limit=10 - len(diagnostics["runway_diagnostic_samples"]),
                             baseline_minimum_score=minimum_score_required,
                         )
                     )
                 if len(diagnostics["runway_validation_samples"]) < 10:
                     diagnostics["runway_validation_samples"].extend(
-                        _capture_runway_failure_samples(
+                        _capture_runway_diagnostic_samples(
                             symbol, trigger, stage_diagnostics, tick,
                             str(spread) if spread is not None else None,
                             context.get("day_open"), context.get("adr_abs"), session_rows,
@@ -1169,7 +1163,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 )
             except (TypeError, ValueError, ArithmeticError):
                 obstacle_inputs_valid = False
-            independent_decision_validation = validate_setup_decision(
+            independent_decision_validation = validate_historical_setup_decision(
                 result,
                 prefix,
                 minimum_score=decision_validation_score,
@@ -1293,7 +1287,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
         "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
         "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
-        "runway_failure_samples": diagnostics["runway_failure_samples"][:10],
+        "runway_diagnostic_samples": diagnostics["runway_diagnostic_samples"][:10],
         "runway_validation_samples": diagnostics["runway_validation_samples"][:10],
         "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
         "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
