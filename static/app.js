@@ -2213,57 +2213,7 @@ function renderHistorical(payload){
   }
   funnel.innerHTML=rows.length?rows.join(''):'<tr><td colspan="5" class="empty-cell">No strategy evaluation funnel data was included in this report.</td></tr>';
  }
- const runwaySamples=Array.isArray(candidateFunnel.runway_diagnostic_samples)?candidateFunnel.runway_diagnostic_samples:[];
- const groupRunwayAttempts=(samples)=>{
-  const groups=new Map();
-  samples.forEach(sample=>{
-   const key=[sample.symbol,sample.session_date,sample.trigger_timestamp,sample.side].join('|');
-   if(!groups.has(key))groups.set(key,{
-    symbol:sample.symbol,session_date:sample.session_date,
-    trigger_timestamp:sample.trigger_timestamp,side:sample.side,
-    distinct_setup_window_count:0,attempt_count:0,attempts:[]
-   });
-   const group=groups.get(key);
-   group.attempt_count++;
-   group.attempts.push(sample);
-   group.distinct_setup_window_count=new Set(group.attempts.map(item=>[
-    item.setup_window?.impulse_bars,item.setup_window?.pullback_bars,
-    item.setup_window?.retracement
-   ].join('|'))).size;
-  });
-  return Array.from(groups.values());
- };
- const runwayGroups=groupRunwayAttempts(runwaySamples);
- const runwayEvidence=$('historical-runway-diagnostic-samples');
- const runwaySummary=$('historical-runway-diagnostic-summary');
- if(runwayEvidence)runwayEvidence.value=runwayGroups.length
-  ?JSON.stringify({
-   grouping_key:'symbol + session_date + trigger_timestamp + side',
-   unique_setup_groups:runwayGroups.length,
-   raw_attempt_records:runwaySamples.length,
-   duplicate_attempts_within_groups:runwaySamples.length-runwayGroups.length,
-   groups:runwayGroups
-  },null,2)
-  :'No runway diagnostic samples were captured in this replay.';
- if(runwaySummary)runwaySummary.textContent=runwaySamples.length
-  ?runwaySamples.length+' raw score-qualified setup-window attempts grouped into '+runwayGroups.length+' distinct symbol/time/side events ('+(runwaySamples.length-runwayGroups.length)+' additional attempts in those groups). Runway is measured for analysis only; no 2R entry rejection is applied. Ctrl+A then Ctrl+C to copy.'
-  :'0 runway diagnostic samples captured.';
- const runwayValidationSamples=Array.isArray(candidateFunnel.runway_validation_samples)?candidateFunnel.runway_validation_samples:[];
- const runwayValidationGroups=groupRunwayAttempts(runwayValidationSamples);
- const runwayValidationEvidence=$('historical-runway-validation-samples');
- const runwayValidationSummary=$('historical-runway-validation-summary');
- if(runwayValidationEvidence)runwayValidationEvidence.value=runwayValidationGroups.length
-  ?JSON.stringify({
-   grouping_key:'symbol + session_date + trigger_timestamp + side',
-   unique_setup_groups:runwayValidationGroups.length,
-   raw_attempt_records:runwayValidationSamples.length,
-   duplicate_attempts_within_groups:runwayValidationSamples.length-runwayValidationGroups.length,
-   groups:runwayValidationGroups
-  },null,2)
-  :'No score-qualified attempts with recorded risk inputs were captured in this replay.';
- if(runwayValidationSummary)runwayValidationSummary.textContent=runwayValidationSamples.length
-  ?runwayValidationSamples.length+' raw validation attempts grouped into '+runwayValidationGroups.length+' distinct symbol/time/side events ('+(runwayValidationSamples.length-runwayValidationGroups.length)+' additional attempts in those groups). Every setup-window attempt and its pass/fail evidence is retained. Ctrl+A then Ctrl+C to copy.'
-  :'0 validation-input samples captured · score-qualified attempts are measured after structural-stop validation; runway is not an entry gate.';
+
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
  const tradeLedgerSummary=$('historical-trade-ledger-summary');
