@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from services import paper_risk_config as _paper_policy
 
-HISTORICAL_POLICY_VERSION = "historical-replay-no-2r-entry-gate-v12"
+HISTORICAL_POLICY_VERSION = "historical-replay-structural-stop-policy-v13"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -192,8 +192,6 @@ def historical_policy_snapshot():
     """JSON-safe record of all policy and approximation values used by replay."""
     return {
         "version": HISTORICAL_POLICY_VERSION,
-        "runway_entry_gate": "DISABLED_HISTORICAL_RESEARCH_ONLY",
-        "runway_measurement": "DIAGNOSTIC_ONLY",
         "fixed_2r_target": "EXIT_REFERENCE_ONLY_NOT_ENTRY_GATE",
         "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
         "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
