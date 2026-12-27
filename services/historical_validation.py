@@ -263,7 +263,7 @@ def _empty_directional_setup_funnel():
         "trigger_direction_passes", "previous_bar_break_passes",
         "body_passes", "close_location_passes", "vwap_distance_passes",
         "trigger_confirmation_passes", "score_passes",
-        "stop_valid_passes", "runway_passes",
+        "stop_valid_passes",
         "indicator_validation_passes", "decision_validation_passes",
         "validated_signals", "indicator_validation_failures",
         "decision_validation_failures",
@@ -274,7 +274,6 @@ def _empty_directional_setup_funnel():
         "unique_body_passes", "unique_close_location_passes",
         "unique_vwap_distance_passes", "unique_trigger_confirmation_passes",
         "unique_score_passes", "unique_stop_valid_passes",
-        "unique_runway_passes",
     )
     return {side: {field: 0 for field in fields} for side in ("LONG", "SHORT")}
 
@@ -285,8 +284,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
     The replay calls this once per symbol/trigger bar. Multiple impulse/pullback
     windows can therefore contribute to the legacy attempt counters, but each
     direction contributes at most one unique opportunity for that trigger bar.
-    Structural-stop validity and optional runway diagnostic availability are
-    counted separately; runway diagnostics never determine entry eligibility.
+    Structural-stop validity is counted independently of other setup stages.
     """
     unique = {}
     for window in (setup_diagnostics or {}).get("window_records") or []:
@@ -325,14 +323,13 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             if score_passed and attempt.get("risk_result"):
                 counts["stop_valid_passes"] += 1
                 if attempt["risk_result"].get("runway_diagnostic_status") == "AVAILABLE":
-                    counts["runway_passes"] += 1
+                    counts[] += 1
 
             state = unique.setdefault(side, {
                 "pullback": False, "direction": False, "break": False,
                 "body": False, "close": False, "vwap": False,
                 "trigger": False, "score": False, "stop_valid": False,
-                "runway": False,
-            })
+                })
             state["pullback"] |= attempt.get("pullback_in_25_60_band") is True
             state["direction"] |= attempt.get("trigger_candle_direction_match") is True
             state["break"] |= checks.get("previous_bar_break") is True
@@ -344,8 +341,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 state["score"] = True
                 if attempt.get("risk_result"):
                     state["stop_valid"] = True
-                    state["runway"] |= (
-                        attempt["risk_result"].get("runway_diagnostic_status") == "AVAILABLE"
+                    == "AVAILABLE"
                     )
 
     unique_field_map = {
@@ -358,8 +354,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
         "trigger": "unique_trigger_confirmation_passes",
         "score": "unique_score_passes",
         "stop_valid": "unique_stop_valid_passes",
-        "runway": "unique_runway_passes",
-    }
+        "runway": }
     for side, state in unique.items():
         counts = funnel[side]
         counts["unique_trigger_opportunities"] += 1
@@ -367,205 +362,6 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             if state[state_key]:
                 counts[field] += 1
 
-
-def _capture_runway_diagnostic_samples(symbol, trigger, setup_diagnostics, tick_size,
-                                    spread_pct, day_open, adr_abs, session_rows,
-                                    limit=10, failure_only=False,
-                                    baseline_minimum_score=None):
-    """Capture exact point-in-time runway inputs and distinguish research from baseline eligibility."""
-    from decimal import ROUND_FLOOR, ROUND_CEILING
-
-    samples = []
-    trigger_ts = normalize_epoch_seconds(trigger["timestamp"])
-    # Defensively enforce the decision-time boundary even if a caller later
-    # passes a complete session instead of the incremental replay prefix.
-    point_in_time_rows = [
-        row for row in session_rows
-        if normalize_epoch_seconds(row["timestamp"]) <= trigger_ts
-    ]
-    session_high = max((dec(row["high"]) for row in point_in_time_rows), default=None)
-    session_low = min((dec(row["low"]) for row in point_in_time_rows), default=None)
-    last_session_timestamp = (
-        normalize_epoch_seconds(point_in_time_rows[-1]["timestamp"])
-        if point_in_time_rows else None
-    )
-    for window in (setup_diagnostics or {}).get("window_records") or []:
-        pullback_rows = window.get("pullback_candles") or []
-        if not pullback_rows:
-            continue
-        pullback_low = min(dec(row["low"]) for row in pullback_rows)
-        pullback_high = max(dec(row["high"]) for row in pullback_rows)
-        for attempt in window.get("attempts") or []:
-            reason = str(attempt.get("rejection_reason") or "")
-            if failure_only and reason != "RUNWAY_OBSTACLE_UNAVAILABLE":
-                continue
-            if not (attempt.get("risk_inputs") or {}):
-                continue
-            inputs = attempt.get("risk_inputs") or {}
-            try:
-                side = str(attempt.get("side") or "").upper()
-                entry, atr, tick = dec(inputs["entry"]), dec(inputs["atr14"]), dec(tick_size)
-                if side not in {"LONG", "SHORT"} or entry <= 0 or atr <= 0 or tick <= 0:
-                    continue
-                raw_stop = pullback_low - Decimal("0.5") * atr if side == "LONG" else pullback_high + Decimal("0.5") * atr
-                rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
-                raw_reconstructed_stop = (raw_stop / tick).to_integral_value(rounding=rounding) * tick
-                from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
-                minimum_stop_distance = max(
-                    atr, entry * dec(MINIMUM_STOP_DISTANCE_PCT) / Decimal(100)
-                )
-                maximum_stop_distance = entry * dec(MAX_STOP_DISTANCE_PCT) / Decimal(100)
-                adjusted_raw_stop = raw_reconstructed_stop
-                if abs(entry - adjusted_raw_stop) < minimum_stop_distance:
-                    adjusted_raw_stop = (
-                        entry - minimum_stop_distance if side == "LONG"
-                        else entry + minimum_stop_distance
-                    )
-                reconstructed_stop = (
-                    adjusted_raw_stop / tick
-                ).to_integral_value(rounding=rounding) * tick
-                actual_levels = attempt.get("risk_result") or {}
-                stop = dec(actual_levels.get("stop")) if actual_levels.get("stop") is not None else reconstructed_stop
-                one_r = abs(entry - stop)
-                if one_r <= 0:
-                    continue
-                buffer = dec(inputs.get("adr_execution_buffer") or tick)
-                obstacle_prices = [dec(value) for value in (inputs.get("obstacles") or [])]
-                forward = [(price - entry if side == "LONG" else entry - price)
-                           for price in obstacle_prices
-                           if (price - entry if side == "LONG" else entry - price) > 0]
-                nearest = max(Decimal(0), min(forward) - buffer) if forward else None
-                runway_available = actual_levels.get("runway_diagnostic_status") == "AVAILABLE"
-                adr_runway = (
-                    dec(inputs.get("adr_runway_before_obstacles"))
-                    if runway_available and inputs.get("adr_runway_before_obstacles") is not None
-                    else None
-                )
-                limits = ([adr_runway] + ([nearest] if nearest is not None else [])) if runway_available else []
-                available = max(Decimal(0), min(limits)) if limits else None
-                adr_capacity = dec(inputs.get("adr_capacity") or 0)
-                adr_consumed = dec(inputs.get("adr_consumed_range") or 0)
-                attempt_score = dec(attempt.get("score") or 0)
-                candidate_score_floor = attempt.get("minimum_score")
-                baseline_floor = dec(baseline_minimum_score) if baseline_minimum_score is not None else None
-                directional_travel = (
-                    max(Decimal(0), entry - dec(day_open))
-                    if side == "LONG" and day_open is not None else
-                    max(Decimal(0), dec(day_open) - entry)
-                    if side == "SHORT" and day_open is not None else None
-                )
-                full_session_range = (
-                    session_high - session_low
-                    if session_high is not None and session_low is not None else None
-                )
-                # The historical caller supplies the full completed-session
-                # high-low range as the ADR budget consumption measure. The
-                # directional boundary is a separate price limit; do not label
-                # the consumed range as entry-to-boundary distance.
-                adr_boundary_price = inputs.get("adr_boundary_price")
-                adr_consumption_matches_session_range = (
-                    full_session_range is not None and adr_consumed == full_session_range
-                )
-                risk_call_inputs = {
-                    "side": side,
-                    "entry": str(entry),
-                    "pullback_low": str(pullback_low),
-                    "pullback_high": str(pullback_high),
-                    "atr14": str(atr),
-                    "tick_size": str(tick),
-                    "obstacles": [str(value) for value in obstacle_prices],
-                    "adr_abs": str(adr_abs),
-                    "session_range_consumed": (
-                        str(full_session_range) if full_session_range is not None else None
-                    ),
-                    "session_consumed_override": None,
-                    "adr_boundary_override": adr_boundary_price,
-                    "spread_pct": spread_pct,
-                }
-                samples.append({
-                    "symbol": symbol,
-                    "session_date": datetime.fromtimestamp(trigger_ts, timezone.utc).astimezone(IST).date().isoformat(),
-                    "trigger_timestamp": trigger_ts, "side": side,
-                    "setup_window": {
-                        "impulse_bars": window.get("impulse_bars"),
-                        "pullback_bars": window.get("pullback_bars"),
-                        "impulse_direction": window.get("impulse_direction"),
-                        "trigger_candle_timestamp": window.get("trigger_candle_timestamp"),
-                        "retracement": attempt.get("retracement"),
-                    },
-                    "score": attempt.get("score"),
-                    "minimum_score": candidate_score_floor,
-                    "candidate_generation_score_floor": candidate_score_floor,
-                    "baseline_adaptive_minimum_score": str(baseline_floor) if baseline_floor is not None else None,
-                    "baseline_score_eligible": (
-                        attempt_score >= baseline_floor if baseline_floor is not None else None
-                    ),
-                    "entry": str(entry), "structural_stop_reconstructed": str(stop),
-                    "stop_source": "ACTUAL_RISK_RESULT" if actual_levels.get("stop") is not None else "RECONSTRUCTED_WITH_MINIMUM_DISTANCE_POLICY",
-                    "raw_structural_stop_before_minimum_distance_adjustment": str(raw_reconstructed_stop),
-                    "minimum_stop_distance": str(minimum_stop_distance),
-                    "maximum_stop_distance": str(maximum_stop_distance),
-                    "stop_distance_within_maximum": one_r <= maximum_stop_distance,
-                    "one_r_distance": str(one_r), "one_r_pct_of_entry": str(one_r / entry * Decimal(100)),
-                    "atr14": str(atr), "pullback_low": str(pullback_low), "pullback_high": str(pullback_high),
-                    "session_high_at_trigger": str(session_high) if session_high is not None else None,
-                    "session_low_at_trigger": str(session_low) if session_low is not None else None,
-                    "day_open": str(day_open) if day_open is not None else inputs.get("day_open"),
-                    "directional_travel_from_day_open_to_entry": (
-                        str(directional_travel) if directional_travel is not None else None
-                    ),
-                    "full_session_high_low_range": (
-                        str(full_session_range) if full_session_range is not None else None
-                    ),
-                    "adr_consumption_basis": "FULL_SESSION_HIGH_LOW_RANGE",
-                    "adr_consumption_measure": "FULL_SESSION_HIGH_LOW_RANGE",
-                    "adr_consumption_matches_session_range": adr_consumption_matches_session_range,
-                    "original_strategy_engine_adr_consumption_label": (
-                        inputs.get("original_strategy_engine_adr_consumption_label")
-                        or inputs.get("adr_consumption_basis")
-                    ),
-                    "adr_boundary_basis": "SESSION_LOW_PLUS_0_85_ADR_FOR_LONG_SESSION_HIGH_MINUS_0_85_ADR_FOR_SHORT",
-                    "adr_boundary_calculation": "SESSION_LOW_PLUS_0_85_ADR_FOR_LONG_SESSION_HIGH_MINUS_0_85_ADR_FOR_SHORT",
-                    "risk_call_inputs": risk_call_inputs,
-                    "adr_14": str(adr_abs), "adr_consumed_range": str(adr_consumed),
-                    "adr_capacity_0_85": str(adr_capacity), "adr_boundary_price": inputs.get("adr_boundary_price"),
-                    "adr_runway_after_buffer": str(adr_runway) if adr_runway is not None else None,
-                    "adr_budget_exhausted": bool(inputs.get("adr_budget_exhausted")),
-                    "directional_obstacle_prices": [str(value) for value in obstacle_prices],
-                    "nearest_forward_obstacle_distance_after_buffer": str(nearest) if nearest is not None else None,
-                    "tick_size": str(tick), "spread_pct": spread_pct,
-                    "spread_policy": "UNKNOWN_SPREAD_ONE_TICK_BUFFER" if spread_pct is None else "OBSERVED_SPREAD_OR_ONE_TICK_BUFFER",
-                    "execution_buffer": str(buffer), "available_runway": str(available) if available is not None else None,
-                    "available_runway_r": str(available / one_r) if available is not None else None,
-                    "runway_diagnostic_status": actual_levels.get("runway_diagnostic_status", "UNAVAILABLE"),
-                    "validation_outcome": "STRUCTURAL_STOP_VALID_RUNWAY_DIAGNOSTIC_ONLY" if actual_levels else ("REJECTED" if reason else "REACHED_VALIDATION_NO_RESULT_RECORDED"),
-                    "exact_rejection_reason": reason or None,
-                    "risk_result": dict(actual_levels),
-                    "risk_inputs": dict(inputs),
-                    "session_candle_count_at_decision": len(point_in_time_rows),
-                    "last_session_candle_timestamp_at_decision": last_session_timestamp,
-                    "session_candles_after_decision_excluded": len(session_rows) - len(point_in_time_rows),
-                    # Copy each row so later mutations to source candle
-                    # dictionaries cannot alter already-captured evidence.
-                    "session_candles_used": [dict(row) for row in point_in_time_rows],
-                    "pullback_candles": [dict(row) for row in pullback_rows],
-                    "trigger_candle": (
-                        dict(window["trigger_candle"])
-                        if isinstance(window.get("trigger_candle"), dict) else None
-                    ),
-                    "calculation_note": "Structural stop and available runway are reconstructed for diagnostics only; runway does not reject historical candidates.",
-                })
-            except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
-                continue
-            if len(samples) >= limit:
-                return samples
-    return samples
-
-
-def _merge_directional_setup_funnels(target, source):
-    for side in ("LONG", "SHORT"):
-        for field, value in (source or {}).get(side, {}).items():
-            target[side][field] = target[side].get(field, 0) + int(value or 0)
 
 
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
@@ -595,8 +391,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "independent_validation_failures": {},
                    "market_regime_block_reasons": {},
                    "independent_validation_failure_samples": [],
-                   "runway_diagnostic_samples": [],
-                   "runway_validation_samples": [],
                    "independent_indicator_failures": {},
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
                    "rvol_unavailable_reasons": {},
@@ -676,14 +470,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             diagnostics["independent_validation_failure_samples"].extend(
                 (diag.get("independent_validation_failure_samples") or [])[:remaining_samples]
             )
-            remaining_runway_samples = max(0, 10 - len(diagnostics["runway_diagnostic_samples"]))
-            diagnostics["runway_diagnostic_samples"].extend(
-                (diag.get("runway_diagnostic_samples") or [])[:remaining_runway_samples]
-            )
-            remaining_validation_samples = max(0, 10 - len(diagnostics["runway_validation_samples"]))
-            diagnostics["runway_validation_samples"].extend(
-                (diag.get("runway_validation_samples") or [])[:remaining_validation_samples]
-            )
             for symbol, values in diag.get("per_symbol_evaluation", {}).items():
                 target = diagnostics["per_symbol_evaluation"].setdefault(symbol, {
                     "evaluation_bars_seen": 0, "accounted": 0, "setup_evaluations": 0,
@@ -709,16 +495,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
             "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
             "candidate_generation_score_floor": int(minimum_score),
-        "runway_entry_gate": "DISABLED_HISTORICAL_RESEARCH_ONLY",
-        "runway_measurement": "DIAGNOSTIC_ONLY",
         "fixed_2r_target": "EXIT_REFERENCE_ONLY_NOT_ENTRY_GATE",
             "baseline_score_policy": "75_STRONG_REGIME_82_WEAK_REGIME",
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
             "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
             "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
-            "runway_diagnostic_samples": diagnostics["runway_diagnostic_samples"][:10],
-            "runway_validation_samples": diagnostics["runway_validation_samples"][:10],
             "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
             "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
             "market_regime_block_reasons": dict(diagnostics["market_regime_block_reasons"]),
@@ -965,103 +747,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 )
                 symbol_eval["accounted"] += 1
                 symbol_eval["setup_evaluations"] += 1
-            # Reconstruct the same confirmed 5m/15m structural levels used by
-            # the shared pure strategy engine. Keep this read-only: historical
-            # replay supplies its own completed-candle prefix and never touches
-            # the live Candle Store or socket pipeline.
-            intraday_obstacle_evidence = confirmed_intraday_structure(prefix, prefix15)
-            # Preserve obstacle type and point-in-time provenance until the
-            # trigger direction is known. Highs are resistance; lows are support.
-            # A valid setup's trigger candle must confirm the setup direction,
-            # so trigger candle colour selects the applicable obstacle family.
-            complete_obstacle_evidence = list(context["obstacle_evidence"])
-            if prior_session_high is not None:
-                complete_obstacle_evidence.append({
-                    "timeframe": "1D_SESSION", "kind": "PRIOR_SESSION_HIGH",
-                    "timestamp": None, "price": str(prior_session_high),
-                    "source": "COMPLETED_PRIOR_SESSION_5M_CANDLES",
-                })
-            if prior_session_low is not None:
-                complete_obstacle_evidence.append({
-                    "timeframe": "1D_SESSION", "kind": "PRIOR_SESSION_LOW",
-                    "timestamp": None, "price": str(prior_session_low),
-                    "source": "COMPLETED_PRIOR_SESSION_5M_CANDLES",
-                })
-            complete_obstacle_evidence.extend(intraday_obstacle_evidence)
-            trigger_open = dec(trigger["open"])
-            trigger_close = dec(trigger["close"])
-            runway_side = "LONG" if trigger_close > trigger_open else (
-                "SHORT" if trigger_close < trigger_open else None
-            )
-            resistance_kinds = {
-                "PRIOR_DAILY_HIGH", "CONFIRMED_DAILY_SWING_HIGH",
-                "COMPLETED_WEEKLY_HIGH", "PRIOR_SESSION_HIGH",
-                "CONFIRMED_SWING_HIGH", "PROVISIONAL_RECENT_HIGH",
-            }
-            support_kinds = {
-                "PRIOR_DAILY_LOW", "CONFIRMED_DAILY_SWING_LOW",
-                "COMPLETED_WEEKLY_LOW", "PRIOR_SESSION_LOW",
-                "CONFIRMED_SWING_LOW", "PROVISIONAL_RECENT_LOW",
-            }
-            relevant_kinds = (
-                resistance_kinds if runway_side == "LONG" else
-                support_kinds if runway_side == "SHORT" else set()
-            )
-            historical_obstacles = []
-            for item in complete_obstacle_evidence:
-                if item.get("kind") not in relevant_kinds:
-                    continue
-                try:
-                    historical_obstacles.append(dec(item["price"]))
-                except (KeyError, TypeError, ValueError, ArithmeticError):
-                    # Obstacle evidence is a runway diagnostic, never an entry gate.
-                    continue
-            excluded_obstacle_evidence = [
-                item for item in complete_obstacle_evidence
-                if item.get("kind") not in relevant_kinds
-            ]
-            session_high = max((dec(row["high"]) for row in session_rows), default=dec(context["day_open"]))
-            session_low = min((dec(row["low"]) for row in session_rows), default=dec(context["day_open"]))
-            # ADR boundary is optional runway context. Missing/invalid ADR
-            # must not prevent structural-stop validation or signal research.
-            directional_adr_boundaries = None
-            try:
-                adr_capacity = Decimal("0.85") * dec(context.get("adr_abs"))
-                if adr_capacity > 0:
-                    directional_adr_boundaries = {
-                        "LONG": session_low + adr_capacity,
-                        "SHORT": session_high - adr_capacity,
-                    }
-            except (AttributeError, TypeError, ValueError, ArithmeticError):
-                directional_adr_boundaries = None
             result = evaluate_setup(
-                symbol, prefix, prefix15, tick_size=tick, obstacles=historical_obstacles,
-                adr_abs=context["adr_abs"], day_range=day_range, day_open=context["day_open"],
+                symbol, prefix, prefix15, tick_size=tick, obstacles=[],
+                adr_abs=None, day_range=day_range, day_open=context["day_open"],
                 relative_strength=context["relative_strength"], liquidity=liquidity,
                 spread_pct=str(spread) if spread is not None else None, minimum_score=minimum_score,
                 session_candles=session_rows, time_of_day_rvol=tod_rvol,
-                obstacle_evidence=intraday_obstacle_evidence,
-                runway_adr_boundary_by_side=directional_adr_boundaries)
-            if result.get("status") == "SIGNAL":
-                runway_inputs = result.setdefault("runway_constraints", {})
-                runway_inputs["historical_obstacle_evidence"] = [
-                    dict(item) for item in complete_obstacle_evidence
-                ]
-                runway_inputs["excluded_opposite_type_obstacle_evidence"] = [
-                    dict(item) for item in excluded_obstacle_evidence
-                ]
-                runway_inputs["adr_basis"] = (
-                    "14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_AS_TOTAL_SESSION_RANGE_BUDGET"
-                )
-                runway_inputs["adr_boundary_basis"] = (
-                    "SESSION_LOW_PLUS_0_85_ADR_FOR_LONG_SESSION_HIGH_MINUS_0_85_ADR_FOR_SHORT"
-                )
-                runway_inputs["directional_obstacle_policy"] = (
-                    "LONG_USES_HIGH_RESISTANCE_LEVELS_ONLY"
-                    if runway_side == "LONG" else
-                    "SHORT_USES_LOW_SUPPORT_LEVELS_ONLY"
-                    if runway_side == "SHORT" else "NO_DIRECTIONAL_TRIGGER"
-                )
+            )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
                 # Historical ADR boundary overrides consume the full session
@@ -1085,27 +777,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     diagnostics["directional_setup_funnel"], stage_diagnostics,
                     minimum_score_required,
                 )
-                if len(diagnostics["runway_diagnostic_samples"]) < 10:
-                    diagnostics["runway_diagnostic_samples"].extend(
-                        _capture_runway_diagnostic_samples(
-                            symbol, trigger, stage_diagnostics, tick,
-                            str(spread) if spread is not None else None,
-                            context.get("day_open"), context.get("adr_abs"), session_rows,
-                            limit=10 - len(diagnostics["runway_diagnostic_samples"]),
-                            baseline_minimum_score=minimum_score_required,
-                        )
-                    )
-                if len(diagnostics["runway_validation_samples"]) < 10:
-                    diagnostics["runway_validation_samples"].extend(
-                        _capture_runway_diagnostic_samples(
-                            symbol, trigger, stage_diagnostics, tick,
-                            str(spread) if spread is not None else None,
-                            context.get("day_open"), context.get("adr_abs"), session_rows,
-                            limit=10 - len(diagnostics["runway_validation_samples"]),
-                            failure_only=False,
-                            baseline_minimum_score=minimum_score_required,
-                        )
-                    )
                 adx_value = (stage_diagnostics.get("indicator_values") or {}).get("adx14_15m")
                 if adx_value is not None:
                     if dec(adx_value) >= Decimal("18"):
@@ -1113,7 +784,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     else:
                         diagnostics["adx_gate_counts"]["failures"] += 1
                 for stage in ("windows_tested", "directional_impulses", "pullbacks_in_range",
-                              "directional_trigger_bars", "valid_triggers", "score_passes", "runway_passes"):
+                              "directional_trigger_bars", "valid_triggers", "score_passes"):
                     value = int(stage_diagnostics.get(stage, 0) or 0)
                     diagnostics["setup_stage_totals"][stage] = diagnostics["setup_stage_totals"].get(stage, 0) + value
                 status = str(result.get("status") or "UNKNOWN")
@@ -1164,11 +835,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             independent_decision_validation = validate_historical_setup_decision(
                 result, prefix, minimum_score=decision_validation_score,
                 tick_size=tick, candles_15m=prefix15,
-                historical_runway_policy=False,
             )
-            independent_decision_validation.setdefault("checks", {})[
-                "runway_diagnostic_non_blocking"
-            ] = "PASS"
             independent_decision_validation["minimum_score_checked"] = decision_validation_score
             if independent_decision_validation.get("valid") is not True:
                 failure_reason = str(
@@ -1196,19 +863,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                             }
                             for item in intraday_obstacle_evidence
                         ],
-                        "runway_obstacle_prices": [str(value) for value in historical_obstacles],
-                        "complete_historical_obstacle_evidence": [
-                            dict(item) for item in complete_obstacle_evidence
-                        ],
-                        "excluded_opposite_type_obstacle_evidence": [
-                            dict(item) for item in excluded_obstacle_evidence
-                        ],
-                        "reported_runway_constraints": str(result.get("runway_constraints") or {}),
                         "entry_reference": str(result.get("entry_reference")),
                         "stop_loss": str(result.get("stop_loss")),
                         "target_price": str(result.get("target_price")),
-                        "runway_r": str(result.get("runway_r")),
-                    })
+                        })
                 continue
             if signal_side in diagnostics["directional_setup_funnel"]:
                 side_counts = diagnostics["directional_setup_funnel"][signal_side]
@@ -1222,8 +880,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "atr14": (result.get("indicators") or {}).get("atr14"),
                 "timestamp": signal_ts, "entry": result["entry_reference"],
                 "stop": result["stop_loss"], "target": result["target_price"],
-                "score": result.get("score"), "runway_r": result.get("runway_r"),
-                "regime_proxy": market_state["regime"],
+                "score": result.get("score"), "regime_proxy": market_state["regime"],
                 "daily_regime_proxy": context["regime_proxy"],
                 "market_regime": market_state["regime"],
                 "regime_confirmations": market_state.get("confirmations"),
@@ -1257,8 +914,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
         "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
         "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
-        "runway_diagnostic_samples": diagnostics["runway_diagnostic_samples"][:10],
-        "runway_validation_samples": diagnostics["runway_validation_samples"][:10],
         "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
         "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
         "rvol_unavailable_reasons": dict(diagnostics["rvol_unavailable_reasons"]),
