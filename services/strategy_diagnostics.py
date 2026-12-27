@@ -64,7 +64,7 @@ def run_strategy_diagnostics(candles_by_symbol, signals, *, baseline_result):
         },
         "controls_held_constant": {
             **policy_kwargs, "starting_equity": baseline_capital,
-            "score_threshold": "75",
+            "score_threshold": "ADAPTIVE_75_STRONG_82_WEAK",
             "live_orders_enabled": False, "entry_authorized": False,
         },
     }
