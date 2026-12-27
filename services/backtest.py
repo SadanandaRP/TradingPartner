@@ -9,7 +9,7 @@ from services.paper_risk_config import (
     get_starting_capital, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS,
     MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT,
     MIS_MAX_LEVERAGE, CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT,
-    MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT, MINIMUM_REWARD_RISK,
+    MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT,
     WEEKLY_LOSS_WARNING_PCT, WEEKLY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT,
 )
 from services.historical_replay_policy import (
@@ -453,10 +453,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        atr14=str(atr14))
                 continue
             stop_distance_pct=stop_distance/entry*100
-            if abs(target-entry)/abs(entry-stop)<MINIMUM_REWARD_RISK:
-                reject(signal,"GAP_ERODED_MINIMUM_REWARD_RISK",execution_timestamp=ts,
-                       actual_reward_r=str(abs(target-entry)/abs(entry-stop)))
-                continue
             # Enforce the configured minimum and maximum stop-distance
             # percentages before sizing; position sizing and aggregate
             # stop-risk limits provide the additional risk controls.
@@ -509,42 +505,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        trigger_bar_volume=str(trigger_volume),
                        participation_cap_pct=str(participation_cap),
                        entry_price=str(entry),stop_distance=str(stop_distance))
-                continue
-            # Live broker performs a final 2R check using the actual proposed
-            # quantity and cost-inclusive stop/target exits. Match that gate
-            # using the historical charge + explicit per-side slippage model;
-            # historical spread remains unknown and is not fabricated.
-            net_stop_risk, modeled_stop_fill, _ = _historical_stop_risk(
-                entry,stop,qty,side,tick,fixed,slippage
-            )
-            target_exit_reference = (
-                max(target,raw_open) if side=="LONG" else min(target,raw_open)
-            )
-            target_exit_fill = _round_historical_protective_stop(
-                target_exit_reference-slippage if side=="LONG" else target_exit_reference+slippage,
-                tick,side,
-            )
-            target_exit_gross = (
-                (target_exit_fill-entry)*Decimal(qty)
-                *(Decimal(1) if side=="LONG" else Decimal(-1))
-            )
-            target_exit_cost, _ = _round_trip_cost(
-                entry,target_exit_fill,qty,side,fixed,Decimal(0)
-            )
-            net_target_reward = target_exit_gross-target_exit_cost
-            net_reward_risk = (
-                net_target_reward / net_stop_risk
-                if net_stop_risk > 0 and net_target_reward > 0 else Decimal(0)
-            )
-            if net_reward_risk < MINIMUM_REWARD_RISK:
-                reject(signal,"MINIMUM_2R_NET_REWARD_AFTER_HISTORICAL_COSTS",
-                       execution_timestamp=ts,quantity=qty,
-                       net_reward_risk=str(net_reward_risk),
-                       minimum_reward_risk=str(MINIMUM_REWARD_RISK),
-                       net_stop_risk=str(net_stop_risk),
-                       modeled_adverse_stop_fill=str(modeled_stop_fill),
-                       net_target_reward=str(net_target_reward),
-                       historical_spread_status="UNKNOWN_NOT_MODELED")
                 continue
             proposed_stop_risk, modeled_stop_fill, _ = _historical_stop_risk(
                 entry,stop,qty,side,tick,fixed,slippage
