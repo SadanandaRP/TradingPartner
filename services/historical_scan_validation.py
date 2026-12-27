@@ -1,16 +1,14 @@
-"""Independent historical validator without a 2R runway entry gate; live validator is untouched."""
+"""Independent historical entry-decision validator; live validator is untouched."""
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_CEILING
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 from services.scan_validation import (_number, _reference_atr, _reference_vwap, _reference_adx, _independent_intraday_structure_evidence)
 D = Decimal
 
 def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None,
-                            reference_indicators=None, historical_runway_policy=False):
+                            reference_indicators=None):
     """Independently verify the arithmetic and trigger conditions of a SIGNAL.
 
-    Independently verify entry, trigger, score, structural-stop and fixed-target
-    arithmetic. Runway, ADR and obstacle evidence are optional diagnostics and
-    are deliberately excluded from entry eligibility.
+    Independently verify entry, trigger, score and structural-stop arithmetic.
     """
     if str((result or {}).get("status", "")).upper() != "SIGNAL":
         return {"status": "NOT_APPLICABLE", "valid": True, "checks": {}}
@@ -31,7 +29,6 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         stop = _number(result["stop_loss"], "STOP")
         target = _number(result["target_price"], "TARGET")
         one_r = _number(result["one_r"], "ONE_R")
-        runway_diagnostic_present = result.get("runway_r") is not None
         if entry != _number(current["close"], "CLOSE"):
             raise ValueError("ENTRY_REFERENCE_DIFFERS_FROM_TRIGGER_CLOSE")
         if one_r != abs(entry - stop):
@@ -141,14 +138,13 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             checks["impulse_pullback_reconstruction"] = "PASS"
             checks["independent_15m_adx"] = "PASS"
             
-        # Structural-stop validation is independent of ADR, obstacles and runway.
-        runway_inputs = result.get("runway_constraints") or {}
+        # Validate the structural stop from the setup itself.
         if setup_window is not None and candles_15m is not None:
             pullback_low = reconstructed_pullback_low
             pullback_high = reconstructed_pullback_high
         else:
-            pullback_low = _number(runway_inputs.get("pullback_low"), "PULLBACK_LOW")
-            pullback_high = _number(runway_inputs.get("pullback_high"), "PULLBACK_HIGH")
+            pullback_low = _number(result.get("pullback_low"), "PULLBACK_LOW")
+            pullback_high = _number(result.get("pullback_high"), "PULLBACK_HIGH")
         raw_stop = (pullback_low - D("0.5") * atr_value if side == "LONG"
                     else pullback_high + D("0.5") * atr_value)
         stop_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
@@ -177,9 +173,6 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         if target != expected_target:
             raise ValueError("TARGET_DOES_NOT_MATCH_FIXED_2R_EXIT_REFERENCE")
         checks["structural_stop"] = "PASS"
-        checks["runway_diagnostic_only"] = (
-            "RECORDED" if runway_diagnostic_present else "UNAVAILABLE_NON_BLOCKING"
-        )
         checks["fixed_2r_exit_target"] = "PASS"
 
         return {"status": "PASS", "valid": True, "checks": checks,
