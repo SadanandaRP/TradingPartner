@@ -27,10 +27,10 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
     return {"stop":stop,"one_r":one_r,"target":round_target_to_tick(target_raw,ts,side)}, None
 
 
-def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
+def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,day_range,
                    day_open=None,relative_strength=50,liquidity=50,spread_pct=None,minimum_score=75,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
-                   require_indicator_snapshot=False,obstacle_evidence=None,
+                   require_indicator_snapshot=False,
 ):
     if len(candles_5m)<40 or len(candles_15m)<30:
         diagnostic = _setup_input_diagnostics(
