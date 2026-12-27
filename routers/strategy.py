@@ -1599,9 +1599,23 @@ def _persist_research_scan_decisions(result: dict) -> dict:
 
 @router.get("/historical-validation/status")
 def historical_validation_status():
+    """Return worker status even when the independent scheduler status is unavailable."""
     from services.historical_validation_worker import snapshot
-    from services.deferred_research_scheduler import queue_snapshot
-    return {**snapshot(), "research_scheduler": queue_snapshot()}
+    worker_state = snapshot()
+    try:
+        from services.deferred_research_scheduler import queue_snapshot
+        scheduler_state = queue_snapshot()
+    except Exception as exc:
+        scheduler_state = {
+            "status": "UNAVAILABLE",
+            "scheduler_running": None,
+            "queued_jobs": [],
+            "active_heavy_research_job": None,
+            "error": f"{type(exc).__name__}: {str(exc)[:180]}",
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
+    return {**worker_state, "research_scheduler": scheduler_state}
 
 
 @router.post("/historical-validation/run")
