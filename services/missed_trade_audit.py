@@ -107,7 +107,7 @@ def build_execution_reconciliation(decisions, opened, rejected):
         "counts_by_status": counts, "outcomes": outcomes,
         "entry_authorized": False, "live_orders_enabled": False, "automatic_retry": False}
 
-def _daily_context(daily, target_day, holidays, special_sessions=None):
+def _validate_daily_history(daily, target_day, holidays, special_sessions=None):
     completed = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
     if len(completed) < MISSED_AUDIT_DAILY_CONTEXT_SESSIONS:
         raise ValueError("INSUFFICIENT_COMPLETED_DAILY_HISTORY")
@@ -193,7 +193,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         else:
             raise ValueError("NO_CURRENT_SESSION_5M_CANDLES")
     daily = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
-    _daily_context(daily, target_day, holidays, special_sessions)
+    _validate_daily_history(daily, target_day, holidays, special_sessions)
     session_rows = [x for x in m5 if epoch_ist_date(x["timestamp"]) == target_day]
     if not session_rows:
         raise ValueError("NO_COMPLETED_SESSION_5M_CANDLES")
