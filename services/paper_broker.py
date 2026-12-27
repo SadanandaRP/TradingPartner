@@ -488,10 +488,8 @@ def open_position(symbol,side,qty,bid,ask,stop,target,*,strategy_managed=False,s
                         raise ValueError("MANUAL_ENTRY_ROLLING_ATR_STALE_OR_MISALIGNED")
                     _validate_paper_stop_distance(entry, sl, indicator.get("atr14"))
                 _validate_paper_participation(qty, trigger_volume)
-            capital_row=db.execute(
-                "SELECT value FROM app_state WHERE key='paper_account_starting_capital'"
-            ).fetchone()
-            starting_capital=Decimal(str(capital_row["value"])) if capital_row else get_starting_capital()
+            # Always size and validate against the current .env paper capital.
+            starting_capital=get_starting_capital()
             if starting_capital is None or not starting_capital.is_finite() or starting_capital<=0:
                 raise ValueError("PAPER_STARTING_CAPITAL_NOT_CONFIGURED")
             # Preserve Decimal precision for all monetary aggregation.
