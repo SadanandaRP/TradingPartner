@@ -441,14 +441,22 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if target_mode == "FIXED_TARGET":
                 try:
                     candidate_target = dec(target_reference)
-                    if (not candidate_target.is_finite() or candidate_target <= 0
-                            or (side == "LONG" and candidate_target <= entry)
-                            or (side == "SHORT" and candidate_target >= entry)
-                            or candidate_target % tick != 0):
-                        raise ValueError("INVALID_OPTIONAL_TARGET_REFERENCE")
-                    target = candidate_target
+                    raw_target = (
+                        entry + Decimal(2) * abs(entry-stop)
+                        if side == "LONG"
+                        else entry - Decimal(2) * abs(entry-stop)
+                    )
+                    expected_target = round_target_to_tick(raw_target, tick, side)
+                    if (not candidate_target.is_finite()
+                            or candidate_target != expected_target):
+                        raise ValueError("OPTIONAL_FIXED_2R_REFERENCE_MISMATCH")
+                    target = expected_target
                 except (ArithmeticError, TypeError, ValueError):
-                    raw_target = entry + Decimal(2) * abs(entry-stop) if side == "LONG" else entry - Decimal(2) * abs(entry-stop)
+                    raw_target = (
+                        entry + Decimal(2) * abs(entry-stop)
+                        if side == "LONG"
+                        else entry - Decimal(2) * abs(entry-stop)
+                    )
                     target = round_target_to_tick(raw_target, tick, side)
             stop_distance=abs(entry-stop)
             try:
