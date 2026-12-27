@@ -318,8 +318,16 @@ def _mark_job_error(job, exc):
     message = f"{type(exc).__name__}: {str(exc)[:200]}"
     if job == "historical_validation":
         from services.historical_validation_worker import _update
-        _update(status="ERROR", stage="ERROR", last_error=message,
-                detail="Deferred research job failed to start.")
+        failed_at = datetime.now(IST).isoformat()
+        _update(
+            status="ERROR",
+            stage="ERROR",
+            failed_stage="DEFERRED_RESEARCH_SCHEDULER",
+            failed_at=failed_at,
+            completed_at=failed_at,
+            last_error=message,
+            detail=f"Deferred research scheduler could not dispatch or monitor the historical job: {message}",
+        )
     else:
         from services.missed_trade_audit import _mark_start_error
         _mark_start_error(message)
