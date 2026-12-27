@@ -847,27 +847,28 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     or market_state.get("classification_reasons")
                     or []
                 )
-                if market_state.get("confirmed") is not True:
-                    confirmations = market_state.get("confirmations")
-                    required = market_state.get("required_confirmations")
-                    candidate_regime = market_state.get("confirmation_candidate_regime")
-                    current_regime = market_state.get("raw_regime") or market_state.get("regime")
-                    if (
-                        market_state.get("confirmation_status") == "REGIME_CHANGED_DURING_CONFIRMATION"
-                        or (
-                            candidate_regime is not None
-                            and candidate_regime != current_regime
-                        )
-                    ):
-                        block_details.append(
-                            "REGIME_CHANGED_DURING_CONFIRMATION:"
-                            f"CANDIDATE={candidate_regime}:CURRENT={current_regime}:"
-                            f"STREAK={confirmations}/{required}"
-                        )
-                    else:
-                        block_details.append(
-                            f"REGIME_CONFIRMATION_NOT_SATISFIED:{confirmations}/{required}"
-                        )
+                confirmation_status = str(
+                    market_state.get("confirmation_status") or "UNKNOWN"
+                ).upper()
+                confirmations = market_state.get("confirmations")
+                required = market_state.get("required_confirmations")
+                candidate_regime = market_state.get("confirmation_candidate_regime")
+                current_regime = market_state.get("raw_regime") or market_state.get("regime")
+                if confirmation_status == "REGIME_CHANGED_DURING_CONFIRMATION":
+                    block_details.append(
+                        "REGIME_CHANGED_DURING_CONFIRMATION:"
+                        f"CANDIDATE={candidate_regime}:CURRENT={current_regime}:"
+                        f"STREAK={confirmations}/{required}"
+                    )
+                elif confirmation_status == "INSUFFICIENT_CONSECUTIVE_15M_BARS":
+                    block_details.append(
+                        f"REGIME_CONFIRMATION_NOT_SATISFIED:{confirmations}/{required}"
+                    )
+                elif confirmation_status == "CURRENT_REGIME_NOT_ENTRY_ELIGIBLE":
+                    # Confirmation counters can retain the previous eligible
+                    # streak until the next completed 15m bar. They are not
+                    # evidence that the current raw regime failed confirmation.
+                    block_details.append("CURRENT_REGIME_NOT_ENTRY_ELIGIBLE")
                 if not block_details:
                     block_details.append(
                         str(market_state.get("reason") or "ENTRY_NOT_ALLOWED")
