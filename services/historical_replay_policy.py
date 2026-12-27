@@ -2,8 +2,9 @@
 
 This module is intentionally consumed only by historical/research code.
 It does not change, override, or write to live scanner or execution policy.
-Values mirrored from paper_risk_config are imported read-only; historical
-assumptions that cannot be observed from archived data are named explicitly.
+Risk and execution assumptions are owned by this module and are versioned
+independently from paper-account settings. Unobservable market inputs are
+named explicitly.
 """
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
