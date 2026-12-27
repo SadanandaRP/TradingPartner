@@ -2091,7 +2091,18 @@ function renderHistorical(payload){
     :'—'],
   ['Simulated 250-trade ruin probability',pct(result.outcome_validation?.simulated_250_trade_ruin_probability_pct)]
  ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
- const tradeRows=Array.isArray(bt.trades)?bt.trades:[];
+ const tradeRows=(Array.isArray(bt.trades)?bt.trades:[]).slice().sort((a,b)=>{
+  const entryTime=row=>{
+   const value=row?.entry_timestamp;
+   if(typeof value==='number'&&Number.isFinite(value))return value;
+   if(value==null||String(value).trim()==='')return Number.POSITIVE_INFINITY;
+   const numeric=Number(value);
+   if(Number.isFinite(numeric))return numeric;
+   const parsed=Date.parse(value);
+   return Number.isFinite(parsed)?parsed:Number.POSITIVE_INFINITY;
+  };
+  return entryTime(a)-entryTime(b);
+ });
  const scorecard=$('historical-profitability-scorecard');
  if(scorecard&&haveBacktest){
   const cards=[
