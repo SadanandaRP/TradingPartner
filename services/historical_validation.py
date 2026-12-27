@@ -221,6 +221,37 @@ def _empty_directional_setup_funnel():
     return {side: {field: 0 for field in fields} for side in ("LONG", "SHORT")}
 
 
+def _merge_directional_setup_funnels(target, source):
+    """Add per-side directional setup-funnel counters from a symbol replay.
+
+    The target is initialized by _empty_directional_setup_funnel(), so its
+    keys define the canonical counter schema. Missing source sides/counters
+    contribute zero; source-only keys are ignored to keep the report schema
+    stable across worker processes.
+    """
+    if not isinstance(target, dict) or not isinstance(source, dict):
+        raise TypeError("Directional setup funnel merge requires dictionaries")
+
+    for side in ("LONG", "SHORT"):
+        target_counts = target.get(side)
+        source_counts = source.get(side) or {}
+        if not isinstance(target_counts, dict) or not isinstance(source_counts, dict):
+            raise TypeError(f"Invalid directional setup funnel counters for {side}")
+
+        for field in target_counts:
+            current = target_counts.get(field, 0)
+            increment = source_counts.get(field, 0)
+            if current is None:
+                current = 0
+            if increment is None:
+                increment = 0
+            if isinstance(current, bool) or not isinstance(current, int):
+                raise TypeError(f"Invalid target directional setup counter {side}.{field}")
+            if isinstance(increment, bool) or not isinstance(increment, int):
+                raise TypeError(f"Invalid source directional setup counter {side}.{field}")
+            target_counts[field] = current + increment
+
+
 def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_score_required):
     """Count window attempts and de-duplicated trigger opportunities separately.
 
