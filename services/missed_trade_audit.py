@@ -304,7 +304,6 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             "trigger_bar_close": close_time.astimezone(IST).isoformat(),
             "entry_reference": decision.get("entry_reference"),
             "stop_loss": decision.get("stop_loss"),
-            "target_price": decision.get("target_price"),
             "clock_entry_window_open": clock_entry_allowed,
             "classification": "CLOCK_ELIGIBLE_PATTERN_ONLY" if clock_entry_allowed
                               else "OUTSIDE_ENTRY_WINDOW",
