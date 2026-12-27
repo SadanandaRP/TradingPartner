@@ -4,7 +4,7 @@ from decimal import Decimal,ROUND_FLOOR,ROUND_CEILING
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
-from services.strategy_engine import dec,target_stop_r,round_target_to_tick
+from services.strategy_engine import dec,target_stop_r
 from services.paper_risk_config import (
     get_starting_capital, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS,
     MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT,
@@ -77,7 +77,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     leverage_factor=str(MIS_MAX_LEVERAGE),
                     cash_utilization_cap=str(CASH_UTILIZATION_CAP),
                     max_participation_pct=str(MAX_PARTICIPATION_PCT),
-                    target_mode="TRAILING_STOP_EOD"):
+                    ):
     if starting_equity is None:
         configured_capital = get_starting_capital()
         if configured_capital is None:
@@ -125,8 +125,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     if (not equity.is_finite() or equity<=0 or not risk_fraction.is_finite()
             or not Decimal(0)<risk_fraction<=MAX_HISTORICAL_RISK_FRACTION):
         raise ValueError("equity must be positive and risk_pct must be >0 and <=5%")
-    if target_mode not in {"TRAILING_STOP_EOD", "FIXED_TARGET"}:
-        raise ValueError("target_mode must be TRAILING_STOP_EOD or FIXED_TARGET")
     if (not leverage.is_finite() or not Decimal(1)<=leverage<=MIS_MAX_LEVERAGE
             or not cash_cap.is_finite() or not Decimal(0)<cash_cap<=Decimal(1)
             or not participation_cap.is_finite()
@@ -405,7 +403,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 continue
             candle=indexes[symbol][ts]
             reference=dec(signal["entry"]);stop=dec(signal["stop"])
-            target_reference = signal.get("target")
             # Signal is known only after its trigger candle closes. Execute at the
             # next candle open with adverse entry slippage, never at the trigger close.
             raw_open=dec(candle["open"])
@@ -433,31 +430,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if (side=="LONG" and not stop<entry) or (side=="SHORT" and not entry<stop):
                 reject(signal,"INVALID_STOP_DIRECTION")
                 continue
-            # The fixed 2R level is an optional exit reference, never an entry
-            # condition. For fixed-target counterfactuals only, derive a valid
-            # reference from the executed entry and structural stop if absent
-            # or malformed; trailing-stop replay does not require a target.
-            target = None
-            if target_mode == "FIXED_TARGET":
-                try:
-                    candidate_target = dec(target_reference)
-                    raw_target = (
-                        entry + Decimal(2) * abs(entry-stop)
-                        if side == "LONG"
-                        else entry - Decimal(2) * abs(entry-stop)
-                    )
-                    expected_target = round_target_to_tick(raw_target, tick, side)
-                    if (not candidate_target.is_finite()
-                            or candidate_target != expected_target):
-                        raise ValueError("OPTIONAL_FIXED_2R_REFERENCE_MISMATCH")
-                    target = expected_target
-                except (ArithmeticError, TypeError, ValueError):
-                    raw_target = (
-                        entry + Decimal(2) * abs(entry-stop)
-                        if side == "LONG"
-                        else entry - Decimal(2) * abs(entry-stop)
-                    )
-                    target = round_target_to_tick(raw_target, tick, side)
             stop_distance=abs(entry-stop)
             try:
                 atr14=dec(signal.get("atr14"))
@@ -674,35 +646,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
                 open_trades.remove(p)
                 continue
-            if target_mode == "FIXED_TARGET":
-                target_price = dec(p["target"])
-                target_hit = hi >= target_price if p["side"] == "LONG" else lo <= target_price
-                if target_hit:
-                    raw_open = dec(c["open"])
-                    raw_exit_reference = max(target_price, raw_open) if p["side"] == "LONG" else min(target_price, raw_open)
-                    px = _round_historical_protective_stop(
-                        raw_exit_reference-slippage if p["side"] == "LONG" else raw_exit_reference+slippage,
-                        p.get("tick_size"), p["side"],
-                    )
-                    gross = (raw_exit_reference-dec(p["entry"]))*p["qty"]*(1 if p["side"] == "LONG" else -1)
-                    execution_slippage_cost = abs(raw_exit_reference-px)*Decimal(p["qty"])
-                    base_costs, charge_breakdown = _round_trip_cost(
-                        dec(p["entry"]),px,p["qty"],p["side"],fixed,Decimal("0")
-                    )
-                    costs = base_costs + execution_slippage_cost
-                    net = gross-costs;equity += net;daily_net[day] += net
-                    if net < 0:daily_losses[day] += 1
-                    closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),
-                        "exit_reference_price":str(raw_exit_reference),
-                        "exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL",
-                        "gross_pnl":str(gross),"costs":str(costs),
-                        "execution_slippage_cost":str(execution_slippage_cost),
-                        "exit_execution_slippage_cost":str(execution_slippage_cost),
-                        "charge_breakdown":charge_breakdown,"net_pnl":str(net),
-                        "exit_reason":"TARGET"})
-                    open_trades.remove(p)
-                    continue
-            if target_mode == "TRAILING_STOP_EOD":
                 entry=dec(p["entry"]);one_r=dec(p["one_r"])
                 favorable=hi if p["side"]=="LONG" else lo
                 move=favorable-entry if p["side"]=="LONG" else entry-favorable
@@ -839,7 +782,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             )
         )
     )
-    target_exits=sum(1 for x in closed if x.get("exit_reason")=="TARGET")
     eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
     # R is consistently measured against the original entry-to-initial-stop
     # price distance, matching trade-level realised_r and excursion analytics.
@@ -1350,7 +1292,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "max_drawdown_pct":str(max_dd),
       "drawdown_basis":"MARK_TO_MARKET_NET_OF_ESTIMATED_EXIT_CHARGES",
       "drawdown_sampling_basis":"COMPLETED_5M_BAR_CLOSE_MARKS; INTRABAR_EQUITY_DRAWDOWN_NOT_RECONSTRUCTED",
-      "target_mode":target_mode,
       "risk_governance":{
         "daily_loss_control":"APPLIED_FROM_REPLAY_START_WITH_ZERO_PRIOR_DAILY_LOSS_COUNT_ASSUMPTION",
         "weekly_loss_baseline":"FIRST_OBSERVED_BAR_MARKED_EQUITY_OF_EACH_ISO_WEEK",
