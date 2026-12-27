@@ -608,6 +608,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "daily_regime_proxy":signal.get("daily_regime_proxy"),
                 "indicator_validation_status":(signal.get("indicator_validation") or {}).get("status"),
                 "decision_validation_status":(signal.get("decision_validation") or {}).get("status"),
+                "entry_parameter_snapshot":signal.get("entry_parameter_snapshot"),
                 "entry_decision_evidence":{
                     "score":signal.get("score"),
                     "minimum_score_required":signal.get("minimum_score_required"),
