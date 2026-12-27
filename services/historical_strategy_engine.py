@@ -4,74 +4,34 @@ from decimal import ROUND_FLOOR, ROUND_CEILING, InvalidOperation
 from services.strategy_engine import *
 from services.strategy_engine import _setup_input_diagnostics
 
-def stop_and_runway_diagnostic(side,entry,pullback,atr14,tick,obstacles,adr_abs,session_range_consumed,spread_pct=None,*,session_consumed_override=None,adr_boundary_override=None):
-    """Build the structural stop first; runway is best-effort diagnostic data only."""
+def build_structural_stop(side, entry, pullback, atr14, tick):
+    """Construct the structural stop and fixed exit reference."""
     e, a, ts = dec(entry), dec(atr14), dec(tick)
-    if a <= 0 or ts <= 0:
-        return None, "STOP_DISTANCE_INPUT_INVALID"
-    if side not in {"LONG", "SHORT"}:
-        return None, "INVALID_SETUP_DIRECTION"
-    raw = (dec(pullback["low"]) - D("0.5") * a if side == "LONG"
-           else dec(pullback["high"]) + D("0.5") * a)
+    if a <= 0 or ts <= 0: return None, "STOP_DISTANCE_INPUT_INVALID"
+    if side not in {"LONG", "SHORT"}: return None, "INVALID_SETUP_DIRECTION"
+    raw = dec(pullback["low"]) - D("0.5") * a if side == "LONG" else dec(pullback["high"]) + D("0.5") * a
     mode = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
-    sl = (raw / ts).to_integral_value(rounding=mode) * ts
-    if (side == "LONG" and sl >= e) or (side == "SHORT" and sl <= e) or sl <= 0:
-        return None, "STOP_NOT_BEYOND_SETUP_INVALIDATION"
-    from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
-    minimum_distance = max(a, e * MINIMUM_STOP_DISTANCE_PCT / D(100))
-    maximum_distance = e * MAX_STOP_DISTANCE_PCT / D(100)
-    if minimum_distance > maximum_distance:
-        return None, "STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM"
-    if abs(e - sl) < minimum_distance:
-        adjusted = e - minimum_distance if side == "LONG" else e + minimum_distance
-        sl = (adjusted / ts).to_integral_value(rounding=ROUND_FLOOR if side == "LONG" else ROUND_CEILING) * ts
-    one_r = abs(e - sl)
-    if one_r <= 0:
-        return None, "STOP_DISTANCE_INPUT_INVALID"
-    if one_r > maximum_distance:
-        return None, "STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM"
-    target_raw = e + (D("2") * one_r if side == "LONG" else -D("2") * one_r)
-    target = round_target_to_tick(target_raw, ts, side)
-    diagnostic = {"runway":None,"r_available":None,"adr_capacity":None,"adr_runway":None,
-        "adr_budget_exhausted":None,"obstacle_buffer":None,
-        "nearest_buffered_obstacle_distance":None,"runway_diagnostic_status":"UNAVAILABLE"}
-    try:
-        consumed = dec(session_range_consumed if session_consumed_override is None else session_consumed_override)
-        spread = D(0) if spread_pct is None else dec(spread_pct)
-        adr = dec(adr_abs)
-        levels = [dec(x) for x in (obstacles or [])]
-        if consumed < 0 or spread < 0 or adr <= 0:
-            raise ValueError("RUNWAY_INPUTS_UNAVAILABLE")
-        buffer = ts if adr_boundary_override is not None else max(ts,e*spread/D(100))
-        forward = ([max(D(0),x-e-buffer) for x in levels if x>e] if side=="LONG"
-                   else [max(D(0),e-x-buffer) for x in levels if x<e])
-        capacity = D("0.85")*adr
-        exhausted = consumed >= capacity
-        if adr_boundary_override is not None:
-            if exhausted: adr_runway = D(0)
-            else:
-                boundary = dec(adr_boundary_override)
-                raw_adr = max(D(0),boundary-e) if side=="LONG" else max(D(0),e-boundary)
-                adr_runway = max(D(0),raw_adr-buffer)
-        else:
-            adr_runway = max(D(0),capacity-consumed-buffer)
-        runway = min(min(forward),adr_runway) if forward else adr_runway
-        diagnostic = {"runway":runway,"r_available":runway/one_r,"adr_capacity":capacity,
-            "adr_runway":adr_runway,"adr_budget_exhausted":exhausted,"obstacle_buffer":buffer,
-            "nearest_buffered_obstacle_distance":min(forward) if forward else None,
-            "runway_diagnostic_status":"AVAILABLE"}
-    except (KeyError,TypeError,ValueError,ArithmeticError,InvalidOperation):
-        pass
-    return {"stop":sl,"one_r":one_r,"target":target,**diagnostic},None
-
+    stop = (raw / ts).to_integral_value(rounding=mode) * ts
+    if (side == "LONG" and stop >= e) or (side == "SHORT" and stop <= e) or stop <= 0: return None, "STOP_NOT_BEYOND_SETUP_INVALIDATION"
+    from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAXIMUM_STOP_DISTANCE_PCT
+    minimum = max(a, e * MINIMUM_STOP_DISTANCE_PCT / D(100))
+    maximum = e * MAXIMUM_STOP_DISTANCE_PCT / D(100)
+    if minimum > maximum: return None, "STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM"
+    if abs(e-stop) < minimum:
+        adjusted = e-minimum if side == "LONG" else e+minimum
+        stop = (adjusted / ts).to_integral_value(rounding=mode) * ts
+    one_r = abs(e-stop)
+    if one_r <= 0: return None, "STOP_DISTANCE_INPUT_INVALID"
+    if one_r > maximum: return None, "STOP_DISTANCE_EXCEEDS_MAXIMUM"
+    target_raw = e + D(2)*one_r if side == "LONG" else e-D(2)*one_r
+    return {"stop":stop,"one_r":one_r,"target":round_target_to_tick(target_raw,ts,side)}, None
 
 
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,day_range,
                    day_open=None,relative_strength=50,liquidity=50,spread_pct=None,minimum_score=75,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
                    require_indicator_snapshot=False,obstacle_evidence=None,
-                   runway_session_consumed_by_side=None,
-                   runway_adr_boundary_by_side=None):
+):
     if len(candles_5m)<40 or len(candles_15m)<30:
         diagnostic = _setup_input_diagnostics(
             candles_5m, candles_15m, session_candles,
@@ -215,8 +175,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
         "failure_reason": None,
         "windows_tested": 0, "directional_impulses": 0,
         "pullbacks_in_range": 0, "directional_trigger_bars": 0,
-        "valid_triggers": 0, "score_passes": 0, "runway_passes": 0,
-        "stop_distance_failures": 0, "runway_failures": 0,
+        "valid_triggers": 0, "score_passes": 0,
+        "stop_distance_failures": 0,
         "level_validation_failures": 0,
         "latest_5m_timestamp": c.get("timestamp"),
         "latest_5m_candle": {k:c.get(k) for k in ("timestamp","open","high","low","close","volume")},
@@ -314,62 +274,13 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
             pb={"low":min(dec(x["low"]) for x in pull),
                 "high":max(dec(x["high"]) for x in pull)}
             entry=dec(c["close"])
-            travelled=directional_session_travel(side,entry,day_open) if day_open is not None else D(0)
-            session_rows=list(session_candles or [])
-            session_high=max((dec(x["high"]) for x in session_rows),default=entry)
-            session_low=min((dec(x["low"]) for x in session_rows),default=entry)
-            session_range_consumed=session_high-session_low
-            session_consumed_override = None
-            if isinstance(runway_session_consumed_by_side, dict):
-                session_consumed_override = runway_session_consumed_by_side.get(side)
-            adr_boundary_override = (
-                runway_adr_boundary_by_side.get(side)
-                if isinstance(runway_adr_boundary_by_side, dict) else None
-            )
-            try:
-                consumed = dec(
-                    session_consumed_override
-                    if session_consumed_override is not None else session_range_consumed
-                )
-            except (TypeError, ValueError, ArithmeticError, InvalidOperation):
-                consumed = None
-            levels,level_failure=stop_and_runway_diagnostic(
-                side,entry,pb,a14_value,tick_size,obstacles,adr_abs,
-                session_range_consumed,spread_pct,
-                session_consumed_override=session_consumed_override,
-                adr_boundary_override=adr_boundary_override)
-            adr_capacity_for_attempt = levels.get("adr_capacity") if levels else None
-            adr_budget_exhausted = levels.get("adr_budget_exhausted") if levels else None
-            adr_execution_buffer = levels.get("obstacle_buffer") if levels else None
-            adr_runway_before_obstacles = levels.get("adr_runway") if levels else None
-            attempt["risk_inputs"]={"entry":str(entry),"pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),"atr14":str(a14_value),
-                "stop_distance_policy":"STRUCTURAL_STOP_ATR_FLOOR_0_45_PERCENT_MINIMUM_1_50_PERCENT_MAXIMUM",
-                "day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,
-                "directional_travel_to_entry":str(travelled),
-                "session_range_consumed_full":str(session_range_consumed),
-                "adr_consumed_range":str(consumed) if consumed is not None else None,
-                "adr_consumption_basis":"ENTRY_TO_DIRECTIONAL_ADR_BOUNDARY" if adr_boundary_override is not None else ("DIRECTIONAL_SESSION_EXTREME_FROM_OPEN" if session_consumed_override is not None else "FULL_SESSION_HIGH_LOW_RANGE"),
-                "adr_capacity":str(adr_capacity_for_attempt),
-                "adr_budget_exhausted":adr_budget_exhausted,
-                "adr_boundary_price":str(adr_boundary_override) if adr_boundary_override is not None else None,
-                "adr_runway_before_obstacles":str(adr_runway_before_obstacles),
-                "adr_execution_buffer":str(adr_execution_buffer),
-                "adr_abs":str(adr_abs) if adr_abs is not None else None,"obstacles":[str(x) for x in (obstacles or [])]}
+            levels, level_failure = build_structural_stop(side, entry, pb, a14_value, tick_size)
             if not levels:
-                attempt["rejection_stage"]="STRUCTURAL_STOP"
-                attempt["rejection_reason"]=level_failure
+                attempt["rejection_stage"] = "STRUCTURAL_STOP"
+                attempt["rejection_reason"] = level_failure
                 diagnostics["stop_distance_failures"] += 1
                 continue
-            diagnostics["runway_passes"] += (
-                1 if levels["runway_diagnostic_status"] == "AVAILABLE" else 0
-            )
-            attempt["risk_result"]={
-                "stop":str(levels["stop"]),"one_r":str(levels["one_r"]),
-                "runway":str(levels["runway"]) if levels["runway"] is not None else None,
-                "available_r":str(levels["r_available"]) if levels["r_available"] is not None else None,
-                "runway_diagnostic_status":levels["runway_diagnostic_status"],
-                "target":str(levels["target"])
-            }
+            attempt["risk_result"] = {"stop":str(levels["stop"]), "one_r":str(levels["one_r"]), "target":str(levels["target"])}
             attempt["decision"]="SIGNAL"
             module_scores={"adx_momentum":str(adx_score),
                 "dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),
@@ -383,34 +294,13 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 "context_scores":{"liquidity":str(dec(liquidity))},
                 "entry_reference":str(entry),"stop_loss":str(levels["stop"]),
                 "target_price":str(levels["target"]),
-                "one_r":str(levels["one_r"]),"runway_r":str(levels["r_available"]) if levels["r_available"] is not None else None,
+                "one_r":str(levels["one_r"]),
                 "indicators":{"ema20":str(e20_value),"atr14":str(a14_value),"vwap":str(vw_value),
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
                     "adx15":str(adx_value)},
-                "risk_checks":{"minimum_score":str(dec(minimum_score)),
-                    "minimum_runway_r":None,"runway_policy":"DIAGNOSTIC_ONLY_NO_ENTRY_REJECTION","trigger_valid":True},
-                "runway_constraints":{
-                    "pullback_low":str(pb["low"]),"pullback_high":str(pb["high"]),
-                    "atr14":str(a14_value),"adr_abs":str(adr_abs) if adr_abs is not None else None,
-                    "day_open":str(dec(day_open)) if day_open is not None else None,
-                    "session_high":str(session_high),"session_low":str(session_low),
-                    "session_range_consumed":str(session_range_consumed),
-                    "adr_consumed_range":str(session_range_consumed if session_consumed_override is None else session_consumed_override),
-                    "adr_boundary_price":str(adr_boundary_override) if adr_boundary_override is not None else None,
-                    "adr_runway_from_entry":str(levels["adr_runway"]) if levels["adr_runway"] is not None else None,
-                    "adr_execution_buffer":str(levels["obstacle_buffer"]) if levels["obstacle_buffer"] is not None else None,
-                    "adr_budget_exhausted":levels["adr_budget_exhausted"],
-                    "adr_consumption_basis":"ENTRY_TO_DIRECTIONAL_ADR_BOUNDARY" if adr_boundary_override is not None else ("FULL_SESSION_HIGH_LOW_RANGE" if session_consumed_override is None else "DIRECTIONAL_SESSION_EXTREME_FROM_OPEN"),
-                    "spread_pct":str(spread_pct) if spread_pct is not None else None,
-                    "obstacles":[str(x) for x in (obstacles or [])],
-                    "intraday_obstacle_evidence":list(obstacle_evidence or []),
-                    "travel_basis":"DIRECTIONAL_FROM_SESSION_OPEN_DIAGNOSTIC_ONLY",
-                    "adr_basis":"14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_AS_TOTAL_SESSION_RANGE_BUDGET",
-                    "obstacle_buffer_basis":"MAX_ONE_TICK_OR_OBSERVED_FULL_SPREAD",
-                }})
+                "risk_checks":{"minimum_score":str(dec(minimum_score)),"trigger_valid":True})
         diagnostics["window_records"].append(window_record)
-    results.sort(key=lambda x:(-D(x["score"]),-D(x.get("runway_r") or 0),
-        x["setup_window"]["pullback_bars"],x["setup_window"]["impulse_bars"]))
+    results.sort(key=lambda x:(-D(x["score"]), x["setup_window"]["pullback_bars"],x["setup_window"]["impulse_bars"]))
 
     if results:
         results[0]["setup_diagnostics"] = diagnostics
