@@ -839,7 +839,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
             "limitations": [
-                "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown and receives neutral strategy scoring; no obstacle/runway model is applied.",
+                "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown and receives neutral strategy scoring.",
                 "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 "The baseline applies 75 points in strong regimes and 82 points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
