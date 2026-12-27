@@ -325,8 +325,6 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             if score_passed and attempt.get("risk_result"):
                 counts["stop_valid_passes"] += 1
                 counts["runway_passes"] += 1
-            elif score_passed and rejection_reason == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE":
-                counts["stop_valid_passes"] += 1
 
             state = unique.setdefault(side, {
                 "pullback": False, "direction": False, "break": False,
@@ -396,7 +394,7 @@ def _capture_runway_diagnostic_samples(symbol, trigger, setup_diagnostics, tick_
         pullback_high = max(dec(row["high"]) for row in pullback_rows)
         for attempt in window.get("attempts") or []:
             reason = str(attempt.get("rejection_reason") or "")
-            if failure_only and reason not in {"MINIMUM_2R_RUNWAY_NOT_AVAILABLE", "RUNWAY_OBSTACLE_UNAVAILABLE"}:
+            if failure_only and reason != "RUNWAY_OBSTACLE_UNAVAILABLE":
                 continue
             if not (attempt.get("risk_inputs") or {}):
                 continue
