@@ -1516,8 +1516,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 with connect() as db:
                     journal_rows = db.execute(
                         "SELECT event_type, payload, created_at FROM journal "
-                        "WHERE event_type IN ('STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION') "
-                        "AND substr(created_at,1,10) BETWEEN ? AND ? ORDER BY seq",
+                        "WHERE event_type IN ("
+                        "'STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION',"
+                        "'MISSED_TRADE_PROTECTION_CYCLE'"
+                        ") AND substr(created_at,1,10) BETWEEN ? AND ? ORDER BY seq",
                         (journal_start, journal_end),
                     ).fetchall()
             for journal_row in journal_rows:
@@ -1536,12 +1538,25 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 signal_ts = int(trade.get("signal_timestamp") or 0)
                 candidates = []
                 for event in scanner_events:
-                    if event.get("event_type") == "STRATEGY_SCAN_CYCLE":
-                        for outcome in event.get("outcomes") or []:
+                    if event.get("event_type") in {
+                        "STRATEGY_SCAN_CYCLE", "MISSED_TRADE_PROTECTION_CYCLE"
+                    }:
+                        # The two persisted cycle formats use different outcome
+                        # keys. Read both rather than treating recorded cycles as
+                        # absent scanner evidence.
+                        outcomes = (
+                            event.get("outcomes")
+                            or event.get("scanner_outcomes")
+                            or []
+                        )
+                        for outcome in outcomes:
                             if str(outcome.get("symbol") or "").upper() == symbol:
-                                candidates.append({**outcome, "scan_started_at": event.get("scan_started_at"),
-                                                   "scan_completed_at": event.get("scan_completed_at"),
-                                                   "event_type": event.get("event_type")})
+                                candidates.append({
+                                    **outcome,
+                                    "scan_started_at": event.get("scan_started_at"),
+                                    "scan_completed_at": event.get("scan_completed_at"),
+                                    "event_type": event.get("event_type"),
+                                })
                     elif str(event.get("symbol") or "").upper() == symbol:
                         candidates.append({**event, "event_type": event.get("event_type")})
                 def observed_timestamps(row):
