@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from services import paper_risk_config as _paper_policy
 
-HISTORICAL_POLICY_VERSION = "historical-replay-no-2r-runway-policy-v14"
+HISTORICAL_POLICY_VERSION = "historical-replay-trailing-stop-only-policy-v15"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -118,11 +118,9 @@ DISCOVERY_ADX_FLOORS = (16, 20, 24)
 DISCOVERY_DONCHIAN_CONFIGS = ((12, 1.2), (20, 1.5))
 DISCOVERY_RVOL_FLOORS = (1.0, 1.3)
 DISCOVERY_RSI_LEVELS = (25, 30, 35)
-DISCOVERY_EXIT_MODES = ("TRAILING_STOP_EOD", "FIXED_TARGET")
 DISCOVERY_STOP_ATR_MULTIPLE = Decimal("1.2")
 DISCOVERY_MINIMUM_STOP_PCT = Decimal("0.45")
 DISCOVERY_MAXIMUM_STOP_PCT = Decimal("1.5")
-DISCOVERY_TARGET_R = Decimal("2")
 DISCOVERY_DEVELOPMENT_FRACTION = Decimal("0.60")
 DISCOVERY_VALIDATION_END_FRACTION = Decimal("0.80")
 DISCOVERY_DEFAULT_ADX_FLOOR = 16
@@ -192,7 +190,6 @@ def historical_policy_snapshot():
     """JSON-safe record of all policy and approximation values used by replay."""
     return {
         "version": HISTORICAL_POLICY_VERSION,
-        "fixed_2r_target": "EXIT_REFERENCE_ONLY_NOT_ENTRY_GATE",
         "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
         "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
         "sensitivity_score_thresholds": list(SENSITIVITY_SCORE_THRESHOLDS),
@@ -341,11 +338,10 @@ def historical_policy_snapshot():
                 "opening_rvol_cap": str(DISCOVERY_OPENING_RVOL_CAP),
                 "opening_rvol_scale": str(DISCOVERY_OPENING_RVOL_SCALE),
             },
-            "exit_modes": list(DISCOVERY_EXIT_MODES),
+            "exit_modes": ["TRAILING_STOP_EOD"],
             "stop_atr_multiple": str(DISCOVERY_STOP_ATR_MULTIPLE),
             "minimum_stop_pct": str(DISCOVERY_MINIMUM_STOP_PCT),
             "maximum_stop_pct": str(DISCOVERY_MAXIMUM_STOP_PCT),
-            "target_r": str(DISCOVERY_TARGET_R),
             "development_fraction": str(DISCOVERY_DEVELOPMENT_FRACTION),
             "validation_end_fraction": str(DISCOVERY_VALIDATION_END_FRACTION),
         },
