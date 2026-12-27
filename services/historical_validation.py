@@ -266,12 +266,28 @@ def _empty_directional_setup_funnel():
         "indicator_validation_passes", "decision_validation_passes",
         "validated_signals", "indicator_validation_failures",
         "decision_validation_failures",
+        # Unique symbol/session/trigger/side opportunities, distinct from
+        # the overlapping impulse/pullback window-attempt counters above.
+        "unique_trigger_opportunities", "unique_pullback_passes",
+        "unique_trigger_direction_passes", "unique_previous_bar_break_passes",
+        "unique_body_passes", "unique_close_location_passes",
+        "unique_vwap_distance_passes", "unique_trigger_confirmation_passes",
+        "unique_score_passes", "unique_stop_valid_passes",
+        "unique_runway_passes", "unique_2r_rejected_opportunities",
     )
     return {side: {field: 0 for field in fields} for side in ("LONG", "SHORT")}
 
 
 def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_score_required):
-    """Count real directional window attempts; never split bar-level aggregates."""
+    """Count window attempts and de-duplicated trigger opportunities separately.
+
+    The replay calls this once per symbol/trigger bar. Multiple impulse/pullback
+    windows can therefore contribute to the legacy attempt counters, but each
+    direction contributes at most one unique opportunity for that trigger bar.
+    A unique 2R rejection is counted only when every score-qualified attempt for
+    that direction failed specifically at the runway gate.
+    """
+    unique = {}
     for window in (setup_diagnostics or {}).get("window_records") or []:
         for attempt in window.get("attempts") or []:
             side = str(attempt.get("side") or "").upper()
@@ -311,6 +327,53 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             elif score_passed and rejection_reason == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE":
                 counts["stop_valid_passes"] += 1
 
+            state = unique.setdefault(side, {
+                "pullback": False, "direction": False, "break": False,
+                "body": False, "close": False, "vwap": False,
+                "trigger": False, "score": False, "stop_valid": False,
+                "runway": False, "score_attempts": 0,
+                "score_attempts_all_2r_rejected": True,
+            })
+            state["pullback"] |= attempt.get("pullback_in_25_60_band") is True
+            state["direction"] |= attempt.get("trigger_candle_direction_match") is True
+            state["break"] |= checks.get("previous_bar_break") is True
+            state["body"] |= checks.get("body_at_least_50pct") is True
+            state["close"] |= checks.get("close_location") is True
+            state["vwap"] |= checks.get("vwap_distance_within_2_2_atr") is True
+            state["trigger"] |= trigger.get("passed") is True
+            if score_passed:
+                state["score"] = True
+                state["score_attempts"] += 1
+                if attempt.get("risk_result"):
+                    state["runway"] = True
+                    state["stop_valid"] = True
+                    state["score_attempts_all_2r_rejected"] = False
+                elif rejection_reason == "MINIMUM_2R_RUNWAY_NOT_AVAILABLE":
+                    state["stop_valid"] = True
+                else:
+                    state["score_attempts_all_2r_rejected"] = False
+
+    unique_field_map = {
+        "pullback": "unique_pullback_passes",
+        "direction": "unique_trigger_direction_passes",
+        "break": "unique_previous_bar_break_passes",
+        "body": "unique_body_passes",
+        "close": "unique_close_location_passes",
+        "vwap": "unique_vwap_distance_passes",
+        "trigger": "unique_trigger_confirmation_passes",
+        "score": "unique_score_passes",
+        "stop_valid": "unique_stop_valid_passes",
+        "runway": "unique_runway_passes",
+    }
+    for side, state in unique.items():
+        counts = funnel[side]
+        counts["unique_trigger_opportunities"] += 1
+        for state_key, field in unique_field_map.items():
+            if state[state_key]:
+                counts[field] += 1
+        if (state["score_attempts"] > 0
+                and state["score_attempts_all_2r_rejected"]):
+            counts["unique_2r_rejected_opportunities"] += 1
 
 
 def _capture_runway_failure_samples(symbol, trigger, setup_diagnostics, tick_size,
