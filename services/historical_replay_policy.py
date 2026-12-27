@@ -10,7 +10,7 @@ from decimal import Decimal
 
 from services import paper_risk_config as _paper_policy
 
-HISTORICAL_POLICY_VERSION = "historical-replay-trailing-stop-only-policy-v15"
+HISTORICAL_POLICY_VERSION = "historical-replay-session-loss-streak-policy-v16"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -169,7 +169,8 @@ RESIDUAL_STOP_RISK_FALLBACK_R = Decimal("0.35")
 TRAILING_STOP_MINIMUM_IMPROVEMENT_R = Decimal("0.25")
 TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS = Decimal("0.15")
 
-# Live paper broker blocks new entries after three consecutive account losses.
+# Historical replay pauses entries after three consecutive losses within one NSE session.
+# This historical-only scope intentionally does not change the live paper broker.
 MAX_CONSECUTIVE_LOSSES = 3
 ENTRY_WINDOWS = (
     (datetime.strptime("09:45", "%H:%M").time(), datetime.strptime("14:45", "%H:%M").time()),
@@ -352,6 +353,7 @@ def historical_policy_snapshot():
         "trailing_stop_minimum_improvement_r": str(TRAILING_STOP_MINIMUM_IMPROVEMENT_R),
         "trailing_stop_minimum_improvement_abs": str(TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS),
         "max_consecutive_losses": MAX_CONSECUTIVE_LOSSES,
+        "consecutive_loss_scope": "NSE_SESSION",
         "risk_configuration": _paper_policy.historical_simulation_kwargs(),
         "weekly_loss_warning_pct": str(_paper_policy.WEEKLY_LOSS_WARNING_PCT),
         "weekly_loss_limit_pct": str(_paper_policy.WEEKLY_LOSS_LIMIT_PCT),
