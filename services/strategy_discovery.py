@@ -311,7 +311,6 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
                 "atr14": str(volatility),
                 "score": str(priority_score),
                 "candidate_composite_score": str(priority_score),
-                "runway_r": "2.0",
                 "regime_proxy": "DISCOVERY_UNCLASSIFIED",
                 "signal_reason": spec["family"],
             })
