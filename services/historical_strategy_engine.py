@@ -298,7 +298,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 "indicators":{"ema20":str(e20_value),"atr14":str(a14_value),"vwap":str(vw_value),
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
                     "adx15":str(adx_value)},
-                "risk_checks":{"minimum_score":str(dec(minimum_score)),"trigger_valid":True})
+                "risk_checks":{"minimum_score":str(dec(minimum_score)),"trigger_valid":True}})
         diagnostics["window_records"].append(window_record)
     results.sort(key=lambda x:(-D(x["score"]), x["setup_window"]["pullback_bars"],x["setup_window"]["impulse_bars"]))
 
