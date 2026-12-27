@@ -16,23 +16,28 @@ def candle(ts, open_, high, low, close):
             "low": str(low), "close": str(close), "volume": 10000}
 
 
-def test_replay_returns_all_excursion_metrics_and_bucket_durations():
+def test_stop_exit_does_not_credit_ambiguous_exit_bar_favourable_extreme():
     t0, t1, t2 = epoch(9, 40), epoch(9, 45), epoch(9, 50)
     result = simulate_trades(
         {"ABC": [
             candle(t0, 100, 100.1, 99.9, 100),
             candle(t1, 100, 100.1, 99.9, 100),
-            candle(t2, 100, 102, 99.8, 101.8),
+            # Both a large favourable extreme and the stop occur in this bar.
+            # OHLC cannot establish their order; the simulator resolves stop first.
+            candle(t2, 100, 102, 99.4, 101.8),
         ]},
         [{"status": "SIGNAL", "symbol": "ABC", "side": "LONG",
-          "timestamp": t0, "entry": "100", "stop": "99.5", "target": "102"}],
+          "timestamp": t0, "entry": "100", "stop": "99.5",
+          "tick_size": "0.05", "atr14": "0.5"}],
         starting_equity="100000", risk_pct=".5",
     )
     assert result["closed_trades"] == 1
     trade = result["trades"][0]
-    assert Decimal(trade["mfe_r"]) > Decimal("3")
+    # The 102 high belongs to the ambiguous stop-exit bar and must not inflate MFE.
+    assert Decimal(trade["mfe_r"]) < Decimal("1")
     assert Decimal(trade["mae_r"]) < Decimal("0")
     assert "realised_r" in trade
     assert "profit_given_back_r" in trade
+    # Only the prior fully observed 5-minute bar contributes time-in-R.
     assert sum(trade["time_in_r_buckets"].values()) == 300.0
     assert result["excursion_summary"]["measured_trades"] == 1
