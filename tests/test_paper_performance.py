@@ -77,7 +77,7 @@ def test_paper_performance_reads_capital_from_environment(monkeypatch):
 
 
 
-def test_paper_account_capital_and_closed_trade_balance_survive_restarts(tmp_path, monkeypatch):
+def test_paper_account_capital_tracks_env_and_ignores_legacy_db_value(tmp_path, monkeypatch):
     database = tmp_path / "paper-account.db"
 
     def connect_test_db():
@@ -96,15 +96,18 @@ def test_paper_account_capital_and_closed_trade_balance_survive_restarts(tmp_pat
     assert first["starting_capital"] == "5000"
     assert first["balance"] == "5000"
 
-    # A later .env change must not reset an already initialized account.
+    # A legacy persisted baseline must not override the current .env setting.
     monkeypatch.setenv("PAPER_STARTING_CAPITAL", "9000")
     with connect_test_db() as db:
+        db.execute(
+            "INSERT INTO app_state(key,value) VALUES('paper_account_starting_capital','5000')"
+        )
         db.execute(
             "INSERT INTO positions(symbol,status,net_pnl,costs_json,opened_at) "
             "VALUES('RELIANCE','CLOSED','125.50','{}','2026-12-09T10:00:00Z')"
         )
 
     after_restart = performance.paper_performance()
-    assert after_restart["starting_capital"] == "5000"
+    assert after_restart["starting_capital"] == "9000"
     assert after_restart["net_pnl"] == "125.50"
-    assert after_restart["balance"] == "5125.50"
+    assert after_restart["balance"] == "9125.50"
