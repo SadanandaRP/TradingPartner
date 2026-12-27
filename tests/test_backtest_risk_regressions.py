@@ -116,3 +116,56 @@ def test_trailing_stop_continues_beyond_ten_r_without_target_exit_model():
     assert trade["exit_reason"] == "STOP"
     assert Decimal(trade["peak_r"]) > Decimal("10")
     assert Decimal(trade["exit"]) > Decimal("106")
+
+
+def test_consecutive_loss_halt_resets_at_next_nse_session():
+    day_one = "2026-12-07"
+    day_two = "2026-12-08"
+
+    def stamp(day, hour, minute):
+        return int(datetime.fromisoformat(day).replace(
+            hour=hour, minute=minute, tzinfo=IST
+        ).timestamp())
+
+    day_one_signal = stamp(day_one, 9, 40)
+    day_one_entry = stamp(day_one, 9, 45)
+    day_one_stop = stamp(day_one, 9, 50)
+    day_two_signal = stamp(day_two, 9, 40)
+    day_two_entry = stamp(day_two, 9, 45)
+    day_two_mark = stamp(day_two, 9, 50)
+
+    candles = {}
+    signals = []
+    for symbol in ("AAA", "BBB", "CCC"):
+        candles[symbol] = [
+            _candle(day_one_signal, 100, 100.1, 99.9, 100),
+            _candle(day_one_entry, 100, 100.1, 99.8, 100),
+            _candle(day_one_stop, 100, 100.1, 99.4, 99.5),
+        ]
+        signals.append({
+            "status": "SIGNAL", "symbol": symbol, "side": "LONG",
+            "timestamp": day_one_signal, "entry": "100", "stop": "99.5",
+        })
+
+    candles["DDD"] = [
+        _candle(day_two_signal, 100, 100.1, 99.9, 100),
+        _candle(day_two_entry, 100, 100.1, 99.8, 100),
+        _candle(day_two_mark, 100, 100.2, 99.8, 100.1),
+    ]
+    signals.append({
+        "status": "SIGNAL", "symbol": "DDD", "side": "LONG",
+        "timestamp": day_two_signal, "entry": "100", "stop": "99.5",
+    })
+
+    result = simulate_trades(
+        candles, signals, starting_equity="100000", risk_pct=".5",
+        enforce_slot_limit=False, enforce_daily_loss_count=False,
+    )
+
+    assert result["closed_trades"] == 3
+    assert all(Decimal(trade["net_pnl"]) < 0 for trade in result["trades"])
+    assert result["open_at_end"] == 1
+    assert not any(
+        row["symbol"] == "DDD" and row["reason"] == "THREE_CONSECUTIVE_LOSSES"
+        for row in result["rejected_signals"]
+    )
