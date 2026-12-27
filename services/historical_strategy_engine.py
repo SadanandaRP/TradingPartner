@@ -13,9 +13,9 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
     mode = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
     stop = (raw / ts).to_integral_value(rounding=mode) * ts
     if (side == "LONG" and stop >= e) or (side == "SHORT" and stop <= e) or stop <= 0: return None, "STOP_NOT_BEYOND_SETUP_INVALIDATION"
-    from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAXIMUM_STOP_DISTANCE_PCT
+    from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
     minimum = max(a, e * MINIMUM_STOP_DISTANCE_PCT / D(100))
-    maximum = e * MAXIMUM_STOP_DISTANCE_PCT / D(100)
+    maximum = e * MAX_STOP_DISTANCE_PCT / D(100)
     if minimum > maximum: return None, "STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM"
     if abs(e-stop) < minimum:
         adjusted = e-minimum if side == "LONG" else e+minimum
