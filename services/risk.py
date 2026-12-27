@@ -73,11 +73,8 @@ def refresh_peak_equity_drawdown_state():
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
         try:
-            capital_row=db.execute(
-                "SELECT value FROM app_state WHERE key='paper_account_starting_capital'"
-            ).fetchone()
-            starting=(Decimal(str(capital_row["value"])) if capital_row
-                      else get_starting_capital())
+            # The configured .env value is authoritative; ignore legacy DB baseline.
+            starting=get_starting_capital()
             if starting is None or not starting.is_finite() or starting<=0:
                 raise ValueError("PAPER_STARTING_CAPITAL_NOT_CONFIGURED")
             realised_rows=db.execute(
