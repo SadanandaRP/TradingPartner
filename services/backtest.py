@@ -4,7 +4,7 @@ from decimal import Decimal,ROUND_FLOOR,ROUND_CEILING
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
-from services.strategy_engine import dec,target_stop_r
+from services.strategy_engine import dec,target_stop_r,round_target_to_tick
 from services.paper_risk_config import (
     get_starting_capital, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS,
     MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT,
@@ -404,7 +404,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 reject(signal,"INVALID_SIGNAL_SIDE")
                 continue
             candle=indexes[symbol][ts]
-            reference=dec(signal["entry"]);stop=dec(signal["stop"]);target=dec(signal["target"])
+            reference=dec(signal["entry"]);stop=dec(signal["stop"])
+            target_reference = signal.get("target")
             # Signal is known only after its trigger candle closes. Execute at the
             # next candle open with adverse entry slippage, never at the trigger close.
             raw_open=dec(candle["open"])
@@ -415,10 +416,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             try:
                 tick=dec(tick_size)
                 if (not tick.is_finite() or tick<=0
-                        or raw_open%tick!=0 or stop%tick!=0 or target%tick!=0):
-                    reject(signal,"HISTORICAL_PRICE_LEVEL_NOT_TICK_ALIGNED",
+                        or raw_open%tick!=0 or stop%tick!=0):
+                    reject(signal,"HISTORICAL_ENTRY_OR_STOP_NOT_TICK_ALIGNED",
                            tick_size=str(tick_size),raw_open=str(raw_open),
-                           stop=str(stop),target=str(target))
+                           stop=str(stop))
                     continue
                 adverse_raw_entry=raw_open+slippage if side=="LONG" else raw_open-slippage
                 entry=_round_historical_entry_price(adverse_raw_entry,tick,side)
@@ -426,12 +427,29 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 reject(signal,"HISTORICAL_ENTRY_TICK_VALIDATION_FAILED",
                        tick_size=str(tick_size))
                 continue
-            if entry<=0 or stop<=0 or target<=0 or entry==stop:
-                reject(signal,"INVALID_ENTRY_STOP_OR_TARGET")
+            if entry<=0 or stop<=0 or entry==stop:
+                reject(signal,"INVALID_ENTRY_OR_STOP")
                 continue
-            if (side=="LONG" and not stop<entry<target) or (side=="SHORT" and not target<entry<stop):
-                reject(signal,"INVALID_STOP_TARGET_DIRECTION")
+            if (side=="LONG" and not stop<entry) or (side=="SHORT" and not entry<stop):
+                reject(signal,"INVALID_STOP_DIRECTION")
                 continue
+            # The fixed 2R level is an optional exit reference, never an entry
+            # condition. For fixed-target counterfactuals only, derive a valid
+            # reference from the executed entry and structural stop if absent
+            # or malformed; trailing-stop replay does not require a target.
+            target = None
+            if target_mode == "FIXED_TARGET":
+                try:
+                    candidate_target = dec(target_reference)
+                    if (not candidate_target.is_finite() or candidate_target <= 0
+                            or (side == "LONG" and candidate_target <= entry)
+                            or (side == "SHORT" and candidate_target >= entry)
+                            or candidate_target % tick != 0):
+                        raise ValueError("INVALID_OPTIONAL_TARGET_REFERENCE")
+                    target = candidate_target
+                except (ArithmeticError, TypeError, ValueError):
+                    raw_target = entry + Decimal(2) * abs(entry-stop) if side == "LONG" else entry - Decimal(2) * abs(entry-stop)
+                    target = round_target_to_tick(raw_target, tick, side)
             stop_distance=abs(entry-stop)
             try:
                 atr14=dec(signal.get("atr14"))
@@ -546,7 +564,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "entry_reference_price":str(raw_open),
                 "entry_execution_slippage_cost":str(abs(entry-raw_open)*Decimal(qty)),
                 "stop":str(stop),
-                "initial_stop":str(stop),"target":str(target),"one_r":str(abs(entry-stop)),
+                "initial_stop":str(stop),"target":str(target) if target is not None else None,"one_r":str(abs(entry-stop)),
                 "tick_size":signal.get("tick_size"),
                 "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
                 "stop_history":[{"timestamp":ts,"price":str(stop),"kind":"INITIAL"}],
