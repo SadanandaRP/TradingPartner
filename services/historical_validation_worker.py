@@ -158,15 +158,19 @@ def _aggregate_trades_by_symbol(
         ] + [
             f"5M: {intraday_failures[symbol]}" for _ in [0] if symbol in intraday_failures
         ]
-        if history_reasons:
+        if symbol in replayed_symbols:
+            if history_reasons:
+                replay_status = "REPLAYED_WITH_HISTORY_WARNINGS"
+                replay_reason = " | ".join(history_reasons)[:300]
+            else:
+                replay_status = "REPLAYED_WITH_TRADES" if rows else "REPLAYED_NO_CLOSED_TRADES"
+                replay_reason = None
+        elif history_reasons:
             replay_status = "HISTORY_EXCLUDED"
             replay_reason = " | ".join(history_reasons)[:300]
         elif symbol in replay_skipped:
             replay_status = "REPLAY_SKIPPED"
             replay_reason = str(replay_skipped[symbol])[:300]
-        elif symbol in replayed_symbols:
-            replay_status = "REPLAYED_WITH_TRADES" if rows else "REPLAYED_NO_CLOSED_TRADES"
-            replay_reason = None
         else:
             replay_status = "NOT_EVALUATED"
             replay_reason = "No per-symbol replay evaluation record was produced."
