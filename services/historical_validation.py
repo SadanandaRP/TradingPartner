@@ -1007,27 +1007,33 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 resistance_kinds if runway_side == "LONG" else
                 support_kinds if runway_side == "SHORT" else set()
             )
-            historical_obstacles = [
-                dec(item["price"]) for item in complete_obstacle_evidence
-                if item.get("kind") in relevant_kinds
-            ]
+            historical_obstacles = []
+            for item in complete_obstacle_evidence:
+                if item.get("kind") not in relevant_kinds:
+                    continue
+                try:
+                    historical_obstacles.append(dec(item["price"]))
+                except (KeyError, TypeError, ValueError, ArithmeticError):
+                    # Obstacle evidence is a runway diagnostic, never an entry gate.
+                    continue
             excluded_obstacle_evidence = [
                 item for item in complete_obstacle_evidence
                 if item.get("kind") not in relevant_kinds
             ]
             session_high = max((dec(row["high"]) for row in session_rows), default=dec(context["day_open"]))
             session_low = min((dec(row["low"]) for row in session_rows), default=dec(context["day_open"]))
-            adr_capacity = Decimal("0.85") * dec(context["adr_abs"])
-            # ADR is a total session high-low range budget. At the trigger
-            # close, the remaining LONG boundary is session_low + capacity;
-            # the remaining SHORT boundary is session_high - capacity.
-            # Measuring from entry preserves pullback runway without resetting
-            # the range budget at the session open or ignoring the opposite
-            # excursion already consumed.
-            directional_adr_boundaries = {
-                "LONG": session_low + adr_capacity,
-                "SHORT": session_high - adr_capacity,
-            }
+            # ADR boundary is optional runway context. Missing/invalid ADR
+            # must not prevent structural-stop validation or signal research.
+            directional_adr_boundaries = None
+            try:
+                adr_capacity = Decimal("0.85") * dec(context.get("adr_abs"))
+                if adr_capacity > 0:
+                    directional_adr_boundaries = {
+                        "LONG": session_low + adr_capacity,
+                        "SHORT": session_high - adr_capacity,
+                    }
+            except (AttributeError, TypeError, ValueError, ArithmeticError):
+                directional_adr_boundaries = None
             result = evaluate_setup(
                 symbol, prefix, prefix15, tick_size=tick, obstacles=historical_obstacles,
                 adr_abs=context["adr_abs"], day_range=day_range, day_open=context["day_open"],
