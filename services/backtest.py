@@ -655,18 +655,21 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             bucket=bucket_for_r(close_r)
 
             favorable=hi if p["side"]=="LONG" else lo
-            move=favorable-entry if p["side"]=="LONG" else entry-favorable
-            friction=(_round_trip_cost(entry,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
-            net_peak=max(Decimal(0),(move-friction)/one_r)
+            move=(favorable-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-favorable)
+            friction=(_round_trip_cost(entry_for_excursion,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
+            net_peak=max(Decimal(0),(move-friction)/risk_for_excursion)
             p["peak_r"]=max(dec(p["peak_r"]),net_peak)
-            trailing=target_stop_r(p["peak_r"],entry,one_r,p["side"],friction_per_share=friction)
+            trailing=target_stop_r(
+                p["peak_r"],entry_for_excursion,risk_for_excursion,p["side"],
+                friction_per_share=friction,
+            )
             if trailing:
                 candidate=_round_historical_protective_stop(
                     trailing["stop_price"], p.get("tick_size"), p["side"])
                 old=dec(p["stop"])
                 improvement=candidate-old if p["side"]=="LONG" else old-candidate
                 minimum_step=max(
-                    one_r*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
+                    risk_for_excursion*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
                     TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
                 )
                 candidate_tightens = candidate>old if p["side"]=="LONG" else candidate<old
