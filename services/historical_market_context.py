@@ -225,16 +225,28 @@ def build_historical_regime_timeline(
                 confirmations = 0
             last_confirmation_bar = current_15m_timestamp
 
+        raw_regime = raw.get("regime")
+        confirmation_candidate_matches = candidate_regime == raw_regime
         confirmed = (
-            raw.get("regime") in _ALLOWED_ENTRY_REGIMES
-            and candidate_regime == raw.get("regime")
+            raw_regime in _ALLOWED_ENTRY_REGIMES
+            and confirmation_candidate_matches
             and confirmations >= REGIME_CONFIRMATION_BARS
         )
+        if confirmed:
+            confirmation_status = "CONFIRMED"
+        elif raw_regime in _ALLOWED_ENTRY_REGIMES and not confirmation_candidate_matches:
+            confirmation_status = "REGIME_CHANGED_DURING_CONFIRMATION"
+        elif raw_regime in _ALLOWED_ENTRY_REGIMES:
+            confirmation_status = "INSUFFICIENT_CONSECUTIVE_15M_BARS"
+        else:
+            confirmation_status = "CURRENT_REGIME_NOT_ENTRY_ELIGIBLE"
         entry_allowed = raw.get("entries_allowed") is True and confirmed
         row = {
             **raw,
             "timestamp": timestamp,
-            "raw_regime": raw.get("regime"),
+            "raw_regime": raw_regime,
+            "confirmation_candidate_regime": candidate_regime,
+            "confirmation_status": confirmation_status,
             "confirmed": confirmed,
             "confirmations": confirmations,
             "required_confirmations": REGIME_CONFIRMATION_BARS,
