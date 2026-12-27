@@ -2015,7 +2015,7 @@ function renderHistorical(payload){
   const wfNote=$('historical-walk-forward-note');if(wfNote)wfNote.textContent='Fold-level metrics and the untouched chronological holdout will appear when validation completes.';
   const emptyTables=[
    ['historical-outcomes',2],['historical-monthly-performance',8],['historical-walk-forward-folds',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',14],
-   ['historical-rejected-ledger',9],['historical-signal-funnel',2],['historical-trade-ledger',16],['historical-per-symbol-performance',13],['historical-regimes',5],['historical-sensitivity',7],
+   ['historical-rejected-ledger',9],['historical-signal-funnel',2],['historical-trade-ledger',24],['historical-per-symbol-performance',13],['historical-regimes',5],['historical-sensitivity',7],
    ['historical-enhancement',8],['historical-strategy-diagnostics',7],['strategy-discovery-table',18],['historical-scanner-trades',6]
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
@@ -2270,7 +2270,7 @@ function renderHistorical(payload){
  }
  if(tradeLedger){
   tradeLedger.innerHTML=tradeRows.length?tradeRows.map((row,rowIndex)=>{
-   const realisedR=num(row.realised_r);
+   const entryEvidence=asObject(row.entry_decision_evidence);\n   const entryParameters=asObject(row.entry_parameter_snapshot);\n   const setupScore=num(entryEvidence.score??entryParameters.signal?.score??row.score);\n   const realisedR=num(row.realised_r);
    const plannedStopRisk=num(row.estimated_stop_risk);
    const netTradeResult=num(row.net_pnl);
    const canonicalCostInclusiveR=num(row.cost_inclusive_r);
@@ -2318,7 +2318,7 @@ function renderHistorical(payload){
      },null,2))+'</pre></details>'
     :esc(money(row.costs));
    return '<tr data-historical-trade-row="'+rowIndex+'"><td><button type="button" class="historical-trade-select" data-historical-trade-index="'+rowIndex+'" aria-label="Open '+esc(row.symbol)+' historical trade chart">'+esc(row.symbol)+'</button></td>'
-    +'<td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
+    +'<td>'+esc(row.side)+'</td><td class="mono">'+(setupScore===null?'—':setupScore.toFixed(2))+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
     +'<td class="mono">'+esc(row.entry_reference??'—')+'</td>'
     +'<td class="mono">'+esc(row.entry_reference_price??'—')+'</td>'
     +'<td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(
@@ -2338,7 +2338,7 @@ function renderHistorical(payload){
     +'<td class="mono">'+(latestTrailing?esc(latestTrailing.price??'—'):'—')+'</td>'
     +'<td class="mono">'+(mfeR===null?'—':mfeR.toFixed(2)+'R')+' / '+(maeR===null?'—':maeR.toFixed(2)+'R')+'</td>'
     +'<td>'+stopHistoryDetail+'<span>'+esc(exitReasonLabel)+'</span></td></tr>';
-  }).join(''):'<tr><td colspan="23" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are reported separately and are not treated as closed.')+'</td></tr>';
+  }).join(''):'<tr><td colspan="24" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are reported separately and are not treated as closed.')+'</td></tr>';
   if(!tradeLedger.dataset.chartBound){
    tradeLedger.dataset.chartBound='1';
    tradeLedger.addEventListener('click',event=>{
