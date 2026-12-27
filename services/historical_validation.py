@@ -4,6 +4,7 @@ This module consumes completed FYERS candles only. Every decision is evaluated
 from a prefix ending at the trigger candle; future candles are used only by the
 execution simulator after a signal has been timestamped.
 """
+import os
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
@@ -190,15 +191,31 @@ def _apply_historical_candidate_ranking(signals):
     return ranked
 
 
+_HISTORICAL_SYMBOL_WORKER_CONTEXT = None
+
+
+def _initialize_historical_symbol_worker(context):
+    """Install immutable run-wide inputs once in each replay worker process."""
+    global _HISTORICAL_SYMBOL_WORKER_CONTEXT
+    _HISTORICAL_SYMBOL_WORKER_CONTEXT = context
+
+
 def _historical_symbol_worker(payload):
     """Process-isolated replay for one symbol; isolate unexpected symbol failures."""
-    symbol, candles, daily, tick_size, index_daily, minimum_score, evaluation_dates, holidays, special_sessions, market_context_timeline = payload
+    symbol, candles, daily, tick_size = payload
+    context = _HISTORICAL_SYMBOL_WORKER_CONTEXT
+    if not isinstance(context, dict):
+        raise RuntimeError("HISTORICAL_SYMBOL_WORKER_CONTEXT_NOT_INITIALIZED")
     try:
         return generate_point_in_time_signals(
-            {symbol: candles}, {symbol: daily}, {symbol: tick_size}, index_daily,
-            minimum_score=minimum_score, progress_callback=None, _allow_process_pool=False,
-            evaluation_session_dates=evaluation_dates, holidays=holidays,
-            special_sessions=special_sessions, market_context_timeline=market_context_timeline)
+            {symbol: candles}, {symbol: daily}, {symbol: tick_size},
+            context["index_daily"],
+            minimum_score=context["minimum_score"], progress_callback=None,
+            _allow_process_pool=False,
+            evaluation_session_dates=context["evaluation_dates"],
+            holidays=context["holidays"],
+            special_sessions=context["special_sessions"],
+            market_context_timeline=context["market_context_timeline"])
     except Exception as exc:
         if type(exc).__name__ == "_ResearchWindowClosed":
             raise
@@ -430,15 +447,38 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     # in the parent process so diagnostics/progress remain race-free.
     if _allow_process_pool and len(candles_by_symbol) > 1:
         items = list(candles_by_symbol.items())
-        tasks = [(symbol, raw5, daily_by_symbol.get(symbol, []),
-                  tick_sizes.get(symbol), index_daily, minimum_score, evaluation_dates,
-                  set(holidays or []), dict(special_sessions or {}), market_context_timeline)
-                 for symbol, raw5 in items]
+        worker_context = {
+            "index_daily": index_daily,
+            "minimum_score": minimum_score,
+            "evaluation_dates": evaluation_dates,
+            "holidays": set(holidays or []),
+            "special_sessions": dict(special_sessions or {}),
+            "market_context_timeline": market_context_timeline,
+        }
+        # Also initialize the parent process so the sequential fallback uses
+        # exactly the same immutable context without rebuilding task payloads.
+        _initialize_historical_symbol_worker(worker_context)
+        tasks = [
+            (symbol, raw5, daily_by_symbol.get(symbol, []), tick_sizes.get(symbol))
+            for symbol, raw5 in items
+        ]
         completed = 0
         combined = []
         process_pool_fallback = None
+        worker_limit = max(2, min(4, os.cpu_count() or 2))
+        worker_count = min(worker_limit, len(tasks))
+        diagnostics["parallel_replay"] = {
+            "enabled": True,
+            "worker_processes": worker_count,
+            "scope": "HISTORICAL_SYMBOL_REPLAY_ONLY",
+            "shared_context_transfer": "ONCE_PER_WORKER_INITIALIZER",
+        }
         try:
-            with ProcessPoolExecutor(max_workers=min(2, len(tasks))) as pool:
+            with ProcessPoolExecutor(
+                max_workers=worker_count,
+                initializer=_initialize_historical_symbol_worker,
+                initargs=(worker_context,),
+            ) as pool:
                 futures = {pool.submit(_historical_symbol_worker, task): task[0] for task in tasks}
                 for future in as_completed(futures):
                     symbol = futures[future]
