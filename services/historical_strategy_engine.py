@@ -326,10 +326,13 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 runway_adr_boundary_by_side.get(side)
                 if isinstance(runway_adr_boundary_by_side, dict) else None
             )
-            consumed = dec(
-                session_consumed_override
-                if session_consumed_override is not None else session_range_consumed
-            )
+            try:
+                consumed = dec(
+                    session_consumed_override
+                    if session_consumed_override is not None else session_range_consumed
+                )
+            except (TypeError, ValueError, ArithmeticError, InvalidOperation):
+                consumed = None
             levels,level_failure=stop_and_runway_diagnostic(
                 side,entry,pb,a14_value,tick_size,obstacles,adr_abs,
                 session_range_consumed,spread_pct,
@@ -344,14 +347,14 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                 "day_range":str(day_range),"day_open":str(day_open) if day_open is not None else None,
                 "directional_travel_to_entry":str(travelled),
                 "session_range_consumed_full":str(session_range_consumed),
-                "adr_consumed_range":str(consumed),
+                "adr_consumed_range":str(consumed) if consumed is not None else None,
                 "adr_consumption_basis":"ENTRY_TO_DIRECTIONAL_ADR_BOUNDARY" if adr_boundary_override is not None else ("DIRECTIONAL_SESSION_EXTREME_FROM_OPEN" if session_consumed_override is not None else "FULL_SESSION_HIGH_LOW_RANGE"),
                 "adr_capacity":str(adr_capacity_for_attempt),
                 "adr_budget_exhausted":adr_budget_exhausted,
                 "adr_boundary_price":str(adr_boundary_override) if adr_boundary_override is not None else None,
                 "adr_runway_before_obstacles":str(adr_runway_before_obstacles),
                 "adr_execution_buffer":str(adr_execution_buffer),
-                "adr_abs":str(adr_abs),"obstacles":[str(x) for x in obstacles]}
+                "adr_abs":str(adr_abs) if adr_abs is not None else None,"obstacles":[str(x) for x in (obstacles or [])]}
             if not levels:
                 attempt["rejection_stage"]="STRUCTURAL_STOP"
                 attempt["rejection_reason"]=level_failure
@@ -398,8 +401,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,obstacles,adr_abs,d
                     "adr_execution_buffer":str(levels["obstacle_buffer"]) if levels["obstacle_buffer"] is not None else None,
                     "adr_budget_exhausted":levels["adr_budget_exhausted"],
                     "adr_consumption_basis":"ENTRY_TO_DIRECTIONAL_ADR_BOUNDARY" if adr_boundary_override is not None else ("FULL_SESSION_HIGH_LOW_RANGE" if session_consumed_override is None else "DIRECTIONAL_SESSION_EXTREME_FROM_OPEN"),
-                    "spread_pct":str(dec(spread_pct)) if spread_pct is not None else None,
-                    "obstacles":[str(x) for x in obstacles],
+                    "spread_pct":str(spread_pct) if spread_pct is not None else None,
+                    "obstacles":[str(x) for x in (obstacles or [])],
                     "intraday_obstacle_evidence":list(obstacle_evidence or []),
                     "travel_basis":"DIRECTIONAL_FROM_SESSION_OPEN_DIAGNOSTIC_ONLY",
                     "adr_basis":"14_COMPLETED_SESSION_AVERAGE_HIGH_LOW_RANGE_AS_TOTAL_SESSION_RANGE_BUDGET",
