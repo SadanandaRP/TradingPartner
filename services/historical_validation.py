@@ -516,7 +516,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         return {"signals": signals, "diagnostics": diagnostics,
                 "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
                 "limitations": [
-                    "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown, receives neutral strategy scoring, and contributes only the one-tick obstacle buffer.",
+                    "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown, receives neutral strategy scoring, and and receives neutral strategy scoring.",
                     "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                     "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                     "The baseline applies 75 points in strong regimes and 82 points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
@@ -824,10 +824,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # Do not raise this check to the adaptive floor or the 70/75/80/82
             # sensitivity runs would no longer share the same candidate population.
             decision_validation_score = minimum_score
-            # Historical-only guard: independently reconcile the exact obstacle
-            # price set handed to the shared setup evaluator against the
-            # point-in-time historical inputs assembled above. This does not
-            # modify the shared/live validator or any live strategy path.
+            # Independently verify the historical entry decision without obstacle or range context.
             independent_decision_validation = validate_historical_setup_decision(
                 result, prefix, minimum_score=decision_validation_score,
                 tick_size=tick, candles_15m=prefix15,
@@ -850,15 +847,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         "failure_reason": failure_reason,
                         "side": signal_side,
                         "validator_checks": dict(independent_decision_validation.get("checks") or {}),
-                        "producer_intraday_structure": [
-                            {
-                                "timeframe": str(item.get("timeframe")),
-                                "kind": str(item.get("kind")),
-                                "timestamp": str(item.get("timestamp")),
-                                "price": str(item.get("price")),
-                            }
-                            for item in intraday_obstacle_evidence
-                        ],
+                        
                         "entry_reference": str(result.get("entry_reference")),
                         "stop_loss": str(result.get("stop_loss")),
                         "target_price": str(result.get("target_price")),
