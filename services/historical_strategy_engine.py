@@ -5,7 +5,7 @@ from services.strategy_engine import *
 from services.strategy_engine import _setup_input_diagnostics
 
 def build_structural_stop(side, entry, pullback, atr14, tick):
-    """Construct the structural stop and fixed exit reference."""
+    """Construct and validate the historical structural stop."""
     e, a, ts = dec(entry), dec(atr14), dec(tick)
     if a <= 0 or ts <= 0: return None, "STOP_DISTANCE_INPUT_INVALID"
     if side not in {"LONG", "SHORT"}: return None, "INVALID_SETUP_DIRECTION"
@@ -23,8 +23,7 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
     one_r = abs(e-stop)
     if one_r <= 0: return None, "STOP_DISTANCE_INPUT_INVALID"
     if one_r > maximum: return None, "STOP_DISTANCE_EXCEEDS_MAXIMUM"
-    target_raw = e + D(2)*one_r if side == "LONG" else e-D(2)*one_r
-    return {"stop":stop,"one_r":one_r,"target":round_target_to_tick(target_raw,ts,side)}, None
+    return {"stop":stop,"one_r":one_r}, None
 
 
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
@@ -280,7 +279,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 attempt["rejection_reason"] = level_failure
                 diagnostics["stop_distance_failures"] += 1
                 continue
-            attempt["risk_result"] = {"stop":str(levels["stop"]), "one_r":str(levels["one_r"]), "target":str(levels["target"])}
+            attempt["risk_result"] = {"stop":str(levels["stop"]), "one_r":str(levels["one_r"])}
             attempt["decision"]="SIGNAL"
             module_scores={"adx_momentum":str(adx_score),
                 "dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),
@@ -293,7 +292,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 "setup_window":{"impulse_bars":impulse_len,"pullback_bars":pull_len},
                 "context_scores":{"liquidity":str(dec(liquidity))},
                 "entry_reference":str(entry),"stop_loss":str(levels["stop"]),
-                "target_price":str(levels["target"]),
                 "one_r":str(levels["one_r"]),
                 "indicators":{"ema20":str(e20_value),"atr14":str(a14_value),"vwap":str(vw_value),
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
