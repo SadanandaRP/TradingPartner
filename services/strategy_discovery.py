@@ -18,8 +18,8 @@ from services.historical_replay_policy import (
     DISCOVERY_RSI_PERIOD, DISCOVERY_ADX_PERIOD, DISCOVERY_ATR_PERIOD,
     DISCOVERY_RVOL_PERIOD, DISCOVERY_OPENING_RANGE_BARS, DISCOVERY_MINIMUM_HISTORY_BARS,
     DISCOVERY_ADX_FLOORS, DISCOVERY_DONCHIAN_CONFIGS, DISCOVERY_RVOL_FLOORS,
-    DISCOVERY_RSI_LEVELS, DISCOVERY_EXIT_MODES, DISCOVERY_STOP_ATR_MULTIPLE,
-    DISCOVERY_MINIMUM_STOP_PCT, DISCOVERY_MAXIMUM_STOP_PCT, DISCOVERY_TARGET_R,
+    DISCOVERY_RSI_LEVELS, DISCOVERY_STOP_ATR_MULTIPLE,
+    DISCOVERY_MINIMUM_STOP_PCT, DISCOVERY_MAXIMUM_STOP_PCT,
     DISCOVERY_DEFAULT_ADX_FLOOR, DISCOVERY_RSI_TREND_LONG_MIN,
     DISCOVERY_RSI_TREND_SHORT_MAX, DISCOVERY_RSI_VWAP_LONG_MIN,
     DISCOVERY_RSI_VWAP_SHORT_MAX, DISCOVERY_RSI_SCALE_MAX,
@@ -114,17 +114,15 @@ def _candidate_specs():
             "family": "OPENING_RANGE_BREAKOUT",
             "params": {"opening_bars": DISCOVERY_OPENING_RANGE_BARS, "rvol_min": rvol_floor},
         })
-    expanded = []
     for spec in specs:
-        for exit_mode in DISCOVERY_EXIT_MODES:
-            expanded.append({
-                "id": spec["id"] + "_" + exit_mode,
-                "family": spec["family"],
-                "params": {**spec["params"], "stop_atr_multiple": str(DISCOVERY_STOP_ATR_MULTIPLE),
-                           "minimum_stop_pct": str(DISCOVERY_MINIMUM_STOP_PCT), "maximum_stop_pct": str(DISCOVERY_MAXIMUM_STOP_PCT),
-                           "target_r": str(DISCOVERY_TARGET_R), "exit_mode": exit_mode},
-            })
-    return expanded
+        spec["id"] = spec["id"] + "_TRAILING_STOP_EOD"
+        spec["params"].update({
+            "stop_atr_multiple": str(DISCOVERY_STOP_ATR_MULTIPLE),
+            "minimum_stop_pct": str(DISCOVERY_MINIMUM_STOP_PCT),
+            "maximum_stop_pct": str(DISCOVERY_MAXIMUM_STOP_PCT),
+            "exit_mode": "TRAILING_STOP_EOD",
+        })
+    return specs
 
 
 def _signal_side(spec, i, rows, f):
@@ -294,20 +292,16 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
                 skipped["STOP_DISTANCE_OVER_1_50_PERCENT"] += 1
                 continue
             stop_raw = close - distance if side == "LONG" else close + distance
-            target_r = Decimal(str(spec["params"].get("target_r", str(DISCOVERY_TARGET_R))))
-            target_raw = close + distance * target_r if side == "LONG" else close - distance * target_r
             stop_round = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
-            target_round = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
             stop = (stop_raw / tick).to_integral_value(rounding=stop_round) * tick
-            target = (target_raw / tick).to_integral_value(rounding=target_round) * tick
-            if stop <= 0 or target <= 0:
+            if stop <= 0:
                 skipped["INVALID_TICK_ROUNDED_LEVELS"] += 1
                 continue
             priority_score = _signal_priority_score(spec, i, rows, f, side)
             signals.append({
                 "symbol": symbol, "status": "SIGNAL", "side": side,
                 "timestamp": stamp, "entry": str(close), "stop": str(stop),
-                "target": str(target), "tick_size": str(tick),
+                "tick_size": str(tick),
                 "atr14": str(volatility),
                 "score": str(priority_score),
                 "candidate_composite_score": str(priority_score),
@@ -370,7 +364,7 @@ def _metrics(backtest):
     }
 
 
-def _evaluate_period(candles_by_symbol, signals, simulation_kwargs, target_mode):
+def _evaluate_period(candles_by_symbol, signals, simulation_kwargs):
     from services.backtest import simulate_trades
     from services.exchange_calendar import load_nse_holidays, nse_session_schedule
     if not signals:
@@ -409,7 +403,7 @@ def _evaluate_period(candles_by_symbol, signals, simulation_kwargs, target_mode)
                 )
     result = simulate_trades(
         candles_by_symbol, signals, **simulation_kwargs, fixed_cost="0",
-        target_mode=target_mode, enforce_slot_limit=False,
+        enforce_slot_limit=False,
         enforce_daily_loss_count=False, entry_windows_by_date=entry_windows_by_date,
     )
     return _metrics(result), {
@@ -519,7 +513,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
             signals = [row for row in signals
                        if (row["symbol"], normalize_epoch_seconds(row["timestamp"]) + FIVE_MINUTE_INTERVAL_SECONDS) in available]
             metrics, counts = _evaluate_period(
-                period_candles, signals, kwargs, spec["params"]["exit_mode"]
+                period_candles, signals, kwargs
             )
             period_results[label] = {**metrics, **counts}
         results.append({
@@ -598,7 +592,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
         "candidate_space": {
             "families": ["EMA_TREND_CROSS", "DONCHIAN_BREAKOUT", "VWAP_RECLAIM",
                          "RSI_MEAN_REVERSION", "OPENING_RANGE_BREAKOUT"],
-            "exit_modes": ["TRAILING_STOP_EOD", "FIXED_TARGET"],
+            "exit_modes": ["TRAILING_STOP_EOD"],
             "parameter_variants": total,
             "selection_metric": "DEVELOPMENT_AVERAGE_NET_R_WITH_PROFIT_FACTOR_AND_DRAWDOWN_TIEBREAK",
             "holdout_usage": "POST_RANKING_CONFIRMATION; HOLDOUT_METRICS_FOR_ALL_CANDIDATES_ARE_DISPLAYED_FOR_AUDIT_ONLY; DO_NOT_SELECT_FROM_HOLDOUT",
