@@ -609,19 +609,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if not c:continue
             hi,lo=dec(c["high"]),dec(c["low"])
             entry_for_excursion=dec(p["entry"]);risk_for_excursion=dec(p["one_r"])
-            favorable_extreme=hi if p["side"]=="LONG" else lo
-            adverse_extreme=lo if p["side"]=="LONG" else hi
-            favorable_move=(favorable_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-favorable_extreme)
-            adverse_move=(adverse_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-adverse_extreme)
-            favorable_cost=_round_trip_cost(entry_for_excursion,favorable_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
-            adverse_cost=_round_trip_cost(entry_for_excursion,adverse_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
-            p["mfe_r"]=str(max(dec(p.get("mfe_r","0")),max(Decimal(0),(favorable_move-favorable_cost)/risk_for_excursion)))
-            p["mae_r"]=str(min(dec(p.get("mae_r","0")),min(Decimal(0),(adverse_move-adverse_cost)/risk_for_excursion)))
-            close_price=dec(c["close"])
-            close_move=(close_price-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-close_price)
-            close_cost=_round_trip_cost(entry_for_excursion,close_price,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
-            close_r=(close_move-close_cost)/risk_for_excursion
-            bucket=bucket_for_r(close_r)
             stop=dec(p["stop"])
             stop_hit=lo<=stop if p["side"]=="LONG" else hi>=stop
             if stop_hit:
@@ -639,13 +626,34 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 costs=base_costs+execution_slippage_cost
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
+                # OHLC cannot establish whether the favourable extreme occurred
+                # before or after this stop. Under the stop-first ambiguity rule,
+                # do not credit exit-bar MFE; record MAE at the actual stop result.
+                realised_exit_r=net/(risk_for_excursion*Decimal(p["qty"]))
+                p["mae_r"]=str(min(dec(p.get("mae_r","0")),realised_exit_r))
                 closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),"exit_reference_price":str(raw_stop_exit),"exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
                     "costs":str(costs),"execution_slippage_cost":str(execution_slippage_cost),
                     "exit_execution_slippage_cost":str(execution_slippage_cost),
                     "charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
                 open_trades.remove(p)
                 continue
-            entry=dec(p["entry"]);one_r=dec(p["one_r"])
+
+            # Only positions that survive this bar's stop check can claim the
+            # full bar's favourable/adverse extremes as observed excursions.
+            favorable_extreme=hi if p["side"]=="LONG" else lo
+            adverse_extreme=lo if p["side"]=="LONG" else hi
+            favorable_move=(favorable_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-favorable_extreme)
+            adverse_move=(adverse_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-adverse_extreme)
+            favorable_cost=_round_trip_cost(entry_for_excursion,favorable_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            adverse_cost=_round_trip_cost(entry_for_excursion,adverse_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            p["mfe_r"]=str(max(dec(p.get("mfe_r","0")),max(Decimal(0),(favorable_move-favorable_cost)/risk_for_excursion)))
+            p["mae_r"]=str(min(dec(p.get("mae_r","0")),min(Decimal(0),(adverse_move-adverse_cost)/risk_for_excursion)))
+            close_price=dec(c["close"])
+            close_move=(close_price-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-close_price)
+            close_cost=_round_trip_cost(entry_for_excursion,close_price,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            close_r=(close_move-close_cost)/risk_for_excursion
+            bucket=bucket_for_r(close_r)
+
             favorable=hi if p["side"]=="LONG" else lo
             move=favorable-entry if p["side"]=="LONG" else entry-favorable
             friction=(_round_trip_cost(entry,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
