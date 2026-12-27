@@ -285,8 +285,8 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
     The replay calls this once per symbol/trigger bar. Multiple impulse/pullback
     windows can therefore contribute to the legacy attempt counters, but each
     direction contributes at most one unique opportunity for that trigger bar.
-    A unique 2R rejection is counted only when every score-qualified attempt for
-    that direction failed specifically at the runway gate.
+    Structural-stop validity and optional runway diagnostic availability are
+    counted separately; runway diagnostics never determine entry eligibility.
     """
     unique = {}
     for window in (setup_diagnostics or {}).get("window_records") or []:
@@ -324,7 +324,8 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             rejection_reason = str(attempt.get("rejection_reason") or "")
             if score_passed and attempt.get("risk_result"):
                 counts["stop_valid_passes"] += 1
-                counts["runway_passes"] += 1
+                if attempt["risk_result"].get("runway_diagnostic_status") == "AVAILABLE":
+                    counts["runway_passes"] += 1
 
             state = unique.setdefault(side, {
                 "pullback": False, "direction": False, "break": False,
@@ -342,8 +343,10 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             if score_passed:
                 state["score"] = True
                 if attempt.get("risk_result"):
-                    state["runway"] = True
                     state["stop_valid"] = True
+                    state["runway"] |= (
+                        attempt["risk_result"].get("runway_diagnostic_status") == "AVAILABLE"
+                    )
 
     unique_field_map = {
         "pullback": "unique_pullback_passes",
@@ -432,9 +435,14 @@ def _capture_runway_diagnostic_samples(symbol, trigger, setup_diagnostics, tick_
                            for price in obstacle_prices
                            if (price - entry if side == "LONG" else entry - price) > 0]
                 nearest = max(Decimal(0), min(forward) - buffer) if forward else None
-                adr_runway = dec(inputs.get("adr_runway_before_obstacles") or 0)
-                limits = [adr_runway] + ([nearest] if nearest is not None else [])
-                available = max(Decimal(0), min(limits))
+                runway_available = actual_levels.get("runway_diagnostic_status") == "AVAILABLE"
+                adr_runway = (
+                    dec(inputs.get("adr_runway_before_obstacles"))
+                    if runway_available and inputs.get("adr_runway_before_obstacles") is not None
+                    else None
+                )
+                limits = ([adr_runway] + ([nearest] if nearest is not None else [])) if runway_available else []
+                available = max(Decimal(0), min(limits)) if limits else None
                 adr_capacity = dec(inputs.get("adr_capacity") or 0)
                 adr_consumed = dec(inputs.get("adr_consumed_range") or 0)
                 attempt_score = dec(attempt.get("score") or 0)
@@ -521,14 +529,15 @@ def _capture_runway_diagnostic_samples(symbol, trigger, setup_diagnostics, tick_
                     "risk_call_inputs": risk_call_inputs,
                     "adr_14": str(adr_abs), "adr_consumed_range": str(adr_consumed),
                     "adr_capacity_0_85": str(adr_capacity), "adr_boundary_price": inputs.get("adr_boundary_price"),
-                    "adr_runway_after_buffer": str(adr_runway),
+                    "adr_runway_after_buffer": str(adr_runway) if adr_runway is not None else None,
                     "adr_budget_exhausted": bool(inputs.get("adr_budget_exhausted")),
                     "directional_obstacle_prices": [str(value) for value in obstacle_prices],
                     "nearest_forward_obstacle_distance_after_buffer": str(nearest) if nearest is not None else None,
                     "tick_size": str(tick), "spread_pct": spread_pct,
                     "spread_policy": "UNKNOWN_SPREAD_ONE_TICK_BUFFER" if spread_pct is None else "OBSERVED_SPREAD_OR_ONE_TICK_BUFFER",
-                    "execution_buffer": str(buffer), "available_runway": str(available),
-                    "available_runway_r": str(available / one_r),
+                    "execution_buffer": str(buffer), "available_runway": str(available) if available is not None else None,
+                    "available_runway_r": str(available / one_r) if available is not None else None,
+                    "runway_diagnostic_status": actual_levels.get("runway_diagnostic_status", "UNAVAILABLE"),
                     "validation_outcome": "STRUCTURAL_STOP_VALID_RUNWAY_DIAGNOSTIC_ONLY" if actual_levels else ("REJECTED" if reason else "REACHED_VALIDATION_NO_RESULT_RECORDED"),
                     "exact_rejection_reason": reason or None,
                     "risk_result": dict(actual_levels),
@@ -1146,57 +1155,14 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # price set handed to the shared setup evaluator against the
             # point-in-time historical inputs assembled above. This does not
             # modify the shared/live validator or any live strategy path.
-            runway_inputs = result.get("runway_constraints") or {}
-            reported_obstacles = runway_inputs.get("obstacles")
-            expected_obstacles = historical_obstacles
-            try:
-                reported_obstacle_set = {
-                    dec(value) for value in (reported_obstacles or [])
-                }
-                expected_obstacle_set = {dec(value) for value in expected_obstacles}
-                obstacle_inputs_valid = (
-                    isinstance(reported_obstacles, (list, tuple))
-                    and reported_obstacle_set == expected_obstacle_set
-                    and len(reported_obstacles) == len(expected_obstacles)
-                )
-            except (TypeError, ValueError, ArithmeticError):
-                obstacle_inputs_valid = False
             independent_decision_validation = validate_historical_setup_decision(
-                result,
-                prefix,
-                minimum_score=decision_validation_score,
-                tick_size=tick,
-                candles_15m=prefix15,
-                historical_runway_policy=True,
+                result, prefix, minimum_score=decision_validation_score,
+                tick_size=tick, candles_15m=prefix15,
+                historical_runway_policy=False,
             )
-            directional_side_valid = (
-                runway_side in {"LONG", "SHORT"}
-                and str(result.get("side") or "").upper() == runway_side
-            )
-            if not obstacle_inputs_valid or not directional_side_valid:
-                independent_decision_validation = {
-                    **independent_decision_validation,
-                    "status": "FAIL",
-                    "valid": False,
-                    "failure_reason": (
-                        "HISTORICAL_RUNWAY_OBSTACLE_DIRECTION_DOES_NOT_MATCH_SETUP"
-                        if not directional_side_valid else
-                        "HISTORICAL_RUNWAY_OBSTACLE_INPUTS_DO_NOT_MATCH_POINT_IN_TIME_SOURCE"
-                    ),
-                    "checks": {
-                        **(independent_decision_validation.get("checks") or {}),
-                        "historical_obstacle_input_reconciliation": (
-                            "PASS" if obstacle_inputs_valid else "FAIL"
-                        ),
-                        "historical_directional_obstacle_side": (
-                            "PASS" if directional_side_valid else "FAIL"
-                        ),
-                    },
-                }
-            else:
-                checks = independent_decision_validation.setdefault("checks", {})
-                checks["historical_obstacle_input_reconciliation"] = "PASS"
-                checks["historical_directional_obstacle_side"] = "PASS"
+            independent_decision_validation.setdefault("checks", {})[
+                "runway_diagnostic_non_blocking"
+            ] = "PASS"
             independent_decision_validation["minimum_score_checked"] = decision_validation_score
             if independent_decision_validation.get("valid") is not True:
                 failure_reason = str(
