@@ -6,11 +6,40 @@ Values mirrored from paper_risk_config are imported read-only; historical
 assumptions that cannot be observed from archived data are named explicitly.
 """
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+import os
 
-from services import paper_risk_config as _paper_policy
+# Historical-only risk policy. Values are explicitly versioned here rather than
+# dynamically inherited from paper-risk settings.
+HISTORICAL_STARTING_CAPITAL_ENV = "PAPER_STARTING_CAPITAL"
+HISTORICAL_RISK_PER_TRADE_PCT = Decimal("2.00")
+HISTORICAL_DAILY_LOSS_LIMIT_PCT = Decimal("6.00")
+HISTORICAL_WEEKLY_LOSS_WARNING_PCT = Decimal("5.00")
+HISTORICAL_WEEKLY_LOSS_LIMIT_PCT = Decimal("8.00")
+HISTORICAL_MAX_PEAK_DRAWDOWN_PCT = Decimal("10.00")
+HISTORICAL_MAX_OPEN_POSITIONS = 2
+HISTORICAL_MAX_DAILY_LOSSES = 3
+HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT = Decimal("4.00")
+HISTORICAL_MINIMUM_STOP_DISTANCE_PCT = Decimal("0.45")
+HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT = Decimal("1.50")
+HISTORICAL_MIS_MAX_LEVERAGE = Decimal("4.00")
+HISTORICAL_CASH_UTILIZATION_CAP = Decimal("0.98")
+HISTORICAL_MAX_PARTICIPATION_PCT = Decimal("2.00")
 
-HISTORICAL_POLICY_VERSION = "historical-replay-session-loss-streak-policy-v16"
+
+def get_historical_starting_capital():
+    raw = os.getenv(HISTORICAL_STARTING_CAPITAL_ENV, "").strip()
+    if not raw:
+        raise RuntimeError("Historical replay capital is not configured. Set PAPER_STARTING_CAPITAL.")
+    try:
+        amount = Decimal(raw)
+    except InvalidOperation as exc:
+        raise RuntimeError("Historical replay capital must be a valid positive decimal.") from exc
+    if not amount.is_finite() or amount <= 0:
+        raise RuntimeError("Historical replay capital must be a valid positive decimal.")
+    return amount
+
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v17"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -183,8 +212,18 @@ EOD_CUTOFF = datetime.strptime("15:12", "%H:%M").time()
 
 
 def historical_simulation_kwargs():
-    """Return a fresh copy of the read-only paper-risk values for replay."""
-    return dict(_paper_policy.historical_simulation_kwargs())
+    """Return replay-owned risk settings; no paper-risk module dependency."""
+    return {
+        "starting_equity": str(get_historical_starting_capital()),
+        "risk_pct": str(HISTORICAL_RISK_PER_TRADE_PCT),
+        "max_slots": HISTORICAL_MAX_OPEN_POSITIONS,
+        "max_daily_losses": HISTORICAL_MAX_DAILY_LOSSES,
+        "daily_loss_limit_pct": str(HISTORICAL_DAILY_LOSS_LIMIT_PCT),
+        "slippage_per_share": str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT),
+        "leverage_factor": str(HISTORICAL_MIS_MAX_LEVERAGE),
+        "cash_utilization_cap": str(HISTORICAL_CASH_UTILIZATION_CAP),
+        "max_participation_pct": str(HISTORICAL_MAX_PARTICIPATION_PCT),
+    }
 
 
 def historical_policy_snapshot():
@@ -346,7 +385,7 @@ def historical_policy_snapshot():
             "development_fraction": str(DISCOVERY_DEVELOPMENT_FRACTION),
             "validation_end_fraction": str(DISCOVERY_VALIDATION_END_FRACTION),
         },
-        "simulator_risk_policy_source": "services.paper_risk_config (read-only)",
+        "simulator_risk_policy_source": "services.historical_replay_policy (historical-only independent constants)",
         "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],
         "eod_cutoff_ist": EOD_CUTOFF.strftime("%H:%M"),
         "residual_stop_risk_fallback_r": str(RESIDUAL_STOP_RISK_FALLBACK_R),
@@ -354,12 +393,12 @@ def historical_policy_snapshot():
         "trailing_stop_minimum_improvement_abs": str(TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS),
         "max_consecutive_losses": MAX_CONSECUTIVE_LOSSES,
         "consecutive_loss_scope": "NSE_SESSION",
-        "risk_configuration": _paper_policy.historical_simulation_kwargs(),
-        "weekly_loss_warning_pct": str(_paper_policy.WEEKLY_LOSS_WARNING_PCT),
-        "weekly_loss_limit_pct": str(_paper_policy.WEEKLY_LOSS_LIMIT_PCT),
-        "max_peak_drawdown_pct": str(_paper_policy.MAX_PEAK_DRAWDOWN_PCT),
-        "max_daily_losses": _paper_policy.MAX_DAILY_LOSSES,
-        "minimum_stop_distance_pct": str(_paper_policy.MINIMUM_STOP_DISTANCE_PCT),
-        "maximum_stop_distance_pct": str(_paper_policy.MAX_STOP_DISTANCE_PCT),
-        "global_active_stop_risk_pct": str(_paper_policy.GLOBAL_ACTIVE_STOP_RISK_PCT),
+        "risk_configuration": historical_simulation_kwargs(),
+        "weekly_loss_warning_pct": str(HISTORICAL_WEEKLY_LOSS_WARNING_PCT),
+        "weekly_loss_limit_pct": str(HISTORICAL_WEEKLY_LOSS_LIMIT_PCT),
+        "max_peak_drawdown_pct": str(HISTORICAL_MAX_PEAK_DRAWDOWN_PCT),
+        "max_daily_losses": HISTORICAL_MAX_DAILY_LOSSES,
+        "minimum_stop_distance_pct": str(HISTORICAL_MINIMUM_STOP_DISTANCE_PCT),
+        "maximum_stop_distance_pct": str(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT),
+        "global_active_stop_risk_pct": str(HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT),
     }
