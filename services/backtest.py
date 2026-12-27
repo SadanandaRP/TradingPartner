@@ -645,38 +645,38 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
                 open_trades.remove(p)
                 continue
-                entry=dec(p["entry"]);one_r=dec(p["one_r"])
-                favorable=hi if p["side"]=="LONG" else lo
-                move=favorable-entry if p["side"]=="LONG" else entry-favorable
-                friction=(_round_trip_cost(entry,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
-                net_peak=max(Decimal(0),(move-friction)/one_r)
-                p["peak_r"]=max(dec(p["peak_r"]),net_peak)
-                trailing=target_stop_r(p["peak_r"],entry,one_r,p["side"],friction_per_share=friction)
-                if trailing:
-                    candidate=_round_historical_protective_stop(
-                        trailing["stop_price"], p.get("tick_size"), p["side"])
-                    old=dec(p["stop"])
-                    improvement=candidate-old if p["side"]=="LONG" else old-candidate
-                    minimum_step=max(
-                        one_r*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
-                        TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
-                    )
-                    candidate_tightens = candidate>old if p["side"]=="LONG" else candidate<old
-                    # A trailing stop calculated from this bar's favourable
-                    # extreme is not assumed to have been active during the same
-                    # OHLC bar. The intrabar order of high/low is unknown; applying
-                    # the new stop to this bar can manufacture a favourable exit.
-                    # The pre-existing stop was already checked above. Persist a
-                    # qualifying ratchet for the next completed 5m bar only.
-                    if candidate_tightens and improvement>=minimum_step:
-                        p["stop"]=str(candidate)
-                        p.setdefault("stop_history", []).append({
-                            "timestamp": ts,
-                            "effective_from_timestamp": ts + FIVE_MINUTE_INTERVAL_SECONDS,
-                            "price": str(candidate),
-                            "kind": "TRAILING",
-                            "activation": "NEXT_5M_BAR",
-                        })
+            entry=dec(p["entry"]);one_r=dec(p["one_r"])
+            favorable=hi if p["side"]=="LONG" else lo
+            move=favorable-entry if p["side"]=="LONG" else entry-favorable
+            friction=(_round_trip_cost(entry,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
+            net_peak=max(Decimal(0),(move-friction)/one_r)
+            p["peak_r"]=max(dec(p["peak_r"]),net_peak)
+            trailing=target_stop_r(p["peak_r"],entry,one_r,p["side"],friction_per_share=friction)
+            if trailing:
+                candidate=_round_historical_protective_stop(
+                    trailing["stop_price"], p.get("tick_size"), p["side"])
+                old=dec(p["stop"])
+                improvement=candidate-old if p["side"]=="LONG" else old-candidate
+                minimum_step=max(
+                    one_r*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
+                    TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
+                )
+                candidate_tightens = candidate>old if p["side"]=="LONG" else candidate<old
+                # A trailing stop calculated from this bar's favourable
+                # extreme is not assumed to have been active during the same
+                # OHLC bar. The intrabar order of high/low is unknown; applying
+                # the new stop to this bar can manufacture a favourable exit.
+                # The pre-existing stop was already checked above. Persist a
+                # qualifying ratchet for the next completed 5m bar only.
+                if candidate_tightens and improvement>=minimum_step:
+                    p["stop"]=str(candidate)
+                    p.setdefault("stop_history", []).append({
+                        "timestamp": ts,
+                        "effective_from_timestamp": ts + FIVE_MINUTE_INTERVAL_SECONDS,
+                        "price": str(candidate),
+                        "kind": "TRAILING",
+                        "activation": "NEXT_5M_BAR",
+                    })
             if p in open_trades and bar_end.time().replace(tzinfo=None)>=effective_eod_cutoff:
                 buckets=p.setdefault("time_in_r_buckets",{})
                 buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
