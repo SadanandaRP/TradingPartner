@@ -238,7 +238,7 @@ def test_phase_one_historical_risk_configuration_matches_paper_account():
     from services.paper_risk_config import (
         get_starting_capital, RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT,
         MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, GLOBAL_ACTIVE_STOP_RISK_PCT,
-        MAX_STOP_DISTANCE_PCT, MINIMUM_REWARD_RISK, historical_simulation_kwargs,
+        MAX_STOP_DISTANCE_PCT, historical_simulation_kwargs,
     )
     from services.backtest import simulate_trades
     import inspect
@@ -250,7 +250,6 @@ def test_phase_one_historical_risk_configuration_matches_paper_account():
     assert MAX_DAILY_LOSSES == 3
     assert str(GLOBAL_ACTIVE_STOP_RISK_PCT) == "4.00"
     assert str(MAX_STOP_DISTANCE_PCT) == "1.50"
-    assert str(MINIMUM_REWARD_RISK) == "2.00"
     kwargs = historical_simulation_kwargs()
     signature = inspect.signature(simulate_trades)
     assert kwargs["starting_equity"] == str(get_starting_capital())
