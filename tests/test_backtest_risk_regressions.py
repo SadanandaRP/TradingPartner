@@ -94,21 +94,21 @@ def test_unresolved_prior_session_position_blocks_later_replay_entries():
                for row in result["rejected_signals"])
 
 
-def test_trailing_stop_continues_beyond_ten_r_without_fixed_target_exit():
+def test_trailing_stop_continues_beyond_ten_r_without_target_exit_model():
     t0, t1, t2, t3 = (_epoch(9, 40), _epoch(9, 45),
                       _epoch(9, 50), _epoch(9, 55))
     result = simulate_trades(
         {"ABC": [
             _candle(t0, 100, 100.1, 99.9, 100),
             _candle(t1, 100, 100.1, 99.9, 100),
-            # Price clears the supplied 2R reference target and advances >10R.
+            # Price advances beyond 10R; no profit target caps the trade.
             # The bar low remains above the newly calculated trailing stop.
             _candle(t2, 106.4, 106.5, 106.4, 106.45),
             # The next bar hits the already-active uncapped trailing stop.
             _candle(t3, 106.3, 106.4, 105.8, 106.0),
         ]},
         [{"status": "SIGNAL", "symbol": "ABC", "side": "LONG",
-          "timestamp": t0, "entry": "100", "stop": "99.5", "target": "101"}],
+          "timestamp": t0, "entry": "100", "stop": "99.5"}],
         starting_equity="100000", risk_pct=".5",
     )
     assert result["closed_trades"] == 1
