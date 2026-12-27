@@ -1025,6 +1025,13 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             "max_drawdown_pct": backtest.get("max_drawdown_pct") if backtest.get("closed_trades", 0) else None,
             "average_net_r": str(sum(net_r_values, Decimal(0)) / Decimal(len(net_r_values))) if net_r_values else None,
             "expectancy_net_per_trade": backtest.get("expectancy_net_per_trade") if closed_rows else None,
+            "cost_model": {
+                "type": "FIXED_PRICE_ONLY_DIAGNOSTIC",
+                "fixed_cost_per_share_round_trip": str(PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE),
+                "full_brokerage_and_statutory_charge_model": False,
+                "historical_bid_ask_and_depth": "UNAVAILABLE",
+            },
+            "portfolio_path": "INDEPENDENT_SIMULATION_PER_THRESHOLD_WITH_SLOT_AND_RISK_GOVERNANCE",
         }
         if progress_callback:
             progress_callback({
@@ -1037,7 +1044,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             })
     return {"baseline_threshold": str(BASELINE_SCORE_THRESHOLD), "thresholds": runs,
             "replay_passes": 1,
-            "warning": "Sensitivity is diagnostic only: thresholds vary the score floor across the same score-70 point-in-time signal set. The 82-point sensitivity result does not isolate weak-regime trades or validate the adaptive 75/82 baseline rule. Do not select a threshold from the same sample used to report performance."}
+            "warning": "Sensitivity is diagnostic only: thresholds vary the score floor across the same score-70 point-in-time signal set, then each threshold is simulated independently through portfolio slot and risk constraints. Completed trade counts are therefore path-dependent and are not expected to be monotonic as the score floor rises. Results use a fixed price-only diagnostic cost, not the full brokerage/statutory charge model or observed executable spreads. The 82-point result does not isolate weak-regime trades or validate the adaptive 75/82 baseline rule. Do not select a threshold from the same sample used to report performance."}
 
 
 def compare_paper_to_backtest(paper_positions, backtest_trades):
