@@ -1427,7 +1427,24 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 parameter_sensitivity={**sensitivity, "status": "COMPLETE"},
             )
             threshold_runs = sensitivity.get("thresholds") or {}
-            baseline_threshold = threshold_runs.get("75") or {}
+            # Compare candidates against the actual adaptive 75/82 baseline portfolio,
+            # not the static score-75 sensitivity run.
+            baseline_closed_rows = list(backtest.get("trades") or [])
+            baseline_realised_r = [
+                Decimal(str(row["realised_r"])) for row in baseline_closed_rows
+                if row.get("realised_r") is not None
+            ]
+            baseline_threshold = {
+                "closed_trades": backtest.get("closed_trades", len(baseline_closed_rows)),
+                "win_rate_pct": backtest.get("win_rate_pct"),
+                "average_net_r": (
+                    str(sum(baseline_realised_r, Decimal(0)) / Decimal(len(baseline_realised_r)))
+                    if baseline_realised_r else None
+                ),
+                "ending_equity": backtest.get("ending_equity"),
+                "max_drawdown_pct": backtest.get("max_drawdown_pct"),
+                "basis": "ACTUAL_ADAPTIVE_75_STRONG_82_WEAK_BASELINE_SIMULATION",
+            }
             baseline_avg_r = baseline_threshold.get("average_net_r")
             baseline_win_rate = baseline_threshold.get("win_rate_pct")
             comparable = [
@@ -1446,7 +1463,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             best_threshold, best_threshold_metrics = comparable[0] if comparable else (None, None)
             existing_strategy_enhancement = {
                 "status": "EXPLORATORY_ONLY" if best_threshold else "INSUFFICIENT_SAMPLE",
-                "baseline_threshold": "75",
+                "baseline_threshold": "ADAPTIVE_75_STRONG_82_WEAK",
                 "baseline": baseline_threshold,
                 "candidate_threshold": best_threshold,
                 "candidate": best_threshold_metrics,
