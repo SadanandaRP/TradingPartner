@@ -1288,7 +1288,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
           if closed and cost_inclusive_r_missing_count==0 else None
       ),
       "stop_exits":stop_exits,"trailing_stop_exits":trailing_stop_exits,
-      "target_exits":target_exits,"eod_exits":eod_exits,
       "max_drawdown_pct":str(max_dd),
       "drawdown_basis":"MARK_TO_MARKET_NET_OF_ESTIMATED_EXIT_CHARGES",
       "drawdown_sampling_basis":"COMPLETED_5M_BAR_CLOSE_MARKS; INTRABAR_EQUITY_DRAWDOWN_NOT_RECONSTRUCTED",
