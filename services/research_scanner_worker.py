@@ -327,8 +327,10 @@ def _run_scan():
             "scan_started_at": datetime.fromtimestamp(cycle_started_epoch, timezone.utc).isoformat(),
             "scan_completed_at": datetime.now(timezone.utc).isoformat(),
             "scanner_decision_count": len(all_decisions),
-            "scanner_outcomes": [{"symbol": row.get("symbol"), "status": row.get("status"),
-                "reason": row.get("reason"), "trigger_bar_timestamp": row.get("trigger_bar_timestamp"),
+            "scanner_outcomes": [{"symbol": row.get("symbol"), "side": row.get("side"),
+                "status": row.get("status"), "reason": row.get("reason"),
+                "trigger_bar_timestamp": row.get("trigger_bar_timestamp"),
+                "scan_observed_bar_timestamp": row.get("scan_observed_bar_timestamp"),
                 "paper_entry": row.get("paper_entry"),
                 "diagnostics": row.get("diagnostics")}
                 for row in all_decisions],
