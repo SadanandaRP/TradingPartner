@@ -48,10 +48,9 @@ def _daily_before(rows, session_date):
 
 
 def _daily_context(rows, session_date, holidays=None, special_sessions=None):
-    """Return daily context only when the 21 prior NSE sessions are present."""
+    """Validate that all 21 prior NSE daily sessions are present and aligned."""
     if len(rows) < REQUIRED_PRIOR_DAILY_SESSIONS:
         return None
-    holiday_dates = {str(value) for value in (holidays or set())}
     expected = []
     day = session_date
     while len(expected) < REQUIRED_PRIOR_DAILY_SESSIONS:
@@ -751,7 +750,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # Do not raise this check to the adaptive floor or the 70/75/80/82
             # sensitivity runs would no longer share the same candidate population.
             decision_validation_score = minimum_score
-            # Independently verify the historical entry decision without obstacle or range context.
+            # Independently verify the historical entry decision without obstacle context.
             independent_decision_validation = validate_historical_setup_decision(
                 result, prefix, minimum_score=decision_validation_score,
                 tick_size=tick, candles_15m=prefix15,
