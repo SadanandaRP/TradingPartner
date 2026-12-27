@@ -1842,6 +1842,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             optional_stage_errors["completion_journal"] = error
             result["journal_persisted"] = False
             result["journal_error"] = error
+        # Include failures from late optional robustness/journal steps as well.
+        result["optional_stage_errors"] = dict(optional_stage_errors)
         # Keep the status API compact: raw candle arrays and full equity curves
         # are omitted; a selected closed-trade ledger is rendered by the dashboard.
         result["point_in_time_replay"] = {
