@@ -27,8 +27,8 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
     return {"stop":stop,"one_r":one_r,"target":round_target_to_tick(target_raw,ts,side)}, None
 
 
-def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,day_range,
-                   day_open=None,relative_strength=50,liquidity=50,spread_pct=None,minimum_score=75,
+def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
+                   relative_strength=50,liquidity=50,spread_pct=None,minimum_score=75,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
                    require_indicator_snapshot=False,
 ):
