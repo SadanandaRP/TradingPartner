@@ -1370,163 +1370,209 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     sensitivity_symbols_completed=info.get("symbols_completed", 0),
                     sensitivity_symbols_total=info.get("symbols_total", len(symbols)))
 
-        sensitivity = parameter_sensitivity(
-            evaluation_candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
-            progress_callback=sensitivity_progress, replay_at_70=replay_at_70
-        )
-        _publish_partial_result(
-            "parameter_sensitivity",
-            parameter_sensitivity={**sensitivity, "status": "COMPLETE"},
-        )
-        threshold_runs = sensitivity.get("thresholds") or {}
-        baseline_threshold = threshold_runs.get("75") or {}
-        baseline_avg_r = baseline_threshold.get("average_net_r")
-        baseline_win_rate = baseline_threshold.get("win_rate_pct")
-        comparable = [
-            (threshold, row) for threshold, row in threshold_runs.items()
-            if threshold != str(BASELINE_SCORE_THRESHOLD) and int(row.get("closed_trades") or 0) >= MINIMUM_SENSITIVITY_COMPARISON_TRADES
-            and row.get("average_net_r") is not None
-            and row.get("win_rate_pct") is not None
-            and baseline_avg_r is not None and baseline_win_rate is not None
-            and Decimal(str(row["average_net_r"])) > Decimal(str(baseline_avg_r))
-            and Decimal(str(row["win_rate_pct"])) > Decimal(str(baseline_win_rate))
-        ]
-        comparable.sort(
-            key=lambda item: Decimal(str(item[1]["average_net_r"])),
-            reverse=True,
-        )
-        best_threshold, best_threshold_metrics = comparable[0] if comparable else (None, None)
-        existing_strategy_enhancement = {
-            "status": "EXPLORATORY_ONLY" if best_threshold else "INSUFFICIENT_SAMPLE",
-            "baseline_threshold": "75",
-            "baseline": baseline_threshold,
-            "candidate_threshold": best_threshold,
-            "candidate": best_threshold_metrics,
-            "win_rate_delta_percentage_points": (
-                str(Decimal(str(best_threshold_metrics.get("win_rate_pct") or 0))
-                    - Decimal(str(baseline_win_rate or 0)))
-                if best_threshold_metrics and baseline_win_rate is not None
-                and best_threshold_metrics.get("win_rate_pct") is not None else None
-            ),
-            "average_net_r_delta": (
-                str(Decimal(str(best_threshold_metrics.get("average_net_r") or 0))
-                    - Decimal(str(baseline_avg_r or 0)))
-                if best_threshold_metrics and baseline_avg_r is not None else None
-            ),
-            "warning": (
-                "Threshold variants use the same historical sample as the baseline. This is a diagnostic lead only, not an out-of-sample improvement or an adoption recommendation."
-            ),
-        }
-        _publish_partial_result(
-            "existing_strategy_enhancement",
-            existing_strategy_enhancement=existing_strategy_enhancement,
-        )
+        optional_stage_errors = {}
+        try:
+            sensitivity = parameter_sensitivity(
+                evaluation_candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
+                progress_callback=sensitivity_progress, replay_at_70=replay_at_70
+            )
+            _publish_partial_result(
+                "parameter_sensitivity",
+                parameter_sensitivity={**sensitivity, "status": "COMPLETE"},
+            )
+            threshold_runs = sensitivity.get("thresholds") or {}
+            baseline_threshold = threshold_runs.get("75") or {}
+            baseline_avg_r = baseline_threshold.get("average_net_r")
+            baseline_win_rate = baseline_threshold.get("win_rate_pct")
+            comparable = [
+                (threshold, row) for threshold, row in threshold_runs.items()
+                if threshold != str(BASELINE_SCORE_THRESHOLD) and int(row.get("closed_trades") or 0) >= MINIMUM_SENSITIVITY_COMPARISON_TRADES
+                and row.get("average_net_r") is not None
+                and row.get("win_rate_pct") is not None
+                and baseline_avg_r is not None and baseline_win_rate is not None
+                and Decimal(str(row["average_net_r"])) > Decimal(str(baseline_avg_r))
+                and Decimal(str(row["win_rate_pct"])) > Decimal(str(baseline_win_rate))
+            ]
+            comparable.sort(
+                key=lambda item: Decimal(str(item[1]["average_net_r"])),
+                reverse=True,
+            )
+            best_threshold, best_threshold_metrics = comparable[0] if comparable else (None, None)
+            existing_strategy_enhancement = {
+                "status": "EXPLORATORY_ONLY" if best_threshold else "INSUFFICIENT_SAMPLE",
+                "baseline_threshold": "75",
+                "baseline": baseline_threshold,
+                "candidate_threshold": best_threshold,
+                "candidate": best_threshold_metrics,
+                "win_rate_delta_percentage_points": (
+                    str(Decimal(str(best_threshold_metrics.get("win_rate_pct") or 0))
+                        - Decimal(str(baseline_win_rate or 0)))
+                    if best_threshold_metrics and baseline_win_rate is not None
+                    and best_threshold_metrics.get("win_rate_pct") is not None else None
+                ),
+                "average_net_r_delta": (
+                    str(Decimal(str(best_threshold_metrics.get("average_net_r") or 0))
+                        - Decimal(str(baseline_avg_r or 0)))
+                    if best_threshold_metrics and baseline_avg_r is not None else None
+                ),
+                "warning": (
+                    "Threshold variants use the same historical sample as the baseline. This is a diagnostic lead only, not an out-of-sample improvement or an adoption recommendation."
+                ),
+            }
+            _publish_partial_result(
+                "existing_strategy_enhancement",
+                existing_strategy_enhancement=existing_strategy_enhancement,
+            )
+        except _ResearchWindowClosed:
+            raise
+        except Exception as sensitivity_exc:
+            error = f"{type(sensitivity_exc).__name__}: {str(sensitivity_exc)[:240]}"
+            optional_stage_errors["parameter_sensitivity"] = error
+            sensitivity = {
+                "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
+                "thresholds": {},
+                "replay_passes": 1,
+                "status": "ERROR",
+                "history_coverage_status": "PARTIAL" if coverage_partial else "UNKNOWN",
+                "warning": "Optional score-threshold sensitivity failed; the published baseline simulation remains available. " + error,
+            }
+            existing_strategy_enhancement = {
+                "status": "BLOCKED_SENSITIVITY_ERROR",
+                "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
+                "error": error,
+            }
+            _publish_partial_result("parameter_sensitivity", parameter_sensitivity=sensitivity)
+            _publish_partial_result(
+                "existing_strategy_enhancement",
+                existing_strategy_enhancement=existing_strategy_enhancement,
+            )
         # Reconcile each replay entry against contemporaneous scanner-cycle journal evidence.
         # Absence of a detailed cycle/outcome is reported as unknown, never as NO_SIGNAL.
-        from core.database import connect
-        import json
-        trades_for_reconciliation = backtest.get("trades", [])
-        scanner_events = []
-        signal_timestamps = [
-            int(row.get("timestamp") or 0) for row in replay.get("signals", [])
-            if int(row.get("timestamp") or 0) > 0
-        ]
-        journal_rows = []
-        if signal_timestamps:
-            # Scanner evidence is only meaningful near the replay signal dates.
-            # Expand the UTC date bounds by one day to tolerate IST/UTC rollover.
-            journal_start = (
-                datetime.fromtimestamp(min(signal_timestamps), timezone.utc) - timedelta(days=1)
-            ).date().isoformat()
-            journal_end = (
-                datetime.fromtimestamp(max(signal_timestamps), timezone.utc) + timedelta(days=1)
-            ).date().isoformat()
-            with connect() as db:
-                journal_rows = db.execute(
-                    "SELECT event_type, payload, created_at FROM journal "
-                    "WHERE event_type IN ('STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION') "
-                    "AND substr(created_at,1,10) BETWEEN ? AND ? ORDER BY seq",
-                    (journal_start, journal_end),
-                ).fetchall()
-        for journal_row in journal_rows:
-            _check_research_window()
-            try:
-                payload = json.loads(journal_row["payload"])
-            except (TypeError, ValueError):
-                continue
-            scanner_events.append({"event_type": journal_row["event_type"],
-                                   "created_at": journal_row["created_at"], **payload})
-        reconciliation = []
-        for trade in trades_for_reconciliation:
-            _check_research_window()
-            symbol = str(trade.get("symbol") or "").upper()
-            side = str(trade.get("side") or "").upper()
-            signal_ts = int(trade.get("signal_timestamp") or 0)
-            candidates = []
-            for event in scanner_events:
-                if event.get("event_type") == "STRATEGY_SCAN_CYCLE":
-                    for outcome in event.get("outcomes") or []:
-                        if str(outcome.get("symbol") or "").upper() == symbol:
-                            candidates.append({**outcome, "scan_started_at": event.get("scan_started_at"),
-                                               "scan_completed_at": event.get("scan_completed_at"),
-                                               "event_type": event.get("event_type")})
-                elif str(event.get("symbol") or "").upper() == symbol:
-                    candidates.append({**event, "event_type": event.get("event_type")})
-            def observed_timestamps(row):
-                values = []
-                for key in ("trigger_bar_timestamp", "scan_observed_bar_timestamp"):
-                    try:
-                        value = int(row.get(key) or 0)
-                    except (TypeError, ValueError, OverflowError):
-                        value = 0
-                    if value > 0 and value not in values:
-                        values.append(value)
-                return values
-            exact = [row for row in candidates
-                     if signal_ts in observed_timestamps(row)
-                     and str(row.get("side") or "").upper() == side]
-            nearby = [row for row in candidates
-                      if str(row.get("side") or "").upper() == side
-                      and any(abs(stamp - signal_ts) <= FIFTEEN_MINUTE_INTERVAL_SECONDS for stamp in observed_timestamps(row))]
-            if exact:
-                evidence = exact[-1]
-                status = "EXACT_TRIGGER_RECORDED"
-                reason = evidence.get("reason") or evidence.get("status") or "SCANNER_RECORDED_TRIGGER"
-            elif nearby:
-                evidence = min(
-                    nearby,
-                    key=lambda row: min(abs(stamp - signal_ts) for stamp in observed_timestamps(row)),
-                )
-                status = "NEARBY_SCAN_NO_EXACT_TRIGGER"
-                reason = evidence.get("reason") or evidence.get("status") or "DIFFERENT_TRIGGER_TIMESTAMP"
-            elif candidates:
-                evidence = candidates[-1]
-                status = "SYMBOL_SCANNED_NO_MATCHING_TRIGGER"
-                reason = evidence.get("reason") or evidence.get("status") or "NO_MATCHING_TRIGGER_RECORDED"
-            else:
-                evidence = None
-                status = "NO_RECORDED_SCANNER_EVIDENCE"
-                reason = "NO_DETAILED_SYMBOL_DECISION_IN_JOURNAL"
-            reconciliation.append({
-                "symbol": symbol, "side": side, "signal_timestamp": signal_ts,
-                "entry_timestamp": trade.get("entry_timestamp"),
-                "exit_timestamp": trade.get("exit_timestamp"),
-                "trade_result": trade.get("exit_reason"), "net_pnl": trade.get("net_pnl"),
-                "scanner_status": status, "scanner_reason": reason,
-                "scanner_evidence": evidence,
-                "entry_authorized": False, "live_orders_enabled": False,
-            })
-        scanner_reconciliation = {
-            "status": "COMPLETE" if reconciliation else "NO_CLOSED_TRADES",
-            "trades_checked": len(reconciliation),
-            "exact_trigger_matches": sum(x["scanner_status"] == "EXACT_TRIGGER_RECORDED" for x in reconciliation),
-            "nearby_scan_matches": sum(x["scanner_status"] == "NEARBY_SCAN_NO_EXACT_TRIGGER" for x in reconciliation),
-            "without_recorded_evidence": sum(x["scanner_status"] == "NO_RECORDED_SCANNER_EVIDENCE" for x in reconciliation),
-            "symbol_scanned_no_matching_trigger": sum(x["scanner_status"] == "SYMBOL_SCANNED_NO_MATCHING_TRIGGER" for x in reconciliation),
-            "trades": reconciliation,
-            "warning": "Scanner journal evidence is observational. Missing historical records are UNKNOWN, not proof the scanner failed. Development versions and configuration may differ from the replay.",
-        }
-        paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
+        try:
+            from core.database import connect
+            import json
+            trades_for_reconciliation = backtest.get("trades", [])
+            scanner_events = []
+            signal_timestamps = [
+                int(row.get("timestamp") or 0) for row in replay.get("signals", [])
+                if int(row.get("timestamp") or 0) > 0
+            ]
+            journal_rows = []
+            if signal_timestamps:
+                # Scanner evidence is only meaningful near the replay signal dates.
+                # Expand the UTC date bounds by one day to tolerate IST/UTC rollover.
+                journal_start = (
+                    datetime.fromtimestamp(min(signal_timestamps), timezone.utc) - timedelta(days=1)
+                ).date().isoformat()
+                journal_end = (
+                    datetime.fromtimestamp(max(signal_timestamps), timezone.utc) + timedelta(days=1)
+                ).date().isoformat()
+                with connect() as db:
+                    journal_rows = db.execute(
+                        "SELECT event_type, payload, created_at FROM journal "
+                        "WHERE event_type IN ('STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION') "
+                        "AND substr(created_at,1,10) BETWEEN ? AND ? ORDER BY seq",
+                        (journal_start, journal_end),
+                    ).fetchall()
+            for journal_row in journal_rows:
+                _check_research_window()
+                try:
+                    payload = json.loads(journal_row["payload"])
+                except (TypeError, ValueError):
+                    continue
+                scanner_events.append({"event_type": journal_row["event_type"],
+                                       "created_at": journal_row["created_at"], **payload})
+            reconciliation = []
+            for trade in trades_for_reconciliation:
+                _check_research_window()
+                symbol = str(trade.get("symbol") or "").upper()
+                side = str(trade.get("side") or "").upper()
+                signal_ts = int(trade.get("signal_timestamp") or 0)
+                candidates = []
+                for event in scanner_events:
+                    if event.get("event_type") == "STRATEGY_SCAN_CYCLE":
+                        for outcome in event.get("outcomes") or []:
+                            if str(outcome.get("symbol") or "").upper() == symbol:
+                                candidates.append({**outcome, "scan_started_at": event.get("scan_started_at"),
+                                                   "scan_completed_at": event.get("scan_completed_at"),
+                                                   "event_type": event.get("event_type")})
+                    elif str(event.get("symbol") or "").upper() == symbol:
+                        candidates.append({**event, "event_type": event.get("event_type")})
+                def observed_timestamps(row):
+                    values = []
+                    for key in ("trigger_bar_timestamp", "scan_observed_bar_timestamp"):
+                        try:
+                            value = int(row.get(key) or 0)
+                        except (TypeError, ValueError, OverflowError):
+                            value = 0
+                        if value > 0 and value not in values:
+                            values.append(value)
+                    return values
+                exact = [row for row in candidates
+                         if signal_ts in observed_timestamps(row)
+                         and str(row.get("side") or "").upper() == side]
+                nearby = [row for row in candidates
+                          if str(row.get("side") or "").upper() == side
+                          and any(abs(stamp - signal_ts) <= FIFTEEN_MINUTE_INTERVAL_SECONDS for stamp in observed_timestamps(row))]
+                if exact:
+                    evidence = exact[-1]
+                    status = "EXACT_TRIGGER_RECORDED"
+                    reason = evidence.get("reason") or evidence.get("status") or "SCANNER_RECORDED_TRIGGER"
+                elif nearby:
+                    evidence = min(
+                        nearby,
+                        key=lambda row: min(abs(stamp - signal_ts) for stamp in observed_timestamps(row)),
+                    )
+                    status = "NEARBY_SCAN_NO_EXACT_TRIGGER"
+                    reason = evidence.get("reason") or evidence.get("status") or "DIFFERENT_TRIGGER_TIMESTAMP"
+                elif candidates:
+                    evidence = candidates[-1]
+                    status = "SYMBOL_SCANNED_NO_MATCHING_TRIGGER"
+                    reason = evidence.get("reason") or evidence.get("status") or "NO_MATCHING_TRIGGER_RECORDED"
+                else:
+                    evidence = None
+                    status = "NO_RECORDED_SCANNER_EVIDENCE"
+                    reason = "NO_DETAILED_SYMBOL_DECISION_IN_JOURNAL"
+                reconciliation.append({
+                    "symbol": symbol, "side": side, "signal_timestamp": signal_ts,
+                    "entry_timestamp": trade.get("entry_timestamp"),
+                    "exit_timestamp": trade.get("exit_timestamp"),
+                    "trade_result": trade.get("exit_reason"), "net_pnl": trade.get("net_pnl"),
+                    "scanner_status": status, "scanner_reason": reason,
+                    "scanner_evidence": evidence,
+                    "entry_authorized": False, "live_orders_enabled": False,
+                })
+            scanner_reconciliation = {
+                "status": "COMPLETE" if reconciliation else "NO_CLOSED_TRADES",
+                "trades_checked": len(reconciliation),
+                "exact_trigger_matches": sum(x["scanner_status"] == "EXACT_TRIGGER_RECORDED" for x in reconciliation),
+                "nearby_scan_matches": sum(x["scanner_status"] == "NEARBY_SCAN_NO_EXACT_TRIGGER" for x in reconciliation),
+                "without_recorded_evidence": sum(x["scanner_status"] == "NO_RECORDED_SCANNER_EVIDENCE" for x in reconciliation),
+                "symbol_scanned_no_matching_trigger": sum(x["scanner_status"] == "SYMBOL_SCANNED_NO_MATCHING_TRIGGER" for x in reconciliation),
+                "trades": reconciliation,
+                "warning": "Scanner journal evidence is observational. Missing historical records are UNKNOWN, not proof the scanner failed. Development versions and configuration may differ from the replay.",
+            }
+        except _ResearchWindowClosed:
+            raise
+        except Exception as scanner_exc:
+            error = f"{type(scanner_exc).__name__}: {str(scanner_exc)[:240]}"
+            optional_stage_errors["scanner_reconciliation"] = error
+            scanner_reconciliation = {
+                "status": "ERROR",
+                "trades_checked": 0,
+                "trades": [],
+                "error": error,
+                "warning": "Optional scanner-journal reconciliation failed; the baseline replay trade results are unchanged.",
+            }
+        try:
+            paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
+        except Exception as paper_compare_exc:
+            error = f"{type(paper_compare_exc).__name__}: {str(paper_compare_exc)[:240]}"
+            optional_stage_errors["paper_comparison"] = error
+            paper_compare = {
+                "status": "ERROR", "paper_closed_trades": 0, "matched": 0,
+                "unmatched_paper_trades": 0, "matches": [], "error": error,
+            }
         _publish_partial_result(
             "scanner_reconciliation",
             scanner_reconciliation=scanner_reconciliation,
@@ -1692,6 +1738,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             "strategy_discovery": strategy_discovery,
             "paper_comparison": paper_compare,
             "scanner_reconciliation": scanner_reconciliation,
+            "optional_stage_errors": dict(optional_stage_errors),
             "walk_forward": {
                 "status": "BLOCKED_INCOMPLETE_HISTORY" if coverage_partial else "INSUFFICIENT_SAMPLE",
                 "trades_available": len(backtest.get("trades", [])),
