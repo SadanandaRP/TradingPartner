@@ -2134,7 +2134,7 @@ function renderHistorical(payload){
   :'<tr><td colspan="2" class="empty-cell">'+(haveBacktest?'No closed trades with an exit reason.':'Waiting for trade simulation.')+'</td></tr>';
  const unresolvedLedger=$('historical-unresolved-ledger');
  if(unresolvedLedger)unresolvedLedger.innerHTML=unresolvedRows.length?unresolvedRows.map(row=>'<tr><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td><td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(row.qty)+'</td><td class="mono">'+esc(row.mark_price??'—')+'</td><td>'+esc(money(row.mark_to_market_gross_pnl))+'</td><td>'+esc(money(row.mark_to_market_estimated_exit_costs))+'</td><td>'+esc(money(row.mark_to_market_net_pnl))+'</td><td class="mono">'+esc(row.stop)+'</td><td>'+esc(money(row.reserved_notional))+'</td><td>'+esc(money(row.reserved_margin))+'</td><td>'+esc((String(row.mark_status||'UNRESOLVED')+' · '+String(row.reason||'NO_VERIFIED_EXIT')).replaceAll('_',' '))+'</td></tr>').join('')
-  :'<tr><td colspan="14" class="empty-cell">'+(haveBacktest?'No unresolved positions at the end of this replay.':'Waiting for trade simulation.')+'</td></tr>';
+  :'<tr><td colspan="13" class="empty-cell">'+(haveBacktest?'No unresolved positions at the end of this replay.':'Waiting for trade simulation.')+'</td></tr>';
  const unresolvedSummary=$('historical-unresolved-summary');
  if(unresolvedSummary)unresolvedSummary.textContent=!haveBacktest?'Waiting for trade simulation to publish unresolved-position outcomes.':unresolvedRows.length
   ?unresolvedRows.length+' unresolved position(s) · last observed mark, estimated exit costs, mark-to-market result and reserved capital are shown where available · no exit price or realised P&L is fabricated.'
@@ -2264,7 +2264,7 @@ function renderHistorical(payload){
     +'<td class="mono">'+(realisedR===null?'—':realisedR.toFixed(2)+'R')+'</td>'
     +'<td class="mono">'+(costInclusiveR===null?'—':costInclusiveR.toFixed(2)+'R')+'</td>'
     +'<td>'+esc(String(row.exit_reason||'—').replaceAll('_',' '))+'</td></tr>';
-  }).join(''):'<tr><td colspan="18" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are reported separately and are not treated as closed.')+'</td></tr>';
+  }).join(''):'<tr><td colspan="17" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are reported separately and are not treated as closed.')+'</td></tr>';
   if(!tradeLedger.dataset.chartBound){
    tradeLedger.dataset.chartBound='1';
    tradeLedger.addEventListener('click',event=>{
