@@ -202,7 +202,7 @@ def historical_policy_snapshot():
         "trailing_stop_activation_policy": "NEW_TRAILING_STOP_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",
         "spread_assumption_pct": None,
         "spread_is_observed": False,
-        "spread_handling": "UNKNOWN_NEUTRAL_SCORE_ONE_TICK_OBSTACLE_BUFFER",
+        "spread_handling": "UNKNOWN_NOT_MODELED_NEUTRAL_STRATEGY_SCORE",
         "slippage_per_share_default_rupees": str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT),
         "required_prior_daily_sessions": REQUIRED_PRIOR_DAILY_SESSIONS,
         "adr_lookback_sessions": ADR_LOOKBACK_SESSIONS,
