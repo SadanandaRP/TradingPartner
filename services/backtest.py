@@ -702,6 +702,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 costs=base_costs+execution_slippage_cost
                 net=gross-costs;equity+=net;daily_net[day]+=net
                 if net<0:daily_losses[day]+=1
+                # Include the actual adverse EOD fill in MAE when slippage makes
+                # it worse than the candle's observed low/high extreme.
+                realised_exit_r=net/(dec(p["one_r"])*Decimal(p["qty"]))
+                p["mae_r"]=str(min(dec(p.get("mae_r","0")),realised_exit_r))
                 closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),
                     "exit_reference_price":str(raw_exit_reference),
                     "exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
