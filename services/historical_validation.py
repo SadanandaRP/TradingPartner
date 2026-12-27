@@ -762,7 +762,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         
                         "entry_reference": str(result.get("entry_reference")),
                         "stop_loss": str(result.get("stop_loss")),
-                        "target_price": str(result.get("target_price")),
+                        "target_price": str(result.get("target_price")) if result.get("target_price") is not None else None,
                         })
                 continue
             if signal_side in diagnostics["directional_setup_funnel"]:
@@ -776,7 +776,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "tick_size": str(tick),
                 "atr14": (result.get("indicators") or {}).get("atr14"),
                 "timestamp": signal_ts, "entry": result["entry_reference"],
-                "stop": result["stop_loss"], "target": result["target_price"],
+                "stop": result["stop_loss"], "target": result.get("target_price"),
                 "score": result.get("score"), "regime_proxy": market_state["regime"],
                 "daily_regime_proxy": context["regime_proxy"],
                 "market_regime": market_state["regime"],
