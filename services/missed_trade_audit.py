@@ -224,8 +224,6 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
     prefix15 = aggregate_15m(prefix)
     session_prefix = []
     session_contiguous = True
-    day_high = None
-    day_low = None
     previous_session_stamp = None
     reference_days = []
     cursor = target_day
@@ -248,10 +246,6 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         if previous_session_stamp is not None and stamp - previous_session_stamp != FIVE_MINUTE_INTERVAL_SECONDS:
             session_contiguous = False
         previous_session_stamp = stamp
-        high = float(candle["high"])
-        low = float(candle["low"])
-        day_high = high if day_high is None else max(day_high, high)
-        day_low = low if day_low is None else min(day_low, low)
         if len(prefix) >= FIVE_MINUTE_BARS_PER_15M:
             prefix15.extend(aggregate_15m(prefix[-FIVE_MINUTE_BARS_PER_15M:]))
         if (len(prefix) < INDICATOR_WARMUP_5M_BARS
@@ -280,13 +274,11 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             continue
         args = {
             "tick_size": str(tick_size),
-            "day_range": str(day_high - day_low),
             "relative_strength": str(MISSED_AUDIT_NEUTRAL_CONTEXT_SCORE),
             "liquidity": str(MISSED_AUDIT_NEUTRAL_CONTEXT_SCORE),
             "minimum_score": BASELINE_SCORE_THRESHOLD,
             "session_candles": session_prefix,
             "time_of_day_rvol": tod_rvol,
-            "day_open": session_prefix[0]["open"],
             "spread_pct": None,
         }
         decision = evaluate_setup(symbol, prefix, prefix15, **args)
