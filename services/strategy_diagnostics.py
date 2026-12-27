@@ -1,7 +1,7 @@
 """Controlled, research-only sensitivity diagnostics for historical replay."""
 from services.backtest import ENTRY_WINDOWS, simulate_trades
 from services.strategy_engine import dec
-from services.paper_risk_config import historical_simulation_kwargs
+from services.historical_replay_policy import historical_simulation_kwargs
 from services.historical_replay_policy import ENTRY_WINDOW_COUNTERFACTUAL
 
 
