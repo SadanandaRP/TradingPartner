@@ -528,7 +528,7 @@ function renderMissedAudit(v){
  set('missed-audit-progress-detail',failures.length+' data failures · '+setups.length+' potential patterns');
  const fill=$('missed-audit-progress-fill');if(fill){fill.style.width=progressPct+'%';fill.classList.toggle('is-active',status==='RUNNING'||queued);fill.classList.toggle('is-complete',status==='COMPLETE'||status==='PARTIAL');fill.classList.toggle('is-error',status==='ERROR');}
  set('missed-audit-result-badge',setups.length+' POTENTIAL PATTERNS');
- const rows=setups.map(x=>'<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.side||'—')+'</td><td>'+esc(time(x.trigger_bar_close))+'</td><td>'+esc(x.score??'—')+'</td><td>'+esc(x.entry_reference??'—')+'</td><td>'+esc(x.stop_loss??'—')+'</td><td>'+esc(x.target_price??'—')+'</td><td>'+esc(x.runway_r??'—')+'</td><td><span class="depth-pill warn">'+esc(x.classification||'UNVERIFIED')+'</span></td></tr>').join('');
+ const rows=setups.map(x=>'<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.side||'—')+'</td><td>'+esc(time(x.trigger_bar_close))+'</td><td>'+esc(x.score??'—')+'</td><td>'+esc(x.entry_reference??'—')+'</td><td>'+esc(x.stop_loss??'—')+'</td><td>'+esc(x.target_price??'—')+'</td><td><span class="depth-pill warn">'+esc(x.classification||'UNVERIFIED')+'</span></td></tr>').join('');
  const table=$('missed-audit-table');if(table)table.innerHTML=rows||'<tr><td colspan="8" class="empty-cell">'+(status==='RUNNING'||queued?'No pattern confirmed yet; replay is waiting or running.':status==='NOT_RUN'?'No audit has run yet. Select “Run missed trade audit” to start the chronological replay.':status==='ERROR'?'Audit failed before completing the replay. Inspect the data coverage failure details below.':status==='PARTIAL'?'No potential patterns confirmed in the symbols that were successfully replayed. Review unavailable symbols below.':'Replay completed: no potential setup patterns met the current research rules.')+'</td></tr>';
  const bySymbol=new Map(results.map(x=>[x.symbol,x]));
  const coverage=[...results.map(x=>{const reasons=[...Object.entries(x.decision_reasons||{}),...Object.entries(x.skipped_reasons||{})].map(([k,n])=>k+' ('+n+')').join(' · ');const covered=Number(x.bars_evaluated||0)>0;return '<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.session_bars??0)+'</td><td>'+esc(x.bars_evaluated??0)+'</td><td>'+esc(x.potential_setup_count??0)+'</td><td><span class="depth-pill '+(covered?'good':'warn')+'">'+(covered?'REPLAYED':'NO BARS EVALUATED')+'</span></td><td>'+esc(reasons||'No rejection reason recorded')+'</td></tr>'})];
@@ -758,7 +758,6 @@ function renderScannerDeepDiagnostics(s){
    AVERAGE_DAILY_RANGE_BELOW_VOLATILITY_FLOOR:"Average daily range was below the required volatility floor.",
    NO_VALID_IMPULSE_PULLBACK_TRIGGER:"No valid impulse, pullback and trigger combination was found.",
    TRIGGER_SCORE_BELOW_MINIMUM:"A valid trigger was not strong enough to meet the minimum setup score.",
-   MINIMUM_2R_RUNWAY_NOT_AVAILABLE:"There was not enough clear price runway to meet the minimum reward-to-risk requirement.",
    GAP_IN_SESSION_SETUP_CANDLES:"The same-session 5-minute candles contained a timestamp gap.",
    CROSS_SESSION_SETUP_WINDOW:"The setup candles crossed an exchange-session boundary.",
    NO_CURRENT_SESSION_CANDLES:"No eligible completed current-session candles were available."
@@ -2183,7 +2182,7 @@ function renderHistorical(payload){
    directionalRow('All trigger confirmations passed','window attempts','trigger_confirmation_passes');
    directionalRow('Adaptive strategy score passed (75 / 82)','window attempts','score_passes');
    directionalRow('Valid structural stop passed','window attempts','stop_valid_passes');
-   directionalRow('Runway diagnostic measurements available','window attempts','runway_passes');
+   
    section('2A · DEDUPLICATED OPPORTUNITIES — ONE PER SYMBOL / SESSION / TRIGGER / DIRECTION');
    directionalRow('Unique directional trigger opportunities','unique opportunities','unique_trigger_opportunities');
    directionalRow('Unique opportunities passing adaptive score','unique opportunities','unique_score_passes');
