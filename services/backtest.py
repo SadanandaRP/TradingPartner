@@ -76,8 +76,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     entry_windows_by_date=None,
                     leverage_factor=str(MIS_MAX_LEVERAGE),
                     cash_utilization_cap=str(CASH_UTILIZATION_CAP),
-                    max_participation_pct=str(MAX_PARTICIPATION_PCT),
-                    ):
+                    max_participation_pct=str(MAX_PARTICIPATION_PCT)):
     if starting_equity is None:
         configured_capital = get_starting_capital()
         if configured_capital is None:
