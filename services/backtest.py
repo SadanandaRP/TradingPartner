@@ -676,7 +676,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 # the new stop to this bar can manufacture a favourable exit.
                 # The pre-existing stop was already checked above. Persist a
                 # qualifying ratchet for the next completed 5m bar only.
-                if candidate_tightens and improvement>=minimum_step:
+                if (candidate_tightens and improvement>=minimum_step
+                        and bar_end.time().replace(tzinfo=None)<effective_eod_cutoff):
                     p["stop"]=str(candidate)
                     p.setdefault("stop_history", []).append({
                         "timestamp": ts,
