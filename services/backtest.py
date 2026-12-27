@@ -198,6 +198,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     timeline=sorted(timeline_set)
     open_trades=[];closed=[];unresolved_overnight=[]
     entered_signals=0
+    max_observed_open_positions=0
     daily_losses=defaultdict(int);daily_net=defaultdict(lambda:Decimal(0))
     daily_start_equity={};traded_symbols=defaultdict(set);equity_curve=[]
     last_close_by_symbol = {}
@@ -377,7 +378,40 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        scope="NSE_SESSION", session_date=day)
                 continue
             if enforce_slot_limit and len(open_trades)>=max_slots:
-                reject(signal,"MAX_OPEN_POSITIONS")
+                # Preserve the exact occupancy snapshot that denied this entry.
+                # Entries are decided at the next bar open, before that bar's
+                # OHLC exits are knowable; positions exiting later in this bar
+                # cannot retroactively release a slot for this opening decision.
+                occupying_positions = sorted(
+                    open_trades,
+                    key=lambda position: (
+                        int(position.get("entry_timestamp", 0)),
+                        str(position.get("symbol", "")),
+                    ),
+                )
+                reject(
+                    signal,
+                    "MAX_OPEN_POSITIONS",
+                    open_position_count=len(occupying_positions),
+                    max_open_positions=max_slots,
+                    open_positions_at_decision=[
+                        {
+                            "symbol": position.get("symbol"),
+                            "side": position.get("side"),
+                            "entry_timestamp": position.get("entry_timestamp"),
+                            "session_date": position.get("session_date"),
+                            "quantity": position.get("qty"),
+                            "entry_price": position.get("entry"),
+                            "stop_price": position.get("stop"),
+                        }
+                        for position in occupying_positions
+                    ],
+                    slot_decision_timestamp=ts,
+                    slot_decision_time_ist=datetime.fromtimestamp(
+                        ts, timezone.utc
+                    ).astimezone(IST).isoformat(),
+                    slot_release_semantics="EXITS_DURING_THIS_BAR_RELEASE_SLOTS_FOR_NEXT_BAR_OPEN",
+                )
                 continue
             if enforce_daily_loss_count and daily_losses[day]>=max_daily_losses:
                 reject(signal,"MAX_DAILY_LOSSES_REACHED")
@@ -612,6 +646,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "estimated_stop_risk":str(proposed_stop_risk),
                 "modeled_adverse_stop_fill":str(modeled_stop_fill)}
             open_trades.append(position)
+            max_observed_open_positions=max(
+                max_observed_open_positions, len(open_trades)
+            )
             traded_symbols[day].add(symbol)
             entered_signals+=1
 
@@ -1336,6 +1373,22 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "consecutive_loss_halt_threshold": MAX_CONSECUTIVE_LOSSES,
       },
       "trades":closed,"equity_curve":equity_curve,
+      "position_capacity_diagnostics":{
+        "enforcement_enabled":enforce_slot_limit,
+        "configured_limit":max_slots if enforce_slot_limit else None,
+        "max_simultaneous_open_positions_observed":max_observed_open_positions,
+        "max_open_positions_rejection_count":rejection_counts["MAX_OPEN_POSITIONS"],
+        "rejection_snapshot_fields":[
+            "open_position_count",
+            "max_open_positions",
+            "open_positions_at_decision",
+            "slot_decision_timestamp",
+            "slot_decision_time_ist",
+            "slot_release_semantics",
+        ],
+        "decision_basis":"OPEN_POSITIONS_AT_NEXT_5M_BAR_OPEN_BEFORE_CURRENT_BAR_OHLC",
+        "slot_release_semantics":"AN_EXIT_DURING_A_BAR_RELEASES_CAPACITY_FOR_THE_NEXT_BAR_OPEN_NOT_THE_CURRENT_BAR_OPEN",
+      },
       "signal_diagnostics":{
         "generated":sum(1 for x in signals if x.get("status")=="SIGNAL"),
         "entered":entered_signals,"rejected":len(rejected_signals),
