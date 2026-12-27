@@ -850,9 +850,24 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 if market_state.get("confirmed") is not True:
                     confirmations = market_state.get("confirmations")
                     required = market_state.get("required_confirmations")
-                    block_details.append(
-                        f"REGIME_CONFIRMATION_NOT_SATISFIED:{confirmations}/{required}"
-                    )
+                    candidate_regime = market_state.get("confirmation_candidate_regime")
+                    current_regime = market_state.get("raw_regime") or market_state.get("regime")
+                    if (
+                        market_state.get("confirmation_status") == "REGIME_CHANGED_DURING_CONFIRMATION"
+                        or (
+                            candidate_regime is not None
+                            and candidate_regime != current_regime
+                        )
+                    ):
+                        block_details.append(
+                            "REGIME_CHANGED_DURING_CONFIRMATION:"
+                            f"CANDIDATE={candidate_regime}:CURRENT={current_regime}:"
+                            f"STREAK={confirmations}/{required}"
+                        )
+                    else:
+                        block_details.append(
+                            f"REGIME_CONFIRMATION_NOT_SATISFIED:{confirmations}/{required}"
+                        )
                 if not block_details:
                     block_details.append(
                         str(market_state.get("reason") or "ENTRY_NOT_ALLOWED")
