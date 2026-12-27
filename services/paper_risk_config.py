@@ -1,8 +1,7 @@
-"""Single source of truth for Phase 1 paper-account and replay risk limits.
+"""Single source of truth for Phase 1 paper-account risk limits.
 
-These limits mirror the production paper risk gate. Historical replay uses the
-same capital and governance limits; its market-fill and cost assumptions remain
-separately configurable because historical bid/ask data is unavailable.
+Historical replay owns a separately versioned risk policy in
+services.historical_replay_policy; changes here do not alter replay governance.
 """
 from decimal import Decimal, InvalidOperation
 import os
