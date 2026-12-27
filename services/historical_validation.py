@@ -891,6 +891,64 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 if dec(result.get("score") or 0) >= Decimal(str(minimum_score_required)):
                     side_counts["validated_signals"] += 1
             signal_ts = normalize_epoch_seconds(trigger["timestamp"])
+            setup_diagnostics = result.get("setup_diagnostics") or {}
+            entry_parameter_snapshot = {
+                "signal": {
+                    "timestamp": signal_ts,
+                    "side": result.get("side"),
+                    "entry_reference": result.get("entry_reference"),
+                    "stop_loss": result.get("stop_loss"),
+                    "target_price": result.get("target_price"),
+                    "score": result.get("score"),
+                    "one_r": result.get("one_r"),
+                    "runway_r": result.get("runway_r"),
+                    "tick_size": result.get("tick_size"),
+                    "trigger_bar_volume": result.get("trigger_bar_volume"),
+                },
+                "indicators": dict(result.get("indicators") or {}),
+                "module_scores": dict(result.get("module_scores") or {}),
+                "setup_window": dict(result.get("setup_window") or {}),
+                "context_scores": dict(result.get("context_scores") or {}),
+                "risk_checks": dict(result.get("risk_checks") or {}),
+                "setup_window_evidence": [
+                    {
+                        key: value for key, value in window.items()
+                        if key not in {"impulse_candles", "pullback_candles"}
+                    }
+                    for window in setup_diagnostics.get("window_records", [])
+                    if isinstance(window, dict)
+                ],
+                "setup_diagnostics": {
+                    key: value for key, value in setup_diagnostics.items()
+                    if key != "window_records"
+                },
+                "point_in_time_context": {
+                    "relative_strength": str(context.get("relative_strength"))
+                    if context.get("relative_strength") is not None else None,
+                    "average_turnover": str(context.get("average_turnover"))
+                    if context.get("average_turnover") is not None else None,
+                    "adr_pct": str(context.get("adr_pct"))
+                    if context.get("adr_pct") is not None else None,
+                    "gap_pct": str(context.get("gap_pct"))
+                    if context.get("gap_pct") is not None else None,
+                    "liquidity_score": str(liquidity),
+                    "adr_score": str(adr_score),
+                    "candidate_composite_score": str(candidate_composite_score),
+                    "time_of_day_rvol": str(tod_rvol),
+                    "market_regime": market_state.get("regime"),
+                    "raw_market_regime": market_state.get("raw_regime"),
+                    "regime_confirmations": market_state.get("confirmations"),
+                    "required_regime_confirmations": market_state.get("required_confirmations"),
+                    "breadth_pct": market_state.get("breadth_pct"),
+                    "india_vix": market_state.get("india_vix"),
+                    "minimum_score_required": minimum_score_required,
+                    "historical_spread_pct": "UNAVAILABLE_HISTORICAL_QUOTE_SPREAD",
+                    "historical_bid_ask": "UNAVAILABLE",
+                    "historical_market_depth": "UNAVAILABLE",
+                },
+                "indicator_validation": independent_indicator_validation,
+                "decision_validation": independent_decision_validation,
+            }
             signals.append({
                 "symbol": symbol, "status": "SIGNAL", "side": result["side"],
                 "tick_size": str(tick),
@@ -910,6 +968,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "minimum_score_required": minimum_score_required,
                 "indicator_validation": independent_indicator_validation,
                 "decision_validation": independent_decision_validation,
+                "entry_parameter_snapshot": entry_parameter_snapshot,
                 "signal_reason": "POINT_IN_TIME_STRATEGY_ENGINE_REPLAY",
             })
     signals = _apply_historical_candidate_ranking(signals)
