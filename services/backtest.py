@@ -373,7 +373,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if governance["consecutive_loss_halt"]:
                 reject(signal,"THREE_CONSECUTIVE_LOSSES",
                        consecutive_losses=governance["consecutive_losses"],
-                       limit=MAX_CONSECUTIVE_LOSSES)
+                       limit=MAX_CONSECUTIVE_LOSSES,
+                       scope="NSE_SESSION", session_date=day)
                 continue
             if enforce_slot_limit and len(open_trades)>=max_slots:
                 reject(signal,"MAX_OPEN_POSITIONS")
@@ -1329,7 +1330,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "max_peak_drawdown_limit_pct":str(MAX_PEAK_DRAWDOWN_PCT),
         "max_peak_drawdown_observed_pct":str(max_peak_drawdown_observed),
         "peak_drawdown_halt_timestamps":peak_drawdown_halt_timestamps,
-        "consecutive_loss_control": "APPLIED_FROM_REPLAY_START_WITH_ZERO_PRIOR_STREAK_ASSUMPTION",
+        "consecutive_loss_control": "SESSION_SCOPED_FROM_REPLAY_START_WITH_ZERO_PRIOR_SESSION_STREAK_ASSUMPTION",
+        "consecutive_loss_scope": "NSE_SESSION",
         "consecutive_loss_ordering": "CONSERVATIVE_WITHIN_BAR_LOSSES_ASSUMED_LAST",
         "consecutive_loss_halt_threshold": MAX_CONSECUTIVE_LOSSES,
       },
