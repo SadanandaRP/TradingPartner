@@ -127,9 +127,17 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
     return result
 
 
-def _aggregate_trades_by_symbol(trades, symbols):
-    """Summarise closed replay outcomes for every configured stock symbol."""
-    grouped = {}
+def _aggregate_trades_by_symbol(
+    trades, symbols, *, history_failures=None, replay_diagnostics=None
+):
+    """Summarise closed replay outcomes and replay eligibility per stock symbol."""
+    grouped = {};
+    history_failures = history_failures or {}
+    daily_failures = history_failures.get("daily") or {}
+    intraday_failures = history_failures.get("intraday_5m") or {}
+    replay_diagnostics = replay_diagnostics or {}
+    replay_skipped = replay_diagnostics.get("symbols_skipped") or {}
+    replayed_symbols = set((replay_diagnostics.get("per_symbol_evaluation") or {}).keys())
     for trade in trades or []:
         if isinstance(trade, dict) and trade.get("symbol"):
             grouped.setdefault(str(trade["symbol"]), []).append(trade)
@@ -145,6 +153,23 @@ def _aggregate_trades_by_symbol(trades, symbols):
     all_symbols = sorted({str(symbol) for symbol in symbols or []} | set(grouped))
     for symbol in all_symbols:
         rows = grouped.get(symbol, [])
+        history_reasons = [
+            f"DAILY: {daily_failures[symbol]}" for _ in [0] if symbol in daily_failures
+        ] + [
+            f"5M: {intraday_failures[symbol]}" for _ in [0] if symbol in intraday_failures
+        ]
+        if history_reasons:
+            replay_status = "HISTORY_EXCLUDED"
+            replay_reason = " | ".join(history_reasons)[:300]
+        elif symbol in replay_skipped:
+            replay_status = "REPLAY_SKIPPED"
+            replay_reason = str(replay_skipped[symbol])[:300]
+        elif symbol in replayed_symbols:
+            replay_status = "REPLAYED_WITH_TRADES" if rows else "REPLAYED_NO_CLOSED_TRADES"
+            replay_reason = None
+        else:
+            replay_status = "NOT_EVALUATED"
+            replay_reason = "No per-symbol replay evaluation record was produced."
         net_values = [decimal_value(row.get("net_pnl")) for row in rows]
         gross_values = [decimal_value(row.get("gross_pnl")) for row in rows]
         cost_values = [decimal_value(row.get("costs")) for row in rows]
@@ -160,7 +185,8 @@ def _aggregate_trades_by_symbol(trades, symbols):
         gross_loss = -sum((value for value in valid_net if value < 0), Decimal(0))
         result.append({
             "symbol": symbol,
-            "status": "COMPLETE" if rows else "NO_CLOSED_TRADES",
+            "status": replay_status,
+            "status_reason": replay_reason,
             "closed_trades": len(rows),
             "wins": wins,
             "losses": losses,
@@ -1251,7 +1277,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             regime = {"status": "ERROR", "error": error}
         try:
             per_symbol_performance = _aggregate_trades_by_symbol(
-                backtest.get("trades", []), symbols
+                backtest.get("trades", []), symbols,
+                history_failures=history_failures,
+                replay_diagnostics=replay.get("diagnostics", {}),
             )
         except Exception as symbol_summary_exc:
             error = f"{type(symbol_summary_exc).__name__}: {str(symbol_summary_exc)[:240]}"
