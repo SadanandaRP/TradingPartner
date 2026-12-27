@@ -179,7 +179,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
              "score":signal.get("score"),
              "minimum_score_required":signal.get("minimum_score_required"),
              "market_regime":signal.get("market_regime", signal.get("regime_proxy")),
-             "runway_r":signal.get("runway_r"),
              "reason":reason}
         row.update(details)
         rejected_signals.append(row)
@@ -599,7 +598,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "entry_decision_evidence":{
                     "score":signal.get("score"),
                     "minimum_score_required":signal.get("minimum_score_required"),
-                    "runway_r":signal.get("runway_r"),
                     "atr14":signal.get("atr14"),
                     "market_regime":signal.get("market_regime",signal.get("regime_proxy")),
                     "regime_confirmations":signal.get("regime_confirmations"),
