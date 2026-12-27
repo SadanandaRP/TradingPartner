@@ -5,12 +5,21 @@ from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
 from services.strategy_engine import dec,target_stop_r
-from services.paper_risk_config import (
-    get_starting_capital, RISK_PER_TRADE_PCT, MAX_OPEN_POSITIONS,
-    MAX_DAILY_LOSSES, DAILY_LOSS_LIMIT_PCT, GLOBAL_ACTIVE_STOP_RISK_PCT,
-    MIS_MAX_LEVERAGE, CASH_UTILIZATION_CAP, MAX_PARTICIPATION_PCT,
-    MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT,
-    WEEKLY_LOSS_WARNING_PCT, WEEKLY_LOSS_LIMIT_PCT, MAX_PEAK_DRAWDOWN_PCT,
+from services.historical_replay_policy import (
+    get_historical_starting_capital as get_starting_capital,
+    HISTORICAL_RISK_PER_TRADE_PCT as RISK_PER_TRADE_PCT,
+    HISTORICAL_MAX_OPEN_POSITIONS as MAX_OPEN_POSITIONS,
+    HISTORICAL_MAX_DAILY_LOSSES as MAX_DAILY_LOSSES,
+    HISTORICAL_DAILY_LOSS_LIMIT_PCT as DAILY_LOSS_LIMIT_PCT,
+    HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT as GLOBAL_ACTIVE_STOP_RISK_PCT,
+    HISTORICAL_MIS_MAX_LEVERAGE as MIS_MAX_LEVERAGE,
+    HISTORICAL_CASH_UTILIZATION_CAP as CASH_UTILIZATION_CAP,
+    HISTORICAL_MAX_PARTICIPATION_PCT as MAX_PARTICIPATION_PCT,
+    HISTORICAL_MINIMUM_STOP_DISTANCE_PCT as MINIMUM_STOP_DISTANCE_PCT,
+    HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT as MAX_STOP_DISTANCE_PCT,
+    HISTORICAL_WEEKLY_LOSS_WARNING_PCT as WEEKLY_LOSS_WARNING_PCT,
+    HISTORICAL_WEEKLY_LOSS_LIMIT_PCT as WEEKLY_LOSS_LIMIT_PCT,
+    HISTORICAL_MAX_PEAK_DRAWDOWN_PCT as MAX_PEAK_DRAWDOWN_PCT,
 )
 from services.historical_replay_policy import (
     ENTRY_WINDOWS, EOD_CUTOFF, MAX_HISTORICAL_RISK_FRACTION,
@@ -82,17 +91,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         if configured_capital is None:
             raise RuntimeError("Paper capital is not configured. Set PAPER_STARTING_CAPITAL before running a replay.")
         starting_equity = str(configured_capital)
-    # Resolve policy-controlled limits at call time. Function defaults are otherwise
-    # bound at import time and can become stale if paper_risk_config is reloaded.
-    from services import paper_risk_config as current_paper_policy
+    # Historical risk limits are replay-owned and cannot change when paper
+    # account configuration is reloaded or edited.
     if not isinstance(enforce_slot_limit, bool) or not isinstance(enforce_daily_loss_count, bool):
         raise ValueError("slot and daily-loss-count enforcement flags must be boolean")
     if enforce_slot_limit and max_slots is None:
-        max_slots = current_paper_policy.MAX_OPEN_POSITIONS
+        max_slots = MAX_OPEN_POSITIONS
     if enforce_daily_loss_count and max_daily_losses is None:
-        max_daily_losses = current_paper_policy.MAX_DAILY_LOSSES
-    current_max_open_positions = current_paper_policy.MAX_OPEN_POSITIONS
-    current_max_daily_losses = current_paper_policy.MAX_DAILY_LOSSES
+        max_daily_losses = MAX_DAILY_LOSSES
+    current_max_open_positions = MAX_OPEN_POSITIONS
+    current_max_daily_losses = MAX_DAILY_LOSSES
 
     equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
     fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
@@ -1153,6 +1161,26 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             current_win_streak+=bar_wins
             max_consecutive_wins=max(max_consecutive_wins,current_win_streak)
 
+    # Calculate the maximum conservative loss streak within each NSE session.
+    # This is distinct from the all-replay streak above and matches the halt scope.
+    session_exit_groups=defaultdict(lambda: defaultdict(list))
+    for exit_timestamp, bar_trades in exits_by_timestamp.items():
+        if exit_timestamp is None:
+            continue
+        session_key=datetime.fromtimestamp(int(exit_timestamp),timezone.utc).astimezone(IST).date().isoformat()
+        session_exit_groups[session_key][exit_timestamp].extend(bar_trades)
+    max_consecutive_losses_session=0
+    for session_bars in session_exit_groups.values():
+        session_streak=0
+        for exit_bar in sorted(session_bars, key=lambda value:int(value)):
+            bar_trades=session_bars[exit_bar]
+            bar_losses=sum(1 for trade in bar_trades if dec(trade.get("net_pnl",0))<0)
+            if len(bar_trades)-bar_losses:
+                session_streak=0
+            if bar_losses:
+                session_streak+=bar_losses
+                max_consecutive_losses_session=max(max_consecutive_losses_session,session_streak)
+
     # Daily risk-adjusted metrics use one final marked-equity observation per
     # actual NSE session; no synthetic missing sessions or returns are added.
     daily_equity={}
@@ -1356,6 +1384,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       ),
       "stop_exits":stop_exits,"trailing_stop_exits":trailing_stop_exits,
       "max_drawdown_pct":str(max_dd),
+      "max_consecutive_losses_overall":max_consecutive_losses,
+      "max_consecutive_losses_session":max_consecutive_losses_session,
+      "consecutive_loss_metrics_basis":"EXIT_ORDER_UPPER_BOUND; SAME_BAR_LOSSES_ASSUMED_AFTER_WINS; SESSION_METRIC_RESETS_AT_NSE_SESSION_BOUNDARY",
       "drawdown_basis":"MARK_TO_MARKET_NET_OF_ESTIMATED_EXIT_CHARGES",
       "drawdown_sampling_basis":"COMPLETED_5M_BAR_CLOSE_MARKS; INTRABAR_EQUITY_DRAWDOWN_NOT_RECONSTRUCTED",
       "risk_governance":{
@@ -1370,7 +1401,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "max_peak_drawdown_observed_pct":str(max_peak_drawdown_observed),
         "peak_drawdown_halt_timestamps":peak_drawdown_halt_timestamps,
         "consecutive_loss_control": "SESSION_SCOPED_FROM_REPLAY_START_WITH_ZERO_PRIOR_SESSION_STREAK_ASSUMPTION",
-        "consecutive_loss_scope": "NSE_SESSION",
+        "consecutive_loss_scope": "NSE_SESSION_FOR_ENTRY_HALT; OVERALL_REPLAY_STREAK_REPORTED_SEPARATELY",
         "consecutive_loss_ordering": "CONSERVATIVE_WITHIN_BAR_LOSSES_ASSUMED_LAST",
         "consecutive_loss_halt_threshold": MAX_CONSECUTIVE_LOSSES,
       },
