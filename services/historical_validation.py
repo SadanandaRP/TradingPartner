@@ -22,7 +22,7 @@ from services.scanner import composite_score
 from services.scan_validation import validate_candles
 
 from services.historical_scan_validation import validate_historical_setup_decision
-from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
+from core.time_utils import normalize_epoch_seconds, epoch_ist_date, parse_utc_datetime
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, WEAK_REGIME_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
     DAILY_REGIME_PROXY_CHANGE_PCT,
@@ -191,13 +191,20 @@ def _apply_historical_candidate_ranking(signals):
 
 
 def _historical_symbol_worker(payload):
-    """Process-isolated replay for one symbol; returns data only."""
+    """Process-isolated replay for one symbol; isolate unexpected symbol failures."""
     symbol, candles, daily, tick_size, index_daily, minimum_score, evaluation_dates, holidays, special_sessions, market_context_timeline = payload
-    return generate_point_in_time_signals(
-        {symbol: candles}, {symbol: daily}, {symbol: tick_size}, index_daily,
-        minimum_score=minimum_score, progress_callback=None, _allow_process_pool=False,
-        evaluation_session_dates=evaluation_dates, holidays=holidays,
-        special_sessions=special_sessions, market_context_timeline=market_context_timeline)
+    try:
+        return generate_point_in_time_signals(
+            {symbol: candles}, {symbol: daily}, {symbol: tick_size}, index_daily,
+            minimum_score=minimum_score, progress_callback=None, _allow_process_pool=False,
+            evaluation_session_dates=evaluation_dates, holidays=holidays,
+            special_sessions=special_sessions, market_context_timeline=market_context_timeline)
+    except Exception as exc:
+        if type(exc).__name__ == "_ResearchWindowClosed":
+            raise
+        return _failed_symbol_replay_result(symbol, exc)
+
+
 
 
 def _empty_directional_setup_funnel():
@@ -250,6 +257,45 @@ def _merge_directional_setup_funnels(target, source):
             if isinstance(increment, bool) or not isinstance(increment, int):
                 raise TypeError(f"Invalid source directional setup counter {side}.{field}")
             target_counts[field] = current + increment
+
+
+
+def _failed_symbol_replay_result(symbol, exc):
+    """Return a schema-compatible isolated failure for one symbol's replay."""
+    error = f"{type(exc).__name__}: {str(exc)[:240]}"
+    diagnostics = {
+        "symbols_requested": 1,
+        "symbols_valid": 0,
+        "bars_seen": 0,
+        "bars_evaluated": 0,
+        "evaluation_bars_seen": 0,
+        "evaluation_setup_evaluations": 0,
+        "setup_status_counts": {},
+        "setup_failure_counts": {},
+        "independent_validation_failures": {},
+        "market_regime_block_reasons": {},
+        "independent_validation_failure_samples": [],
+        "independent_indicator_failures": {},
+        "prefilter_rejections": {},
+        "evaluation_dispositions": {},
+        "rvol_unavailable_reasons": {},
+        "per_symbol_evaluation": {},
+        "setup_stage_totals": {},
+        "directional_setup_funnel": _empty_directional_setup_funnel(),
+        "adx_gate_counts": {"passes": 0, "failures": 0},
+        "signals": 0,
+        "symbols_skipped": {symbol: "UNEXPECTED_SYMBOL_REPLAY_ERROR"},
+        "symbol_errors": {symbol: error},
+        "historical_market_context": None,
+    }
+    return {
+        "signals": [],
+        "diagnostics": diagnostics,
+        "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
+        "limitations": [],
+        "entry_authorized": False,
+        "live_orders_enabled": False,
+    }
 
 
 def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_score_required):
@@ -366,6 +412,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "rvol_unavailable_reasons": {},
                    "per_symbol_evaluation": {}, "setup_stage_totals": {},
                    "directional_setup_funnel": _empty_directional_setup_funnel(),
+                   "symbol_errors": {},
                    "adx_gate_counts": {"passes": 0, "failures": 0},
                    "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "HISTORICAL_INTRADAY_MARKET_REGIME",
@@ -389,6 +436,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                  for symbol, raw5 in items]
         completed = 0
         combined = []
+        process_pool_fallback = None
         try:
             with ProcessPoolExecutor(max_workers=min(2, len(tasks))) as pool:
                 futures = {pool.submit(_historical_symbol_worker, task): task[0] for task in tasks}
@@ -398,7 +446,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     combined.append(result)
                     completed += 1
                     if progress_callback:
-                        part = result["diagnostics"]
                         progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": symbol,
                             "symbols_completed": completed, "symbols_total": total_symbols,
                             "bars_evaluated": sum(x["diagnostics"]["bars_evaluated"] for x in combined),
@@ -406,21 +453,25 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         except Exception as exc:
             if type(exc).__name__ == "_ResearchWindowClosed":
                 raise
-            # Retry the complete replay sequentially; never return a partially
-            # merged process-pool result. Preserve the original failure in report
-            # diagnostics so Windows spawn/serialization faults remain visible.
-            fallback = generate_point_in_time_signals(
-                candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
-                minimum_score=minimum_score, progress_callback=progress_callback,
-                _allow_process_pool=False, evaluation_session_dates=evaluation_dates,
-                holidays=holidays, special_sessions=special_sessions,
-                market_context_timeline=market_context_timeline)
-            fallback["diagnostics"]["historical_market_context"] = market_context_diagnostics
-            fallback["diagnostics"]["process_pool_fallback"] = {
+            # If process execution itself is unavailable, retry each symbol in
+            # isolation. A malformed symbol must not abort its peers on fallback.
+            process_pool_fallback = {
                 "used": True, "error_type": type(exc).__name__,
                 "error": str(exc)[:240],
             }
-            return fallback
+            combined = []
+            completed = 0
+            for task in tasks:
+                result = _historical_symbol_worker(task)
+                combined.append(result)
+                completed += 1
+                if progress_callback:
+                    progress_callback({
+                        "stage": "POINT_IN_TIME_REPLAY", "symbol": task[0],
+                        "symbols_completed": completed, "symbols_total": total_symbols,
+                        "bars_evaluated": sum(x["diagnostics"]["bars_evaluated"] for x in combined),
+                        "detail": f"Sequential fallback completed {task[0]} ({completed}/{total_symbols})",
+                    })
         for part in combined:
             signals.extend(part["signals"])
             diag = part["diagnostics"]
@@ -453,6 +504,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     target["rvol_unavailable_reasons"][reason] = target["rvol_unavailable_reasons"].get(reason, 0) + count
             diagnostics["bars_evaluated"] += diag["bars_evaluated"]
             diagnostics["symbols_skipped"].update(diag["symbols_skipped"])
+            diagnostics["symbol_errors"].update(diag.get("symbol_errors") or {})
+        if process_pool_fallback:
+            diagnostics["process_pool_fallback"] = process_pool_fallback
         diagnostics["independent_validation_failure_samples"].sort(
             key=lambda item: (str(item.get("symbol") or ""), int(item.get("trigger_timestamp") or 0))
         )
@@ -946,12 +1000,16 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
 def compare_paper_to_backtest(paper_positions, backtest_trades):
     """Match closed paper positions to historical replay trades by symbol, side and IST date."""
     def date_of(value):
+        if value is None:
+            return None
         try:
             return epoch_ist_date(value)
         except (TypeError, ValueError, OverflowError):
             try:
-                return epoch_datetime(value).astimezone(IST).date()
-            except Exception:
+                # PaperBroker stores closed_at as ISO-8601 UTC text, while
+                # historical simulator timestamps are Unix epoch seconds.
+                return parse_utc_datetime(value).astimezone(IST).date()
+            except (TypeError, ValueError, OverflowError):
                 return None
     paper = [p for p in paper_positions if str(p.get("status", "")).upper() == "CLOSED"]
     bt = list(backtest_trades)
