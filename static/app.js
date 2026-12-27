@@ -1872,11 +1872,14 @@ function renderHistoricalTradeChart(trade,index){
  const entryTs=Number(trade.entry_timestamp);
  const exitBarStart=Number(trade.exit_bar_start_timestamp);
  const exitTs=Number.isFinite(exitBarStart)?exitBarStart:Number(trade.exit_timestamp)-300;
+ const entryPrice=Number(trade.entry);
+ const exitPrice=Number(trade.exit);
  const points=candles.map((c,i)=>({c,i,ts:Number(c.timestamp),o:Number(c.open),h:Number(c.high),l:Number(c.low),cl:Number(c.close)}))
   .filter(p=>Number.isFinite(p.ts)&&[p.o,p.h,p.l,p.cl].every(Number.isFinite)&&p.h>=Math.max(p.o,p.cl)&&p.l<=Math.min(p.o,p.cl)).sort((a,b)=>a.ts-b.ts);
  if(!points.length){stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;if(badge)badge.textContent='NO VALID CANDLES';if(meta)meta.textContent='The recorded trade outcome and entry evidence remain available below, but no valid OHLC candles were supplied for its chart.';host.innerHTML='<div class="empty-cell">No valid OHLC candles are available for this trade.</div>';return;}
- const nearest=ts=>{let best=0,distance=Infinity;points.forEach((p,i)=>{const d=Math.abs(p.ts-ts);if(d<distance){distance=d;best=i;}});return best;};
- const entryIndex=nearest(entryTs),exitIndex=Math.max(entryIndex,nearest(exitTs));
+ const nearest=ts=>{if(!Number.isFinite(ts))return -1;let best=-1,distance=Infinity;points.forEach((p,i)=>{const d=Math.abs(p.ts-ts);if(d<distance){distance=d;best=i;}});return distance<=300?best:-1;};
+ const entryIndex=nearest(entryTs),exitIndex=nearest(exitTs);
+ if(entryIndex<0||exitIndex<entryIndex){stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;if(badge)badge.textContent='TRADE / CANDLE TIME MISMATCH';if(meta)meta.textContent='The recorded entry or exit time cannot be matched to the supplied five-minute candles. The trade ledger and entry evidence remain available; chart playback is withheld to avoid displaying a misleading candle sequence.';host.innerHTML='<div class="empty-cell">Trade timestamps do not align with the supplied historical candles.</div>';return;}
  const tradePoints=points.slice(0,exitIndex+1);
  const fullMode=state.historicalTradeChartMode!=='playback';
  const playbackTotal=tradePoints.length;
