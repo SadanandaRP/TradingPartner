@@ -22,7 +22,7 @@ from services.strategy_engine import aggregate_15m
 from services.historical_strategy_engine import evaluate_setup
 from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
-    ADR_LOOKBACK_SESSIONS, MISSED_AUDIT_DAILY_CONTEXT_SESSIONS,
+    MISSED_AUDIT_DAILY_CONTEXT_SESSIONS,
     MISSED_AUDIT_INTRADAY_HISTORY_DAYS,
     MISSED_AUDIT_SPECIAL_SESSION_ENTRY_BUFFER_MINUTES,
     DAILY_HISTORY_PROVIDER_DAYS, TIME_OF_DAY_RVOL_SESSIONS,
@@ -121,10 +121,7 @@ def _daily_context(daily, target_day, holidays, special_sessions=None):
     observed_days = [epoch_ist_date(row["timestamp"]) for row in completed[-MISSED_AUDIT_DAILY_CONTEXT_SESSIONS:]]
     if observed_days != expected_days:
         raise ValueError("DAILY_HISTORY_MISSING_OR_MISALIGNED_WITH_LAST_20_NSE_SESSIONS")
-    recent = completed[-ADR_LOOKBACK_SESSIONS:]
-    adr = sum(float(x["high"]) - float(x["low"]) for x in recent) / len(recent)
-    previous = completed[-1]
-    return adr, [float(previous["high"]), float(previous["low"])]
+    return True
 
 
 def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date=None):
@@ -196,7 +193,7 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
         else:
             raise ValueError("NO_CURRENT_SESSION_5M_CANDLES")
     daily = [x for x in daily if epoch_ist_date(x["timestamp"]) < target_day]
-    adr_abs, obstacles = _daily_context(daily, target_day, holidays, special_sessions)
+    _daily_context(daily, target_day, holidays, special_sessions)
     session_rows = [x for x in m5 if epoch_ist_date(x["timestamp"]) == target_day]
     if not session_rows:
         raise ValueError("NO_COMPLETED_SESSION_5M_CANDLES")
@@ -283,8 +280,6 @@ def replay_symbol(symbol, daily, m5, *, tick_size, now=None, target_session_date
             continue
         args = {
             "tick_size": str(tick_size),
-            "obstacles": obstacles + [day_high, day_low],
-            "adr_abs": str(adr_abs),
             "day_range": str(day_high - day_low),
             "relative_strength": str(MISSED_AUDIT_NEUTRAL_CONTEXT_SCORE),
             "liquidity": str(MISSED_AUDIT_NEUTRAL_CONTEXT_SCORE),
