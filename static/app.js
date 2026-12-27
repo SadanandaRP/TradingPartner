@@ -2270,7 +2270,9 @@ function renderHistorical(payload){
  }
  if(tradeLedger){
   tradeLedger.innerHTML=tradeRows.length?tradeRows.map((row,rowIndex)=>{
-   const entryEvidence=asObject(row.entry_decision_evidence);\n   const entryParameters=asObject(row.entry_parameter_snapshot);\n   const setupScore=num(entryEvidence.score??entryParameters.signal?.score??row.score);\n   const realisedR=num(row.realised_r);
+   const entryEvidence=asObject(row.entry_decision_evidence);\n   const entryParameters=asObject(row.entry_parameter_snapshot);\n   const setupScore=num(entryEvidence.score??entryParameters.signal?.score??row.score);\n   const regimeValue=row.market_regime??entryEvidence.market_regime??entryParameters.point_in_time_context?.market_regime??row.regime_proxy;
+   const entryRegime=regimeValue==null||String(regimeValue).trim()===''?'NOT RECORDED':String(regimeValue).toUpperCase();
+   const realisedR=num(row.realised_r);
    const plannedStopRisk=num(row.estimated_stop_risk);
    const netTradeResult=num(row.net_pnl);
    const canonicalCostInclusiveR=num(row.cost_inclusive_r);
@@ -2318,7 +2320,7 @@ function renderHistorical(payload){
      },null,2))+'</pre></details>'
     :esc(money(row.costs));
    return '<tr data-historical-trade-row="'+rowIndex+'"><td><button type="button" class="historical-trade-select" data-historical-trade-index="'+rowIndex+'" aria-label="Open '+esc(row.symbol)+' historical trade chart">'+esc(row.symbol)+'</button></td>'
-    +'<td>'+esc(row.side)+'</td><td class="mono">'+(setupScore===null?'—':setupScore.toFixed(2))+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
+    +'<td>'+esc(row.side)+'</td><td>'+esc(entryRegime)+'</td><td class="mono">'+(setupScore===null?'—':setupScore.toFixed(2))+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
     +'<td class="mono">'+esc(row.entry_reference??'—')+'</td>'
     +'<td class="mono">'+esc(row.entry_reference_price??'—')+'</td>'
     +'<td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(
