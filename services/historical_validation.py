@@ -63,61 +63,7 @@ def _daily_context(rows, session_date, holidays=None, special_sessions=None):
     actual = [epoch_ist_date(row["timestamp"]) for row in rows[-REQUIRED_PRIOR_DAILY_SESSIONS:]]
     if actual != expected:
         return None
-    sample = rows[-ADR_LOOKBACK_SESSIONS:]
-    ranges = [dec(x["high"]) - dec(x["low"]) for x in sample]
-    adr = sum(ranges, Decimal(0)) / Decimal(ADR_LOOKBACK_SESSIONS)
-    previous = rows[-1]
-    obstacle_evidence = [
-        {"timeframe": "1D", "kind": "PRIOR_DAILY_HIGH", "timestamp": previous.get("timestamp"),
-         "price": str(dec(previous["high"])), "source": "COMPLETED_PRIOR_DAILY_CANDLE"},
-        {"timeframe": "1D", "kind": "PRIOR_DAILY_LOW", "timestamp": previous.get("timestamp"),
-         "price": str(dec(previous["low"])), "source": "COMPLETED_PRIOR_DAILY_CANDLE"},
-    ]
-    # Mirror the live scanner's confirmed daily swing-level construction.
-    start = max(2, len(rows) - 42)
-    for index in range(start, len(rows) - 2):
-        high = dec(rows[index]["high"])
-        low = dec(rows[index]["low"])
-        left = rows[index - 2:index]
-        right = rows[index + 1:index + 3]
-        if (all(high > dec(item["high"]) for item in left)
-                and all(high >= dec(item["high"]) for item in right)):
-            obstacle_evidence.append({
-                "timeframe": "1D", "kind": "CONFIRMED_DAILY_SWING_HIGH",
-                "timestamp": rows[index].get("timestamp"), "price": str(high),
-                "source": "COMPLETED_PRIOR_DAILY_CANDLES",
-            })
-        if (all(low < dec(item["low"]) for item in left)
-                and all(low <= dec(item["low"]) for item in right)):
-            obstacle_evidence.append({
-                "timeframe": "1D", "kind": "CONFIRMED_DAILY_SWING_LOW",
-                "timestamp": rows[index].get("timestamp"), "price": str(low),
-                "source": "COMPLETED_PRIOR_DAILY_CANDLES",
-            })
-    # Only completed weeks before the current session's ISO week are obstacles.
-    current_week = session_date.isocalendar()[:2]
-    weekly = {}
-    for row in rows:
-        row_week = epoch_ist_date(row["timestamp"]).isocalendar()[:2]
-        if row_week >= current_week:
-            continue
-        bucket = weekly.setdefault(row_week, {
-            "high": dec(row["high"]), "low": dec(row["low"]),
-        })
-        bucket["high"] = max(bucket["high"], dec(row["high"]))
-        bucket["low"] = min(bucket["low"], dec(row["low"]))
-    if weekly:
-        completed_week = weekly[max(weekly)]
-        completed_week_key = max(weekly)
-        obstacle_evidence.extend([
-            {"timeframe": "1W", "kind": "COMPLETED_WEEKLY_HIGH",
-             "timestamp": None, "price": str(completed_week["high"]),
-             "source": f"COMPLETED_PRIOR_WEEK:{completed_week_key[0]}-W{completed_week_key[1]:02d}"},
-            {"timeframe": "1W", "kind": "COMPLETED_WEEKLY_LOW",
-             "timestamp": None, "price": str(completed_week["low"]),
-             "source": f"COMPLETED_PRIOR_WEEK:{completed_week_key[0]}-W{completed_week_key[1]:02d}"},
-        ])
-    return adr, obstacle_evidence
+    return True
 
 
 def _same_session(rows, session_date):
@@ -516,7 +462,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         return {"signals": signals, "diagnostics": diagnostics,
                 "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
                 "limitations": [
-                    "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown, receives neutral strategy scoring, and and receives neutral strategy scoring.",
+                    "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown and receives neutral strategy scoring.",
                     "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                     "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                     "The baseline applies 75 points in strong regimes and 82 points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
@@ -673,7 +619,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     session_context[session_date] = False
                     reject_evaluation_bar("DAILY_CONTEXT_UNAVAILABLE")
                     continue
-                adr_abs, daily_obstacle_evidence = daily_context
                 index_asof = _daily_before(index_daily, session_date)
                 regime_proxy = _classify_daily_regime(index_asof)
                 rs20 = relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_LONG_LOOKBACK)
@@ -690,7 +635,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 day_open = dec(session_rows[0]["open"])
                 gap_pct = abs(day_open - prior_close) / prior_close * 100 if prior_close > 0 else Decimal(100)
                 context = {
-                    "adr_abs": adr_abs, "obstacle_evidence": daily_obstacle_evidence,
                     "relative_strength": (rs20 + rs5) / Decimal(2),
                     "adr_pct": adr_pct, "average_turnover": avg_turnover,
                     "gap_pct": gap_pct, "day_open": day_open,
@@ -744,8 +688,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 symbol_eval["accounted"] += 1
                 symbol_eval["setup_evaluations"] += 1
             result = evaluate_setup(
-                symbol, prefix, prefix15, tick_size=tick, obstacles=[],
-                adr_abs=None, day_range=day_range, day_open=context["day_open"],
+                symbol, prefix, prefix15, tick_size=tick,
+                day_range=day_range, day_open=context["day_open"],
                 relative_strength=context["relative_strength"], liquidity=liquidity,
                 spread_pct=str(spread) if spread is not None else None, minimum_score=minimum_score,
                 session_candles=session_rows, time_of_day_rvol=tod_rvol,
@@ -896,7 +840,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
             "limitations": [
-                "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown, receives neutral strategy scoring, and contributes only the one-tick obstacle buffer.",
+                "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown and receives neutral strategy scoring; no obstacle/runway model is applied.",
                 "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 "The baseline applies 75 points in strong regimes and 82 points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
