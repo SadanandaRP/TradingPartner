@@ -19,24 +19,6 @@ def is_strategy_analytics_trade(trade):
     return bool(trade.get("strategy_managed")) and bool(trade.get("module_scores")) and not is_test_or_demo_trade(trade)
 
 
-def _persisted_starting_capital(db):
-    """Initialize paper-account capital once; later .env edits cannot reset it."""
-    row = db.execute(
-        "SELECT value FROM app_state WHERE key='paper_account_starting_capital'"
-    ).fetchone()
-    if row:
-        return Decimal(str(row["value"]))
-    configured = get_starting_capital()
-    if configured is None:
-        return None
-    value = format(configured, "f")
-    db.execute(
-        "INSERT INTO app_state(key,value) VALUES('paper_account_starting_capital',?)",
-        (value,),
-    )
-    return configured
-
-
 def summarize_trades(trades, starting_capital=None):
     """Summarize the real paper account; explicitly named test/demo rows stay audit-only."""
     all_trades = list(trades)
@@ -129,17 +111,12 @@ def summarize_trades(trades, starting_capital=None):
 
 
 def paper_performance():
+    # The local .env is the authoritative paper-account starting-capital source.
+    starting_capital = get_starting_capital()
     with connect() as db:
-        db.execute("BEGIN IMMEDIATE")
-        try:
-            starting_capital = _persisted_starting_capital(db)
-            rows = db.execute(
-                "SELECT * FROM positions ORDER BY opened_at"
-            ).fetchall()
-            db.execute("COMMIT")
-        except Exception:
-            db.execute("ROLLBACK")
-            raise
+        rows = db.execute(
+            "SELECT * FROM positions ORDER BY opened_at"
+        ).fetchall()
     return summarize_trades(
         [dict(row) for row in rows], starting_capital=starting_capital
     )
