@@ -465,7 +465,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         completed = 0
         combined = []
         process_pool_fallback = None
-        worker_limit = max(2, min(4, os.cpu_count() or 2))
+        worker_limit = max(2, min(3, os.cpu_count() or 2))
         worker_count = min(worker_limit, len(tasks))
         diagnostics["parallel_replay"] = {
             "enabled": True,
