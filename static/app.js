@@ -2186,6 +2186,12 @@ function renderHistorical(payload){
    directionalRow('Adaptive strategy score passed (75 / 82)','window attempts','score_passes');
    directionalRow('Valid structural stop passed','window attempts','stop_valid_passes');
    directionalRow('Minimum 2R runway passed','window attempts','runway_passes');
+   section('2A · DEDUPLICATED OPPORTUNITIES — ONE PER SYMBOL / SESSION / TRIGGER / DIRECTION');
+   directionalRow('Unique directional trigger opportunities','unique opportunities','unique_trigger_opportunities');
+   directionalRow('Unique opportunities passing adaptive score','unique opportunities','unique_score_passes');
+   directionalRow('Unique opportunities passing structural stop','unique opportunities','unique_stop_valid_passes');
+   directionalRow('Unique opportunities passing 2R runway','unique opportunities','unique_runway_passes');
+   directionalRow('Unique opportunities rejected only by 2R runway','unique opportunities','unique_2r_rejected_opportunities');
   }else{
    rows.push('<tr><td colspan="5" class="empty-cell">Directional attempt counts are not present in this report version. Re-run the replay after updating the app to populate LONG and SHORT counts; no aggregate counts are split or estimated.</td></tr>');
   }
