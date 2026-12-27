@@ -528,7 +528,7 @@ function renderMissedAudit(v){
  set('missed-audit-progress-detail',failures.length+' data failures · '+setups.length+' potential patterns');
  const fill=$('missed-audit-progress-fill');if(fill){fill.style.width=progressPct+'%';fill.classList.toggle('is-active',status==='RUNNING'||queued);fill.classList.toggle('is-complete',status==='COMPLETE'||status==='PARTIAL');fill.classList.toggle('is-error',status==='ERROR');}
  set('missed-audit-result-badge',setups.length+' POTENTIAL PATTERNS');
- const rows=setups.map(x=>'<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.side||'—')+'</td><td>'+esc(time(x.trigger_bar_close))+'</td><td>'+esc(x.score??'—')+'</td><td>'+esc(x.entry_reference??'—')+'</td><td>'+esc(x.stop_loss??'—')+'</td><td>'+esc(x.target_price??'—')+'</td><td><span class="depth-pill warn">'+esc(x.classification||'UNVERIFIED')+'</span></td></tr>').join('');
+ const rows=setups.map(x=>'<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.side||'—')+'</td><td>'+esc(time(x.trigger_bar_close))+'</td><td>'+esc(x.score??'—')+'</td><td>'+esc(x.entry_reference??'—')+'</td><td>'+esc(x.stop_loss??'—')+'</td><td>'+esc(??'—')+'</td><td><span class="depth-pill warn">'+esc(x.classification||'UNVERIFIED')+'</span></td></tr>').join('');
  const table=$('missed-audit-table');if(table)table.innerHTML=rows||'<tr><td colspan="8" class="empty-cell">'+(status==='RUNNING'||queued?'No pattern confirmed yet; replay is waiting or running.':status==='NOT_RUN'?'No audit has run yet. Select “Run missed trade audit” to start the chronological replay.':status==='ERROR'?'Audit failed before completing the replay. Inspect the data coverage failure details below.':status==='PARTIAL'?'No potential patterns confirmed in the symbols that were successfully replayed. Review unavailable symbols below.':'Replay completed: no potential setup patterns met the current research rules.')+'</td></tr>';
  const bySymbol=new Map(results.map(x=>[x.symbol,x]));
  const coverage=[...results.map(x=>{const reasons=[...Object.entries(x.decision_reasons||{}),...Object.entries(x.skipped_reasons||{})].map(([k,n])=>k+' ('+n+')').join(' · ');const covered=Number(x.bars_evaluated||0)>0;return '<tr><td><b>'+esc(x.symbol)+'</b></td><td>'+esc(x.session_bars??0)+'</td><td>'+esc(x.bars_evaluated??0)+'</td><td>'+esc(x.potential_setup_count??0)+'</td><td><span class="depth-pill '+(covered?'good':'warn')+'">'+(covered?'REPLAYED':'NO BARS EVALUATED')+'</span></td><td>'+esc(reasons||'No rejection reason recorded')+'</td></tr>'})];
@@ -1858,7 +1858,7 @@ function renderHistoricalTradeChart(trade,index){
  const earlyEvidence=$('historical-trade-entry-evidence');
  if(earlyEvidence){const evidence=asObject(trade.entry_decision_evidence);earlyEvidence.textContent=Object.keys(evidence).length?JSON.stringify(evidence,null,2):'Original entry indicator and validation evidence was not included in this report.';}
  const earlyOutcome=$('historical-trade-outcome-details');
- if(earlyOutcome){const netValue=num(trade.net_pnl);const label=netValue===null?'OUTCOME UNKNOWN':netValue>0?'WIN':netValue<0?'LOSS':'BREAKEVEN';const details=[['Outcome',label],['Entry price',money(trade.entry)],['Exit price',money(trade.exit)],['Initial stop',money(trade.initial_stop)],['Final stop',money(trade.stop)],['Target',money(trade.target)],['Quantity',String(trade.qty??'—')],['Exit reason',String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')],['Gross P&L',money(trade.gross_pnl)],['Estimated costs',money(trade.costs)],['Net P&L',money(trade.net_pnl)],['Realised R',num(trade.realised_r)===null?'—':num(trade.realised_r).toFixed(2)+'R']];earlyOutcome.innerHTML=details.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');}
+ if(earlyOutcome){const netValue=num(trade.net_pnl);const label=netValue===null?'OUTCOME UNKNOWN':netValue>0?'WIN':netValue<0?'LOSS':'BREAKEVEN';const details=[['Outcome',label],['Entry price',money(trade.entry)],['Exit price',money(trade.exit)],['Initial stop',money(trade.initial_stop)],['Final stop',money(trade.stop)],['Quantity',String(trade.qty??'—')],['Exit reason',String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')],['Gross P&L',money(trade.gross_pnl)],['Estimated costs',money(trade.costs)],['Net P&L',money(trade.net_pnl)],['Realised R',num(trade.realised_r)===null?'—':num(trade.realised_r).toFixed(2)+'R']];earlyOutcome.innerHTML=details.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');}
  const candles=Array.isArray(trade.chart_candles)?trade.chart_candles:[];
  if(!candles.length){
   stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
@@ -1890,7 +1890,7 @@ function renderHistoricalTradeChart(trade,index){
  const stopActivationTimestamp=item=>Number(item.effective_from_timestamp??item.timestamp);
  const visibleStops=(Array.isArray(trade.stop_history)?trade.stop_history:[]).filter(item=>fullMode||stopActivationTimestamp(item)<=lastShown.ts);
  const levels=shown.flatMap(p=>[p.h,p.l]);
- if(entryReached)levels.push(Number(trade.entry),Number(trade.initial_stop),Number(trade.target));
+ if(entryReached)levels.push(Number(trade.entry),Number(trade.initial_stop));
  if(exitReached)levels.push(Number(trade.exit));
  visibleStops.forEach(item=>levels.push(Number(item.price)));
  const validLevels=levels.filter(Number.isFinite);
@@ -1923,14 +1923,12 @@ function renderHistoricalTradeChart(trade,index){
   stopSegments.push(stopSegments.length===0?('M'+x(i).toFixed(1)+' '+y(activeStop).toFixed(1)):('H'+x(i).toFixed(1)+'V'+y(activeStop).toFixed(1)));
  });
  const stopPath=stopSegments.length?'<path class="historical-chart-stop" d="'+stopSegments.join(' ')+'"/>':'';
- const target=Number(trade.target),entryPrice=Number(trade.entry),exitPrice=Number(trade.exit);
- const targetLine=entryReached&&Number.isFinite(target)?'<line class="historical-chart-target" x1="'+left+'" y1="'+y(target).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(target).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(target)-5).toFixed(1)+'">TARGET '+fmt(target)+'</text>':'';
  const entryPriceLine=entryReached&&Number.isFinite(entryPrice)?'<line class="historical-chart-entry" x1="'+left+'" y1="'+y(entryPrice).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(entryPrice).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(entryPrice)-5).toFixed(1)+'">ENTRY '+fmt(entryPrice)+'</text>':'';
  const exitPriceLine=exitReached&&Number.isFinite(exitPrice)?'<line class="historical-chart-exit" x1="'+left+'" y1="'+y(exitPrice).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(exitPrice).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(exitPrice)-5).toFixed(1)+'">EXIT '+fmt(exitPrice)+'</text>':'';
  const markers=(entryReached?'<line class="historical-chart-marker" stroke="#55c69a" x1="'+entryX+'" y1="'+top+'" x2="'+entryX+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+entryX+'" y="17" text-anchor="middle" fill="#55c69a">ENTRY</text>':'')
   +(exitReached?'<line class="historical-chart-marker" stroke="#df7b85" x1="'+exitX+'" y1="'+top+'" x2="'+exitX+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+exitX+'" y="17" text-anchor="middle" fill="#df7b85">EXIT</text>':'');
  const labels=shown.map((p,i)=>i%Math.max(1,Math.ceil(shown.length/9))===0?'<text class="historical-chart-axis" x="'+x(i)+'" y="398" text-anchor="middle">'+fmtTime(p.ts)+'</text>':'').join('');
- host.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="'+(fullMode?'Full historical':'Historical playback')+' five-minute candlestick chart for '+esc(trade.symbol)+' '+esc(trade.side)+' replay trade" width="'+width+'" height="420" viewBox="0 0 '+width+' 420">'+grid+targetLine+entryPriceLine+exitPriceLine+bars+stopPath+markers+labels+'</svg>';
+ host.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="'+(fullMode?'Full historical':'Historical playback')+' five-minute candlestick chart for '+esc(trade.symbol)+' '+esc(trade.side)+' replay trade" width="'+width+'" height="420" viewBox="0 0 '+width+' 420">'+grid+entryPriceLine+exitPriceLine+bars+stopPath+markers+labels+'</svg>';
  const playButton=$('historical-trade-chart-play-pause');
  if(playButton)playButton.textContent=state.historicalTradeChartPlaying?'Pause':(visibleCount>=timeline.length?'Replay':'Play');
  const speed=$('historical-trade-chart-speed');if(speed)speed.value=String(state.historicalTradeChartSpeed||1);
@@ -1944,7 +1942,7 @@ function renderHistoricalTradeChart(trade,index){
  const evidenceNode=$('historical-trade-entry-evidence');
  if(evidenceNode){const evidence=asObject(trade.entry_decision_evidence);evidenceNode.textContent=Object.keys(evidence).length?JSON.stringify(evidence,null,2):'Original entry indicator and validation evidence was not included in this report.';}
  const outcomeNode=$('historical-trade-outcome-details');
- if(outcomeNode){const netValue=num(trade.net_pnl);const outcomeLabel=netValue===null?'OUTCOME UNKNOWN':netValue>0?'WIN':netValue<0?'LOSS':'BREAKEVEN';const details=[['Outcome',outcomeLabel],['Entry price',money(trade.entry)],['Exit price',money(trade.exit)],['Initial stop',money(trade.initial_stop)],['Final stop',money(trade.stop)],['Target',money(trade.target)],['Quantity',String(trade.qty??'—')],['Exit reason',String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')],['Gross P&L',money(trade.gross_pnl)],['Estimated costs',money(trade.costs)],['Net P&L',money(trade.net_pnl)],['Realised R',num(trade.realised_r)===null?'—':num(trade.realised_r).toFixed(2)+'R'],['Exit time precision',String(trade.exit_time_precision||'FIVE_MINUTE_BAR_INTERVAL').replaceAll('_',' ')]];outcomeNode.innerHTML=details.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');}
+ if(outcomeNode){const netValue=num(trade.net_pnl);const outcomeLabel=netValue===null?'OUTCOME UNKNOWN':netValue>0?'WIN':netValue<0?'LOSS':'BREAKEVEN';const details=[['Outcome',outcomeLabel],['Entry price',money(trade.entry)],['Exit price',money(trade.exit)],['Initial stop',money(trade.initial_stop)],['Final stop',money(trade.stop)],['Quantity',String(trade.qty??'—')],['Exit reason',String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')],['Gross P&L',money(trade.gross_pnl)],['Estimated costs',money(trade.costs)],['Net P&L',money(trade.net_pnl)],['Realised R',num(trade.realised_r)===null?'—':num(trade.realised_r).toFixed(2)+'R'],['Exit time precision',String(trade.exit_time_precision||'FIVE_MINUTE_BAR_INTERVAL').replaceAll('_',' ')]];outcomeNode.innerHTML=details.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');}
  if(badge)badge.textContent='TRADE '+(index+1)+' · '+progress+' · HISTORICAL';
 }
 function renderHistorical(payload){
@@ -2070,7 +2068,7 @@ function renderHistorical(payload){
   ['Estimated costs / gross profitable trade P&L',bt.estimated_cost_consumption_pct_of_gross_profit==null?'—':pct(bt.estimated_cost_consumption_pct_of_gross_profit)],
   ['Annualised Sharpe / Sortino (zero risk-free / target return)',String(bt.risk_adjusted_metrics?.sharpe_ratio??'—')+' / '+String(bt.risk_adjusted_metrics?.sortino_ratio??'—')+' · '+String(bt.risk_adjusted_metrics?.daily_observations??0)+' sessions'],
   ['Risk-adjusted metric status',String(bt.risk_adjusted_metrics?.status??'NOT AVAILABLE')+' · minimum '+String(bt.risk_adjusted_metrics?.minimum_daily_observations??'—')+' daily observations'],
-  ['Stop / target / EOD exits',String(bt.stop_exits??0)+' / '+String(bt.target_exits??0)+' / '+String(bt.eod_exits??0)],
+  ['Stop / trailing-stop / EOD exits',String(bt.stop_exits??0)+' / '+String(bt.trailing_stop_exits??0)+' / '+String(bt.eod_exits??0)],
   ['Unresolved at end',String(bt.open_at_end??0)],['Rejected signals',String((bt.rejected_signals||[]).length)],
   ['Outcome bootstrap',String(result.outcome_validation?.status||'NOT RUN')+' · '+String(result.outcome_validation?.trades??0)+' trades'],
   ['Bootstrap expectancy 95% CI',Array.isArray(result.outcome_validation?.bootstrap_expectancy_95pct)?result.outcome_validation.bootstrap_expectancy_95pct.join(' to ')+' R':'—'],
@@ -2135,7 +2133,7 @@ function renderHistorical(payload){
   ?Object.entries(exitReasons).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([reason,count])=>'<tr><td>'+esc(String(reason).replaceAll('_',' '))+'</td><td>'+esc(count)+'</td></tr>').join('')
   :'<tr><td colspan="2" class="empty-cell">'+(haveBacktest?'No closed trades with an exit reason.':'Waiting for trade simulation.')+'</td></tr>';
  const unresolvedLedger=$('historical-unresolved-ledger');
- if(unresolvedLedger)unresolvedLedger.innerHTML=unresolvedRows.length?unresolvedRows.map(row=>'<tr><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td><td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(row.qty)+'</td><td class="mono">'+esc(row.mark_price??'—')+'</td><td>'+esc(money(row.mark_to_market_gross_pnl))+'</td><td>'+esc(money(row.mark_to_market_estimated_exit_costs))+'</td><td>'+esc(money(row.mark_to_market_net_pnl))+'</td><td class="mono">'+esc(row.stop)+'</td><td class="mono">'+esc(row.target)+'</td><td>'+esc(money(row.reserved_notional))+'</td><td>'+esc(money(row.reserved_margin))+'</td><td>'+esc((String(row.mark_status||'UNRESOLVED')+' · '+String(row.reason||'NO_VERIFIED_EXIT')).replaceAll('_',' '))+'</td></tr>').join('')
+ if(unresolvedLedger)unresolvedLedger.innerHTML=unresolvedRows.length?unresolvedRows.map(row=>'<tr><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td><td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(row.qty)+'</td><td class="mono">'+esc(row.mark_price??'—')+'</td><td>'+esc(money(row.mark_to_market_gross_pnl))+'</td><td>'+esc(money(row.mark_to_market_estimated_exit_costs))+'</td><td>'+esc(money(row.mark_to_market_net_pnl))+'</td><td class="mono">'+esc(row.stop)+'</td><td>'+esc(money(row.reserved_notional))+'</td><td>'+esc(money(row.reserved_margin))+'</td><td>'+esc((String(row.mark_status||'UNRESOLVED')+' · '+String(row.reason||'NO_VERIFIED_EXIT')).replaceAll('_',' '))+'</td></tr>').join('')
   :'<tr><td colspan="14" class="empty-cell">'+(haveBacktest?'No unresolved positions at the end of this replay.':'Waiting for trade simulation.')+'</td></tr>';
  const unresolvedSummary=$('historical-unresolved-summary');
  if(unresolvedSummary)unresolvedSummary.textContent=!haveBacktest?'Waiting for trade simulation to publish unresolved-position outcomes.':unresolvedRows.length
@@ -2261,7 +2259,7 @@ function renderHistorical(payload){
      )+'</td>'
     +'<td class="mono">'+esc(row.exit)+'</td><td class="mono">'+esc(row.qty)+'</td>'
     +'<td class="mono">'+esc(row.initial_stop)+'</td><td class="mono">'+esc(row.stop)+'</td>'
-    +'<td class="mono">'+esc(row.target)+'</td><td>'+esc(money(row.gross_pnl))+'</td>'
+    +'<td>'+esc(money(row.gross_pnl))+'</td>'
     +'<td>'+chargeDetail+'</td><td>'+esc(money(row.net_pnl))+'</td>'
     +'<td class="mono">'+(realisedR===null?'—':realisedR.toFixed(2)+'R')+'</td>'
     +'<td class="mono">'+(costInclusiveR===null?'—':costInclusiveR.toFixed(2)+'R')+'</td>'
@@ -2306,9 +2304,8 @@ function renderHistorical(payload){
   diagnosticRows.push(['Entry window · morning-only',entrySensitivity.counterfactual]);
  }
  const exitSensitivity=strategyDiagnostics.exit_mode_sensitivity||{};
- if(exitSensitivity.trailing_stop_eod||exitSensitivity.fixed_target){
+ if(exitSensitivity.trailing_stop_eod){
   diagnosticRows.push(['Exit mode · trailing stop / EOD',exitSensitivity.trailing_stop_eod]);
-  diagnosticRows.push(['Exit mode · fixed target',exitSensitivity.fixed_target]);
  }
  for(const [capital,scenario] of Object.entries(strategyDiagnostics.capital_sensitivity?.scenarios||{})){
   diagnosticRows.push(['Capital sensitivity · ₹'+capital,scenario]);
