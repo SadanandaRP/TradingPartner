@@ -34,7 +34,7 @@ from services.historical_replay_policy import (
 )
 from services.strategy_diagnostics import run_strategy_diagnostics
 from services.paper_broker import positions
-from core.time_utils import candle_is_complete, epoch_ist_date
+from core.time_utils import candle_is_complete, epoch_ist_date, normalize_epoch_seconds
 from services.exchange_calendar import load_nse_holidays
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -69,7 +69,7 @@ def _update(**values):
 
 
 def _dashboard_trade_rows(trades, candles_by_symbol=None):
-    """Return closed trades with bounded, original 5m candles for their chart."""
+    """Return closed trades with bounded, normalized original 5m candles for their chart."""
     fields = (
         "symbol", "side", "signal_timestamp", "entry_timestamp", "entry", "entry_reference_price", "entry_execution_slippage_cost",
         "exit_timestamp", "exit_bar_start_timestamp", "exit_bar_end_timestamp",
@@ -95,41 +95,63 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
                 or trade.get("exit") is None):
             continue
         row = {key: trade.get(key) for key in fields}
-        symbol_rows = candle_map.get(trade.get("symbol"), [])
+        row["chart_candles"] = []
+        row["chart_candles_status"] = "UNAVAILABLE"
+        row["chart_candles_error"] = None
         try:
-            entry_ts = int(trade["entry_timestamp"])
-            exit_ts = int(trade["exit_timestamp"])
-            ordered = sorted(
-                (candle for candle in symbol_rows if isinstance(candle, dict)),
-                key=lambda candle: int(candle["timestamp"]),
-            )
+            entry_ts = normalize_epoch_seconds(trade.get("entry_timestamp"))
+            exit_ts = normalize_epoch_seconds(trade.get("exit_timestamp"))
+            normalized = []
+            invalid_candle_timestamps = 0
+            for candle in candle_map.get(trade.get("symbol"), []) or []:
+                if not isinstance(candle, dict):
+                    invalid_candle_timestamps += 1
+                    continue
+                try:
+                    stamp = normalize_epoch_seconds(candle.get("timestamp"))
+                except (TypeError, ValueError, OverflowError):
+                    invalid_candle_timestamps += 1
+                    continue
+                normalized.append((stamp, candle))
+            normalized.sort(key=lambda item: item[0])
+            if not normalized:
+                raise ValueError("NO_VALID_SOURCE_CANDLES_FOR_SYMBOL")
             entry_index = next(
-                (index for index, candle in enumerate(ordered)
-                 if int(candle["timestamp"]) >= entry_ts), None
+                (index for index, (stamp, _) in enumerate(normalized)
+                 if stamp >= entry_ts), None
             )
-            # Exit timestamps identify the completed bar end, whereas
-            # chart candle timestamps identify bar starts. Select the bar
-            # containing the exit rather than the next session's first bar.
+            # Trade exit timestamps are completed-bar ends; chart timestamps are bar starts.
             exit_index = next(
-                (index for index, candle in enumerate(ordered)
-                 if int(candle["timestamp"]) + FIVE_MINUTE_INTERVAL_SECONDS >= exit_ts),
+                (index for index, (stamp, _) in enumerate(normalized)
+                 if stamp + FIVE_MINUTE_INTERVAL_SECONDS >= exit_ts),
                 None,
             )
-            # Never silently substitute the first/last candle when a trade
-            # timestamp falls outside the supplied source series.
-            if entry_index is None or exit_index is None or exit_index < entry_index:
-                raise ValueError("trade timestamps do not align with supplied 5m candles")
-            start = max(0, entry_index - 8)
-            end = min(len(ordered), exit_index + 7)
+            if entry_index is None:
+                raise ValueError("ENTRY_TIMESTAMP_OUTSIDE_SOURCE_CANDLE_RANGE")
+            if exit_index is None:
+                raise ValueError("EXIT_TIMESTAMP_OUTSIDE_SOURCE_CANDLE_RANGE")
+            if exit_index < entry_index:
+                raise ValueError("EXIT_CANDLE_PRECEDES_ENTRY_CANDLE")
+            chart_start = max(0, entry_index - 8)
+            chart_end = min(len(normalized), exit_index + 8)
             row["chart_candles"] = [
-                {key: candle.get(key) for key in ("timestamp", "open", "high", "low", "close", "volume")}
-                for candle in ordered[start:end]
+                {
+                    **{key: candle.get(key) for key in ("open", "high", "low", "close", "volume")},
+                    "timestamp": stamp,
+                }
+                for stamp, candle in normalized[chart_start:chart_end]
             ]
-        except (KeyError, TypeError, ValueError, OverflowError):
+            row["chart_candles_status"] = "READY"
+            if invalid_candle_timestamps:
+                row["chart_candles_error"] = (
+                    f"Skipped {invalid_candle_timestamps} source row(s) with invalid timestamps."
+                )
+        except (KeyError, TypeError, ValueError, OverflowError) as exc:
             row["chart_candles"] = []
+            row["chart_candles_status"] = "UNAVAILABLE"
+            row["chart_candles_error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
         result.append(row)
     return result
-
 
 def _aggregate_trades_by_symbol(
     trades, symbols, *, history_failures=None, replay_diagnostics=None
