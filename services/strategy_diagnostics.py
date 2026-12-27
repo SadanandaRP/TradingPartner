@@ -22,7 +22,6 @@ def _summary(result):
         "average_losing_realised_r": result.get("average_losing_realised_r"),
         "expectancy_on_estimated_stop_risk": result.get("expectancy_on_estimated_stop_risk"),
         "total_estimated_costs": result.get("total_estimated_costs"),
-        "target_mode": result.get("target_mode"),
         "signals_entered": diagnostics.get("entered", 0),
         "signals_rejected": diagnostics.get("rejected", 0),
         "rejections_by_reason": diagnostics.get("rejections_by_reason", {}),
@@ -49,10 +48,6 @@ def run_strategy_diagnostics(candles_by_symbol, signals, *, baseline_result):
         candles_by_symbol, signals, starting_equity=baseline_capital,
         entry_windows=ENTRY_WINDOW_COUNTERFACTUAL, **policy_kwargs
     )
-    fixed_target = simulate_trades(
-        candles_by_symbol, signals, starting_equity=baseline_capital,
-        target_mode="FIXED_TARGET", **policy_kwargs
-    )
     return {
         "status": "RESEARCH_ONLY",
         "capital_sensitivity": {
@@ -66,14 +61,6 @@ def run_strategy_diagnostics(candles_by_symbol, signals, *, baseline_result):
             "baseline": _summary(baseline_result),
             "counterfactual": _summary(counterfactual),
             "warning": "Morning-only 09:45–11:30 counterfactual versus the 09:45–14:45 baseline; same signals, capital, risk and costs. End time is exclusive. Research only.",
-        },
-        "exit_mode_sensitivity": {
-            "same_entry_signals": True,
-            "same_starting_equity": baseline_capital,
-            "same_risk_and_cost_policy": True,
-            "trailing_stop_eod": _summary(baseline_result),
-            "fixed_target": _summary(fixed_target),
-            "warning": "Compares the same generated entry signals and portfolio policy; only exit mode changes. OHLC path ambiguity and historical execution limitations still apply. Research only; does not alter live exits.",
         },
         "controls_held_constant": {
             **policy_kwargs, "starting_equity": baseline_capital,
