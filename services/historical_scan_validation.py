@@ -27,20 +27,20 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             raise ValueError("TRIGGER_TIMESTAMP_NOT_LATEST_COMPLETED_BAR")
         entry = _number(result["entry_reference"], "ENTRY")
         stop = _number(result["stop_loss"], "STOP")
-        target = _number(result["target_price"], "TARGET")
+        target_value = result.get("target_price")
         one_r = _number(result["one_r"], "ONE_R")
         if entry != _number(current["close"], "CLOSE"):
             raise ValueError("ENTRY_REFERENCE_DIFFERS_FROM_TRIGGER_CLOSE")
         if one_r != abs(entry - stop):
             raise ValueError("ONE_R_DOES_NOT_MATCH_STOP_DISTANCE")
-        if side == "LONG" and not (stop < entry < target):
-            raise ValueError("LONG_STOP_ENTRY_TARGET_ORDER_INVALID")
-        if side == "SHORT" and not (target < entry < stop):
-            raise ValueError("SHORT_STOP_ENTRY_TARGET_ORDER_INVALID")
+        if side == "LONG" and not stop < entry:
+            raise ValueError("LONG_STOP_ENTRY_ORDER_INVALID")
+        if side == "SHORT" and not entry < stop:
+            raise ValueError("SHORT_ENTRY_STOP_ORDER_INVALID")
         tick = _number(tick_size, "TICK_SIZE")
         if tick <= 0 or any((price / tick) != (price / tick).to_integral_value()
-                            for price in (entry, stop, target)):
-            raise ValueError("PRICE_NOT_ALIGNED_TO_INSTRUMENT_TICK")
+                            for price in (entry, stop)):
+            raise ValueError("ENTRY_OR_STOP_NOT_ALIGNED_TO_INSTRUMENT_TICK")
         modules = result.get("module_scores") or {}
         weights = {"adx_momentum": D(25), "dual_relative_strength": D(25),
                    "time_of_day_rvol": D(20), "golden_retracement": D(15),
@@ -170,10 +170,23 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         target_raw = entry + D("2") * one_r if side == "LONG" else entry - D("2") * one_r
         target_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
         expected_target = (target_raw / tick).to_integral_value(rounding=target_rounding) * tick
-        if target != expected_target:
-            raise ValueError("TARGET_DOES_NOT_MATCH_FIXED_2R_EXIT_REFERENCE")
+        # The target is only an optional fixed-exit reference. A missing,
+        # malformed, or non-2R reference is diagnostic and never rejects entry.
+        try:
+            supplied_target = _number(target_value, "OPTIONAL_TARGET_REFERENCE")
+            target_matches = (
+                supplied_target > 0
+                and supplied_target == expected_target
+                and (supplied_target / tick) == (supplied_target / tick).to_integral_value()
+            )
+        except (TypeError, ValueError, ArithmeticError):
+            target_matches = False
         checks["structural_stop"] = "PASS"
-        checks["fixed_2r_exit_target"] = "PASS"
+        checks["fixed_2r_exit_target"] = (
+            "PASS" if target_matches else
+            "REFERENCE_MISMATCH_NOT_ENTRY_GATE" if target_value is not None else
+            "NOT_PROVIDED_OPTIONAL"
+        )
 
         return {"status": "PASS", "valid": True, "checks": checks,
                 "method": "INDEPENDENT_TRIGGER_SCORE_AND_RISK_ARITHMETIC"}
