@@ -617,6 +617,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 avg_turnover = sum((dec(x["close"]) * dec(x["volume"])
                                     for x in prior_daily[-TURNOVER_LOOKBACK_SESSIONS:]), Decimal(0)) / Decimal(TURNOVER_LOOKBACK_SESSIONS)
                 prior_close = dec(prior_daily[-1]["close"])
+                # Opening-gap context remains part of historical candidate ranking;
+                # it is independent of the removed 2R runway/obstacle gate.
+                day_open = dec(session_rows[0]["open"])
                 gap_pct = abs(day_open - prior_close) / prior_close * 100 if prior_close > 0 else Decimal(100)
                 context = {
                     "relative_strength": (rs20 + rs5) / Decimal(2),
