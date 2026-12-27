@@ -322,8 +322,6 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             rejection_reason = str(attempt.get("rejection_reason") or "")
             if score_passed and attempt.get("risk_result"):
                 counts["stop_valid_passes"] += 1
-                if attempt["risk_result"].get("runway_diagnostic_status") == "AVAILABLE":
-                    counts[] += 1
 
             state = unique.setdefault(side, {
                 "pullback": False, "direction": False, "break": False,
@@ -341,8 +339,6 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 state["score"] = True
                 if attempt.get("risk_result"):
                     state["stop_valid"] = True
-                    == "AVAILABLE"
-                    )
 
     unique_field_map = {
         "pullback": "unique_pullback_passes",
@@ -354,7 +350,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
         "trigger": "unique_trigger_confirmation_passes",
         "score": "unique_score_passes",
         "stop_valid": "unique_stop_valid_passes",
-        "runway": }
+    }
     for side, state in unique.items():
         counts = funnel[side]
         counts["unique_trigger_opportunities"] += 1
