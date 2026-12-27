@@ -2280,6 +2280,28 @@ function renderHistorical(payload){
     ?canonicalCostInclusiveR
     :(fallbackCostInclusiveRatio!==null&&Number.isFinite(fallbackCostInclusiveRatio)
       ?fallbackCostInclusiveRatio:null);
+   const stopHistory=Array.isArray(row.stop_history)?row.stop_history:[];
+   const trailingHistory=stopHistory.filter(item=>item&&String(item.kind||'').toUpperCase()==='TRAILING');
+   const latestTrailing=trailingHistory.length?trailingHistory[trailingHistory.length-1]:null;
+   const exitBarStart=Number(row.exit_bar_start_timestamp??row.exit_timestamp);
+   const trailingActiveAtExit=trailingHistory.some(item=>{
+    const effective=Number(item.effective_from_timestamp??item.timestamp);
+    return Number.isFinite(effective)&&Number.isFinite(exitBarStart)&&effective<=exitBarStart;
+   });
+   const exitReasonLabel=String(row.exit_reason||'').toUpperCase()==='STOP'
+    ?(trailingActiveAtExit?'TRAILING STOP':'INITIAL STOP')
+    :String(row.exit_reason||'—').replaceAll('_',' ');
+   const peakR=num(row.peak_r),mfeR=num(row.mfe_r),maeR=num(row.mae_r);
+   const stopHistoryDetail=stopHistory.length
+    ?'<details><summary>'+trailingHistory.length+' trailing update(s) · '+stopHistory.length+' total</summary><pre class="mono">'+esc(JSON.stringify(stopHistory.map(item=>({
+      kind:item?.kind??null,
+      timestamp:item?.timestamp??null,
+      effective_from_timestamp:item?.effective_from_timestamp??null,
+      effective_from_ist:item?.effective_from_timestamp!=null?time(item.effective_from_timestamp):null,
+      price:item?.price??null,
+      activation:item?.activation??null
+     }),null,2))+'</pre></details>'
+    :'—';
    const chargeDetail=row.charge_breakdown&&typeof row.charge_breakdown==='object'
     ?'<details><summary>'+esc(money(row.costs))+'</summary><pre class="mono">'+esc(JSON.stringify({
       itemised_charges:row.charge_breakdown,
@@ -2310,8 +2332,13 @@ function renderHistorical(payload){
     +'<td>'+chargeDetail+'</td><td>'+esc(money(row.net_pnl))+'</td>'
     +'<td class="mono">'+(realisedR===null?'—':realisedR.toFixed(2)+'R')+'</td>'
     +'<td class="mono">'+(costInclusiveR===null?'—':costInclusiveR.toFixed(2)+'R')+'</td>'
-    +'<td>'+esc(String(row.exit_reason||'—').replaceAll('_',' '))+'</td></tr>';
-  }).join(''):'<tr><td colspan="17" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are reported separately and are not treated as closed.')+'</td></tr>';
+    +'<td class="mono">'+(peakR===null?'—':peakR.toFixed(2)+'R')+'</td>'
+    +'<td>'+(trailingHistory.length?'YES':'NO')+'</td>'
+    +'<td class="mono">'+trailingHistory.length+'</td>'
+    +'<td class="mono">'+(latestTrailing?esc(latestTrailing.price??'—'):'—')+'</td>'
+    +'<td class="mono">'+(mfeR===null?'—':mfeR.toFixed(2)+'R')+' / '+(maeR===null?'—':maeR.toFixed(2)+'R')+'</td>'
+    +'<td>'+stopHistoryDetail+'<span>'+esc(exitReasonLabel)+'</span></td></tr>';
+  }).join(''):'<tr><td colspan="23" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are reported separately and are not treated as closed.')+'</td></tr>';
   if(!tradeLedger.dataset.chartBound){
    tradeLedger.dataset.chartBound='1';
    tradeLedger.addEventListener('click',event=>{
