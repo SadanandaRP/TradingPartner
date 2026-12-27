@@ -18,7 +18,8 @@ from services.market_data import MarketDataUnavailable, WATCHLIST
 from core.concurrency import worker_count
 from services.session_guard import session_policy
 from services.market_context import time_of_day_relative_volume
-from services.strategy_engine import aggregate_15m, evaluate_setup
+from services.strategy_engine import aggregate_15m
+from services.historical_strategy_engine import evaluate_setup
 from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
     ADR_LOOKBACK_SESSIONS, MISSED_AUDIT_DAILY_CONTEXT_SESSIONS,
