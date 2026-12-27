@@ -127,6 +127,57 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
     return result
 
 
+def _aggregate_trades_by_symbol(trades, symbols):
+    """Summarise closed replay outcomes for every configured stock symbol."""
+    grouped = {}
+    for trade in trades or []:
+        if isinstance(trade, dict) and trade.get("symbol"):
+            grouped.setdefault(str(trade["symbol"]), []).append(trade)
+
+    def decimal_value(value):
+        try:
+            parsed = Decimal(str(value))
+            return parsed if parsed.is_finite() else None
+        except (TypeError, ValueError, ArithmeticError):
+            return None
+
+    result = []
+    all_symbols = sorted({str(symbol) for symbol in symbols or []} | set(grouped))
+    for symbol in all_symbols:
+        rows = grouped.get(symbol, [])
+        net_values = [decimal_value(row.get("net_pnl")) for row in rows]
+        gross_values = [decimal_value(row.get("gross_pnl")) for row in rows]
+        cost_values = [decimal_value(row.get("costs")) for row in rows]
+        r_values = [decimal_value(row.get("realised_r")) for row in rows]
+        valid_net = [value for value in net_values if value is not None]
+        valid_gross = [value for value in gross_values if value is not None]
+        valid_costs = [value for value in cost_values if value is not None]
+        valid_r = [value for value in r_values if value is not None]
+        wins = sum(value > 0 for value in valid_net)
+        losses = sum(value < 0 for value in valid_net)
+        breakeven = sum(value == 0 for value in valid_net)
+        gross_profit = sum((value for value in valid_net if value > 0), Decimal(0))
+        gross_loss = -sum((value for value in valid_net if value < 0), Decimal(0))
+        result.append({
+            "symbol": symbol,
+            "status": "COMPLETE" if rows else "NO_CLOSED_TRADES",
+            "closed_trades": len(rows),
+            "wins": wins,
+            "losses": losses,
+            "breakeven_trades": breakeven,
+            "net_pnl_coverage": len(valid_net),
+            "win_rate_pct": str(Decimal(wins) / Decimal(len(valid_net)) * 100) if valid_net else None,
+            "gross_pnl": str(sum(valid_gross, Decimal(0))) if valid_gross else None,
+            "estimated_costs": str(sum(valid_costs, Decimal(0))) if valid_costs else None,
+            "net_pnl": str(sum(valid_net, Decimal(0))) if valid_net else None,
+            "average_net_pnl": str(sum(valid_net, Decimal(0)) / Decimal(len(valid_net))) if valid_net else None,
+            "average_realised_r": str(sum(valid_r, Decimal(0)) / Decimal(len(valid_r))) if valid_r else None,
+            "realised_r_coverage": len(valid_r),
+            "profit_factor": str(gross_profit / gross_loss) if gross_loss > 0 else ("Infinity" if gross_profit > 0 else None),
+        })
+    return result
+
+
 def _publish_partial_result(section, **values):
     """Atomically publish completed research sections without completing the run."""
     with _LOCK:
@@ -664,8 +715,15 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                             + str(daily_coverage_by_symbol[symbol])[:240]
                         )
                         daily_by_symbol[symbol] = []
+            except _ResearchWindowClosed:
+                raise
             except MarketDataUnavailable as exc:
                 history_failures["daily"][symbol] = str(exc)[:240]
+                daily_by_symbol[symbol] = []
+            except Exception as exc:
+                history_failures["daily"][symbol] = (
+                    f"UNEXPECTED_DAILY_SYMBOL_ERROR: {type(exc).__name__}: {str(exc)[:180]}"
+                )
                 daily_by_symbol[symbol] = []
             completed_requests += 1
             _publish_partial_result(
@@ -709,8 +767,15 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     candles_by_symbol[symbol] = [
                         x for x in rows if candle_is_complete(x["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
                     ]
+            except _ResearchWindowClosed:
+                raise
             except MarketDataUnavailable as exc:
                 history_failures["intraday_5m"][symbol] = str(exc)[:240]
+                candles_by_symbol[symbol] = []
+            except Exception as exc:
+                history_failures["intraday_5m"][symbol] = (
+                    f"UNEXPECTED_INTRADAY_SYMBOL_ERROR: {type(exc).__name__}: {str(exc)[:180]}"
+                )
                 candles_by_symbol[symbol] = []
             completed_requests += 1
             _update(symbols_loaded=sum(bool(value) for value in candles_by_symbol.values()))
@@ -751,11 +816,19 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         # A symbol rejected later in signal generation must not still affect
         # the market-regime denominator or advancer/decliner counts.
         for symbol, rows in list(candles_by_symbol.items()):
-            candle_integrity = validate_candles(rows, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS)
-            if not candle_integrity["valid"]:
+            try:
+                candle_integrity = validate_candles(
+                    rows, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS
+                )
+                if not candle_integrity["valid"]:
+                    history_failures["intraday_5m"][symbol] = (
+                        "INVALID_INTRADAY_5M_OHLCV_HISTORY: "
+                        + str(candle_integrity.get("errors") or [])[:240]
+                    )
+                    candles_by_symbol[symbol] = []
+            except Exception as exc:
                 history_failures["intraday_5m"][symbol] = (
-                    "INVALID_INTRADAY_5M_OHLCV_HISTORY: "
-                    + str(candle_integrity.get("errors") or [])[:240]
+                    f"UNEXPECTED_INTRADAY_VALIDATION_ERROR: {type(exc).__name__}: {str(exc)[:180]}"
                 )
                 candles_by_symbol[symbol] = []
         intraday_symbols_with_data = sum(bool(rows) for rows in candles_by_symbol.values())
@@ -1170,6 +1243,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             })
             backtest["risk_adjusted_metrics"] = risk_adjusted
         regime = regime_breakdown(backtest.get("trades", []))
+        per_symbol_performance = _aggregate_trades_by_symbol(
+            backtest.get("trades", []), symbols
+        )
+        backtest["per_symbol_performance"] = per_symbol_performance
         # Publish the primary replay immediately. Optional diagnostics must not
         # hide valid baseline trades/P&L if a sensitivity scenario fails.
         _publish_partial_result(
@@ -1178,6 +1255,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 **{key: value for key, value in backtest.items()
                    if key not in {"trades", "equity_curve"}},
                 "trades": _dashboard_trade_rows(backtest.get("trades", []), candles_by_symbol),
+                "per_symbol_performance": per_symbol_performance,
             },
             regime_breakdown=regime,
         )
@@ -1709,7 +1787,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 if key not in {"trades", "equity_curve"}
             },
             "trades": _dashboard_trade_rows(backtest.get("trades", []), candles_by_symbol),
+            "per_symbol_performance": per_symbol_performance,
         }
+        result["per_symbol_performance"] = per_symbol_performance
         result["research_warning"] += (
             " HISTORY COVERAGE IS PARTIAL: one or more FYERS symbol series failed validation or retrieval; "
             "those symbol or market-context series were excluded rather than repaired. Review history_coverage before interpreting metrics."
