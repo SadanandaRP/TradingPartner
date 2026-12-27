@@ -957,7 +957,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
 def regime_breakdown(trades):
     grouped = defaultdict(list)
     for trade in trades:
-        grouped[str(trade.get("regime_proxy") or "UNCLASSIFIED")].append(trade)
+        # Attribute performance to the intraday regime recorded at entry.
+        # Keep the daily proxy as a separate diagnostic field on each trade.
+        regime = trade.get("market_regime") or trade.get("regime_proxy") or "UNCLASSIFIED"
+        grouped[str(regime)].append(trade)
     result = {}
     for regime, rows in sorted(grouped.items()):
         values = [dec(x["net_pnl"]) for x in rows]
