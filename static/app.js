@@ -2183,7 +2183,7 @@ function renderHistorical(payload){
    directionalRow('All trigger confirmations passed','window attempts','trigger_confirmation_passes');
    directionalRow('Adaptive strategy score passed (75 / 82)','window attempts','score_passes');
    directionalRow('Valid structural stop passed','window attempts','stop_valid_passes');
-   directionalRow('Structural stop valid · runway diagnostic only','window attempts','runway_passes');
+   directionalRow('Runway diagnostic measurements available','window attempts','runway_passes');
    section('2A · DEDUPLICATED OPPORTUNITIES — ONE PER SYMBOL / SESSION / TRIGGER / DIRECTION');
    directionalRow('Unique directional trigger opportunities','unique opportunities','unique_trigger_opportunities');
    directionalRow('Unique opportunities passing adaptive score','unique opportunities','unique_score_passes');
