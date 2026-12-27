@@ -2003,7 +2003,7 @@ function renderHistorical(payload){
   const wfNote=$('historical-walk-forward-note');if(wfNote)wfNote.textContent='Fold-level metrics and the untouched chronological holdout will appear when validation completes.';
   const emptyTables=[
    ['historical-outcomes',2],['historical-monthly-performance',8],['historical-walk-forward-folds',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',14],
-   ['historical-rejected-ledger',9],['historical-signal-funnel',2],['historical-trade-ledger',16],['historical-per-symbol-performance',11],['historical-regimes',5],['historical-sensitivity',7],
+   ['historical-rejected-ledger',9],['historical-signal-funnel',2],['historical-trade-ledger',16],['historical-per-symbol-performance',13],['historical-regimes',5],['historical-sensitivity',7],
    ['historical-enhancement',8],['historical-strategy-diagnostics',7],['strategy-discovery-table',18],['historical-scanner-trades',6]
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
@@ -2121,10 +2121,10 @@ function renderHistorical(payload){
   :(Array.isArray(result.per_symbol_performance)?result.per_symbol_performance:[]);
  if(perSymbolTable){
   perSymbolTable.innerHTML=!haveBacktest
-   ?'<tr><td colspan="11" class="empty-cell">Per-stock outcomes will appear after baseline trade simulation completes.</td></tr>'
+   ?'<tr><td colspan="13" class="empty-cell">Per-stock outcomes will appear after baseline trade simulation completes.</td></tr>'
    :perSymbolRows.length
-    ?perSymbolRows.map(row=>'<tr><td><b>'+esc(row.symbol)+'</b></td><td class="mono">'+esc(row.closed_trades??0)+'</td><td class="mono">'+esc(row.wins??0)+'</td><td class="mono">'+esc(row.losses??0)+'</td><td class="mono">'+esc(row.breakeven_trades??0)+'</td><td>'+esc(row.win_rate_pct==null?'—':pct(row.win_rate_pct))+'</td><td>'+esc(row.gross_pnl==null?'—':money(row.gross_pnl))+'</td><td>'+esc(row.estimated_costs==null?'—':money(row.estimated_costs))+'</td><td class="'+cls(num(row.net_pnl))+'">'+esc(row.net_pnl==null?'—':money(row.net_pnl))+'</td><td class="mono">'+esc(row.average_realised_r==null?'—':Number(row.average_realised_r).toFixed(3)+'R')+'</td><td class="mono">'+esc(row.profit_factor??'—')+'</td></tr>').join('')
-    :'<tr><td colspan="11" class="empty-cell">No per-stock performance aggregates were included in this report.</td></tr>';
+    ?perSymbolRows.map(row=>'<tr><td><b>'+esc(row.symbol)+'</b></td><td>'+esc(String(row.status||'UNKNOWN').replaceAll('_',' '))+'</td><td>'+esc(row.status_reason||'—')+'</td><td class="mono">'+esc(row.closed_trades??0)+'</td><td class="mono">'+esc(row.wins??0)+'</td><td class="mono">'+esc(row.losses??0)+'</td><td class="mono">'+esc(row.breakeven_trades??0)+'</td><td>'+esc(row.win_rate_pct==null?'—':pct(row.win_rate_pct))+'</td><td>'+esc(row.gross_pnl==null?'—':money(row.gross_pnl))+'</td><td>'+esc(row.estimated_costs==null?'—':money(row.estimated_costs))+'</td><td class="'+cls(num(row.net_pnl))+'">'+esc(row.net_pnl==null?'—':money(row.net_pnl))+'</td><td class="mono">'+esc(row.average_realised_r==null?'—':Number(row.average_realised_r).toFixed(3)+'R')+'</td><td class="mono">'+esc(row.profit_factor??'—')+'</td></tr>').join('')
+    :'<tr><td colspan="13" class="empty-cell">No per-stock performance aggregates were included in this report.</td></tr>';
  }
  const reconciliation=bt.final_outcome_reconciliation||{};
  const generated=Number(reconciliation.generated_signals??bt.signal_diagnostics?.generated??diag.signals??0);
