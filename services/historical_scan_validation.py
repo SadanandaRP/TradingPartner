@@ -27,7 +27,6 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             raise ValueError("TRIGGER_TIMESTAMP_NOT_LATEST_COMPLETED_BAR")
         entry = _number(result["entry_reference"], "ENTRY")
         stop = _number(result["stop_loss"], "STOP")
-        target_value = result.get("target_price")
         one_r = _number(result["one_r"], "ONE_R")
         if entry != _number(current["close"], "CLOSE"):
             raise ValueError("ENTRY_REFERENCE_DIFFERS_FROM_TRIGGER_CLOSE")
@@ -167,26 +166,7 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             raise ValueError("STRUCTURAL_STOP_DOES_NOT_MATCH_PULLBACK_ATR_AND_MINIMUM_DISTANCE")
         if abs(entry - stop) > maximum_stop_distance:
             raise ValueError("STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM")
-        target_raw = entry + D("2") * one_r if side == "LONG" else entry - D("2") * one_r
-        target_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
-        expected_target = (target_raw / tick).to_integral_value(rounding=target_rounding) * tick
-        # The target is only an optional fixed-exit reference. A missing,
-        # malformed, or non-2R reference is diagnostic and never rejects entry.
-        try:
-            supplied_target = _number(target_value, "OPTIONAL_TARGET_REFERENCE")
-            target_matches = (
-                supplied_target > 0
-                and supplied_target == expected_target
-                and (supplied_target / tick) == (supplied_target / tick).to_integral_value()
-            )
-        except (TypeError, ValueError, ArithmeticError):
-            target_matches = False
         checks["structural_stop"] = "PASS"
-        checks["fixed_2r_exit_target"] = (
-            "PASS" if target_matches else
-            "REFERENCE_MISMATCH_NOT_ENTRY_GATE" if target_value is not None else
-            "NOT_PROVIDED_OPTIONAL"
-        )
 
         return {"status": "PASS", "valid": True, "checks": checks,
                 "method": "INDEPENDENT_TRIGGER_SCORE_AND_RISK_ARITHMETIC"}
