@@ -298,18 +298,17 @@ def load_nse_holidays(*, require_current_year=True):
             if seed_hash is not None
         }
 
+        if not calendar_years:
+            return {
+                "available": False, "reason": "NSE_HOLIDAY_CALENDAR_EMPTY",
+                "holidays": set(), "special_sessions": {}, "calendar_years": [],
+                "path": str(source_path), "cache_path": str(cache_path),
+            }
         if require_current_year and datetime.now(IST).date().year not in calendar_years:
             return {
                 "available": False, "reason": "NSE_HOLIDAY_CALENDAR_STALE",
                 "holidays": holidays, "special_sessions": special_sessions,
                 "calendar_years": sorted(calendar_years),
-                "path": str(source_path), "cache_path": str(cache_path),
-            }
-
-        if not calendar_years:
-            return {
-                "available": False, "reason": "NSE_HOLIDAY_CALENDAR_EMPTY",
-                "holidays": set(), "special_sessions": {}, "calendar_years": [],
                 "path": str(source_path), "cache_path": str(cache_path),
             }
         return {
