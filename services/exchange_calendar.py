@@ -401,8 +401,8 @@ def ensure_nse_calendar_years(
 ):
     """Return a calendar that covers the requested replay years.
 
-    The current year is refreshed daily when it is part of the requested data
-    range. Missing historical/future years are fetched on demand.
+    Missing historical/future years are fetched on demand. Callers may also
+    request a daily refresh of the current year when it is in the replay range.
     """
     required = sorted({int(year) for year in (required_years or [])})
     calendar = load_nse_holidays(require_current_year=False)
