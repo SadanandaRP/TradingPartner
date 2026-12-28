@@ -1,5 +1,7 @@
 """Independent historical entry-decision validator; live validator is untouched."""
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_CEILING
+from datetime import time, datetime, date
+from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 from services.scan_validation import (_number, _reference_atr, _reference_vwap, _reference_adx, _independent_intraday_structure_evidence)
 from services.historical_replay_policy import (
@@ -7,10 +9,100 @@ from services.historical_replay_policy import (
     HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
 )
 D = Decimal
+_IST = ZoneInfo("Asia/Kolkata")
+
+def _independent_daily_return(rows, lookback):
+    if not isinstance(rows, (list, tuple)) or len(rows) < lookback + 1:
+        raise ValueError("INDEPENDENT_RELATIVE_STRENGTH_DAILY_HISTORY_UNAVAILABLE")
+    old = _number(rows[-lookback-1]["close"], "RS_BASE_CLOSE")
+    new = _number(rows[-1]["close"], "RS_LATEST_CLOSE")
+    if old <= 0 or new <= 0:
+        raise ValueError("INDEPENDENT_RELATIVE_STRENGTH_CLOSE_INVALID")
+    return (new / old - D(1)) * D(100)
+
+def _independent_relative_strength(stock_daily, index_daily):
+    def component(period):
+        excess = (_independent_daily_return(stock_daily, period)
+                  - _independent_daily_return(index_daily, period))
+        return max(D(0), min(D(100), D(50) + excess * D(8)))
+    return (component(20) + component(5)) / D(2)
+
+def _independent_time_of_day_rvol(candles, current_timestamp, expected_sessions,
+                                  holidays, special_sessions):
+    if not candles or not expected_sessions or len(expected_sessions) != 20:
+        raise ValueError("INDEPENDENT_TOD_RVOL_HISTORY_UNAVAILABLE")
+    grouped = {}
+    for row in candles:
+        stamp = normalize_epoch_seconds(row["timestamp"])
+        grouped.setdefault(epoch_ist_date(stamp), []).append((stamp, row["volume"]))
+    current_stamp = normalize_epoch_seconds(current_timestamp)
+    current_local = datetime.fromtimestamp(current_stamp, _IST)
+    current_day = current_local.date()
+    from services.exchange_calendar import nse_session_schedule
+    current_schedule = nse_session_schedule(current_day, holidays, special_sessions)
+    if current_schedule is None:
+        raise ValueError("INDEPENDENT_TOD_RVOL_CURRENT_SESSION_UNVERIFIED")
+    open_time = current_schedule["open_time"]
+    close_time = current_schedule["close_time"]
+    clock = current_local.time().replace(tzinfo=None)
+    elapsed = clock.hour * 60 + clock.minute - (open_time.hour * 60 + open_time.minute)
+    if elapsed < 0 or elapsed % 5 or clock >= close_time:
+        raise ValueError("INDEPENDENT_TOD_RVOL_CURRENT_BAR_OFF_SESSION_GRID")
+    current_count = elapsed // 5 + 1
+
+    def prefix_volume(day, rows, count, complete):
+        schedule = nse_session_schedule(day, holidays, special_sessions)
+        if schedule is None:
+            raise ValueError("INDEPENDENT_TOD_RVOL_REFERENCE_SESSION_UNVERIFIED")
+        regular = []
+        for stamp, raw_volume in sorted(rows):
+            local = datetime.fromtimestamp(stamp, _IST)
+            local_clock = local.time().replace(tzinfo=None)
+            if local.date() != day:
+                raise ValueError("INDEPENDENT_TOD_RVOL_CROSS_SESSION_ROW")
+            if schedule["open_time"] <= local_clock < schedule["close_time"]:
+                regular.append((stamp, raw_volume))
+            elif local_clock not in (time(15, 30), time(15, 35)):
+                raise ValueError("INDEPENDENT_TOD_RVOL_UNRECOGNIZED_EXTENDED_BAR")
+        expected_count = int(schedule["expected_candles"])
+        if not regular or len(regular) < count or (complete and len(regular) < expected_count):
+            raise ValueError("INDEPENDENT_TOD_RVOL_SESSION_INCOMPLETE")
+        if len(regular) > expected_count:
+            raise ValueError("INDEPENDENT_TOD_RVOL_SESSION_HAS_EXCESS_BARS")
+        first = datetime.fromtimestamp(regular[0][0], _IST).time().replace(tzinfo=None)
+        if first != schedule["open_time"]:
+            raise ValueError("INDEPENDENT_TOD_RVOL_OPENING_BAR_MISSING")
+        total = D(0)
+        first_stamp = regular[0][0]
+        for index in range(count):
+            stamp, raw_volume = regular[index]
+            if stamp != first_stamp + index * 300:
+                raise ValueError("INDEPENDENT_TOD_RVOL_PREFIX_GAP")
+            volume = _number(raw_volume, "TOD_RVOL_VOLUME")
+            if volume < 0 or volume != volume.to_integral_value():
+                raise ValueError("INDEPENDENT_TOD_RVOL_VOLUME_INVALID")
+            total += volume
+        if total <= 0:
+            raise ValueError("INDEPENDENT_TOD_RVOL_NON_POSITIVE_VOLUME")
+        return total
+
+    current = prefix_volume(current_day, grouped.get(current_day, []), current_count, False)
+    reference = []
+    for day_value in expected_sessions:
+        day = date.fromisoformat(str(day_value))
+        schedule = nse_session_schedule(day, holidays, special_sessions)
+        if schedule is None:
+            raise ValueError("INDEPENDENT_TOD_RVOL_REFERENCE_SESSION_UNVERIFIED")
+        reference.append(prefix_volume(day, grouped.get(day, []),
+                                       int(schedule["expected_candles"]), True))
+    average = sum(reference, D(0)) / D(len(reference))
+    if average <= 0:
+        raise ValueError("INDEPENDENT_TOD_RVOL_REFERENCE_AVERAGE_INVALID")
+    return current / average
 
 def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None,
                             reference_indicators=None, relative_strength=None,
-                            time_of_day_rvol=None, spread_pct=None):
+                            time_of_day_rvol=None, spread_pct=None, stock_daily=None, index_daily=None, rvol_candles=None, expected_rvol_sessions=None, holidays=None, special_sessions=None):
     """Independently verify the arithmetic and trigger conditions of a SIGNAL.
 
     Independently verify entry, trigger, score and structural-stop arithmetic.
@@ -145,10 +237,22 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             # Do not trust the producer's module_scores as the source of truth.
             if relative_strength is None or time_of_day_rvol is None:
                 raise ValueError("INDEPENDENT_SCORE_RAW_INPUTS_UNAVAILABLE")
-            rs_input = _number(relative_strength, "RELATIVE_STRENGTH_INPUT")
-            rvol_input = _number(time_of_day_rvol, "TIME_OF_DAY_RVOL_INPUT")
-            if not D(0) <= rs_input <= D(100) or rvol_input <= 0:
+            supplied_rs = _number(relative_strength, "RELATIVE_STRENGTH_INPUT")
+            supplied_rvol = _number(time_of_day_rvol, "TIME_OF_DAY_RVOL_INPUT")
+            if not D(0) <= supplied_rs <= D(100) or supplied_rvol <= 0:
                 raise ValueError("INDEPENDENT_SCORE_RAW_INPUTS_INVALID")
+            if stock_daily is None or index_daily is None or rvol_candles is None:
+                raise ValueError("INDEPENDENT_RAW_HISTORY_NOT_PROVIDED")
+            rs_input = _independent_relative_strength(stock_daily, index_daily)
+            rvol_input = _independent_time_of_day_rvol(
+                rvol_candles, current["timestamp"], expected_rvol_sessions,
+                holidays, special_sessions)
+            if abs(rs_input - supplied_rs) > D("0.00000001"):
+                raise ValueError("INDEPENDENT_RELATIVE_STRENGTH_INPUT_MISMATCH")
+            if abs(rvol_input - supplied_rvol) > D("0.00000001"):
+                raise ValueError("INDEPENDENT_TIME_OF_DAY_RVOL_INPUT_MISMATCH")
+            checks["independent_raw_relative_strength"] = "PASS"
+            checks["independent_raw_time_of_day_rvol"] = "PASS"
             if result.get("time_of_day_rvol") is None or (
                     _number(result["time_of_day_rvol"], "RESULT_TIME_OF_DAY_RVOL") != rvol_input):
                 raise ValueError("TIME_OF_DAY_RVOL_INPUT_MISMATCH")
