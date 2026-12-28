@@ -548,6 +548,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     peak_equity = dec(starting_equity)
     max_peak_drawdown_observed = Decimal(0)
     peak_drawdown_halt_timestamps = []
+    peak_drawdown_halted_weeks = set()
     peak_drawdown_was_active = False
 
     def exit_excursion_metrics(position, net_pnl):
@@ -587,10 +588,15 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if peak_equity > 0 else Decimal(0)
         )
         max_peak_drawdown_observed = max(max_peak_drawdown_observed, peak_drawdown_pct)
-        peak_drawdown_active = peak_drawdown_pct >= MAX_PEAK_DRAWDOWN_PCT
-        if peak_drawdown_active and not peak_drawdown_was_active:
+        peak_drawdown_threshold_breached = peak_drawdown_pct >= MAX_PEAK_DRAWDOWN_PCT
+        # A peak-drawdown breach pauses entries only for the ISO week in which
+        # the threshold is first crossed. Keep the high-water mark intact, but
+        # do not carry the prior week's entry halt into the next trading week.
+        if peak_drawdown_threshold_breached and not peak_drawdown_was_active:
             peak_drawdown_halt_timestamps.append(timestamp)
-        peak_drawdown_was_active = peak_drawdown_active
+            peak_drawdown_halted_weeks.add(week_key)
+        peak_drawdown_was_active = peak_drawdown_threshold_breached
+        peak_drawdown_active = week_key in peak_drawdown_halted_weeks
         # Weekly P&L is the change in marked account equity since the
         # first observed bar of this ISO week. This includes realised exits
         # and changes in open-position marks without re-counting any unrealised
@@ -630,6 +636,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "account_marked_equity": account_marked_equity,
             "peak_drawdown_pct": peak_drawdown_pct,
             "peak_drawdown_active": peak_drawdown_active,
+            "peak_drawdown_threshold_breached": peak_drawdown_threshold_breached,
             "weekly_loss_pct": weekly_loss_pct,
             "consecutive_losses": consecutive_losses,
             "consecutive_loss_halt": consecutive_losses >= MAX_CONSECUTIVE_LOSSES,
@@ -1231,6 +1238,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "open_positions":len(open_trades),
             "peak_drawdown_pct":str(closing_governance["peak_drawdown_pct"]),
             "peak_drawdown_active":closing_governance["peak_drawdown_active"],
+            "peak_drawdown_threshold_breached":closing_governance["peak_drawdown_threshold_breached"],
             "weekly_loss_pct":str(closing_governance["weekly_loss_pct"]),
             "weekly_loss_halted":closing_governance["week_key"] in weekly_halted,
             "consecutive_losses":closing_governance["consecutive_losses"],
@@ -1831,7 +1839,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "risk_governance":{
         "daily_loss_control":"APPLIED_FROM_REPLAY_START_WITH_ZERO_PRIOR_DAILY_LOSS_COUNT_ASSUMPTION",
         "weekly_loss_baseline":"PRIOR_OBSERVED_MARK_BEFORE_FIRST_OPEN_OF_EACH_ISO_WEEK",
-        "peak_drawdown_control":"APPLIED_FROM_REPLAY_START_WITH_STARTING_EQUITY_AS_INITIAL_PEAK_ASSUMPTION",
+        "peak_drawdown_control":"WEEK_SCOPED_ENTRY_HALT_ON_THRESHOLD_CROSSING; REARMED_ONLY_AFTER_DRAWDOWN_RECOVERS_BELOW_LIMIT; PRIOR_WEEK_HALT_EXPIRES_AT_NEXT_ISO_WEEK",
         "weekly_loss_warning_pct":str(WEEKLY_LOSS_WARNING_PCT),
         "weekly_loss_limit_pct":str(WEEKLY_LOSS_LIMIT_PCT),
         "weekly_warning_weeks":sorted(weekly_warning_weeks),
@@ -1839,6 +1847,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "max_peak_drawdown_limit_pct":str(MAX_PEAK_DRAWDOWN_PCT),
         "max_peak_drawdown_observed_pct":str(max_peak_drawdown_observed),
         "peak_drawdown_halt_timestamps":peak_drawdown_halt_timestamps,
+        "peak_drawdown_halted_weeks":sorted(peak_drawdown_halted_weeks),
         "consecutive_loss_control": "SESSION_SCOPED_FROM_REPLAY_START_WITH_ZERO_PRIOR_SESSION_STREAK_ASSUMPTION",
         "consecutive_loss_scope": "NSE_SESSION_FOR_ENTRY_HALT; OVERALL_REPLAY_STREAK_REPORTED_SEPARATELY",
         "consecutive_loss_ordering": "CONSERVATIVE_WITHIN_BAR_LOSSES_ASSUMED_LAST",
