@@ -3,6 +3,10 @@ from __future__ import annotations
 from decimal import ROUND_FLOOR, ROUND_CEILING, InvalidOperation
 from services.strategy_engine import *
 from services.strategy_engine import _setup_input_diagnostics as _shared_setup_input_diagnostics
+from services.historical_replay_policy import (
+    HISTORICAL_MINIMUM_STOP_DISTANCE_PCT,
+    HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
+)
 
 
 def _historical_setup_input_diagnostics(*args, **kwargs):
@@ -22,9 +26,8 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
     mode = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
     stop = (raw / ts).to_integral_value(rounding=mode) * ts
     if (side == "LONG" and stop >= e) or (side == "SHORT" and stop <= e) or stop <= 0: return None, "STOP_NOT_BEYOND_SETUP_INVALIDATION"
-    from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
-    minimum = max(a, e * MINIMUM_STOP_DISTANCE_PCT / D(100))
-    maximum = e * MAX_STOP_DISTANCE_PCT / D(100)
+    minimum = max(a, e * HISTORICAL_MINIMUM_STOP_DISTANCE_PCT / D(100))
+    maximum = e * HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT / D(100)
     if minimum > maximum: return None, "STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM"
     if abs(e-stop) < minimum:
         adjusted = e-minimum if side == "LONG" else e+minimum
