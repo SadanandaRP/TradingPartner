@@ -650,9 +650,9 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 "error": str(exc)[:240],
                 **({"last_coverage_check": dict(coverage_rejection)} if coverage_rejection else {}),
             })
-            # Stop older chunks after a provider failure. Final coverage checks
-            # quarantine the series instead of silently accepting a short range.
-            break
+            # A failed chunk must not suppress older independent history.
+            # Continue toward the requested start; final coverage checks still
+            # quarantine an incomplete series rather than accepting a short range.
         cursor_end = chunk_start - timedelta(days=1)
     def _sort_key(item):
         try:
