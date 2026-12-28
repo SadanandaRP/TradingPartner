@@ -631,129 +631,13 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         try:
             fetched = fetch_history(
                 symbol, resolution, request_days, end_date=cursor_end,
-                use_cache=False, budget_wait_seconds=65,
+                use_cache=True, budget_wait_seconds=65,
                 cache_validator=cache_validator,
                 cancel_check=_check_research_window,
-                return_incomplete_for_replay=(resolution == "5"),
-                single_flight=False, cache_result=False,
             )
             diagnostic = history_diagnostics(
                 symbol, resolution, request_days, end_date=cursor_end
             )
-            recovery_diagnostics = []
-            ambiguous_timestamps = set()
-            if resolution == "5" and not cache_validator(fetched):
-                # A successful REST response can still omit completed candles.
-                # Retry only affected NSE sessions, not the entire 1M/3M/6M
-                # range. A bounded retry avoids unbounded quota consumption.
-                gap_sessions = list(coverage_rejection.get("gap_sessions") or [])
-                integrity_ambiguous = bool(
-                    diagnostic.get("conflicting_duplicate_timestamps", 0)
-                )
-                if (
-                    coverage_rejection.get("status") == "GAPS_DETECTED"
-                    and not coverage_rejection.get("duplicate_timestamps")
-                    and not coverage_rejection.get("unexpected_timestamps")
-                    and not coverage_rejection.get("invalid_timestamps")
-                    and not integrity_ambiguous
-                ):
-                    merged_by_timestamp = {
-                        int(item["timestamp"]): dict(item) for item in fetched
-                    }
-                    for gap_session in gap_sessions:
-                        _check_research_window()
-                        retry_day = date.fromisoformat(gap_session)
-                        attempts_for_session = []
-                        for attempt in range(1, 3):
-                            _check_research_window()
-                            retry_rejection = {}
-                            retry_validator = make_five_minute_validator(
-                                retry_day, retry_day, retry_rejection
-                            )
-                            try:
-                                retry_rows = fetch_history(
-                                    symbol, "5", 1, end_date=retry_day,
-                                    use_cache=False, budget_wait_seconds=65,
-                                    cache_validator=retry_validator,
-                                    cancel_check=_check_research_window,
-                                    return_incomplete_for_replay=True,
-                                    single_flight=False, cache_result=False,
-                                )
-                                retry_diagnostic = history_diagnostics(
-                                    symbol, "5", 1, end_date=retry_day
-                                )
-                                retry_conflicts = int(
-                                    retry_diagnostic.get("conflicting_duplicate_timestamps") or 0
-                                )
-                                for item in retry_rows:
-                                    try:
-                                        stamp = int(item["timestamp"])
-                                        item_day = datetime.fromtimestamp(
-                                            stamp, timezone.utc
-                                        ).astimezone(IST).date()
-                                    except (KeyError, TypeError, ValueError, OverflowError, OSError):
-                                        continue
-                                    if item_day != retry_day or stamp in ambiguous_timestamps:
-                                        continue
-                                    existing = merged_by_timestamp.get(stamp)
-                                    if existing is None:
-                                        merged_by_timestamp[stamp] = dict(item)
-                                        continue
-                                    fields = ("open", "high", "low", "close", "volume")
-                                    if any(
-                                        Decimal(str(existing.get(field)))
-                                        != Decimal(str(item.get(field)))
-                                        for field in fields
-                                    ):
-                                        # The provider returned different revisions
-                                        # across requests. Exclude the timestamp rather
-                                        # than selecting either version.
-                                        merged_by_timestamp.pop(stamp, None)
-                                        ambiguous_timestamps.add(stamp)
-                                merged_rows = sorted(
-                                    merged_by_timestamp.values(),
-                                    key=lambda item: int(item["timestamp"]),
-                                )
-                                date_rows = [
-                                    item for item in merged_rows
-                                    if datetime.fromtimestamp(
-                                        int(item["timestamp"]), timezone.utc
-                                    ).astimezone(IST).date() == retry_day
-                                ]
-                                complete_after_retry = retry_validator(date_rows)
-                                attempts_for_session.append({
-                                    "attempt": attempt,
-                                    "provider_rows": len(retry_rows),
-                                    "conflicting_provider_timestamps": retry_conflicts,
-                                    "coverage_after_retry": dict(retry_rejection),
-                                    "complete": complete_after_retry,
-                                })
-                                if complete_after_retry:
-                                    break
-                                if retry_conflicts:
-                                    # Ambiguous source data cannot be repaired by
-                                    # repeating the same request.
-                                    break
-                            except MarketDataUnavailable as exc:
-                                attempts_for_session.append({
-                                    "attempt": attempt,
-                                    "error": str(exc)[:200],
-                                })
-                        recovery_diagnostics.append({
-                            "session_date": gap_session,
-                            "attempts": attempts_for_session,
-                        })
-                    fetched = sorted(
-                        merged_by_timestamp.values(),
-                        key=lambda item: int(item["timestamp"]),
-                    )
-                    cache_validator(fetched)
-                diagnostic["gap_recovery"] = {
-                    "policy": "TWO_TARGETED_SESSION_RETRIES_MAX_NO_SYNTHETIC_CANDLES",
-                    "sessions_attempted": recovery_diagnostics,
-                    "ambiguous_cross_request_timestamps": len(ambiguous_timestamps),
-                }
-
             diagnostic["start_date"] = chunk_start.isoformat()
             diagnostic["end_date"] = cursor_end.isoformat()
             diagnostic["request_days_argument"] = request_days
@@ -765,9 +649,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     "error": "INCOMPLETE_5M_COVERAGE_OBSERVED_BARS_ONLY",
                     "coverage_check": dict(coverage_rejection),
                     "request_failed": False,
-                    **({
-                        "gap_recovery": diagnostic.get("gap_recovery")
-                    } if diagnostic.get("gap_recovery") else {}),
                 })
             for item in fetched:
                 try:
