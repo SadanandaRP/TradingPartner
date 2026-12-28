@@ -40,7 +40,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v24"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v25"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -69,6 +69,49 @@ STRATEGY_EMA_PERIOD = 20
 STRATEGY_ATR_PERIOD = 14
 STRATEGY_ADX_PERIOD = 14
 STRATEGY_RVOL_PERIOD = 20
+
+# Historical setup rules. These are replay-owned and must not be inherited from
+# mutable live scanner/strategy helpers.
+HISTORICAL_MINIMUM_5M_HISTORY_BARS = 40
+HISTORICAL_MINIMUM_15M_HISTORY_BARS = 30
+HISTORICAL_MINIMUM_SESSION_5M_BARS = 5
+HISTORICAL_IMPULSE_BAR_COUNTS = (3, 4, 5)
+HISTORICAL_PULLBACK_BAR_COUNTS = (1, 2, 3, 4)
+HISTORICAL_MINIMUM_ADX_15M = Decimal("18")
+HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.25")
+HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT = Decimal("0.60")
+HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE = Decimal("0.50")
+HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION = Decimal("0.50")
+HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
+HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM = Decimal("0.30")
+HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR = Decimal("2.20")
+
+# Historical score rules are frozen separately from the live strategy engine.
+HISTORICAL_SCORE_WEIGHTS = (
+    ("adx_momentum", 25),
+    ("dual_relative_strength", 25),
+    ("time_of_day_rvol", 20),
+    ("golden_retracement", 15),
+    ("candle_conviction_spread", 15),
+)
+HISTORICAL_SCORE_COMPONENT_MINIMUM = Decimal("0")
+HISTORICAL_SCORE_COMPONENT_MAXIMUM = Decimal("100")
+HISTORICAL_SCORE_VALIDATION_TOLERANCE = Decimal("0.00000001")
+HISTORICAL_ADX_SCORE_BASE = Decimal("60")
+HISTORICAL_ADX_SCORE_ANCHOR = Decimal("18")
+HISTORICAL_ADX_SCORE_POINTS_PER_UNIT = Decimal("5")
+HISTORICAL_RVOL_SCORE_NORMALIZER = Decimal("1.3")
+HISTORICAL_PULLBACK_SCORE_CENTER = Decimal("0.425")
+HISTORICAL_PULLBACK_SCORE_SCALE = Decimal("400")
+HISTORICAL_CANDLE_BODY_SCORE_FULL_SCALE_FRACTION = Decimal("0.75")
+HISTORICAL_CANDLE_LONG_CLOSE_SCORE_ANCHOR = Decimal("0.70")
+HISTORICAL_CANDLE_SHORT_CLOSE_SCORE_ANCHOR = Decimal("0.30")
+HISTORICAL_CANDLE_CLOSE_SCORE_RANGE = Decimal("0.30")
+HISTORICAL_CANDLE_BODY_SCORE_WEIGHT = Decimal("0.40")
+HISTORICAL_CANDLE_CLOSE_SCORE_WEIGHT = Decimal("0.30")
+HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT = Decimal("0.30")
+HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE = Decimal("50")
+HISTORICAL_SPREAD_SCORE_BASE = Decimal("100")
 INDICATOR_PARITY_ABSOLUTE_TOLERANCE = Decimal("0.00000001")
 INDICATOR_PARITY_RELATIVE_TOLERANCE = Decimal("0.0000000001")
 SESSION_WARMUP_5M_BARS = 5
@@ -269,6 +312,40 @@ def historical_policy_snapshot():
         "strategy_atr_period": STRATEGY_ATR_PERIOD,
         "strategy_adx_period": STRATEGY_ADX_PERIOD,
         "strategy_rvol_period": STRATEGY_RVOL_PERIOD,
+        "setup_policy": {
+            "minimum_5m_history_bars": HISTORICAL_MINIMUM_5M_HISTORY_BARS,
+            "minimum_15m_history_bars": HISTORICAL_MINIMUM_15M_HISTORY_BARS,
+            "minimum_same_session_5m_bars": HISTORICAL_MINIMUM_SESSION_5M_BARS,
+            "impulse_bar_counts": list(HISTORICAL_IMPULSE_BAR_COUNTS),
+            "pullback_bar_counts": list(HISTORICAL_PULLBACK_BAR_COUNTS),
+            "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
+            "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
+            "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
+            "structural_stop_atr_buffer_multiple": str(HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE),
+            "trigger_minimum_body_fraction": str(HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION),
+            "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
+            "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
+            "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "score_weights": {name: weight for name, weight in HISTORICAL_SCORE_WEIGHTS},
+            "score_component_minimum": str(HISTORICAL_SCORE_COMPONENT_MINIMUM),
+            "score_component_maximum": str(HISTORICAL_SCORE_COMPONENT_MAXIMUM),
+            "score_validation_tolerance": str(HISTORICAL_SCORE_VALIDATION_TOLERANCE),
+            "adx_score_base": str(HISTORICAL_ADX_SCORE_BASE),
+            "adx_score_anchor": str(HISTORICAL_ADX_SCORE_ANCHOR),
+            "adx_score_points_per_unit": str(HISTORICAL_ADX_SCORE_POINTS_PER_UNIT),
+            "rvol_score_normalizer": str(HISTORICAL_RVOL_SCORE_NORMALIZER),
+            "pullback_score_center": str(HISTORICAL_PULLBACK_SCORE_CENTER),
+            "pullback_score_scale": str(HISTORICAL_PULLBACK_SCORE_SCALE),
+            "candle_body_score_full_scale_fraction": str(HISTORICAL_CANDLE_BODY_SCORE_FULL_SCALE_FRACTION),
+            "candle_long_close_score_anchor": str(HISTORICAL_CANDLE_LONG_CLOSE_SCORE_ANCHOR),
+            "candle_short_close_score_anchor": str(HISTORICAL_CANDLE_SHORT_CLOSE_SCORE_ANCHOR),
+            "candle_close_score_range": str(HISTORICAL_CANDLE_CLOSE_SCORE_RANGE),
+            "candle_body_score_weight": str(HISTORICAL_CANDLE_BODY_SCORE_WEIGHT),
+            "candle_close_score_weight": str(HISTORICAL_CANDLE_CLOSE_SCORE_WEIGHT),
+            "candle_spread_score_weight": str(HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT),
+            "unknown_spread_neutral_score": str(HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE),
+            "spread_score_base": str(HISTORICAL_SPREAD_SCORE_BASE),
+        },
         "indicator_parity_absolute_tolerance": str(INDICATOR_PARITY_ABSOLUTE_TOLERANCE),
         "indicator_parity_relative_tolerance": str(INDICATOR_PARITY_RELATIVE_TOLERANCE),
         "session_warmup_5m_bars": SESSION_WARMUP_5M_BARS,
