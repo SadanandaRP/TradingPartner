@@ -861,6 +861,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             independent_decision_validation = validate_historical_setup_decision(
                 result, prefix, minimum_score=decision_validation_score,
                 tick_size=tick, candles_15m=prefix15,
+                relative_strength=context.get("relative_strength"),
+                time_of_day_rvol=tod_rvol,
+                spread_pct=spread,
             )
             independent_decision_validation["minimum_score_checked"] = decision_validation_score
             if independent_decision_validation.get("valid") is not True:
