@@ -54,6 +54,11 @@
  </header>
  <section class="page-view active" id="page-overview">
   <div class="page-guide"><div class="page-guide-mark">01</div><div class="page-guide-copy"><b>How to read the portfolio snapshot</b><p>Net liquidation value is the current paper-account value. Realized net P&amp;L reflects closed trades; open-position P&amp;L is shown separately. Win rate is historical and depends on completed, attributed trades—it is not a forecast.</p><div class="page-guide-points"><span><b>ACCOUNT VALUE</b> Capital plus realized and open results</span><span><b>TRADING ACTIVITY</b> Open exposure, completed outcomes and market context</span></div></div></div>
+  <article class="panel runtime-diagnostics-panel" aria-live="polite">
+   <div class="panel-header"><div><div class="section-kicker">LIVE STARTUP DIAGNOSTICS</div><h3>Dashboard runtime</h3><p class="scanner-panel-copy">Browser execution, initialization errors and read-only API request results. No trading controls are exposed here.</p></div><span class="mini-badge" id="runtime-diag-status">HTML LOADED · WAITING FOR JS</span></div>
+   <div class="runtime-diag-summary" id="runtime-diag-summary">Waiting for the dashboard JavaScript bundle to execute.</div>
+   <ol class="runtime-diag-list" id="runtime-diag-list"><li><time>HTML</time><span>Overview document rendered; JavaScript startup not yet confirmed.</span></li></ol>
+  </article>
   <div class="section-top"><div><div class="section-kicker">ACCOUNT</div><h2>Portfolio snapshot</h2></div></div>
   <div class="metric-grid">
    <article class="metric-card metric-primary"><div class="metric-label">Net liquidation value <span class="metric-icon">◈</span></div><div class="metric-value" id="metric-balance">—</div><div class="metric-foot"><span id="metric-capital">Starting capital —</span><span class="metric-foot-right">INR</span></div><div class="metric-glow"></div></article>
@@ -378,6 +383,36 @@
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="modal-backdrop" id="confirm-modal" aria-hidden="true"><div class="confirm-dialog"><div class="section-kicker">OPERATOR CONFIRMATION</div><h3 id="confirm-title">Confirm action</h3><p id="confirm-copy">Please confirm this operation.</p><div class="dialog-actions"><button class="button button-outline" id="confirm-cancel">Cancel</button><button class="button button-danger" id="confirm-accept">Confirm</button></div></div></div>
-<script src="/static/app.js?v=dashboard-startup-fix-481a030-r2" defer></script>
+<script>
+ (() => {
+  const rows=[];
+  const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+  const paint=()=>{
+   const list=document.getElementById('runtime-diag-list');
+   const status=document.getElementById('runtime-diag-status');
+   const summary=document.getElementById('runtime-diag-summary');
+   if(list)list.innerHTML=rows.slice(-18).map(row=>'<li class="'+esc(row.level)+'"><time>'+esc(row.time)+'</time><span>'+esc(row.message)+'</span></li>').join('');
+   if(status){const last=rows[rows.length-1];status.textContent=last?.level==='error'?'RUNTIME ERROR':rows.some(row=>row.message.startsWith('APP INITIALIZATION COMPLETE'))?'INITIALIZED':rows.some(row=>row.message.startsWith('APP SCRIPT EXECUTING'))?'JS EXECUTING':'WAITING FOR JS';}
+   if(summary){const error=rows.find(row=>row.level==='error');summary.textContent=error?'First captured error: '+error.message:rows.length?rows[rows.length-1].message:'Waiting for JavaScript execution.';}
+  };
+  const record=(message,level='info')=>{
+   const time=new Date().toLocaleTimeString('en-IN',{hour12:false});
+   rows.push({time,message:String(message).slice(0,500),level});paint();
+  };
+  window.__tpDiag={record,request:(path,result)=>record('API '+path+' · '+result,result==='FAILED'?'error':'info')};
+  window.addEventListener('error',event=>{
+   if(event.target&&event.target!==window){const target=event.target;record('RESOURCE LOAD ERROR · '+(target.src||target.href||target.tagName||'unknown resource'),'error');return;}
+   const location=event.filename?(event.filename.split('/').slice(-2).join('/')+':'+(event.lineno||'?')+':'+(event.colno||'?')):'unknown location';
+   record('JAVASCRIPT ERROR · '+(event.message||event.error?.message||'Unknown error')+' · '+location,'error');
+  },true);
+  window.addEventListener('unhandledrejection',event=>{
+   const reason=event.reason;record('UNHANDLED PROMISE · '+(reason?.stack||reason?.message||String(reason)),'error');
+  });
+  document.addEventListener('DOMContentLoaded',()=>record('DOM CONTENT LOADED · Overview HTML parsed'));
+  window.addEventListener('load',()=>record('WINDOW LOAD COMPLETE · Static resources finished loading'));
+  setTimeout(()=>{if(!rows.some(row=>row.message.startsWith('APP SCRIPT EXECUTING')))record('APP SCRIPT NOT STARTED · Check bundle load or a parse error','error');},4000);
+ })();
+</script>
+<script src="/static/app.js?v=overview-runtime-diagnostics-20261228-r1" defer></script>
 </body>
 </html>
