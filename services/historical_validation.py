@@ -693,7 +693,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 f"The baseline applies {BASELINE_SCORE_THRESHOLD} points in strong regimes and {WEAK_REGIME_SCORE_THRESHOLD} points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
-                "All four directional regimes are broad-market entry-eligible when their volatility and confirmation gates pass; no separate symbol-side-to-market-regime alignment filter is applied. A LONG in STRONG_BEARISH is not automatically a regime-gate bypass.",
+                "Directional alignment is enforced after the confirmed intraday regime is reconstructed: LONG candidates require STRONG_BULLISH or WEAK_BULLISH; SHORT candidates require STRONG_BEARISH or WEAK_BEARISH. The opposite direction is rejected before trigger scoring and independent decision validation.",
                 "Daily NIFTY proxy is retained as a separate diagnostic only; entry gating uses the reconstructed intraday regime.",
             ],
             "entry_authorized": False,
