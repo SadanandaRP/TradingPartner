@@ -22,6 +22,8 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
     HISTORICAL_SCORE_WEIGHTS, HISTORICAL_SCORE_COMPONENT_MINIMUM,
     HISTORICAL_SCORE_COMPONENT_MAXIMUM,
+    HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE,
+    HISTORICAL_RELATIVE_STRENGTH_SCORE_POINTS_PER_PERCENT,
     HISTORICAL_ADX_SCORE_BASE, HISTORICAL_ADX_SCORE_ANCHOR,
     HISTORICAL_ADX_SCORE_POINTS_PER_UNIT, HISTORICAL_RVOL_SCORE_NORMALIZER,
     HISTORICAL_PULLBACK_SCORE_CENTER, HISTORICAL_PULLBACK_SCORE_SCALE,
@@ -36,6 +38,33 @@ from services.historical_replay_policy import (
 
 D = Decimal
 
+
+def historical_relative_strength_score(stock_daily, index_daily, lookback):
+    """Historical-only NIFTY-relative return score; independent of live market helpers."""
+    if len(stock_daily) <= lookback or len(index_daily) <= lookback:
+        return None
+    stock_old = dec(stock_daily[-lookback - 1]["close"])
+    stock_new = dec(stock_daily[-1]["close"])
+    index_old = dec(index_daily[-lookback - 1]["close"])
+    index_new = dec(index_daily[-1]["close"])
+    if stock_old <= 0 or index_old <= 0:
+        return None
+    stock_return = (stock_new / stock_old - D(1)) * D(100)
+    index_return = (index_new / index_old - D(1)) * D(100)
+    excess_return = stock_return - index_return
+    return max(
+        HISTORICAL_SCORE_COMPONENT_MINIMUM,
+        min(
+            HISTORICAL_SCORE_COMPONENT_MAXIMUM,
+            HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE
+            + excess_return * HISTORICAL_RELATIVE_STRENGTH_SCORE_POINTS_PER_PERCENT,
+        ),
+    )
+
+
+def _historical_policy_reason_token(value, *, percentage=False):
+    scaled = dec(value) * (D(100) if percentage else D(1))
+    return format(scaled.normalize(), "f").replace(".", "_")
 
 
 def score_signal(parts):
@@ -315,10 +344,10 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
     if adx_value < HISTORICAL_MINIMUM_ADX_15M:
         diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
-            failed_stage="TREND_STRENGTH", reason="ADX_BELOW_18",
+            failed_stage="TREND_STRENGTH", reason=f"ADX_BELOW_{_historical_policy_reason_token(HISTORICAL_MINIMUM_ADX_15M)}",
             minimum_score=minimum_score,
         )
-        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_BELOW_18",
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":f"ADX_BELOW_{_historical_policy_reason_token(HISTORICAL_MINIMUM_ADX_15M)}",
                 "setup_diagnostics":diagnostic}
     tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv_value
     indicator_values["time_of_day_rvol"] = str(tod_rvol) if tod_rvol is not None else None
@@ -428,7 +457,11 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             window_record["attempts"].append(long_attempt)
             if not in_band:
                 long_attempt["rejection_stage"]="PULLBACK_RETRACEMENT"
-                long_attempt["rejection_reason"]="PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+                long_attempt["rejection_reason"]=(
+                    "PULLBACK_RETRACEMENT_OUTSIDE_"
+                    f"{_historical_policy_reason_token(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, percentage=True)}_"
+                    f"{_historical_policy_reason_token(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT, percentage=True)}_PERCENT"
+                )
             if in_band:
                 diagnostics["pullbacks_in_range"] += 1
                 pullback_range = {
@@ -460,7 +493,11 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             window_record["attempts"].append(short_attempt)
             if not in_band:
                 short_attempt["rejection_stage"]="PULLBACK_RETRACEMENT"
-                short_attempt["rejection_reason"]="PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+                short_attempt["rejection_reason"]=(
+                    "PULLBACK_RETRACEMENT_OUTSIDE_"
+                    f"{_historical_policy_reason_token(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, percentage=True)}_"
+                    f"{_historical_policy_reason_token(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT, percentage=True)}_PERCENT"
+                )
             if in_band:
                 diagnostics["pullbacks_in_range"] += 1
                 pullback_range = {

@@ -14,9 +14,9 @@ from zoneinfo import ZoneInfo
 from services.strategy_engine import (
     aggregate_15m, confirmed_intraday_structure, dec,
 )
-from services.historical_strategy_engine import evaluate_setup
+from services.historical_strategy_engine import evaluate_setup, historical_relative_strength_score
 from services.market_context import (
-    relative_strength_score, time_of_day_relative_volume_diagnostic,
+    time_of_day_relative_volume_diagnostic,
     liquidity_score_from_average_turnover, adr_score_from_average_range_pct,
 )
 from services.scanner import composite_score
@@ -26,6 +26,7 @@ from services.historical_scan_validation import validate_historical_setup_decisi
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, parse_utc_datetime
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, WEAK_REGIME_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
+    HISTORICAL_MINIMUM_ADX_15M,
     DAILY_REGIME_PROXY_CHANGE_PCT,
     REQUIRED_PRIOR_DAILY_SESSIONS,
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
@@ -558,6 +559,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
             "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
             "candidate_generation_score_floor": int(minimum_score),
+            "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
             "baseline_score_policy": "75_STRONG_REGIME_82_WEAK_REGIME",
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
@@ -727,8 +729,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     continue
                 index_asof = _daily_before(index_daily, session_date)
                 regime_proxy = _classify_daily_regime(index_asof)
-                rs20 = relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_LONG_LOOKBACK)
-                rs5 = relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_SHORT_LOOKBACK)
+                rs20 = historical_relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_LONG_LOOKBACK)
+                rs5 = historical_relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_SHORT_LOOKBACK)
                 if rs20 is None or rs5 is None:
                     session_context[session_date] = False
                     reject_evaluation_bar("RELATIVE_STRENGTH_UNAVAILABLE")
@@ -807,7 +809,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 )
                 adx_value = (stage_diagnostics.get("indicator_values") or {}).get("adx14_15m")
                 if adx_value is not None:
-                    if dec(adx_value) >= Decimal("18"):
+                    if dec(adx_value) >= HISTORICAL_MINIMUM_ADX_15M:
                         diagnostics["adx_gate_counts"]["passes"] += 1
                     else:
                         diagnostics["adx_gate_counts"]["failures"] += 1
@@ -991,6 +993,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
         "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
         "candidate_generation_score_floor": int(minimum_score),
+        "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
         "baseline_score_policy": "75_STRONG_REGIME_82_WEAK_REGIME",
         "setup_status_counts": dict(diagnostics["setup_status_counts"]),
         "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),

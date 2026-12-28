@@ -744,9 +744,10 @@ function renderScannerDeepDiagnostics(s){
   }
   if(String(code).startsWith("FRESH_SYMBOL_QUOTE_REQUIRED:"))return "The latest symbol quote was missing, invalid or stale: "+String(code).split(":").slice(1).join(":").replaceAll("_"," ")+".";
   if(String(code).startsWith("ENTRY_AUTHORITY_BLOCKED:"))return "The central paper-entry authority blocked the trade: "+String(code).split(":").slice(1).join(", ").replaceAll("_"," ")+".";
-  if(code==="ADX_BELOW_18"){
+  if(String(code).startsWith("ADX_BELOW_")){
    const adx=setup.indicator_values?.adx14_15m;
-   return adx!==undefined&&adx!==null?"15-minute ADX was "+adx+"; the strategy minimum is 18.":"15-minute ADX was below the strategy minimum of 18.";
+   const minimumAdx=setup.thresholds?.minimum_adx_15m??18;
+   return adx!==undefined&&adx!==null?"15-minute ADX was "+adx+"; the strategy minimum is "+minimumAdx+".":"15-minute ADX was below the strategy minimum of "+minimumAdx+".";
   }
   const map={
    PRICE_OUTSIDE_CONFIGURED_UNIVERSE_RANGE:"The observed price was outside the configured universe price range.",
@@ -2195,6 +2196,7 @@ function renderHistorical(payload){
   const long=directional?.LONG||{},short=directional?.SHORT||{};
   const count=value=>Number.isFinite(Number(value))?Math.max(0,Number(value)):0;
   const total=(field)=>count(long[field])+count(short[field]);
+  const minimumAdx=String(candidateFunnel.minimum_adx_15m??18);
   const rows=[];
   const section=label=>rows.push('<tr class="funnel-section-row"><th colspan="5">'+esc(label)+'</th></tr>');
   const common=(label,unit,value)=>rows.push('<tr><td>'+esc(label)+'</td><td>'+esc(unit)+'</td><td class="mono">—</td><td class="mono">—</td><td class="mono">'+esc(value??'—')+'</td></tr>');
@@ -2204,9 +2206,9 @@ function renderHistorical(payload){
   Object.entries(candidateFunnel.prefilter_rejections||{}).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Prefilter rejected · '+key.replaceAll('_',' '),'bars',value));
   Object.entries(candidateFunnel.market_regime_block_reasons||{}).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Regime block detail · '+key.replaceAll('_',' '),'bars',value));
   common('Setup evaluations entered','bars',candidateFunnel.setup_evaluations);
-  common('ADX 15M ≥18 passed','evaluations',candidateFunnel.adx_gate_counts?.passes);
-  common('ADX 15M below 18 rejected','evaluations',candidateFunnel.adx_gate_counts?.failures);
-  Object.entries(candidateFunnel.setup_failure_counts||{}).filter(([key])=>key!=='ADX_BELOW_18').sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Setup evaluation result · '+key.replaceAll('_',' '),'bars',value));
+  common('ADX 15M ≥'+minimumAdx+' passed','evaluations',candidateFunnel.adx_gate_counts?.passes);
+  common('ADX 15M below '+minimumAdx+' rejected','evaluations',candidateFunnel.adx_gate_counts?.failures);
+  Object.entries(candidateFunnel.setup_failure_counts||{}).filter(([key])=>!key.startsWith('ADX_BELOW_')).sort((a,b)=>a[0].localeCompare(b[0])).forEach(([key,value])=>common('Setup evaluation result · '+key.replaceAll('_',' '),'bars',value));
   section('2 · DIRECTIONAL SETUP FUNNEL — WINDOW ATTEMPTS');
   if(directional){
    directionalRow('Directional impulse / setup attempt','window attempts','attempts');

@@ -28,9 +28,17 @@ from services.historical_replay_policy import (
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
     STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD,
     TIME_OF_DAY_RVOL_SESSIONS,
+    RELATIVE_STRENGTH_LONG_LOOKBACK, RELATIVE_STRENGTH_SHORT_LOOKBACK,
+    HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE,
+    HISTORICAL_RELATIVE_STRENGTH_SCORE_POINTS_PER_PERCENT,
 )
 D = Decimal
 _IST = ZoneInfo("Asia/Kolkata")
+
+
+def _historical_policy_reason_token(value, *, percentage=False):
+    scaled = D(value) * (D(100) if percentage else D(1))
+    return format(scaled.normalize(), "f").replace(".", "_")
 
 def _independent_daily_return(rows, lookback):
     if not isinstance(rows, (list, tuple)) or len(rows) < lookback + 1:
@@ -45,8 +53,15 @@ def _independent_relative_strength(stock_daily, index_daily):
     def component(period):
         excess = (_independent_daily_return(stock_daily, period)
                   - _independent_daily_return(index_daily, period))
-        return max(D(0), min(D(100), D(50) + excess * D(8)))
-    return (component(20) + component(5)) / D(2)
+        return max(HISTORICAL_SCORE_COMPONENT_MINIMUM, min(
+            HISTORICAL_SCORE_COMPONENT_MAXIMUM,
+            HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE
+            + excess * HISTORICAL_RELATIVE_STRENGTH_SCORE_POINTS_PER_PERCENT,
+        ))
+    return (
+        component(RELATIVE_STRENGTH_LONG_LOOKBACK)
+        + component(RELATIVE_STRENGTH_SHORT_LOOKBACK)
+    ) / D(2)
 
 def _independent_time_of_day_rvol(candles, current_timestamp, expected_sessions,
                                   holidays, special_sessions):
@@ -69,7 +84,7 @@ def _independent_time_of_day_rvol(candles, current_timestamp, expected_sessions,
     elapsed = clock.hour * 60 + clock.minute - (open_time.hour * 60 + open_time.minute)
     if elapsed < 0 or elapsed % FIVE_MINUTE_INTERVAL_MINUTES or clock >= close_time:
         raise ValueError("INDEPENDENT_TOD_RVOL_CURRENT_BAR_OFF_SESSION_GRID")
-    current_count = elapsed // 5 + 1
+    current_count = elapsed // FIVE_MINUTE_INTERVAL_MINUTES + 1
 
     def prefix_volume(day, rows, count, complete):
         schedule = nse_session_schedule(day, holidays, special_sessions)
@@ -248,7 +263,11 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             else:
                 retracement = (reconstructed_pullback_high - impulse_low) / (impulse_high - impulse_low)
             if not HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT <= retracement <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT:
-                raise ValueError("INDEPENDENT_PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT")
+                raise ValueError(
+                    "INDEPENDENT_PULLBACK_RETRACEMENT_OUTSIDE_"
+                    f"{_historical_policy_reason_token(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, percentage=True)}_"
+                    f"{_historical_policy_reason_token(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT, percentage=True)}_PERCENT"
+                )
             if candles_15m is None or len(candles_15m) < MINIMUM_15M_CONTEXT_BARS:
                 raise ValueError("INDEPENDENT_15M_ADX_INPUT_UNAVAILABLE")
             adx_value = (
@@ -257,7 +276,9 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 else _reference_adx(candles_15m, STRATEGY_ADX_PERIOD)
             )
             if adx_value is None or adx_value < HISTORICAL_MINIMUM_ADX_15M:
-                raise ValueError("INDEPENDENT_15M_ADX_BELOW_18")
+                raise ValueError(
+                    f"INDEPENDENT_15M_ADX_BELOW_{_historical_policy_reason_token(HISTORICAL_MINIMUM_ADX_15M)}"
+                )
 
             # Rebuild every historical score component from raw point-in-time
             # inputs and independently reconstructed candle/indicator evidence.
@@ -353,7 +374,10 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         if stop != expected_stop:
             raise ValueError("STRUCTURAL_STOP_DOES_NOT_MATCH_PULLBACK_ATR_AND_MINIMUM_DISTANCE")
         if abs(entry - stop) > maximum_stop_distance:
-            raise ValueError("STOP_DISTANCE_EXCEEDS_1_50_PERCENT_MAXIMUM")
+            raise ValueError(
+                "STOP_DISTANCE_EXCEEDS_"
+                f"{_historical_policy_reason_token(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT, percentage=True)}_PERCENT_MAXIMUM"
+            )
         checks["structural_stop"] = "PASS"
 
         return {"status": "PASS", "valid": True, "checks": checks,

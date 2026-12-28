@@ -40,7 +40,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v25"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v26"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -134,6 +134,8 @@ FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS = 600
 REGIME_CONFIRMATION_BARS = 2
 RELATIVE_STRENGTH_LONG_LOOKBACK = 20
 RELATIVE_STRENGTH_SHORT_LOOKBACK = 5
+HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE = Decimal("50")
+HISTORICAL_RELATIVE_STRENGTH_SCORE_POINTS_PER_PERCENT = Decimal("8")
 PROGRESS_BAR_REPORT_INTERVAL = 25
 COVERAGE_GAP_SAMPLE_LIMIT = 20
 MINIMUM_OUTCOME_SAMPLE_TRADES = 30
@@ -323,6 +325,10 @@ def historical_policy_snapshot():
             "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
             "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "relative_strength_long_lookback_sessions": RELATIVE_STRENGTH_LONG_LOOKBACK,
+            "relative_strength_short_lookback_sessions": RELATIVE_STRENGTH_SHORT_LOOKBACK,
+            "relative_strength_score_base": str(HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE),
+            "relative_strength_score_points_per_percentage_point": str(HISTORICAL_RELATIVE_STRENGTH_SCORE_POINTS_PER_PERCENT),
             "score_weights": {name: weight for name, weight in HISTORICAL_SCORE_WEIGHTS},
             "score_component_minimum": str(HISTORICAL_SCORE_COMPONENT_MINIMUM),
             "score_component_maximum": str(HISTORICAL_SCORE_COMPONENT_MAXIMUM),
@@ -367,6 +373,8 @@ def historical_policy_snapshot():
         "regime_confirmation_bars": REGIME_CONFIRMATION_BARS,
         "relative_strength_long_lookback": RELATIVE_STRENGTH_LONG_LOOKBACK,
         "relative_strength_short_lookback": RELATIVE_STRENGTH_SHORT_LOOKBACK,
+        "historical_relative_strength_score_base": str(HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE),
+        "historical_relative_strength_score_points_per_percent": str(HISTORICAL_RELATIVE_STRENGTH_SCORE_POINTS_PER_PERCENT),
         "progress_bar_report_interval": PROGRESS_BAR_REPORT_INTERVAL,
         "coverage_gap_sample_limit": COVERAGE_GAP_SAMPLE_LIMIT,
         "minimum_outcome_sample_trades": MINIMUM_OUTCOME_SAMPLE_TRADES,
