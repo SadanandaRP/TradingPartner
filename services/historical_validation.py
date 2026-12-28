@@ -1232,8 +1232,12 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
     )
     simulation_kwargs = historical_simulation_kwargs()
     calendar_kwargs = {}
-    if holidays is not None or special_sessions is not None:
-        calendar_kwargs = {"holidays": holidays, "special_sessions": special_sessions}
+    if holidays is not None or special_sessions is not None or calendar_years is not None:
+        calendar_kwargs = {
+            "holidays": holidays,
+            "special_sessions": special_sessions,
+            "calendar_years": calendar_years,
+        }
 
     # The strategy engine's score floor is a monotonic eligibility gate: it
     # does not alter indicator, regime, setup, trigger, ranking, entry or stop
