@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, epoch_datetime
 from services.strategy_engine import dec, ema, rsi, adx, atr, vwap, relative_volume
 from services.historical_replay_policy import (
-    ENTRY_WINDOWS, HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT,
+    ENTRY_WINDOWS, historical_simulation_kwargs, get_historical_slippage_per_share,
     DISCOVERY_EMA_FAST_PERIOD, DISCOVERY_EMA_SLOW_PERIOD, DISCOVERY_EMA_TREND_PERIOD,
     DISCOVERY_MINIMUM_SERIES_BARS, DISCOVERY_MINIMUM_SESSIONS,
     DISCOVERY_RSI_PERIOD, DISCOVERY_ADX_PERIOD, DISCOVERY_ATR_PERIOD,
@@ -418,13 +418,17 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
                         progress_callback=None, coverage_context=None,
                         evaluation_session_dates=None):
     """Rank candidates on development sessions, then report untouched later windows."""
-    from services.paper_risk_config import historical_simulation_kwargs
-    kwargs = dict(simulation_kwargs or historical_simulation_kwargs())
+    # Keep discovery governed by the replay-owned policy even when called
+    # independently of the historical validation worker.
+    kwargs = dict(
+        simulation_kwargs if simulation_kwargs is not None
+        else historical_simulation_kwargs()
+    )
     kwargs.pop("max_slots", None)
     kwargs.pop("max_daily_losses", None)
     kwargs.pop("enforce_slot_limit", None)
     kwargs.pop("enforce_daily_loss_count", None)
-    kwargs.setdefault("slippage_per_share", str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT))
+    kwargs.setdefault("slippage_per_share", str(get_historical_slippage_per_share()))
 
     all_available_dates = sorted({
         epoch_ist_date(row["timestamp"]).isoformat()
