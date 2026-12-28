@@ -5,12 +5,15 @@ accepted only when it passes a later untouched holdout. Missing feature values
 are retained by the candidate filter so missing data cannot inflate rejection.
 This is a trade-level diagnostic, not a portfolio re-simulation or entry rule.
 """
-from datetime import datetime
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 import random
 
 
+IST = ZoneInfo("Asia/Kolkata")
 MINIMUM_TOTAL_TRADES = 150
+MINIMUM_TRADING_SESSIONS = 15
 MINIMUM_TRAINING_TRADES = 30
 MINIMUM_VALIDATION_TRADES = 20
 MINIMUM_HOLDOUT_TRADES = 20
@@ -122,22 +125,38 @@ def _entry_features(trade):
 
 
 def _split_chronologically(rows):
-    count = len(rows)
-    train_end = int(count * 0.60)
-    validation_end = int(count * 0.80)
-    training = rows[:train_end]
-    validation = rows[train_end:validation_end]
-    holdout = rows[validation_end:]
+    # Split by NSE session date, never by individual trade row, so trades
+    # from the same session cannot leak across train/validation/holdout.
+    by_session = {}
+    for row in rows:
+        session_date = datetime.fromtimestamp(
+            row["entry_ts"], timezone.utc
+        ).astimezone(IST).date()
+        by_session.setdefault(session_date, []).append(row)
+    dates = sorted(by_session)
+    train_end = int(len(dates) * 0.60)
+    validation_end = int(len(dates) * 0.80)
+    training_dates = set(dates[:train_end])
+    validation_dates = set(dates[train_end:validation_end])
+    holdout_dates = set(dates[validation_end:])
+    training = [row for row in rows if datetime.fromtimestamp(
+        row["entry_ts"], timezone.utc
+    ).astimezone(IST).date() in training_dates]
+    validation = [row for row in rows if datetime.fromtimestamp(
+        row["entry_ts"], timezone.utc
+    ).astimezone(IST).date() in validation_dates]
+    holdout = [row for row in rows if datetime.fromtimestamp(
+        row["entry_ts"], timezone.utc
+    ).astimezone(IST).date() in holdout_dates]
 
     # Purge trades whose exit overlaps the next partition's first entry.
     if validation:
-        boundary = validation[0]["entry_ts"]
-        training = [row for row in training if row["exit_ts"] is not None and row["exit_ts"] < boundary]
+        boundary = min(row["entry_ts"] for row in validation)
+        training = [row for row in training if row["exit_ts"] < boundary]
     if holdout:
-        boundary = holdout[0]["entry_ts"]
-        validation = [row for row in validation if row["exit_ts"] is not None and row["exit_ts"] < boundary]
+        boundary = min(row["entry_ts"] for row in holdout)
+        validation = [row for row in validation if row["exit_ts"] < boundary]
     return training, validation, holdout
-
 
 def _class_counts(rows):
     return {
@@ -270,6 +289,13 @@ def analyze_single_best_discriminator(trades):
         base["reason"] = "INSUFFICIENT_CLOSED_TRADES"
         return base
 
+    session_dates = {
+        datetime.fromtimestamp(row["entry_ts"], timezone.utc).astimezone(IST).date()
+        for row in rows
+    }
+    if len(session_dates) < MINIMUM_TRADING_SESSIONS:
+        base["reason"] = "INSUFFICIENT_DISTINCT_NSE_SESSIONS"
+        return base
     training, validation, holdout = _split_chronologically(rows)
     base["split_counts"] = {
         "training": _class_counts(training),
