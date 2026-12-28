@@ -407,9 +407,24 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             isinstance(max_daily_losses,bool) or not isinstance(max_daily_losses,int)
             or not 1<=max_daily_losses<=current_max_daily_losses)):
         raise ValueError("daily-loss count limit must not exceed the configured paper policy")
-    from services.exchange_calendar import load_nse_holidays, nse_session_schedule
+    from services.exchange_calendar import ensure_nse_calendar_years, nse_session_schedule
+    calendar_input_years = set()
+    calendar_input_maps = [candles_by_symbol]
+    if isinstance(atr_candles_by_symbol, dict):
+        calendar_input_maps.append(atr_candles_by_symbol)
+    for candle_map in calendar_input_maps:
+        for rows in (candle_map or {}).values():
+            for candle in rows or []:
+                try:
+                    stamp = normalize_epoch_seconds(candle["timestamp"])
+                    calendar_input_years.add(
+                        datetime.fromtimestamp(stamp, timezone.utc).astimezone(IST).year
+                    )
+                except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError, OSError):
+                    continue
+
     if holidays is None and special_sessions is None and calendar_years is None:
-        exchange_calendar = load_nse_holidays()
+        exchange_calendar = ensure_nse_calendar_years(calendar_input_years)
         if exchange_calendar.get("available") is not True:
             calendar_reason = str(
                 exchange_calendar.get("reason") or "NSE_HOLIDAY_CALENDAR_UNAVAILABLE"
@@ -466,6 +481,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         candles_by_symbol if atr_candles_by_symbol is None
         else atr_candles_by_symbol
     )
+    if not isinstance(atr_input_by_symbol, dict):
+        raise ValueError("ATR_CANDLE_SOURCE_MUST_BE_A_SYMBOL_MAPPING")
     for rows in atr_input_by_symbol.values():
         for candle in rows or []:
             stamp = normalize_epoch_seconds(candle["timestamp"])
