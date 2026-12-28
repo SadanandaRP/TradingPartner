@@ -1162,7 +1162,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                 "Sensitivity is diagnostic only: thresholds vary the score floor across the same minimum-floor point-in-time signal set, then each threshold is simulated independently through portfolio slot and risk constraints. Completed trade counts are therefore path-dependent and are not expected to be monotonic as the score floor rises. Results include itemised brokerage and statutory charges plus configured adverse per-side slippage; historical bid/ask and depth are unavailable, and the fixed-cost adjustment is an additional per-round-trip-trade amount. "
                 f"The {SENSITIVITY_SCORE_THRESHOLDS[-1]}-point result does not isolate weak-regime trades or validate the adaptive {BASELINE_SCORE_THRESHOLD}/{WEAK_REGIME_SCORE_THRESHOLD} baseline rule. "
                 "Do not select a threshold from the same sample used to report performance."
-            )"}
+            )}
 
 
 def compare_paper_to_backtest(paper_positions, backtest_trades):
