@@ -218,7 +218,7 @@ def refresh_nse_holiday_calendar(years, *, force=False, timeout=20):
     }
 
 
-def load_nse_holidays():
+def load_nse_holidays(*, require_current_year=True):
     """Load the bundled verified calendar plus locally cached official NSE updates.
 
     Calendar availability is not tied to the machine's current year. Callers
@@ -298,6 +298,14 @@ def load_nse_holidays():
             if seed_hash is not None
         }
 
+        if require_current_year and datetime.now(IST).date().year not in calendar_years:
+            return {
+                "available": False, "reason": "NSE_HOLIDAY_CALENDAR_STALE",
+                "holidays": holidays, "special_sessions": special_sessions,
+                "calendar_years": sorted(calendar_years),
+                "path": str(source_path), "cache_path": str(cache_path),
+            }
+
         if not calendar_years:
             return {
                 "available": False, "reason": "NSE_HOLIDAY_CALENDAR_EMPTY",
@@ -326,13 +334,13 @@ def load_nse_holidays():
 def ensure_nse_calendar_years(required_years, *, refresh_missing=True):
     """Return a calendar that explicitly covers every requested replay year."""
     required = sorted({int(year) for year in (required_years or [])})
-    calendar = load_nse_holidays()
+    calendar = load_nse_holidays(require_current_year=False)
     available_years = set(calendar.get("calendar_years") or [])
     missing = sorted(set(required) - available_years)
     refresh = {"updated_years": [], "skipped_years": [], "errors": {}}
     if missing and refresh_missing:
         refresh = refresh_nse_holiday_calendar(missing)
-        calendar = load_nse_holidays()
+        calendar = load_nse_holidays(require_current_year=False)
         available_years = set(calendar.get("calendar_years") or [])
         missing = sorted(set(required) - available_years)
     calendar["required_calendar_years"] = required
