@@ -2196,7 +2196,16 @@ function renderHistorical(payload){
   const long=directional?.LONG||{},short=directional?.SHORT||{};
   const count=value=>Number.isFinite(Number(value))?Math.max(0,Number(value)):0;
   const total=(field)=>count(long[field])+count(short[field]);
+  const setupPolicy=candidateFunnel.setup_policy||{};
   const minimumAdx=String(candidateFunnel.minimum_adx_15m??18);
+  const percent=value=>Number.isFinite(Number(value))?`${Number(value)*100}%`:'—';
+  const pullbackRange=`${percent(setupPolicy.pullback_retracement_minimum??0.25)}–${percent(setupPolicy.pullback_retracement_maximum??0.60)}`;
+  const bodyMinimum=percent(setupPolicy.trigger_minimum_body_fraction??0.50);
+  const longCloseMinimum=percent(setupPolicy.trigger_long_close_location_minimum??0.70);
+  const shortCloseMaximum=percent(setupPolicy.trigger_short_close_location_maximum??0.30);
+  const vwapMaximum=String(setupPolicy.trigger_maximum_vwap_distance_atr??2.2);
+  const strongScore=String(setupPolicy.baseline_score_threshold??75);
+  const weakScore=String(setupPolicy.weak_regime_score_threshold??82);
   const rows=[];
   const section=label=>rows.push('<tr class="funnel-section-row"><th colspan="5">'+esc(label)+'</th></tr>');
   const common=(label,unit,value)=>rows.push('<tr><td>'+esc(label)+'</td><td>'+esc(unit)+'</td><td class="mono">—</td><td class="mono">—</td><td class="mono">'+esc(value??'—')+'</td></tr>');
@@ -2212,14 +2221,14 @@ function renderHistorical(payload){
   section('2 · DIRECTIONAL SETUP FUNNEL — WINDOW ATTEMPTS');
   if(directional){
    directionalRow('Directional impulse / setup attempt','window attempts','attempts');
-   directionalRow('Pullback retracement 25–60% passed','window attempts','pullback_passes');
+   directionalRow(`Pullback retracement ${pullbackRange} passed`,'window attempts','pullback_passes');
    directionalRow('Trigger candle direction passed','window attempts','trigger_direction_passes');
    directionalRow('Previous-bar break passed','window attempts','previous_bar_break_passes');
-   directionalRow('Candle body ≥50% passed','window attempts','body_passes');
-   directionalRow('Close location passed (LONG ≥70% / SHORT ≤30%)','window attempts','close_location_passes');
-   directionalRow('VWAP distance ≤2.2×ATR passed','window attempts','vwap_distance_passes');
+   directionalRow(`Candle body ≥${bodyMinimum} passed`,'window attempts','body_passes');
+   directionalRow(`Close location passed (LONG ≥${longCloseMinimum} / SHORT ≤${shortCloseMaximum})`,'window attempts','close_location_passes');
+   directionalRow(`VWAP distance ≤${vwapMaximum}×ATR passed`,'window attempts','vwap_distance_passes');
    directionalRow('All trigger confirmations passed','window attempts','trigger_confirmation_passes');
-   directionalRow('Adaptive strategy score passed (75 / 82)','window attempts','score_passes');
+   directionalRow(`Adaptive strategy score passed (${strongScore} / ${weakScore})`,'window attempts','score_passes');
    directionalRow('Valid structural stop passed','window attempts','stop_valid_passes');
    
    section('2A · DEDUPLICATED SETUP CANDIDATES — ONE PER SYMBOL / SESSION / TRIGGER / DIRECTION');
