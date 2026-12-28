@@ -319,6 +319,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                     or "STRUCTURAL_STOP_VALIDATION_FAILED"
                 )
                 continue
+            entry = dec(c["close"])
             levels = {
                 "stop": D(attempt["risk_result"]["stop"]),
                 "one_r": D(attempt["risk_result"]["one_r"]),
