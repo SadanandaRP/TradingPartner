@@ -949,6 +949,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 spread_pct=str(spread) if spread is not None else None, minimum_score=minimum_score,
                 session_candles=session_rows, time_of_day_rvol=tod_rvol,
                 historical_indicators=indicator_state.snapshot(),
+                market_regime=market_state.get("regime"),
             )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
@@ -963,7 +964,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     else:
                         diagnostics["adx_gate_counts"]["failures"] += 1
                 for stage in ("windows_tested", "directional_impulses", "pullbacks_in_range",
-                              "directional_trigger_bars", "valid_triggers", "score_passes"):
+                              "directional_trigger_bars", "regime_alignment_rejections",
+                              "valid_triggers", "score_passes"):
                     value = int(stage_diagnostics.get(stage, 0) or 0)
                     diagnostics["setup_stage_totals"][stage] = diagnostics["setup_stage_totals"].get(stage, 0) + value
                 status = str(result.get("status") or "UNKNOWN")
