@@ -2,6 +2,8 @@
 
 This plan validates the local paper workflow. It does not enable broker orders, alter strategy parameters or manufacture performance evidence.
 
+Historical replay is a separate research pipeline with its own portfolio simulator and trade ledger; it is not the local paper-broker workflow described below. Its current source-level correctness findings, runtime-verification status, and next-run evidence checklist are maintained in [Historical replay correctness](HISTORICAL_REPLAY_CORRECTNESS.md). Do not use paper-guardian rules or paper-broker validation as a substitute for historical replay validation.
+
 ## Current operational contract
 
 - FYERS is a read-only market-data source.
