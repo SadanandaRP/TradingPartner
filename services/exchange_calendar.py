@@ -396,15 +396,25 @@ def load_nse_holidays(*, require_current_year=True):
         }
 
 
-def ensure_nse_calendar_years(required_years, *, refresh_missing=True):
-    """Return a calendar that explicitly covers every requested replay year."""
+def ensure_nse_calendar_years(
+    required_years, *, refresh_missing=True, refresh_current_year=True
+):
+    """Return a calendar that covers the requested replay years.
+
+    The current year is refreshed daily when it is part of the requested data
+    range. Missing historical/future years are fetched on demand.
+    """
     required = sorted({int(year) for year in (required_years or [])})
     calendar = load_nse_holidays(require_current_year=False)
     available_years = set(calendar.get("calendar_years") or [])
     missing = sorted(set(required) - available_years)
+    refresh_years = set(missing)
+    current_year = datetime.now(IST).date().year
+    if refresh_current_year and current_year in required:
+        refresh_years.add(current_year)
     refresh = {"updated_years": [], "skipped_years": [], "errors": {}}
-    if missing and refresh_missing:
-        refresh = refresh_nse_holiday_calendar(missing)
+    if refresh_years and refresh_missing:
+        refresh = refresh_nse_holiday_calendar(refresh_years)
         calendar = load_nse_holidays(require_current_year=False)
         available_years = set(calendar.get("calendar_years") or [])
         missing = sorted(set(required) - available_years)
