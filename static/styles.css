@@ -1574,3 +1574,20 @@ td{color:#b8c4ce}
 .historical-discriminator-panel[data-state="validated"] .historical-discriminator-status{color:var(--positive,#55c69a)}
 .historical-discriminator-panel[data-state="rejected"] .historical-discriminator-status{color:var(--warning,#d8a85e)}
 .historical-discriminator-panel[data-state="error"] .historical-discriminator-status{color:var(--negative,#df7b85)}
+
+/* Historical replay diagnostics: secondary detail stays collapsed until requested. */
+.historical-diagnostics{margin:16px 0 20px;border:1px solid var(--border);border-radius:9px;background:var(--surface);overflow:hidden}
+.historical-diagnostics>summary{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 17px;cursor:pointer;list-style:none}
+.historical-diagnostics>summary::-webkit-details-marker{display:none}
+.historical-diagnostics>summary>span:first-child{display:grid;gap:4px}
+.historical-diagnostics>summary strong{font-size:13px;color:var(--text);font-weight:650}
+.historical-diagnostics>summary small{font-size:10px;color:var(--muted)}
+.diagnostics-toggle-label{flex:0 0 auto;color:var(--blue);font:10px var(--mono);border:1px solid var(--border);border-radius:5px;padding:7px 10px}
+.historical-diagnostics[open]>summary{border-bottom:1px solid var(--border)}
+.historical-diagnostics[open] .diagnostics-toggle-label{color:var(--text);background:var(--surface2)}
+.historical-diagnostics-content{padding:14px}
+.historical-diagnostics-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px}
+#historical-diagnostics-copy-status{font-size:10px;color:var(--muted)}
+.historical-diagnostics-json{max-height:460px;overflow:auto;margin:0 0 16px;padding:12px;border:1px solid var(--border-soft);border-radius:7px;background:#0b141e;color:#b9c9d8;font:10px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.historical-diagnostics-report{border-top:1px solid var(--border-soft);padding-top:8px}
+@media(max-width:640px){.historical-diagnostics>summary{align-items:flex-start}.diagnostics-toggle-label{font-size:9px;padding:6px 8px}.historical-diagnostics-actions{align-items:flex-start;flex-direction:column}}
