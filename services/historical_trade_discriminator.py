@@ -83,15 +83,11 @@ def _entry_features(trade):
     add("ADX14 (15m)", indicators.get("adx15"))
     add("RVOL20 (5m)", indicators.get("rvol_per_bar"))
     add("Time-of-day RVOL", context.get("time_of_day_rvol", indicators.get("rvol")))
-    add("ATR14 (5m)", indicators.get("atr14"))
-    add("EMA20 (5m)", indicators.get("ema20"))
     add("Impulse bars", setup.get("impulse_bars"))
     add("Pullback bars", setup.get("pullback_bars"))
     add("Relative strength", context.get("relative_strength"))
     add("ADR %", context.get("adr_pct"))
     add("Opening gap %", context.get("gap_pct"))
-    add("Liquidity score", context.get("liquidity_score"))
-    add("ADR score", context.get("adr_score"))
     add("India VIX", context.get("india_vix"))
     add("Market breadth %", context.get("breadth_pct"))
 
@@ -119,10 +115,6 @@ def _entry_features(trade):
     aliases = {
         "body_fraction": "Candle body %",
         "close_location_fraction": "Candle close location %",
-        "pullback_retracement": "Pullback retracement",
-        "pullback_retracement_fraction": "Pullback retracement",
-        "retracement_fraction": "Pullback retracement",
-        "retracement_pct": "Pullback retracement %",
     }
     for key, label in aliases.items():
         if key in named:
@@ -214,7 +206,7 @@ def _threshold_candidates(rows, feature):
         row["features"][feature]
         for row in rows if feature in row["features"]
     })
-    if len(values) < 3:
+    if len(values) < 2:
         return []
     if len(values) > MAXIMUM_THRESHOLDS_PER_FEATURE + 1:
         selected = []
