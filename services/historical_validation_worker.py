@@ -284,6 +284,14 @@ def _daily_history_is_ready(rows, *, as_of_date, holidays, special_sessions=None
     return actual == expected
 
 
+def _valid_candle_prefix(rows, validation):
+    """Retain only the verified observations before the first invalid row."""
+    if validation.get("valid"):
+        return rows
+    errors = validation.get("errors") or []
+    return rows[:max(0, int(errors[0]["index"]))] if errors else []
+
+
 def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
                           special_sessions=None):
     """Validate observed completed 5m bars against exact NSE session timestamps.
@@ -747,48 +755,48 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                         "INVALID_RAW_DAILY_OHLCV_HISTORY: "
                         + str(raw_daily_integrity.get("errors") or [])[:240]
                     )
+                    rows = _valid_candle_prefix(rows, raw_daily_integrity)
+                daily_by_symbol[symbol] = _completed_nse_daily_rows(
+                    rows, as_of_date=local_date, holidays=nse_holidays,
+                    special_sessions=nse_special_sessions
+                )
+                daily_integrity = validate_candles(daily_by_symbol[symbol])
+                period_daily_coverage = _daily_coverage(
+                    rows, start_date=history_start_date,
+                    end_date=local_date - timedelta(days=1), holidays=nse_holidays,
+                    as_of_date=local_date, special_sessions=nse_special_sessions,
+                )
+                prior_daily_rows = [
+                    item for item in daily_by_symbol[symbol]
+                    if datetime.fromtimestamp(
+                        int(item["timestamp"]), timezone.utc
+                    ).astimezone(IST).date() < history_start_date
+                ]
+                prior_daily_ready = _daily_history_is_ready(
+                    prior_daily_rows, as_of_date=history_start_date,
+                    holidays=nse_holidays, special_sessions=nse_special_sessions,
+                )
+                daily_coverage_by_symbol[symbol] = {
+                    **period_daily_coverage,
+                    "prior_warmup_sessions_ready": prior_daily_ready,
+                }
+                if not daily_by_symbol[symbol]:
+                    history_failures["daily"][symbol] = (
+                        "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
+                    )
+                elif not daily_integrity["valid"]:
+                    history_failures["daily"][symbol] = (
+                        "INVALID_DAILY_OHLCV_HISTORY: "
+                        + str(daily_integrity.get("errors") or [])[:240]
+                    )
                     daily_by_symbol[symbol] = []
-                else:
-                    daily_by_symbol[symbol] = _completed_nse_daily_rows(
-                        rows, as_of_date=local_date, holidays=nse_holidays,
-                        special_sessions=nse_special_sessions
+                elif period_daily_coverage["status"] != "COMPLETE" or not prior_daily_ready:
+                    history_failures["daily"][symbol] = (
+                        "INCOMPLETE_DAILY_REPLAY_CONTEXT: "
+                        + str(daily_coverage_by_symbol[symbol])[:240]
                     )
-                    daily_integrity = validate_candles(daily_by_symbol[symbol])
-                    period_daily_coverage = _daily_coverage(
-                        rows, start_date=history_start_date,
-                        end_date=local_date - timedelta(days=1), holidays=nse_holidays,
-                        as_of_date=local_date, special_sessions=nse_special_sessions,
-                    )
-                    prior_daily_rows = [
-                        item for item in daily_by_symbol[symbol]
-                        if datetime.fromtimestamp(
-                            int(item["timestamp"]), timezone.utc
-                        ).astimezone(IST).date() < history_start_date
-                    ]
-                    prior_daily_ready = _daily_history_is_ready(
-                        prior_daily_rows, as_of_date=history_start_date,
-                        holidays=nse_holidays, special_sessions=nse_special_sessions,
-                    )
-                    daily_coverage_by_symbol[symbol] = {
-                        **period_daily_coverage,
-                        "prior_warmup_sessions_ready": prior_daily_ready,
-                    }
-                    if not daily_by_symbol[symbol]:
-                        history_failures["daily"][symbol] = (
-                            "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
-                        )
-                    elif not daily_integrity["valid"]:
-                        history_failures["daily"][symbol] = (
-                            "INVALID_DAILY_OHLCV_HISTORY: "
-                            + str(daily_integrity.get("errors") or [])[:240]
-                        )
-                        daily_by_symbol[symbol] = []
-                    elif period_daily_coverage["status"] != "COMPLETE" or not prior_daily_ready:
-                        history_failures["daily"][symbol] = (
-                            "INCOMPLETE_DAILY_REPLAY_CONTEXT: "
-                            + str(daily_coverage_by_symbol[symbol])[:240]
-                        )
-                        daily_by_symbol[symbol] = []
+                    # Keep valid rows. Each session checks its own prior
+                    # daily context, so a later gap cannot erase earlier signals.
             except _ResearchWindowClosed:
                 raise
             except MarketDataUnavailable as exc:
@@ -836,11 +844,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                         "INVALID_RAW_INTRADAY_5M_OHLCV_HISTORY: "
                         + str(raw_intraday_integrity.get("errors") or [])[:240]
                     )
-                    candles_by_symbol[symbol] = []
-                else:
-                    candles_by_symbol[symbol] = [
-                        x for x in rows if candle_is_complete(x["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
-                    ]
+                    rows = _valid_candle_prefix(rows, raw_intraday_integrity)
+                candles_by_symbol[symbol] = [
+                    x for x in rows if candle_is_complete(x["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
+                ]
             except _ResearchWindowClosed:
                 raise
             except MarketDataUnavailable as exc:
@@ -936,9 +943,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             symbol: item for symbol, item in intraday_5m_warmup_coverage.items()
             if item["status"] != "COMPLETE"
         }
-        # Quarantine only symbols with incomplete or ambiguous evaluation or
-        # warm-up history. Peers with complete, unique, expected NSE timestamps
-        # remain eligible for the historical replay.
+        # Retain valid observed bars for point-in-time replay. Missing bars
+        # reset indicator prefixes at the gap. Coverage still blocks aggregate
+        # inference for the incomplete run.
         for symbol in coverage_gap_symbols:
             item = coverage_gap_symbols[symbol]
             history_failures["intraday_5m"].setdefault(
@@ -949,7 +956,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 f"unexpected={item.get('unexpected_timestamps', 0)}, "
                 f"invalid_rows={item.get('invalid_rows', 0)})",
             )
-            candles_by_symbol.pop(symbol, None)
         for symbol in intraday_5m_warmup_gap_symbols:
             item = intraday_5m_warmup_gap_symbols[symbol]
             history_failures["intraday_5m"].setdefault(
@@ -960,12 +966,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 f"unexpected={item.get('unexpected_timestamps', 0)}, "
                 f"invalid_rows={item.get('invalid_rows', 0)})",
             )
-            candles_by_symbol.pop(symbol, None)
         valid_intraday_symbols = sum(bool(rows) for rows in candles_by_symbol.values())
         for symbol in symbols:
             candles_by_symbol.setdefault(symbol, [])
         if valid_intraday_symbols == 0:
-            raise RuntimeError("NO_COMPLETE_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
+            raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
         _update(symbols_loaded=valid_intraday_symbols)
         # Define the chronological evaluation window before publishing coverage;
         # the coverage payload below reports these exact sessions and replay reuses them.
@@ -1056,10 +1061,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         index_daily_raw_integrity = validate_candles(index_daily_raw)
         history_integrity["index_daily"]["NSE:NIFTY50-INDEX"]["ohlcv_validation"] = index_daily_raw_integrity
         if not index_daily_raw_integrity["valid"]:
-            raise RuntimeError(
+            history_failures["daily"]["NSE:NIFTY50-INDEX"] = (
                 "INVALID_RAW_NIFTY_DAILY_OHLCV_HISTORY: "
                 + str(index_daily_raw_integrity.get("errors") or [])[:300]
             )
+            index_daily_raw = _valid_candle_prefix(index_daily_raw, index_daily_raw_integrity)
         index_daily = _completed_nse_daily_rows(
             index_daily_raw, as_of_date=local_date, holidays=nse_holidays,
             special_sessions=nse_special_sessions
@@ -1086,7 +1092,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 or not _daily_history_is_ready(
                     index_prior_daily_rows, as_of_date=history_start_date,
                     holidays=nse_holidays, special_sessions=nse_special_sessions)):
-            raise RuntimeError(
+            history_failures["daily"]["NSE:NIFTY50-INDEX"] = (
                 "INCOMPLETE_NIFTY_DAILY_REPLAY_CONTEXT: "
                 + str(index_daily_coverage)[:400]
             )
@@ -1120,12 +1126,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                         "INVALID_RAW_MARKET_5M_OHLCV_HISTORY: "
                         + str(raw_market_integrity.get("errors") or [])[:300]
                     )
-                    completed_market_rows = []
-                else:
-                    completed_market_rows = [
-                        row for row in raw_market_rows
-                        if candle_is_complete(row["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
-                    ]
+                    raw_market_rows = _valid_candle_prefix(raw_market_rows, raw_market_integrity)
+                completed_market_rows = [
+                    row for row in raw_market_rows
+                    if candle_is_complete(row["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
+                ]
                 filtered_market, market_filter_diagnostics = filter_nse_session_candles(
                     {market_symbol: completed_market_rows}, nse_holidays, nse_special_sessions
                 )
@@ -1193,30 +1198,17 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             start_date=history_start_date, end_date=evaluation_end_date,
             holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
         )
-        # NIFTY 5m candles feed the historical regime EMA/ADX/ATR series.
-        # Unlike a missing constituent bar (which can quarantine one symbol),
-        # a gap in shared warm-up history contaminates regime decisions for
-        # every symbol. Preserve the coverage evidence, but remove the series
-        # so the historical market-context builder fails closed for all bars.
+        # Shared index gaps reset the historical indicator prefix. Preserve
+        # observations before and after a gap, and report incomplete coverage.
         if index_intraday_warmup_coverage.get("status") != "COMPLETE":
             history_failures["index_intraday_5m"]["NSE:NIFTY50-INDEX"] = (
                 "INCOMPLETE_NIFTY_5M_INDICATOR_WARMUP: "
                 + str(index_intraday_warmup_coverage)
             )
-            index_intraday_5m = []
-            index_intraday_coverage = _five_minute_coverage(
-                index_intraday_5m,
-                start_date=history_start_date, end_date=evaluation_end_date,
-                holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
-            )
-        elif index_intraday_coverage.get("status") != "COMPLETE":
+        if index_intraday_coverage.get("status") != "COMPLETE":
             history_failures["index_intraday_5m"]["NSE:NIFTY50-INDEX"] = (
                 "INVALID_OR_INCOMPLETE_NIFTY_5M_EVALUATION_HISTORY: "
                 + str(index_intraday_coverage)
-            )
-            raise RuntimeError(
-                "INVALID_OR_INCOMPLETE_NIFTY_5M_EVALUATION_HISTORY: historical regime indicators "
-                "cannot be trusted without complete, unique, expected index timestamps"
             )
         # Duplicate/unexpected VIX rows make the corresponding historical
         # observations ambiguous. Keep the run diagnostic, but remove the
@@ -1295,7 +1287,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         _check_research_window()
         coverage_partial = bool(
             history_failures["daily"] or history_failures["intraday_5m"]
-            or coverage_gap_symbols or replay.get("diagnostics", {}).get("symbols_skipped", {})
+            or coverage_gap_symbols or intraday_5m_warmup_gap_symbols
+            or replay.get("diagnostics", {}).get("symbols_skipped", {})
             or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"]
             or index_intraday_coverage.get("missing_candles", 0) > 0
             or vix_intraday_coverage.get("missing_candles", 0) > 0
@@ -1491,7 +1484,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             baseline_win_rate = baseline_threshold.get("win_rate_pct")
             comparable = [
                 (threshold, row) for threshold, row in threshold_runs.items()
-                if threshold != str(BASELINE_SCORE_THRESHOLD) and int(row.get("closed_trades") or 0) >= MINIMUM_SENSITIVITY_COMPARISON_TRADES
+                if int(row.get("closed_trades") or 0) >= MINIMUM_SENSITIVITY_COMPARISON_TRADES
                 and row.get("average_net_r") is not None
                 and row.get("win_rate_pct") is not None
                 and baseline_avg_r is not None and baseline_win_rate is not None
@@ -1589,51 +1582,65 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     continue
                 scanner_events.append({"event_type": journal_row["event_type"],
                                        "created_at": journal_row["created_at"], **payload})
+            candidates_by_symbol = {}
+            for event in scanner_events:
+                if event.get("event_type") in {
+                    "STRATEGY_SCAN_CYCLE", "MISSED_TRADE_PROTECTION_CYCLE"
+                }:
+                    outcomes = event.get("outcomes") or event.get("scanner_outcomes") or []
+                    for outcome in outcomes:
+                        if not isinstance(outcome, dict):
+                            continue
+                        symbol_key = str(outcome.get("symbol") or "").upper()
+                        candidates_by_symbol.setdefault(symbol_key, []).append({
+                            **outcome,
+                            "scan_started_at": event.get("scan_started_at"),
+                            "scan_completed_at": event.get("scan_completed_at"),
+                            "created_at": event.get("created_at"),
+                            "event_type": event.get("event_type"),
+                        })
+                else:
+                    symbol_key = str(event.get("symbol") or "").upper()
+                    candidates_by_symbol.setdefault(symbol_key, []).append(event)
             reconciliation = []
             for trade in trades_for_reconciliation:
                 _check_research_window()
                 symbol = str(trade.get("symbol") or "").upper()
                 side = str(trade.get("side") or "").upper()
                 signal_ts = int(trade.get("signal_timestamp") or 0)
-                candidates = []
-                for event in scanner_events:
-                    if event.get("event_type") in {
-                        "STRATEGY_SCAN_CYCLE", "MISSED_TRADE_PROTECTION_CYCLE"
-                    }:
-                        # The two persisted cycle formats use different outcome
-                        # keys. Read both rather than treating recorded cycles as
-                        # absent scanner evidence.
-                        outcomes = (
-                            event.get("outcomes")
-                            or event.get("scanner_outcomes")
-                            or []
-                        )
-                        for outcome in outcomes:
-                            if str(outcome.get("symbol") or "").upper() == symbol:
-                                candidates.append({
-                                    **outcome,
-                                    "scan_started_at": event.get("scan_started_at"),
-                                    "scan_completed_at": event.get("scan_completed_at"),
-                                    "event_type": event.get("event_type"),
-                                })
-                    elif str(event.get("symbol") or "").upper() == symbol:
-                        candidates.append({**event, "event_type": event.get("event_type")})
-                def observed_timestamps(row):
-                    values = []
-                    for key in ("trigger_bar_timestamp", "scan_observed_bar_timestamp"):
-                        try:
-                            value = int(row.get(key) or 0)
-                        except (TypeError, ValueError, OverflowError):
-                            value = 0
-                        if value > 0 and value not in values:
-                            values.append(value)
-                    return values
+                candidates = candidates_by_symbol.get(symbol, [])
+                def observed_stamp(row, key):
+                    try:
+                        return normalize_epoch_seconds(row.get(key))
+                    except (TypeError, ValueError, OverflowError):
+                        return None
+
+                def contemporaneous(row):
+                    stamps = [observed_stamp(row, key) for key in
+                              ("trigger_bar_timestamp", "scan_observed_bar_timestamp")]
+                    if any(stamp is not None for stamp in stamps):
+                        return any(stamp is not None and
+                                   abs(stamp - signal_ts) <= FIFTEEN_MINUTE_INTERVAL_SECONDS
+                                   for stamp in stamps)
+                    raw_time = row.get("scan_started_at") or row.get("scan_completed_at") or row.get("created_at")
+                    try:
+                        scan_time = datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
+                        if scan_time.tzinfo is None:
+                            scan_time = scan_time.replace(tzinfo=timezone.utc)
+                        return abs(scan_time.timestamp() - (signal_ts + FIVE_MINUTE_INTERVAL_SECONDS)) <= FIVE_MINUTE_INTERVAL_SECONDS * 2
+                    except (TypeError, ValueError, OverflowError):
+                        return False
+
+                candidates = [row for row in candidates if contemporaneous(row)]
                 exact = [row for row in candidates
-                         if signal_ts in observed_timestamps(row)
+                         if observed_stamp(row, "trigger_bar_timestamp") == signal_ts
                          and str(row.get("side") or "").upper() == side]
                 nearby = [row for row in candidates
                           if str(row.get("side") or "").upper() == side
-                          and any(abs(stamp - signal_ts) <= FIFTEEN_MINUTE_INTERVAL_SECONDS for stamp in observed_timestamps(row))]
+                          and any(stamp is not None and abs(stamp - signal_ts) <= FIFTEEN_MINUTE_INTERVAL_SECONDS
+                                  for stamp in (observed_stamp(row, "trigger_bar_timestamp"),
+                                                observed_stamp(row, "scan_observed_bar_timestamp")))
+                          and observed_stamp(row, "trigger_bar_timestamp") != signal_ts]
                 if exact:
                     evidence = exact[-1]
                     status = "EXACT_TRIGGER_RECORDED"
@@ -1641,7 +1648,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 elif nearby:
                     evidence = min(
                         nearby,
-                        key=lambda row: min(abs(stamp - signal_ts) for stamp in observed_timestamps(row)),
+                        key=lambda row: min(abs(stamp - signal_ts) for stamp in (
+                            observed_stamp(row, "trigger_bar_timestamp"),
+                            observed_stamp(row, "scan_observed_bar_timestamp")
+                        ) if stamp is not None),
                     )
                     status = "NEARBY_SCAN_NO_EXACT_TRIGGER"
                     reason = evidence.get("reason") or evidence.get("status") or "DIFFERENT_TRIGGER_TIMESTAMP"
@@ -1932,6 +1942,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 from services.walk_forward import chronological_validation
                 wf_rows = [{
                     "timestamp": x.get("exit_timestamp"),
+                    "entry_timestamp": x.get("entry_timestamp"),
                     "r_multiple": str(x.get("realised_r")),
                 } for x in trades]
                 result["walk_forward"] = chronological_validation(

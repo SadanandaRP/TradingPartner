@@ -63,10 +63,17 @@ def validate_outcomes(r_multiples, *, bootstrap_samples=OUTCOME_BOOTSTRAP_SAMPLE
     gross_win = sum(wins, Decimal(0))
     gross_loss = -sum(losses, Decimal(0))
     ordered = sorted(values)
-    var_index = max(0, int(len(ordered) * OUTCOME_VAR_TAIL_FRACTION) - 1)
+    # Empirical nearest-rank lower quantile. Weight the boundary observation
+    # fractionally for expected shortfall so ties do not enlarge the tail.
+    tail_mass = Decimal(len(ordered)) * OUTCOME_VAR_TAIL_FRACTION
+    whole = int(tail_mass)
+    fraction = tail_mass - Decimal(whole)
+    var_index = max(0, whole if fraction else whole - 1)
     var = ordered[var_index]
-    tail = [x for x in ordered if x <= var]
-    es = sum(tail, Decimal(0)) / len(tail) if tail else var
+    tail_sum = sum(ordered[:whole], Decimal(0))
+    if fraction:
+        tail_sum += fraction * ordered[whole]
+    es = tail_sum / tail_mass
 
     rng = random.Random(seed)
     means = []

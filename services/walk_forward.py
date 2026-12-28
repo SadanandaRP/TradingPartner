@@ -36,9 +36,16 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
     if not MINIMUM_HOLDOUT_FRACTION<=fraction<=MAXIMUM_HOLDOUT_FRACTION:
         raise ValueError(f"holdout_fraction must be between {MINIMUM_HOLDOUT_FRACTION} and {MAXIMUM_HOLDOUT_FRACTION}")
     normalized=[]
+    entry_coverage=0
     for row in trades:
         if "timestamp" not in row:raise ValueError("Every trade requires a valid timestamp")
-        normalized.append((_epoch(row),row))
+        exit_time=_epoch(row)
+        if row.get("entry_timestamp") is not None:
+            entry_time=_epoch({"timestamp":row["entry_timestamp"]})
+            if entry_time>exit_time:
+                raise ValueError("Trade entry timestamp must not follow its exit")
+            entry_coverage+=1
+        normalized.append((exit_time,row))
     normalized.sort(key=lambda item:item[0])
     rows=[row for _,row in normalized]
 
@@ -100,6 +107,20 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
         remaining_groups=remaining_groups[selected_ids:]
         remaining_trades-=selected_trades
 
+    def purge_overlapping(groups, boundary):
+        kept, purged = [], 0
+        for stamp, group in groups:
+            overlaps = boundary is not None and any(
+                row.get("entry_timestamp") is not None
+                and _epoch({"timestamp":row["entry_timestamp"]}) <= boundary
+                for row in group
+            )
+            if overlaps:
+                purged += len(group)
+            else:
+                kept.append((stamp, group))
+        return kept, purged
+
     results=[]
     for i,groups in enumerate(fold_groups):
         # Embargo whole prior timestamp groups, never a subset of trades that
@@ -110,6 +131,8 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
             skipped=groups.pop(0)
             skipped_groups.append(skipped)
             skipped_trades+=len(skipped[1])
+        prior_boundary = fold_groups[i-1][-1][0] if i else None
+        groups, purged_trades = purge_overlapping(groups, prior_boundary)
         sample=[row for _,group in groups for row in group]
         if len(sample)<WALK_FORWARD_MINIMUM_TRADES_PER_FOLD:
             return {"status":"INSUFFICIENT_FOLD_SAMPLE","trades":len(rows),
@@ -120,8 +143,14 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
         results.append({"fold":i+1,"validation_start":_date(sample[0]),
           "validation_end":_date(sample[-1]),"embargo_trades_requested":embargo_trades,
           "embargo_trades_applied":skipped_trades,
-          "embargo_timestamp_groups":len(skipped_groups),"validation_trades":len(sample),
+          "embargo_timestamp_groups":len(skipped_groups),
+          "overlap_purged_trades":purged_trades,"validation_trades":len(sample),
           "metrics":metrics})
+    holdout_groups, holdout_purged = purge_overlapping(holdout_groups, development_groups[-1][0])
+    holdout=[row for _,group in holdout_groups for row in group]
+    if len(holdout)<WALK_FORWARD_MINIMUM_HOLDOUT_TRADES:
+        return {"status":"INSUFFICIENT_PURGED_HOLDOUT_SAMPLE","trades":len(rows),
+                "holdout_trades":len(holdout),"holdout_overlap_purged_trades":holdout_purged}
     locked=validate_outcomes([x["r_multiple"] for x in holdout],bootstrap_samples=WALK_FORWARD_HOLDOUT_BOOTSTRAP_SAMPLES)
     return {"status":"CHRONOLOGICAL_RESEARCH_ONLY","total_trades":len(rows),
       "development_trades":len(development),"locked_holdout_trades":len(holdout),
@@ -129,5 +158,8 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
       "development_timestamp_groups":len(development_groups),
       "holdout_timestamp_groups":len(holdout_groups),
       "same_timestamp_groups_kept_intact":True,
+      "holdout_overlap_purged_trades":holdout_purged,
+      "overlap_purge_status":"COMPLETE" if entry_coverage==len(rows) else "INCOMPLETE_ENTRY_TIMESTAMPS",
+      "entry_timestamp_coverage":entry_coverage,
       "folds":results,"locked_holdout":locked,
-      "warning":"Fixed-strategy chronological timestamp-group slices only; no per-fold parameter re-optimisation is performed. Trades sharing an exit timestamp remain together, but overlapping holding windows are not purged. This does not prove stationarity or satisfy independent release evidence."}
+      "warning":"Fixed-strategy chronological timestamp-group slices only; no per-fold parameter re-optimisation is performed. Trades sharing an exit timestamp remain together. Groups with known entry times overlapping the preceding fold are purged; missing entry times prevent a complete overlap check. This does not prove stationarity or satisfy independent release evidence."}

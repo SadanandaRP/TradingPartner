@@ -7,7 +7,8 @@ scanner state, or the persisted live regime guard.
 from decimal import Decimal
 
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
-from services.exchange_calendar import load_nse_holidays, nse_session_schedule
+from services.exchange_calendar import load_nse_holidays, nse_session_schedule, previous_nse_session
+from services.historical_candle_continuity import is_next_historical_bar
 from services.market_context import market_regime
 from services.strategy_engine import aggregate_15m
 from services.historical_replay_policy import (
@@ -38,7 +39,8 @@ def _assert_unique_timestamps(rows, label):
 
 
 def build_historical_regime_timeline(
-    candles_by_symbol, daily_by_symbol, index_5m, vix_5m
+    candles_by_symbol, daily_by_symbol, index_5m, vix_5m, *,
+    holidays=None, special_sessions=None,
 ):
     """Build regime and two-distinct-15m-bar confirmation at each 5m close.
 
@@ -68,20 +70,30 @@ def build_historical_regime_timeline(
         symbol: sorted(rows, key=lambda row: normalize_epoch_seconds(row["timestamp"]))
         for symbol, rows in (daily_by_symbol or {}).items()
     }
-    calendar = load_nse_holidays()
-    holidays = calendar.get("holidays") or set()
-    special_sessions = calendar.get("special_sessions") or {}
+    if holidays is None or special_sessions is None:
+        calendar = load_nse_holidays()
+        if holidays is None:
+            holidays = calendar.get("holidays") or set()
+        if special_sessions is None:
+            special_sessions = calendar.get("special_sessions") or {}
+    daily_closes = {
+        symbol: {epoch_ist_date(row["timestamp"]): row for row in rows}
+        for symbol, rows in daily_rows.items()
+    }
+    previous_session_cache = {}
     previous_close_cache = {}
 
     def prior_close(symbol, session_date):
         key = (symbol, session_date)
         if key not in previous_close_cache:
-            eligible = [
-                row for row in daily_rows.get(symbol, [])
-                if epoch_ist_date(row["timestamp"]) < session_date
-            ]
+            if session_date not in previous_session_cache:
+                previous_session_cache[session_date] = previous_nse_session(
+                    session_date, holidays, special_sessions
+                )
+            prior_day = previous_session_cache[session_date]
+            row = daily_closes.get(symbol, {}).get(prior_day)
             try:
-                value = Decimal(str(eligible[-1]["close"])) if eligible else None
+                value = Decimal(str(row["close"])) if row else None
                 previous_close_cache[key] = value if value is not None and value.is_finite() and value > 0 else None
             except (TypeError, ValueError, ArithmeticError, KeyError):
                 previous_close_cache[key] = None
@@ -105,6 +117,8 @@ def build_historical_regime_timeline(
         "blocked_reasons": {},
         "breadth_observations_min": None,
         "breadth_observations_max": 0,
+        "breadth_below_minimum_timestamps": 0,
+        "breadth_expected_symbols": len(symbol_rows_by_timestamp),
         "breadth_basis": "COMPLETED_5M_CLOSE_VS_PRIOR_COMPLETED_DAILY_CLOSE",
         "vix_basis": "COMPLETED_5M_CLOSE_NOT_LIVE_LTP",
         "index_15m_basis": "AGGREGATED_FROM_COMPLETED_5M_WITH_SHARED_AGGREGATOR",
@@ -117,6 +131,8 @@ def build_historical_regime_timeline(
     confirmations = 0
     last_confirmation_bar = None
     active_session = None
+    previous_index_timestamp = None
+    segment_start = None
 
     for index_bar in index_rows:
         timestamp = normalize_epoch_seconds(index_bar["timestamp"])
@@ -127,6 +143,15 @@ def build_historical_regime_timeline(
             confirmations = 0
             last_confirmation_bar = None
 
+        if (previous_index_timestamp is None or not is_next_historical_bar(
+                previous_index_timestamp, timestamp, holidays, special_sessions)):
+            index_5m_prefix = []
+            index_15m_prefix = []
+            candidate_regime = None
+            confirmations = 0
+            last_confirmation_bar = None
+            segment_start = timestamp
+        previous_index_timestamp = timestamp
         index_5m_prefix.append(index_bar)
         while index_15m_cursor < len(index_15m_all):
             completed = index_15m_all[index_15m_cursor]
@@ -134,7 +159,8 @@ def build_historical_regime_timeline(
             # after its third 5m candle has closed.
             if normalize_epoch_seconds(completed["timestamp"]) + FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS > timestamp:
                 break
-            index_15m_prefix.append(completed)
+            if normalize_epoch_seconds(completed["timestamp"]) >= segment_start:
+                index_15m_prefix.append(completed)
             index_15m_cursor += 1
 
         breadth_up = 0
@@ -159,6 +185,8 @@ def build_historical_regime_timeline(
             elif close < previous:
                 breadth_down += 1
 
+        if breadth_observations < MINIMUM_BREADTH_OBSERVATIONS:
+            diagnostics["breadth_below_minimum_timestamps"] += 1
         vix_bar = vix_by_timestamp.get(timestamp)
         raw = None
         schedule = nse_session_schedule(session_date, holidays, special_sessions)
@@ -208,24 +236,29 @@ def build_historical_regime_timeline(
                     else "HISTORICAL_MARKET_CONTEXT_CALCULATION_UNAVAILABLE"
                 )],
             }
-        elif current_15m_timestamp is not None and current_15m_timestamp != last_confirmation_bar:
-            raw_regime = raw.get("regime")
-            if raw_regime in _ALLOWED_ENTRY_REGIMES and raw.get("entries_allowed") is True:
-                if (
-                    last_confirmation_bar is not None
-                    and current_15m_timestamp - last_confirmation_bar == FIFTEEN_MINUTE_INTERVAL_SECONDS
-                    and candidate_regime == raw_regime
-                ):
+
+        raw_regime = raw.get("regime")
+        eligible = raw_regime in _ALLOWED_ENTRY_REGIMES and raw.get("entries_allowed") is True
+        if not eligible:
+            candidate_regime = None
+            confirmations = 0
+            last_confirmation_bar = current_15m_timestamp
+        elif current_15m_timestamp is not None:
+            if current_15m_timestamp != last_confirmation_bar:
+                if (last_confirmation_bar is not None
+                        and current_15m_timestamp - last_confirmation_bar == FIFTEEN_MINUTE_INTERVAL_SECONDS
+                        and candidate_regime == raw_regime):
                     confirmations += 1
                 else:
                     candidate_regime = raw_regime
                     confirmations = 1
-            else:
+                last_confirmation_bar = current_15m_timestamp
+            elif candidate_regime != raw_regime:
+                # A change within the same completed 15m bucket cannot count
+                # as another confirmation or revive an earlier streak.
                 candidate_regime = None
                 confirmations = 0
-            last_confirmation_bar = current_15m_timestamp
 
-        raw_regime = raw.get("regime")
         confirmation_candidate_matches = candidate_regime == raw_regime
         confirmed = (
             raw_regime in _ALLOWED_ENTRY_REGIMES

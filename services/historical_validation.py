@@ -6,6 +6,7 @@ execution simulator after a signal has been timestamped.
 """
 import os
 from collections import defaultdict
+from bisect import bisect_left
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -15,6 +16,7 @@ from services.strategy_engine import (
     aggregate_15m, confirmed_intraday_structure, dec,
 )
 from services.historical_strategy_engine import evaluate_setup, historical_relative_strength_score
+from services.historical_candle_continuity import is_next_historical_bar
 from services.market_context import (
     time_of_day_relative_volume_diagnostic,
     liquidity_score_from_average_turnover, adr_score_from_average_range_pct,
@@ -418,10 +420,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     market_context_diagnostics = None
     if market_context_timeline is None:
         market_context_timeline, market_context_diagnostics = build_historical_regime_timeline(
-            candles_by_symbol, daily_by_symbol, index_5m or [], vix_5m or []
+            candles_by_symbol, daily_by_symbol, index_5m or [], vix_5m or [],
+            holidays=holidays, special_sessions=special_sessions,
         )
     signals = []
-    evaluation_dates = set(evaluation_session_dates or [])
+    evaluation_dates = (None if evaluation_session_dates is None
+                        else set(evaluation_session_dates))
     diagnostics = {"symbols_requested": len(candles_by_symbol), "symbols_valid": 0,
                    "bars_seen": 0, "bars_evaluated": 0,
                    "evaluation_bars_seen": 0, "evaluation_setup_evaluations": 0,
@@ -434,6 +438,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "rvol_unavailable_reasons": {},
                    "per_symbol_evaluation": {}, "setup_stage_totals": {},
                    "directional_setup_funnel": _empty_directional_setup_funnel(),
+                   "historical_continuity_resets": 0,
                    "symbol_errors": {},
                    "adx_gate_counts": {"passes": 0, "failures": 0},
                    "signals": 0, "symbols_skipped": {},
@@ -547,6 +552,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     target["prefilter_rejections"][reason] = target["prefilter_rejections"].get(reason, 0) + count
                 for reason, count in values.get("rvol_unavailable_reasons", {}).items():
                     target["rvol_unavailable_reasons"][reason] = target["rvol_unavailable_reasons"].get(reason, 0) + count
+            diagnostics["historical_continuity_resets"] += diag.get("historical_continuity_resets", 0)
             diagnostics["bars_evaluated"] += diag["bars_evaluated"]
             diagnostics["symbols_skipped"].update(diag["symbols_skipped"])
             diagnostics["symbol_errors"].update(diag.get("symbol_errors") or {})
@@ -562,7 +568,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "setup_evaluations": diagnostics["evaluation_setup_evaluations"],
             "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[0]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[0]))),
             "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
-            "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
+            **{"signals_scoring_" + str(threshold): sum(
+                1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(threshold))
+            ) for threshold in SENSITIVITY_SCORE_THRESHOLDS},
             "candidate_generation_score_floor": int(minimum_score),
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
             "setup_policy": {
@@ -640,9 +648,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         # rebuilding/aggregating the entire history for every trigger bar.
         session_context = {}
         prefix = []
+        prefix_stamps = []
+        rvol_sessions_by_date = {}
         prefix15 = []
         session_rows = []
         active_session = None
+        previous_timestamp = None
         def reject_evaluation_bar(reason):
             if is_evaluation_bar:
                 diagnostics["prefilter_rejections"][reason] = (
@@ -657,10 +668,24 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 )
         for i, candle in enumerate(rows):
             trigger = candle
+            stamp = normalize_epoch_seconds(candle["timestamp"])
+            if previous_timestamp is not None and not is_next_historical_bar(
+                previous_timestamp, stamp, holidays, special_sessions
+            ):
+                # Restart indicator state after a missing bar.
+                prefix = []
+                prefix_stamps = []
+                prefix15 = []
+                session_rows = []
+                active_session = None
+                diagnostics["historical_continuity_resets"] += 1
+            previous_timestamp = stamp
             prefix.append(candle)
+            prefix_stamps.append(stamp)
             session_date = epoch_ist_date(candle["timestamp"])
             diagnostics["bars_seen"] += 1
-            is_evaluation_bar = not evaluation_dates or session_date.isoformat() in evaluation_dates
+            is_evaluation_bar = (evaluation_dates is None or
+                                 session_date.isoformat() in evaluation_dates)
             if is_evaluation_bar:
                 diagnostics["evaluation_bars_seen"] += 1
                 symbol_eval["evaluation_bars_seen"] += 1
@@ -677,7 +702,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # generate candidate signals or inflate evaluation diagnostics.
             if not is_evaluation_bar:
                 continue
-            if i < INDICATOR_WARMUP_5M_BARS:
+            if len(prefix) <= INDICATOR_WARMUP_5M_BARS:
                 reject_evaluation_bar("INDICATOR_WARMUP")
                 continue
             if len(session_rows) < SESSION_WARMUP_5M_BARS:
@@ -744,6 +769,11 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     reject_evaluation_bar("DAILY_CONTEXT_UNAVAILABLE")
                     continue
                 index_asof = _daily_before(index_daily, session_date)
+                if not _daily_context(index_asof, session_date, holidays=holidays,
+                                      special_sessions=special_sessions):
+                    session_context[session_date] = False
+                    reject_evaluation_bar("INDEX_DAILY_CONTEXT_UNAVAILABLE")
+                    continue
                 regime_proxy = _classify_daily_regime(index_asof)
                 rs20 = historical_relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_LONG_LOOKBACK)
                 rs5 = historical_relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_SHORT_LOOKBACK)
@@ -775,11 +805,16 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # Price, turnover, ADR and opening gap remain point-in-time context.
             # The live scanner does not apply these four historical-only hard gates;
             # candidate ranking is reconstructed separately.
-            rvol_reference_sessions = _expected_regular_rvol_sessions(
-                session_date, holidays, special_sessions, count=TIME_OF_DAY_RVOL_SESSIONS
-            )
+            if session_date not in rvol_sessions_by_date:
+                rvol_sessions_by_date[session_date] = _expected_regular_rvol_sessions(
+                    session_date, holidays, special_sessions, count=TIME_OF_DAY_RVOL_SESSIONS
+                )
+            rvol_reference_sessions = rvol_sessions_by_date[session_date]
+            first_reference = datetime.fromisoformat(rvol_reference_sessions[0]).replace(tzinfo=IST)
+            rvol_start = bisect_left(prefix_stamps, int(first_reference.timestamp()))
+            rvol_prefix = prefix[rvol_start:]
             rvol_result = time_of_day_relative_volume_diagnostic(
-                prefix, lookback=TIME_OF_DAY_RVOL_SESSIONS, expected_sessions=rvol_reference_sessions,
+                rvol_prefix, lookback=TIME_OF_DAY_RVOL_SESSIONS, expected_sessions=rvol_reference_sessions,
                 special_sessions=special_sessions, holidays=holidays
             )
             tod_rvol = rvol_result.get("value")
@@ -882,7 +917,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 time_of_day_rvol=tod_rvol,
                 spread_pct=spread,
                 stock_daily=prior_daily, index_daily=index_asof,
-                rvol_candles=prefix, expected_rvol_sessions=rvol_reference_sessions,
+                rvol_candles=rvol_prefix, expected_rvol_sessions=rvol_reference_sessions,
                 holidays=holidays, special_sessions=special_sessions,
             )
             independent_decision_validation["minimum_score_checked"] = decision_validation_score
@@ -1005,7 +1040,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "setup_evaluations": diagnostics["evaluation_setup_evaluations"],
         "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[0]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[0]))),
         "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
-        "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[2]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[2]))),
+        **{"signals_scoring_" + str(threshold): sum(
+            1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(threshold))
+        ) for threshold in SENSITIVITY_SCORE_THRESHOLDS},
         "candidate_generation_score_floor": int(minimum_score),
         "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
         "setup_policy": {

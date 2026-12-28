@@ -35,6 +35,7 @@ from services.historical_replay_policy import (
     MINIMUM_RISK_ADJUSTED_DAILY_OBSERVATIONS,
 )
 from services.trading_costs import calculate_equity_intraday_charges
+from services.historical_candle_continuity import is_next_historical_bar
 from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_metrics
 
 IST=ZoneInfo("Asia/Kolkata")
@@ -64,6 +65,40 @@ def _round_historical_entry_price(price, tick_size, side):
     rounding = ROUND_CEILING if side == "LONG" else ROUND_FLOOR
     return (value / tick).to_integral_value(rounding=rounding) * tick
 
+def _historical_mark_net_pnl(position, mark, fixed, slippage):
+    """Value a position using an observable reference and the modeled exit fill."""
+    entry = dec(position["entry"])
+    mark = dec(mark)
+    quantity = Decimal(position["qty"])
+    side = position["side"]
+    raw_fill = mark - slippage if side == "LONG" else mark + slippage
+    fill = _round_historical_protective_stop(raw_fill, position["tick_size"], side)
+    if fill <= 0:
+        raise ValueError("historical marked exit fill must remain positive")
+    gross = (mark - entry) * quantity * (1 if side == "LONG" else -1)
+    charges, _ = _round_trip_cost(entry, fill, int(quantity), side, fixed, Decimal(0))
+    return gross - charges - abs(mark - fill) * quantity
+
+
+def _historical_max_drawdown_event(equity_curve, starting_equity):
+    """Keep the peak timestamp paired with the largest currency drawdown."""
+    running_peak = dec(starting_equity)
+    running_peak_timestamp = None
+    amount = Decimal(0)
+    peak = trough = running_peak
+    peak_timestamp = trough_timestamp = None
+    for row in equity_curve:
+        value = dec(row["equity"])
+        timestamp = row.get("bar_end_timestamp", row.get("timestamp"))
+        if value > running_peak:
+            running_peak, running_peak_timestamp = value, timestamp
+        drawdown = running_peak - value
+        if drawdown > amount:
+            amount, peak, trough = drawdown, running_peak, value
+            peak_timestamp, trough_timestamp = running_peak_timestamp, timestamp
+    return amount, peak, trough, peak_timestamp, trough_timestamp
+
+
 def _historical_stop_risk(entry, stop, qty, side, tick_size, fixed, slippage):
     """Cost the adverse stop fill, including outward tick rounding."""
     raw_fill = dec(stop) - dec(slippage) if side == "LONG" else dec(stop) + dec(slippage)
@@ -81,13 +116,21 @@ def _historical_stop_risk(entry, stop, qty, side, tick_size, fixed, slippage):
     return risk, stop_fill, charges
 
 
-def _historical_atr_series(rows, period):
+def _historical_atr_series(rows, period, holidays=None, special_sessions=None):
     """Build point-in-time Wilder ATR values from completed historical OHLC bars."""
     values = {}
     true_ranges = []
     previous_close = None
     current_atr = None
+    previous_stamp = None
     for row in rows:
+        stamp = normalize_epoch_seconds(row["timestamp"])
+        if previous_stamp is not None and not is_next_historical_bar(
+            previous_stamp, stamp, holidays, special_sessions
+        ):
+            true_ranges = []
+            previous_close = current_atr = None
+        previous_stamp = stamp
         high, low, close = (dec(row[key]) for key in ("high", "low", "close"))
         prior_close = close if previous_close is None else previous_close
         true_range = max(high-low, abs(high-prior_close), abs(low-prior_close))
@@ -104,7 +147,8 @@ def _historical_atr_series(rows, period):
     return values
 
 
-def _historical_atr_series_with_context(portfolio_indexes, atr_candles_by_symbol, period):
+def _historical_atr_series_with_context(portfolio_indexes, atr_candles_by_symbol, period,
+                                        holidays=None, special_sessions=None):
     """Calculate ATR from warm-up + evaluation candles without expanding portfolio time."""
     if not isinstance(atr_candles_by_symbol, dict):
         raise ValueError("ATR_CANDLE_SOURCE_MUST_BE_A_SYMBOL_MAPPING")
@@ -156,7 +200,9 @@ def _historical_atr_series_with_context(portfolio_indexes, atr_candles_by_symbol
                 raise ValueError(f"ATR_CANDLE_SOURCE_PORTFOLIO_BAR_MISMATCH_FOR_{symbol}_{stamp}")
 
         ordered_rows = [indexed[stamp] for stamp in sorted(indexed)]
-        result[symbol] = _historical_atr_series(ordered_rows, period)
+        result[symbol] = _historical_atr_series(
+            ordered_rows, period, holidays, special_sessions
+        )
     return result
 
 
@@ -404,7 +450,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         else atr_candles_by_symbol
     )
     atr_by_symbol = _historical_atr_series_with_context(
-        indexes, atr_input_by_symbol, STRATEGY_ATR_PERIOD
+        indexes, atr_input_by_symbol, STRATEGY_ATR_PERIOD,
+        calendar_holidays, special_sessions,
     )
     rejection_counts=defaultdict(int)
 
@@ -439,8 +486,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     entered_signals=0
     max_observed_open_positions=0
     daily_losses=defaultdict(int);daily_net=defaultdict(lambda:Decimal(0))
+    closed_by_session = defaultdict(lambda: defaultdict(list))
     daily_start_equity={};traded_symbols=defaultdict(set);equity_curve=[]
-    last_close_by_symbol = {}
+    last_observed_mark_by_symbol = {}
     weekly_start_equity = {}
     weekly_halted = set()
     weekly_warning_weeks = set()
@@ -459,7 +507,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
 
     def unrealized_net_pnl(session_date=None):
         total = Decimal(0)
-        marked_positions = [(position, last_close_by_symbol.get(position["symbol"]))
+        marked_positions = [(position, last_observed_mark_by_symbol.get(position["symbol"]))
                             for position in open_trades]
         marked_positions.extend((position, position.get("mark_price"))
                                 for position in unresolved_overnight)
@@ -468,12 +516,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 continue
             if mark is None:
                 continue
-            entry_price = dec(position["entry"])
-            quantity = int(position["qty"])
-            side = position["side"]
-            gross = (mark - entry_price) * quantity * (1 if side == "LONG" else -1)
-            costs, _ = _round_trip_cost(entry_price, mark, quantity, side, fixed, slippage)
-            total += gross - costs
+            total += _historical_mark_net_pnl(position, mark, fixed, slippage)
         return total
 
 
@@ -518,16 +561,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         # suppress otherwise eligible signals in later sessions. Exit timestamps
         # are bar-end UTC epochs; convert them to IST before comparing session dates.
         session_date = bar_end.date()
-        exits_by_bar = defaultdict(list)
-        for closed_trade in closed:
-            exit_timestamp = closed_trade.get("exit_timestamp")
-            if exit_timestamp is None:
-                continue
-            exit_session = datetime.fromtimestamp(
-                int(exit_timestamp), timezone.utc
-            ).astimezone(IST).date()
-            if exit_session == session_date:
-                exits_by_bar[exit_timestamp].append(closed_trade)
+        exits_by_bar = closed_by_session[session_date.isoformat()]
         consecutive_losses = 0
         for exit_bar in sorted(exits_by_bar, key=lambda value: -1 if value is None else int(value), reverse=True):
             bar_trades = exits_by_bar[exit_bar]
@@ -563,7 +597,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         # the last verified mark from the position's own session.
         for p in list(open_trades):
             if p["session_date"] < day:
-                prior_session_mark = last_close_by_symbol.get(p["symbol"])
+                prior_session_mark = last_observed_mark_by_symbol.get(p["symbol"])
                 unresolved_overnight.append({
                     **p,
                     "mark_price": prior_session_mark,
@@ -571,18 +605,37 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "mark_basis": "LAST_OBSERVED_CLOSE_BEFORE_NEXT_SESSION",
                 })
                 open_trades.remove(p)
+        # A missing bar makes the stop path unknowable. Keep the last
+        # observed mark and block further entries instead of resuming the
+        # position across an unobserved price path.
+        for p in list(open_trades):
+            previous_bar = p.get("last_processed_bar_timestamp")
+            if (ts not in indexes[p["symbol"]] or
+                    (previous_bar is not None and not is_next_historical_bar(
+                        previous_bar, ts, calendar_holidays, special_sessions))):
+                unresolved_overnight.append({
+                    **p, "mark_price": last_observed_mark_by_symbol.get(p["symbol"]),
+                    "reason": "MISSING_VERIFIED_POSITION_BAR",
+                    "mark_basis": "LAST_OBSERVED_CLOSE_BEFORE_DATA_GAP",
+                })
+                open_trades.remove(p)
         # Start-of-day equity is the whole marked account, including carried
         # positions. Daily P&L below remains scoped to positions opened today,
         # matching the live broker's day-start equity calculation.
         daily_start_equity.setdefault(day, equity + unrealized_net_pnl())
+        # The opening print is observable before this bar's high, low or close.
+        # Establish the weekly baseline before applying the opening gap.
+        update_risk_governance(ts, bar_end)
+        for symbol, indexed in indexes.items():
+            opening_candle = indexed.get(ts)
+            if opening_candle is not None:
+                last_observed_mark_by_symbol[symbol] = dec(opening_candle["open"])
         governance = update_risk_governance(ts, bar_end)
         # When simultaneous signals compete for limited slots, use the live
         # scanner's final candidate ranking: 60/40 liquidity/ADR, then RVOL,
         # then symbol. The same ordering is applied again before each entry.
-        # Freeze account-level governance at the last completed bar close.
-        # New entries at this bar's open must not be marked using the prior
-        # close, and this bar's later OHLC must not influence entry authority.
-        account_equity = governance["account_marked_equity"]
+        # Opening marks are available now. Later OHLC values cannot affect
+        # entry authority, and positions exiting during this bar retain slots.
         for signal in sorted(
             by_time.get(ts, []),
             key=lambda row: (
@@ -591,12 +644,23 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 str(row.get("symbol", "")),
             ),
         ):
+            # Revalue after each simultaneous entry, including its modeled
+            # round-trip costs, before considering the next candidate.
+            governance = update_risk_governance(ts, bar_end)
+            account_equity = governance["account_marked_equity"]
+            if any(ts not in indexes[p["symbol"]] for p in open_trades):
+                reject(signal, "OPEN_POSITION_CURRENT_BAR_UNAVAILABLE", execution_timestamp=ts)
+                continue
             if account_equity <= 0:
                 reject(signal,"PAPER_ACCOUNT_EQUITY_DEPLETED",
                        account_equity=str(account_equity))
                 continue
             if unresolved_overnight:
-                reject(signal,"UNRESOLVED_PRIOR_SESSION_POSITION")
+                reason = ("UNRESOLVED_POSITION_MARKET_DATA_GAP"
+                          if any(p.get("reason") == "MISSING_VERIFIED_POSITION_BAR"
+                                 for p in unresolved_overnight)
+                          else "UNRESOLVED_PRIOR_SESSION_POSITION")
+                reject(signal,reason)
                 continue
             if governance["peak_drawdown_active"]:
                 reject(signal,"PAPER_PEAK_DRAWDOWN_LIMIT_REACHED",
@@ -907,6 +971,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         for p in list(open_trades):
             c=indexes[p["symbol"]].get(ts)
             if not c:continue
+            p["last_processed_bar_timestamp"] = ts
             hi,lo=dec(c["high"]),dec(c["low"])
             entry_for_excursion=dec(p["entry"]);risk_for_excursion=dec(p["one_r"])
             stop=dec(p["stop"])
@@ -935,6 +1000,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "costs":str(costs),"execution_slippage_cost":str(execution_slippage_cost),
                     "exit_execution_slippage_cost":str(execution_slippage_cost),
                     "charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
+                closed_by_session[day][int(bar_end.timestamp())].append(closed[-1])
                 open_trades.remove(p)
                 continue
 
@@ -1075,6 +1141,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "exit_execution_slippage_cost":str(execution_slippage_cost),
                     "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                     "exit_reason":"EOD_SQUARE_OFF"})
+                closed_by_session[day][int(bar_end.timestamp())].append(closed[-1])
                 open_trades.remove(p)
             if p in open_trades:
                 buckets=p.setdefault("time_in_r_buckets",{})
@@ -1084,7 +1151,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         for symbol, indexed in indexes.items():
             candle_at_time = indexed.get(ts)
             if candle_at_time is not None:
-                last_close_by_symbol[symbol] = dec(candle_at_time["close"])
+                last_observed_mark_by_symbol[symbol] = dec(candle_at_time["close"])
         open_unrealized = unrealized_net_pnl()
         marked_equity = equity + open_unrealized
         # Recompute risk state at the completed bar close for accurate weekly
@@ -1120,7 +1187,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     for position in list(open_trades):
         unresolved_overnight.append({
             **position,
-            "mark_price": last_close_by_symbol.get(position["symbol"]),
+            "mark_price": last_observed_mark_by_symbol.get(position["symbol"]),
             "reason": "NO_VERIFIED_EOD_EXIT_CANDLE_AT_END_OF_REPLAY",
             "mark_basis": "LAST_OBSERVED_CLOSE_IN_REPLAY",
         })
@@ -1237,13 +1304,17 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         if mark_value is not None:
             mark_price=dec(mark_value)
             mark_gross=(mark_price-entry_price)*quantity*(1 if side=="LONG" else -1)
-            mark_costs,mark_charge_breakdown=_round_trip_cost(
-                entry_price,mark_price,quantity,side,fixed,slippage
-            )
+            mark_net=_historical_mark_net_pnl(position,mark_price,fixed,slippage)
             row["mark_to_market_gross_pnl"]=str(mark_gross)
-            row["mark_to_market_estimated_exit_costs"]=str(mark_costs)
-            row["mark_to_market_net_pnl"]=str(mark_gross-mark_costs)
-            row["mark_to_market_charge_breakdown"]=mark_charge_breakdown
+            row["mark_to_market_estimated_exit_costs"]=str(mark_gross-mark_net)
+            row["mark_to_market_net_pnl"]=str(mark_net)
+            row["mark_to_market_charge_breakdown"]=_round_trip_cost(
+                entry_price,
+                _round_historical_protective_stop(
+                    mark_price-slippage if side=="LONG" else mark_price+slippage,
+                    position["tick_size"],side),
+                quantity,side,fixed,Decimal(0)
+            )[1]
             row["mark_status"]="MARKED_TO_LAST_OBSERVED_CLOSE"
         else:
             row["mark_to_market_gross_pnl"]=None
@@ -1362,23 +1433,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     )
 
     # Mark-to-market drawdown in currency is needed for recovery factor.
-    peak_equity_for_drawdown=dec(starting_equity)
-    max_drawdown_amount=Decimal(0)
-    max_drawdown_peak_equity=dec(starting_equity)
-    max_drawdown_trough_equity=dec(starting_equity)
-    max_drawdown_peak_timestamp=None
-    max_drawdown_trough_timestamp=None
-    for row in equity_curve:
-        marked_value=dec(row["equity"])
-        if marked_value > peak_equity_for_drawdown:
-            peak_equity_for_drawdown=marked_value
-            max_drawdown_peak_timestamp=row.get("bar_end_timestamp",row.get("timestamp"))
-        drawdown_amount=peak_equity_for_drawdown-marked_value
-        if drawdown_amount > max_drawdown_amount:
-            max_drawdown_amount=drawdown_amount
-            max_drawdown_peak_equity=peak_equity_for_drawdown
-            max_drawdown_trough_equity=marked_value
-            max_drawdown_trough_timestamp=row.get("bar_end_timestamp",row.get("timestamp"))
+    (max_drawdown_amount, max_drawdown_peak_equity, max_drawdown_trough_equity,
+     max_drawdown_peak_timestamp, max_drawdown_trough_timestamp) = _historical_max_drawdown_event(
+        equity_curve, starting_equity
+    )
     realised_net_profit=equity-dec(starting_equity)
     mark_to_market_net_profit=ending_marked_equity-dec(starting_equity)
     return_on_starting_capital_pct=(
@@ -1718,7 +1776,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "drawdown_sampling_basis":"COMPLETED_5M_BAR_CLOSE_MARKS; INTRABAR_EQUITY_DRAWDOWN_NOT_RECONSTRUCTED",
       "risk_governance":{
         "daily_loss_control":"APPLIED_FROM_REPLAY_START_WITH_ZERO_PRIOR_DAILY_LOSS_COUNT_ASSUMPTION",
-        "weekly_loss_baseline":"FIRST_OBSERVED_BAR_MARKED_EQUITY_OF_EACH_ISO_WEEK",
+        "weekly_loss_baseline":"PRIOR_OBSERVED_MARK_BEFORE_FIRST_OPEN_OF_EACH_ISO_WEEK",
         "peak_drawdown_control":"APPLIED_FROM_REPLAY_START_WITH_STARTING_EQUITY_AS_INITIAL_PEAK_ASSUMPTION",
         "weekly_loss_warning_pct":str(WEEKLY_LOSS_WARNING_PCT),
         "weekly_loss_limit_pct":str(WEEKLY_LOSS_LIMIT_PCT),
@@ -1737,7 +1795,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "enforcement_enabled":enforce_slot_limit,
         "configured_limit":max_slots if enforce_slot_limit else None,
         "max_simultaneous_open_positions_observed":max_observed_open_positions,
-        "max_open_positions_rejection_count":rejection_counts["MAX_OPEN_POSITIONS"],
+        "max_open_positions_rejection_count":rejection_counts.get("MAX_OPEN_POSITIONS", 0),
         "rejection_snapshot_fields":[
             "open_position_count",
             "max_open_positions",
@@ -1764,4 +1822,4 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "entry_slippage_accounting":"EMBEDDED_IN_ADVERSE_TICK_ALIGNED_ENTRY_FILL; NOT_ADDED_AGAIN_TO_TOTAL_ESTIMATED_COSTS",
         "exit_slippage_accounting":"ADVERSE_EXIT_FILL_ADJUSTMENT; INCLUDED_IN_TOTAL_ESTIMATED_COSTS",
         "note":"Estimated from FYERS published NSE equity intraday rates plus the explicitly configured adverse slippage assumption. Entry and exit fills are penalized; paise rounding and contract-note clearing adjustments may differ. Reconcile actual broker charges against FYERS contract notes."},
-      "warning":"Replay uses supplied timestamped signals. Weekly loss is measured as the change in marked equity from the first observed bar of each ISO week; daily loss is measured from the first observed session equity. Peak drawdown and weekly halt state are refreshed after each completed bar, including the final bar, while entry authority uses the pre-bar snapshot. Entries execute at the next 5-minute bar open with adverse slippage, before that bar's subsequent OHLC exits are evaluated. Existing positions retain their slots and risk capacity through the opening decision; exits later in the same bar cannot retroactively free capacity for another entry at that bar's open. Entry governance uses only marks from the prior completed bar. The entry candle high/low is then evaluated for initial and newly activated trailing stops. Entry-window eligibility uses the trigger candle close. 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop ambiguity is resolved conservatively using the stop fill first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit. Excursion MFE/MAE use bar extremes; time-in-R buckets count only complete 5-minute observations through bar close, while intrabar exit bars are excluded because their exact holding duration is unknowable from OHLC."}
+      "warning":"Replay uses supplied timestamped signals. Weekly loss is measured as the change in marked equity from the mark preceding the first observed opening of each ISO week; daily loss is measured from the first observed session equity. Peak drawdown and weekly halt state are refreshed after each completed bar, including the final bar, while entry authority uses the pre-bar snapshot. Entries execute at the next 5-minute bar open with adverse slippage, before that bar's subsequent OHLC exits are evaluated. Existing positions retain their slots and risk capacity through the opening decision; exits later in the same bar cannot retroactively free capacity for another entry at that bar's open. Entry governance uses the current bar's opening prices and the latest available marks for other positions; missing current bars block new entries. The entry candle high/low is then evaluated for initial and newly activated trailing stops. Entry-window eligibility uses the trigger candle close. 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop ambiguity is resolved conservatively using the stop fill first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit. Excursion MFE/MAE use bar extremes; time-in-R buckets count only complete 5-minute observations through bar close, while intrabar exit bars are excluded because their exact holding duration is unknowable from OHLC."}

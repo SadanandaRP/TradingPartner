@@ -70,12 +70,12 @@ def test_atr_trail_activates_from_lifetime_peak_after_retracement():
         _candle(t0, 100, 100.1, 99.9, 100),
         _candle(t1, 100, 100.1, 99.9, 100),
         # Reach more than 1.5R intrabar, but close below the BE trigger.
-        _candle(t2, 100, 101.0, 100.1, 100.2),
+        _candle(t2, 100.2, 101.0, 100.1, 100.2),
         # Retrace: this bar closes above the BE trigger but its own high
         # is below 1.5R. Lifetime peak must still activate ATR trailing.
-        _candle(t3, 100.2, 100.6, 100.2, 100.5),
+        _candle(t3, 100.2, 100.65, 100.2, 100.6),
         # ATR stop was published for this next bar and must be executable.
-        _candle(t4, 100.7, 100.8, 100.5, 100.6),
+        _candle(t4, 100.7, 100.8, 100.1, 100.3),
     ]
     result = simulate_trades(
         {"ABC": evaluation_candles},
@@ -158,27 +158,31 @@ def test_unresolved_prior_session_position_blocks_later_replay_entries():
 
 
 def test_trailing_stop_continues_beyond_ten_r_without_target_exit_model():
-    t0, t1, t2, t3 = (_epoch(9, 40), _epoch(9, 45),
-                      _epoch(9, 50), _epoch(9, 55))
-    result = simulate_trades(
-        {"ABC": [
+    t0, t1, t2, t3 = (_epoch(10, 35), _epoch(10, 40),
+                      _epoch(10, 45), _epoch(10, 50))
+    warmup = [_candle(t0 - 300 * i, 100, 100.1, 99.9, 100)
+              for i in range(14, 0, -1)]
+    candles = [
             _candle(t0, 100, 100.1, 99.9, 100),
             _candle(t1, 100, 100.1, 99.9, 100),
             # Price advances beyond 10R; no profit target caps the trade.
             # The bar low remains above the newly calculated trailing stop.
             _candle(t2, 106.4, 106.5, 106.4, 106.45),
             # The next bar hits the already-active uncapped trailing stop.
-            _candle(t3, 106.3, 106.4, 105.8, 106.0),
-        ]},
+            _candle(t3, 106.3, 106.4, 104.5, 105.0),
+        ]
+    result = simulate_trades(
+        {"ABC": candles},
         [{"status": "SIGNAL", "symbol": "ABC", "side": "LONG",
           "timestamp": t0, "entry": "100", "stop": "99.5"}],
         starting_equity="100000", risk_pct=".5",
+        atr_candles_by_symbol={"ABC": warmup + candles},
     )
     assert result["closed_trades"] == 1
     trade = result["trades"][0]
     assert trade["exit_reason"] == "STOP"
     assert Decimal(trade["peak_r"]) > Decimal("10")
-    assert Decimal(trade["exit"]) > Decimal("106")
+    assert Decimal(trade["exit"]) > Decimal("104")
 
 
 def test_consecutive_loss_halt_resets_at_next_nse_session():
