@@ -853,7 +853,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             breakeven_stop=p.get("breakeven_stop")
             current_atr=atr_by_symbol.get(p["symbol"],{}).get(ts)
             if (breakeven_stop is not None
-                    and net_peak >= HISTORICAL_ATR_TRAIL_ACTIVATION_R
+                    and dec(p["peak_r"]) >= HISTORICAL_ATR_TRAIL_ACTIVATION_R
                     and current_atr is not None and current_atr.is_finite()
                     and current_atr>0
                     and bar_end.time().replace(tzinfo=None)<effective_eod_cutoff):
@@ -1001,10 +1001,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         ]
         if not active:
             return None
+        # Stop-history entries are appended in update order. If multiple
+        # stages are created on the same completed bar, the later entry is
+        # the final stop that remains active from the shared next-bar boundary.
         latest=max(
-            active,
-            key=lambda item:int(item.get("effective_from_timestamp",item.get("timestamp",0))),
-        )
+            enumerate(active),
+            key=lambda indexed: (
+                int(indexed[1].get("effective_from_timestamp",indexed[1].get("timestamp",0))),
+                indexed[0],
+            ),
+        )[1]
         return latest.get("kind")
     breakeven_stop_exits=sum(
         1 for trade in closed if final_active_stop_kind(trade)=="BREAKEVEN"
