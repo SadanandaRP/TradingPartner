@@ -168,31 +168,43 @@ def test_historical_replay_reports_misaligned_candles():
     assert diagnostics["excluded_samples"][0]["reason"] == "MISALIGNED_5M_TIMESTAMP"
 
 
-def test_parameter_sensitivity_reuses_one_score_70_replay(monkeypatch):
+def test_parameter_sensitivity_replays_each_score_floor_independently(monkeypatch):
     from services import historical_validation as hv
     from services import backtest as bt
 
-    replay = {
-        "signals": [
-            {"status": "SIGNAL", "symbol": "A", "score": "70"},
-            {"status": "SIGNAL", "symbol": "B", "score": "74.99"},
-            {"status": "SIGNAL", "symbol": "C", "score": "75"},
-            {"status": "SIGNAL", "symbol": "D", "score": "85"},
-        ],
-        "diagnostics": {"bars_evaluated": 1200, "symbols_valid": 2},
-    }
+    source_signals = [
+        {"status": "SIGNAL", "symbol": "A", "score": "70"},
+        {"status": "SIGNAL", "symbol": "B", "score": "74.99"},
+        {"status": "SIGNAL", "symbol": "C", "score": "75"},
+        {"status": "SIGNAL", "symbol": "D", "score": "85"},
+    ]
     seen = []
     seen_kwargs = []
+    replay_floors = []
+
+    def fake_replay(*args, **kwargs):
+        floor = kwargs["minimum_score"]
+        replay_floors.append(floor)
+        return {
+            "signals": [row for row in source_signals if float(row["score"]) >= floor],
+            "diagnostics": {"bars_evaluated": 1200, "symbols_valid": 2},
+        }
+
     def fake_simulate(candles, signals, **kwargs):
         seen.append([row["symbol"] for row in signals])
         seen_kwargs.append(kwargs)
         return {"closed_trades": 0, "ending_equity": os.environ["PAPER_STARTING_CAPITAL"],
                 "win_rate_pct": "0", "profit_factor": "0",
                 "max_drawdown_pct": "0"}
+
+    monkeypatch.setattr(hv, "generate_point_in_time_signals", fake_replay)
     monkeypatch.setattr(bt, "simulate_trades", fake_simulate)
 
-    result = hv.parameter_sensitivity({}, {}, {}, [], replay_at_70=replay)
+    result = hv.parameter_sensitivity(
+        {}, {}, {}, [], index_5m=[{"timestamp": 1}], vix_5m=[{"timestamp": 1}]
+    )
 
+    assert replay_floors == [70, 75, 80, 82]
     assert seen == [["A", "B", "C", "D"], ["C", "D"], ["D"], ["D"]]
     from services.historical_replay_policy import historical_simulation_kwargs
     expected_kwargs = {
@@ -202,7 +214,7 @@ def test_parameter_sensitivity_reuses_one_score_70_replay(monkeypatch):
         "atr_candles_by_symbol": None,
     }
     assert seen_kwargs == [expected_kwargs] * 4
-    assert result["replay_passes"] == 1
+    assert result["replay_passes"] == 4
 
 
 
@@ -303,13 +315,9 @@ def test_parallel_symbol_replay_matches_individual_replays():
 
 
 
-def test_parallel_replay_falls_back_to_sequential_when_process_pool_cannot_start(monkeypatch):
+def test_historical_replay_processes_symbols_sequentially():
     from services import historical_validation as hv
 
-    def unavailable_pool(*args, **kwargs):
-        raise OSError("process creation unavailable")
-
-    monkeypatch.setattr(hv, "ProcessPoolExecutor", unavailable_pool)
     result = hv.generate_point_in_time_signals(
         {"TCS": _intraday(), "INFY": _intraday()},
         {"TCS": _daily(), "INFY": _daily(3)},
@@ -328,7 +336,7 @@ def test_historical_replay_accepts_full_configured_universe_and_rejects_overflow
     ticks = {symbol: ".05" for symbol in symbols}
 
     result = _replay(
-        candles, daily, ticks, [], _allow_process_pool=False
+        candles, daily, ticks, []
     )
     assert result["diagnostics"]["symbols_requested"] == len(WATCHLIST)
     assert result["entry_authorized"] is False
@@ -339,7 +347,6 @@ def test_historical_replay_accepts_full_configured_universe_and_rejects_overflow
         _replay(
             overflow, {**daily, "EXTRA_SYMBOL": []},
             {**ticks, "EXTRA_SYMBOL": ".05"}, [],
-            _allow_process_pool=False,
         )
     except ValueError as exc:
         assert f"configured universe ({len(WATCHLIST)} symbols)" in str(exc)
@@ -352,9 +359,9 @@ def test_sensitivity_forwards_market_history_when_building_replay(monkeypatch):
     from services import historical_validation as hv
     from services import backtest as bt
 
-    captured = {}
+    captured = []
     def fake_replay(*args, **kwargs):
-        captured.update(kwargs)
+        captured.append(kwargs)
         return {"signals": [], "diagnostics": {"bars_evaluated": 0, "symbols_valid": 0}}
 
     monkeypatch.setattr(hv, "generate_point_in_time_signals", fake_replay)
@@ -371,12 +378,13 @@ def test_sensitivity_forwards_market_history_when_building_replay(monkeypatch):
         {}, {}, {}, [], index_5m=index_bars, vix_5m=vix_bars,
         evaluation_session_dates=dates, holidays=holidays, special_sessions=special,
     )
-    assert captured["index_5m"] is index_bars
-    assert captured["vix_5m"] is vix_bars
-    assert captured["evaluation_session_dates"] == dates
-    assert captured["holidays"] == holidays
-    assert captured["special_sessions"] == special
-    assert captured["minimum_score"] == 70
+    assert len(captured) == 4
+    assert all(item["index_5m"] is index_bars for item in captured)
+    assert all(item["vix_5m"] is vix_bars for item in captured)
+    assert all(item["evaluation_session_dates"] == dates for item in captured)
+    assert all(item["holidays"] == holidays for item in captured)
+    assert all(item["special_sessions"] == special for item in captured)
+    assert [item["minimum_score"] for item in captured] == [70, 75, 80, 82]
 
 
 def test_sensitivity_requires_market_history_without_cached_replay():

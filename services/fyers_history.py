@@ -4,6 +4,7 @@ from datetime import date,datetime,timedelta,timezone
 from decimal import Decimal,InvalidOperation
 from zoneinfo import ZoneInfo
 import threading,time,json,re
+from contextlib import nullcontext
 from pathlib import Path
 from services.fyers_connection import run_fyers_rest_call
 from services.market_data import (
@@ -354,7 +355,8 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                   *, use_cache: bool=True, budget_wait_seconds: float|None=None,
                   cache_ttl_seconds: float|None=None, require_cached: bool=False,
                   allow_socket_bootstrap: bool=True, cache_validator=None,
-                  cancel_check=None, return_incomplete_for_replay: bool=False):
+                  cancel_check=None, return_incomplete_for_replay: bool=False,
+                  single_flight: bool=True, cache_result: bool=True):
     if resolution not in {"1","5","15","D"}:raise ValueError("resolution must be 1, 5, 15 or D")
     if not 1<=days<=365:raise ValueError("days must be 1..365")
     today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
@@ -397,11 +399,14 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
             "startup preload did not produce a valid local cache entry." + detail
         )
 
-    # Single-flight per symbol/resolution/range. Scanner, dashboard and audit
-    # callers share one provider request instead of racing and consuming quota.
-    with _CACHE_LOCK:
-        key_lock = _CACHE_KEY_LOCKS.setdefault(key, threading.Lock())
-    with key_lock:
+    # Historical replay can opt out of request coalescing so every range is
+    # fetched independently. Normal application callers retain single-flight.
+    if single_flight:
+        with _CACHE_LOCK:
+            request_lock = _CACHE_KEY_LOCKS.setdefault(key, threading.Lock())
+    else:
+        request_lock = nullcontext()
+    with request_lock:
         if use_cache:
             cached = _cached_history(key, start, end, ttl)
             if cache_is_acceptable(cached):
@@ -531,20 +536,22 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 "required historical coverage validation; incomplete data was not cached."
             )
         with _CACHE_LOCK:
-            _CACHE[key]=(time.monotonic(),candles)
+            if cache_result:
+                _CACHE[key]=(time.monotonic(),candles)
             _HISTORY_DIAGNOSTICS[key] = {
-                "source": "FYERS_REST",
+                "source": "FYERS_REST" if cache_result else "FYERS_REST_NOT_CACHED",
                 "provider_rows": len(raw_candles),
                 "unique_candles": len(candles),
                 "duplicate_rows_collapsed": duplicate_rows_collapsed,
                 "dispatch_cutoff_epoch": dispatch_epoch,
             }
-        _write_daily_disk_cache(key,candles)
-        try:
-            persist_history_cache(key[0], resolution, days, end, candles)
-        except Exception:
-            # The in-memory and validated disk caches remain usable if SQLite is busy.
-            pass
+        if cache_result:
+            _write_daily_disk_cache(key,candles)
+            try:
+                persist_history_cache(key[0], resolution, days, end, candles)
+            except Exception:
+                # The in-memory and validated disk caches remain usable if SQLite is busy.
+                pass
         _capture_history_sample(key[0], resolution, candles, source="FYERS_REST",
                                 requested_days=days, allow_socket_bootstrap=allow_socket_bootstrap)
         return [dict(x) for x in candles]

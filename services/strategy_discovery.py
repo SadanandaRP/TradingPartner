@@ -223,7 +223,7 @@ def _signal_priority_score(spec, i, rows, f, side):
     return max(Decimal(0), min(DISCOVERY_SCORE_MAX, score)).quantize(DISCOVERY_SCORE_QUANTIZATION)
 
 
-def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates, feature_cache=None):
+def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates):
     from services.exchange_calendar import load_nse_holidays, nse_session_schedule
     calendar = load_nse_holidays()
     if not calendar.get("available"):
@@ -233,12 +233,8 @@ def _build_candidate_signals(candles_by_symbol, tick_sizes, spec, allowed_dates,
     signals = []
     skipped = defaultdict(int)
     for symbol, raw_rows in candles_by_symbol.items():
-        cached = (feature_cache or {}).get(symbol)
-        if cached:
-            rows, f = cached
-        else:
-            rows = sorted(raw_rows, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
-            f = _features(rows)
+        rows = sorted(raw_rows, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+        f = _features(rows)
         if len(rows) < DISCOVERY_MINIMUM_SERIES_BARS:
             skipped["INSUFFICIENT_WARMUP"] += 1
             continue
@@ -485,12 +481,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
         for label, dates in date_sets.items()
     }
     specs = _candidate_specs()
-    # Indicator features are immutable prefix calculations. Compute once per
-    # symbol and reuse across every candidate instead of recalculating 12 times.
-    feature_cache = {}
-    for symbol, raw_rows in candles_by_symbol.items():
-        ordered = sorted(raw_rows, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
-        feature_cache[symbol] = (ordered, _features(ordered))
+    # Compute each candidate's feature series directly from its candle input.
     results = []
     total = len(specs)
     for index, spec in enumerate(specs, start=1):
@@ -501,7 +492,7 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
                 "detail": f"Testing independent candidate {spec['id']} ({index}/{total})",
             })
         full_signals, skipped = _build_candidate_signals(
-            candles_by_symbol, tick_sizes, spec, set(all_dates), feature_cache=feature_cache
+            candles_by_symbol, tick_sizes, spec, set(all_dates)
         )
         period_results = {}
         for label, allowed in date_sets.items():

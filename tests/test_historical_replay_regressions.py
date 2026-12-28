@@ -162,7 +162,7 @@ def test_signal_prefix_resets_after_gap_and_empty_window_is_empty(monkeypatch):
     daily.reverse()
     result = generate_point_in_time_signals(
         {"AAA": rows}, {"AAA": daily}, {"AAA": "0.05"}, daily,
-        _allow_process_pool=False, market_context_timeline={}, evaluation_session_dates=set()
+        market_context_timeline={}, evaluation_session_dates=set()
     )
     assert result["diagnostics"]["historical_continuity_resets"] == 1
     assert result["diagnostics"]["evaluation_bars_seen"] == 0
@@ -345,10 +345,12 @@ def test_simulation_and_sensitivity_use_the_supplied_session_calendar(monkeypatc
         return {}
 
     monkeypatch.setattr(backtest, "simulate_trades", capture)
+    monkeypatch.setattr(historical_validation, "generate_point_in_time_signals", lambda *a, **kw: {
+        "signals": [], "diagnostics": {"bars_evaluated": 0, "symbols_valid": 0}
+    })
     historical_validation.parameter_sensitivity(
-        rows, {}, {}, [], replay_at_70={"signals": [], "diagnostics": {
-            "bars_evaluated": 0, "symbols_valid": 0
-        }}, holidays=holiday, special_sessions={}
+        rows, {}, {}, [], index_5m=[bar(stamp(7, 9, 15))],
+        vix_5m=[bar(stamp(7, 9, 15))], holidays=holiday, special_sessions={}
     )
     assert seen == [(holiday, {})] * 4
 

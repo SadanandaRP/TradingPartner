@@ -133,24 +133,14 @@ def build_historical_regime_timeline(
                 continue
             by_day[day] = row
         daily_closes[symbol] = by_day
-    previous_session_cache = {}
-    previous_close_cache = {}
-
     def prior_close(symbol, session_date):
-        key = (symbol, session_date)
-        if key not in previous_close_cache:
-            if session_date not in previous_session_cache:
-                previous_session_cache[session_date] = previous_nse_session(
-                    session_date, holidays, special_sessions
-                )
-            prior_day = previous_session_cache[session_date]
-            row = daily_closes.get(symbol, {}).get(prior_day)
-            try:
-                value = Decimal(str(row["close"])) if row else None
-                previous_close_cache[key] = value if value is not None and value.is_finite() and value > 0 else None
-            except (TypeError, ValueError, ArithmeticError, KeyError):
-                previous_close_cache[key] = None
-        return previous_close_cache[key]
+        prior_day = previous_nse_session(session_date, holidays, special_sessions)
+        row = daily_closes.get(symbol, {}).get(prior_day)
+        try:
+            value = Decimal(str(row["close"])) if row else None
+            return value if value is not None and value.is_finite() and value > 0 else None
+        except (TypeError, ValueError, ArithmeticError, KeyError):
+            return None
 
     try:
         index_15m_all = aggregate_15m(index_rows) if index_rows else []

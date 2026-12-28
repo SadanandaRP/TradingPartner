@@ -608,10 +608,11 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         try:
             fetched = fetch_history(
                 symbol, resolution, request_days, end_date=cursor_end,
-                use_cache=True, budget_wait_seconds=65,
+                use_cache=False, budget_wait_seconds=65,
                 cache_validator=cache_validator,
                 cancel_check=_check_research_window,
                 return_incomplete_for_replay=(resolution == "5"),
+                single_flight=False, cache_result=False,
             )
             diagnostic = history_diagnostics(
                 symbol, resolution, request_days, end_date=cursor_end
@@ -849,9 +850,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             _update(stage="INTRADAY_HISTORY", progress=int(completed_requests / expected * 70),
                     detail=f"Loading historical 5-minute candles for {symbol}")
             try:
-                # Reuse validated same-day disk/memory history cache. Forcing a REST
-                # download bypassed both caches and queued unnecessary per-symbol REST requests
-                # behind the shared FYERS quota limiter.
+                # Historical replay deliberately fetches each requested range from FYERS.
+                # It bypasses history-cache reads/writes and single-flight request coalescing.
                 rows, range_diagnostics, range_errors = _fetch_history_range(
                     symbol, "5", start_date=intraday_history_start_date, end_date=local_date,
                     max_request_calendar_days=FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
@@ -1269,8 +1269,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     replay_symbol=info.get("symbol"), replay_symbols_completed=done,
                     replay_symbols_total=total, replay_bars_evaluated=info.get("bars_evaluated", 0))
 
-        # One minimum-floor pass supplies the adaptive baseline and all configured sensitivity thresholds.
-        # This avoids repeating the expensive prefix replay four times.
+        # Build the baseline replay independently. Sensitivity thresholds are
+        # replayed separately below rather than reusing this signal population.
         replay_at_70 = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
             minimum_score=SENSITIVITY_SCORE_THRESHOLDS[0], progress_callback=replay_progress,
@@ -1288,7 +1288,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             **replay_at_70,
             "signals": baseline_signals,
             "diagnostics": {**replay_at_70["diagnostics"], "signals": len(baseline_signals),
-                            "sensitivity_replay_passes": 1},
+                            },
         }
         _publish_partial_result(
             "point_in_time_replay",
@@ -1484,7 +1484,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         try:
             sensitivity = parameter_sensitivity(
                 evaluation_candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
-                progress_callback=sensitivity_progress, replay_at_70=replay_at_70,
+                progress_callback=sensitivity_progress,
                 atr_candles_by_symbol=candles_by_symbol,
             )
             _publish_partial_result(
@@ -1833,7 +1833,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "daily_failures": history_failures["daily"],
                 "intraday_5m_failures": history_failures["intraday_5m"],
                 "integrity_diagnostics": history_integrity,
-                "intraday_5m_cache_policy": "VALIDATED_MEMORY_DISK_SQLITE_CACHE_FIRST_REST_FALLBACK",
+                "intraday_5m_cache_policy": "REPLAY_BYPASSES_CACHE_READS_WRITES_AND_SINGLE_FLIGHT",
                 "duplicate_rows_collapsed": sum(
                     int(item.get("duplicate_rows_collapsed") or 0)
                     for group in history_integrity.values() for item in group.values()
