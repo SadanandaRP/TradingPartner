@@ -1470,7 +1470,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     parameter_sensitivity={
                         "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
                         "thresholds": info["threshold_results"],
-                        "replay_passes": len(SENSITIVITY_SCORE_THRESHOLDS),
+                        "replay_passes": 1,
+                        "signal_generation_passes": 1,
+                        "portfolio_simulation_passes": len(SENSITIVITY_SCORE_THRESHOLDS),
+                        "candidate_generation_score_floor": min(SENSITIVITY_SCORE_THRESHOLDS),
                         "status": "IN_PROGRESS",
                     },
                 )
