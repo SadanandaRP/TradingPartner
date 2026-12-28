@@ -61,15 +61,10 @@ def build_historical_regime_timeline(
         holidays = calendar.get("holidays") or set()
         special_sessions = calendar.get("special_sessions") or {}
         calendar_years = calendar.get("calendar_years") or []
-    elif calendar_years is None:
+    elif calendar_years is None or holidays is None or special_sessions is None:
         raise ValueError(
-            "EXPLICIT_HISTORICAL_CALENDAR_REQUIRES_VERIFIED_YEAR_PROVENANCE"
+            "EXPLICIT_HISTORICAL_CALENDAR_REQUIRES_HOLIDAYS_SPECIAL_SESSIONS_AND_VERIFIED_YEARS"
         )
-    else:
-        if holidays is None:
-            holidays = set()
-        if special_sessions is None:
-            special_sessions = {}
 
     verified_years = {
         int(year) for year in (calendar_years or [])
