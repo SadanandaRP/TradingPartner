@@ -2220,11 +2220,12 @@ function renderHistorical(payload){
    directionalRow('Adaptive strategy score passed (75 / 82)','window attempts','score_passes');
    directionalRow('Valid structural stop passed','window attempts','stop_valid_passes');
    
-   section('2A · DEDUPLICATED OPPORTUNITIES — ONE PER SYMBOL / SESSION / TRIGGER / DIRECTION');
-   directionalRow('Unique directional trigger opportunities','unique opportunities','unique_trigger_opportunities');
-   directionalRow('Unique opportunities passing adaptive score','unique opportunities','unique_score_passes');
-   directionalRow('Unique opportunities passing structural stop','unique opportunities','unique_stop_valid_passes');
-   directionalRow('Unique opportunities with valid structural stops','unique opportunities','unique_stop_valid_passes');
+   section('2A · DEDUPLICATED SETUP CANDIDATES — ONE PER SYMBOL / SESSION / TRIGGER / DIRECTION');
+   directionalRow('Unique directional impulse-side candidates','unique candidates','unique_trigger_opportunities');
+   directionalRow('Unique candidates with matching trigger-candle direction','unique candidates','unique_trigger_direction_passes');
+   directionalRow('Unique candidates passing full trigger confirmation','unique candidates','unique_trigger_confirmation_passes');
+   directionalRow('Unique candidates passing adaptive score','unique candidates','unique_score_passes');
+   directionalRow('Unique candidates with a valid structural stop','unique candidates','unique_stop_valid_passes');
   }else{
    rows.push('<tr><td colspan="5" class="empty-cell">Directional attempt counts are not present in this report version. Re-run the replay after updating the app to populate LONG and SHORT counts; no aggregate counts are split or estimated.</td></tr>');
   }
