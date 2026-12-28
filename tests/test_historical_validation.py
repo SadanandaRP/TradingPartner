@@ -55,6 +55,7 @@ def _replay(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, **kwarg
     kwargs.setdefault("evaluation_session_dates", {"2026-12-07"})
     kwargs.setdefault("holidays", set())
     kwargs.setdefault("special_sessions", {})
+    kwargs.setdefault("calendar_years", [2026])
     return generate_point_in_time_signals(
         candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, **kwargs
     )
