@@ -991,22 +991,31 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     avg_loss=gross_loss/Decimal(losses) if losses else Decimal(0)
     expectancy=sum((dec(x["net_pnl"]) for x in closed),Decimal(0))/Decimal(len(closed)) if closed else Decimal(0)
     stop_exits=sum(1 for x in closed if x.get("exit_reason") in {"STOP","TRAILING_STOP_SAME_BAR","ENTRY_BAR_STOP"})
-    def exited_after_stop_kind(trade, kinds):
+    def final_active_stop_kind(trade):
+        if trade.get("exit_reason")!="STOP":
+            return None
         exit_bar=int(trade.get("exit_bar_start_timestamp",0))
-        return (
-            trade.get("exit_reason")=="STOP"
-            and any(
-                item.get("kind") in kinds
-                and int(item.get("effective_from_timestamp",item.get("timestamp",0)))<=exit_bar
-                for item in (trade.get("stop_history") or [])
-            )
+        active=[
+            item for item in (trade.get("stop_history") or [])
+            if int(item.get("effective_from_timestamp",item.get("timestamp",0)))<=exit_bar
+        ]
+        if not active:
+            return None
+        latest=max(
+            active,
+            key=lambda item:int(item.get("effective_from_timestamp",item.get("timestamp",0))),
         )
-    breakeven_stop_exits=sum(1 for trade in closed if exited_after_stop_kind(trade,{"BREAKEVEN"}))
-    atr_trailing_stop_exits=sum(1 for trade in closed if exited_after_stop_kind(trade,{"ATR_TRAIL"}))
+        return latest.get("kind")
+    breakeven_stop_exits=sum(
+        1 for trade in closed if final_active_stop_kind(trade)=="BREAKEVEN"
+    )
+    atr_trailing_stop_exits=sum(
+        1 for trade in closed if final_active_stop_kind(trade)=="ATR_TRAIL"
+    )
     trailing_stop_exits=sum(
         1 for trade in closed
         if trade.get("exit_reason")=="TRAILING_STOP_SAME_BAR"
-        or exited_after_stop_kind(trade,{"BREAKEVEN","ATR_TRAIL"})
+        or final_active_stop_kind(trade) in {"BREAKEVEN","ATR_TRAIL"}
     )
     eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
     # R is consistently measured against the original entry-to-initial-stop
