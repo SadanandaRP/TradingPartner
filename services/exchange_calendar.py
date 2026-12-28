@@ -397,7 +397,7 @@ def load_nse_holidays(*, require_current_year=True):
 
 
 def ensure_nse_calendar_years(
-    required_years, *, refresh_missing=True, refresh_current_year=True
+    required_years, *, refresh_missing=True, refresh_current_year=False
 ):
     """Return a calendar that covers the requested replay years.
 
