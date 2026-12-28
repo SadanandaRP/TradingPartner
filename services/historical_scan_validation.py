@@ -154,6 +154,16 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         side = str(result.get("side", "")).upper()
         if side not in {"LONG", "SHORT"}:
             raise ValueError("INVALID_SIGNAL_SIDE")
+        regime = str(result.get("market_regime") or "").upper()
+        regime_aligned_side = {
+            "STRONG_BULLISH": "LONG", "WEAK_BULLISH": "LONG",
+            "STRONG_BEARISH": "SHORT", "WEAK_BEARISH": "SHORT",
+        }.get(regime)
+        if regime_aligned_side is None:
+            raise ValueError("HISTORICAL_MARKET_REGIME_MISSING_OR_INVALID")
+        if side != regime_aligned_side:
+            raise ValueError("SIGNAL_DIRECTION_NOT_ALIGNED_WITH_MARKET_REGIME")
+        checks["directional_regime_alignment"] = "PASS"
         if len(candles_5m) < 2:
             raise ValueError("INSUFFICIENT_TRIGGER_CANDLES")
         current, previous = candles_5m[-1], candles_5m[-2]
