@@ -641,6 +641,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 symbol, resolution, request_days, end_date=cursor_end
             )
             recovery_diagnostics = []
+            ambiguous_timestamps = set()
             if resolution == "5" and not cache_validator(fetched):
                 # A successful REST response can still omit completed candles.
                 # Retry only affected NSE sessions, not the entire 1M/3M/6M
@@ -659,7 +660,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     merged_by_timestamp = {
                         int(item["timestamp"]): dict(item) for item in fetched
                     }
-                    ambiguous_timestamps = set()
                     for gap_session in gap_sessions:
                         _check_research_window()
                         retry_day = date.fromisoformat(gap_session)
@@ -751,8 +751,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 diagnostic["gap_recovery"] = {
                     "policy": "TWO_TARGETED_SESSION_RETRIES_MAX_NO_SYNTHETIC_CANDLES",
                     "sessions_attempted": recovery_diagnostics,
-                    "ambiguous_cross_request_timestamps": len(ambiguous_timestamps)
-                    if "ambiguous_timestamps" in locals() else 0,
+                    "ambiguous_cross_request_timestamps": len(ambiguous_timestamps),
                 }
 
             diagnostic["start_date"] = chunk_start.isoformat()
