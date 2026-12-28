@@ -887,9 +887,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if symbol in traded_symbols[day]:
                 reject(signal,"SYMBOL_ALREADY_TRADED_TODAY")
                 continue
-            if any(p["symbol"]==symbol for p in open_trades):
-                reject(signal,"SYMBOL_POSITION_ALREADY_OPEN")
-                continue
             side=signal.get("side")
             if side not in {"LONG","SHORT"}:
                 reject(signal,"INVALID_SIGNAL_SIDE")
