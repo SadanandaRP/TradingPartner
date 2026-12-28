@@ -1,9 +1,11 @@
 """Itemised FYERS/NSE equity-intraday charge estimates.
 
-Rates are sourced from FYERS' published charges list. This calculator models a
-normal NSE cash-equity intraday round trip (one executed buy and one executed
-sell). It excludes exceptional call-and-trade/admin-square-off fees and delivery
-DP charges. Contract-note reconciliation remains authoritative.
+Brokerage follows FYERS' equity-intraday pricing. Statutory levies follow the
+applicable exchange and FYERS schedules, including NSE's revised cash-equity
+IPFT contribution of Rs 10 per crore effective 2023-04-01. This calculator
+models one executed buy and one executed sell; it excludes exceptional
+call-and-trade/admin-square-off fees and delivery DP charges. Contract-note
+reconciliation remains authoritative.
 """
 from decimal import Decimal, ROUND_HALF_UP
 
