@@ -2321,7 +2321,7 @@ function renderHistorical(payload){
       effective_from_ist:item?.effective_from_timestamp!=null?time(item.effective_from_timestamp):null,
       price:item?.price??null,
       activation:item?.activation??null
-     }),null,2))+'</pre></details>'
+     }),null,2)))+'</pre></details>'
     :'—';
    const chargeDetail=row.charge_breakdown&&typeof row.charge_breakdown==='object'
     ?'<details><summary>'+esc(money(row.costs))+'</summary><pre class="mono">'+esc(JSON.stringify({
