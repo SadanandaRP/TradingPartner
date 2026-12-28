@@ -21,6 +21,7 @@ MINIMUM_CLASS_TRADES_PER_SPLIT = 5
 MINIMUM_FEATURE_COVERAGE = 0.90
 MINIMUM_TRADE_RETENTION = 0.80
 MINIMUM_WIN_RETENTION = 0.80
+MINIMUM_HOLDOUT_SEPARATION_MARGIN = 0.10
 MAXIMUM_THRESHOLDS_PER_FEATURE = 60
 BOOTSTRAP_SAMPLES = 1000
 BOOTSTRAP_SEED = 1729
@@ -357,6 +358,10 @@ def analyze_single_best_discriminator(trades):
     if not _passes_constraints(holdout_metrics):
         base["status"] = "NO_RELIABLE_DISCRIMINATOR"
         base["reason"] = "SELECTED_THRESHOLD_FAILED_UNTOUCHED_HOLDOUT"
+        return base
+    if holdout_metrics["separation_margin"] < MINIMUM_HOLDOUT_SEPARATION_MARGIN:
+        base["status"] = "NO_RELIABLE_DISCRIMINATOR"
+        base["reason"] = "HOLDOUT_SEPARATION_EFFECT_TOO_SMALL"
         return base
     if confidence is None or confidence["lower_95_pct"] <= 0:
         base["status"] = "NO_RELIABLE_DISCRIMINATOR"
