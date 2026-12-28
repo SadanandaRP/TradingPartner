@@ -2,7 +2,7 @@ from decimal import Decimal
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from services.backtest import simulate_trades, _final_active_stop_kind
+from services.backtest import (simulate_trades, _final_active_stop_kind,\n                               _historical_cost_aware_breakeven_stop)
 
 
 _raw_simulate_trades = simulate_trades
@@ -292,3 +292,15 @@ def test_max_open_positions_rejection_records_occupancy_and_next_bar_releases_sl
         row["symbol"] == "CCC" and row["reason"] == "MAX_OPEN_POSITIONS"
         for row in result["rejected_signals"]
     )
+
+
+
+def test_cost_aware_breakeven_search_handles_more_than_ten_thousand_ticks():
+    for side in ("LONG", "SHORT"):
+        result = _historical_cost_aware_breakeven_stop(
+            entry="100", quantity=1, side=side, tick_size="0.000001",
+            fixed="0", slippage="0",
+        )
+        assert result is not None
+        assert result["modeled_net_pnl"] >= 0
+        assert abs(result["stop_price"] - Decimal("100")) / Decimal("0.000001") > 10000
