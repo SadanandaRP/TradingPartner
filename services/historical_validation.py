@@ -418,9 +418,23 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     unavailable; spread is treated as unknown rather than fabricated.
     """
     from services.historical_market_context import build_historical_regime_timeline
-    from services.exchange_calendar import load_nse_holidays
+    from services.exchange_calendar import ensure_nse_calendar_years
+    calendar_collections = [
+        candles_by_symbol, daily_by_symbol,
+        {"index_daily": index_daily},
+        {"index_5m": index_5m or [], "vix_5m": vix_5m or []},
+    ]
+    observed_calendar_years = set()
+    for collection in calendar_collections:
+        for rows in (collection or {}).values():
+            for row in rows or []:
+                try:
+                    observed_calendar_years.add(epoch_ist_date(row["timestamp"]).year)
+                except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
+                    continue
+
     if holidays is None and special_sessions is None and calendar_years is None:
-        calendar = load_nse_holidays()
+        calendar = ensure_nse_calendar_years(observed_calendar_years)
         if not calendar.get("available"):
             raise RuntimeError(
                 str(calendar.get("reason") or "VERIFIED_NSE_HOLIDAY_CALENDAR_UNAVAILABLE")
@@ -438,19 +452,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     }
     if not verified_calendar_years:
         raise ValueError("HISTORICAL_CALENDAR_HAS_NO_VERIFIED_YEAR_COVERAGE")
-    observed_calendar_years = set()
-    calendar_collections = [
-        candles_by_symbol, daily_by_symbol,
-        {"index_daily": index_daily},
-        {"index_5m": index_5m or [], "vix_5m": vix_5m or []},
-    ]
-    for collection in calendar_collections:
-        for rows in (collection or {}).values():
-            for row in rows or []:
-                try:
-                    observed_calendar_years.add(epoch_ist_date(row["timestamp"]).year)
-                except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
-                    continue
     missing_calendar_years = sorted(observed_calendar_years - verified_calendar_years)
     if missing_calendar_years:
         raise ValueError(
