@@ -11,8 +11,7 @@ from services.historical_replay_policy import (
     STRATEGY_EMA_PERIOD, STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD, STRATEGY_RVOL_PERIOD,
     FIVE_MINUTE_INTERVAL_SECONDS,
     HISTORICAL_MINIMUM_STOP_DISTANCE_PCT, HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
-    HISTORICAL_MINIMUM_5M_HISTORY_BARS, HISTORICAL_MINIMUM_15M_HISTORY_BARS,
-    HISTORICAL_MINIMUM_SESSION_5M_BARS,
+    INDICATOR_WARMUP_5M_BARS, MINIMUM_15M_CONTEXT_BARS, SESSION_WARMUP_5M_BARS,
     HISTORICAL_IMPULSE_BAR_COUNTS, HISTORICAL_PULLBACK_BAR_COUNTS,
     HISTORICAL_MINIMUM_ADX_15M,
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
@@ -185,6 +184,13 @@ def pullback_retracement(side, impulse_high, impulse_low, pullback):
 def _historical_setup_input_diagnostics(*args, **kwargs):
     """Reuse shared candle evidence without inheriting the removed 2R runway field."""
     result = _shared_setup_input_diagnostics(*args, **kwargs)
+    input_bars = result.get("input_bars")
+    if isinstance(input_bars, dict):
+        input_bars.update({
+            "historical_5m_required": INDICATOR_WARMUP_5M_BARS,
+            "historical_15m_required": MINIMUM_15M_CONTEXT_BARS,
+            "same_session_5m_required": SESSION_WARMUP_5M_BARS,
+        })
     thresholds = result.get("thresholds")
     if isinstance(thresholds, dict):
         thresholds.update({
@@ -233,8 +239,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
                    require_indicator_snapshot=False,
 ):
-    if (len(candles_5m) < HISTORICAL_MINIMUM_5M_HISTORY_BARS
-            or len(candles_15m) < HISTORICAL_MINIMUM_15M_HISTORY_BARS):
+    if (len(candles_5m) < INDICATOR_WARMUP_5M_BARS
+            or len(candles_15m) < MINIMUM_15M_CONTEXT_BARS):
         diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_candles,
             failed_stage="HISTORICAL_INPUT",
@@ -359,7 +365,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         )
         return {"symbol":symbol,"status":"REJECTED","reason":"OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES",
                 "setup_diagnostics":diagnostic}
-    if len(session_rows) < HISTORICAL_MINIMUM_SESSION_5M_BARS:
+    if len(session_rows) < SESSION_WARMUP_5M_BARS:
         diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_SETUP", reason="INSUFFICIENT_SAME_SESSION_SETUP_BARS",
