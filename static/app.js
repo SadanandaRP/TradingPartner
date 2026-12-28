@@ -2012,7 +2012,7 @@ function renderHistorical(payload){
   const scorecard=$('historical-profitability-scorecard');if(scorecard)scorecard.innerHTML='<div class="empty-cell">Profitability metrics will appear when trade simulation completes.</div>';
   const monthlySummary=$('historical-monthly-summary');if(monthlySummary)monthlySummary.textContent='Monthly marked-to-market performance and closed-trade realised P&L will be shown separately.';
   set('historical-enhancement-summary','No sensitivity or enhancement report is available for the current run.');
-  set('historical-strategy-diagnostics-summary','Capital, entry-window and exit-mode comparisons will appear after baseline simulation.');
+  set('historical-strategy-diagnostics-summary','Capital and entry-window comparisons will appear after baseline simulation.');
   set('strategy-discovery-summary','Independent strategy discovery has not run for the current replay.');
   set('strategy-discovery-limitations','Discovery assumptions and chronological validation limitations will appear with the report.');
   set('historical-scanner-warning','No scanner reconciliation report is available for the current run.');
@@ -2302,19 +2302,23 @@ function renderHistorical(payload){
     :(fallbackCostInclusiveRatio!==null&&Number.isFinite(fallbackCostInclusiveRatio)
       ?fallbackCostInclusiveRatio:null);
    const stopHistory=Array.isArray(row.stop_history)?row.stop_history:[];
-   const trailingHistory=stopHistory.filter(item=>item&&String(item.kind||'').toUpperCase()==='TRAILING');
+   const trailingHistory=stopHistory.filter(item=>item&&['BREAKEVEN','ATR_TRAIL'].includes(String(item.kind||'').toUpperCase()));
    const latestTrailing=trailingHistory.length?trailingHistory[trailingHistory.length-1]:null;
    const exitBarStart=Number(row.exit_bar_start_timestamp??row.exit_timestamp);
-   const trailingActiveAtExit=trailingHistory.some(item=>{
+   const protectiveStopsActiveAtExit=trailingHistory.filter(item=>{
     const effective=Number(item.effective_from_timestamp??item.timestamp);
     return Number.isFinite(effective)&&Number.isFinite(exitBarStart)&&effective<=exitBarStart;
    });
+   const latestProtectiveStopAtExit=protectiveStopsActiveAtExit.length
+    ?protectiveStopsActiveAtExit[protectiveStopsActiveAtExit.length-1]:null;
+   const exitStopKind=String(latestProtectiveStopAtExit?.kind||'').toUpperCase();
    const exitReasonLabel=String(row.exit_reason||'').toUpperCase()==='STOP'
-    ?(trailingActiveAtExit?'TRAILING STOP':'INITIAL STOP')
+    ?(exitStopKind==='ATR_TRAIL'?'ATR TRAILING STOP'
+      :exitStopKind==='BREAKEVEN'?'COST-AWARE BREAKEVEN STOP':'INITIAL STRUCTURAL STOP')
     :String(row.exit_reason||'—').replaceAll('_',' ');
    const peakR=num(row.peak_r),mfeR=num(row.mfe_r),maeR=num(row.mae_r);
    const stopHistoryDetail=stopHistory.length
-    ?'<details><summary>'+trailingHistory.length+' trailing update(s) · '+stopHistory.length+' total</summary><pre class="mono">'+esc(JSON.stringify(stopHistory.map(item=>({
+    ?'<details><summary>'+trailingHistory.length+' BE / ATR protective update(s) · '+stopHistory.length+' total</summary><pre class="mono">'+esc(JSON.stringify(stopHistory.map(item=>({
       kind:item?.kind??null,
       timestamp:item?.timestamp??null,
       effective_from_timestamp:item?.effective_from_timestamp??null,
