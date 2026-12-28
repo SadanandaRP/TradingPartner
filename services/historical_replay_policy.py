@@ -72,9 +72,6 @@ STRATEGY_RVOL_PERIOD = 20
 
 # Historical setup rules. These are replay-owned and must not be inherited from
 # mutable live scanner/strategy helpers.
-HISTORICAL_MINIMUM_5M_HISTORY_BARS = 40
-HISTORICAL_MINIMUM_15M_HISTORY_BARS = 30
-HISTORICAL_MINIMUM_SESSION_5M_BARS = 5
 HISTORICAL_IMPULSE_BAR_COUNTS = (3, 4, 5)
 HISTORICAL_PULLBACK_BAR_COUNTS = (1, 2, 3, 4)
 HISTORICAL_MINIMUM_ADX_15M = Decimal("18")
@@ -313,9 +310,9 @@ def historical_policy_snapshot():
         "strategy_adx_period": STRATEGY_ADX_PERIOD,
         "strategy_rvol_period": STRATEGY_RVOL_PERIOD,
         "setup_policy": {
-            "minimum_5m_history_bars": HISTORICAL_MINIMUM_5M_HISTORY_BARS,
-            "minimum_15m_history_bars": HISTORICAL_MINIMUM_15M_HISTORY_BARS,
-            "minimum_same_session_5m_bars": HISTORICAL_MINIMUM_SESSION_5M_BARS,
+            "minimum_5m_history_bars": INDICATOR_WARMUP_5M_BARS,
+            "minimum_15m_history_bars": MINIMUM_15M_CONTEXT_BARS,
+            "minimum_same_session_5m_bars": SESSION_WARMUP_5M_BARS,
             "impulse_bar_counts": list(HISTORICAL_IMPULSE_BAR_COUNTS),
             "pullback_bar_counts": list(HISTORICAL_PULLBACK_BAR_COUNTS),
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
