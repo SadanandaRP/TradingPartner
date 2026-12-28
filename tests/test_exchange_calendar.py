@@ -32,6 +32,32 @@ def test_calendar_loading_is_not_tied_to_the_machine_current_year(tmp_path, monk
     assert "2024-01-26" in result["holidays"]
 
 
+def test_calendar_cache_can_be_the_only_available_calendar_source(tmp_path, monkeypatch):
+    cache_path = tmp_path / "cache.json"
+    cache_path.write_text(json.dumps({
+        "exchange": "NSE",
+        "segment": "CM",
+        "years": {
+            "2028": {
+                "holidays": ["2028-01-26", "2028-03-10", "2028-03-22",
+                             "2028-03-26", "2028-04-14"],
+                "source_url": "https://www.nseindia.com/api/holiday-master?year=2028",
+                "source_sha256": "b" * 64,
+                "retrieved_at": datetime.now(calendar.timezone.utc).isoformat(),
+            }
+        },
+        "special_sessions": [],
+    }), encoding="utf-8")
+    monkeypatch.setenv("NSE_HOLIDAYS_FILE", str(tmp_path / "missing-seed.json"))
+    monkeypatch.setenv("NSE_HOLIDAYS_CACHE_FILE", str(cache_path))
+
+    result = calendar.load_nse_holidays()
+
+    assert result["available"] is True
+    assert result["calendar_years"] == [2028]
+    assert "2028-01-26" in result["holidays"]
+
+
 def test_refresh_persists_official_cm_snapshot_and_loads_it(tmp_path, monkeypatch):
     seed = tmp_path / "seed.json"
     _write_seed(seed, 2026)
