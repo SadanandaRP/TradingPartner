@@ -199,13 +199,20 @@ def refresh_nse_holiday_calendar(years, *, force=False, timeout=20):
 
     if updated:
         cache["updated_at"] = now.isoformat()
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = cache_path.with_suffix(cache_path.suffix + ".tmp")
-        temporary.write_text(
-            json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        temporary.replace(cache_path)
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = cache_path.with_suffix(cache_path.suffix + ".tmp")
+            temporary.write_text(
+                json.dumps(cache, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            temporary.replace(cache_path)
+        except Exception as exc:
+            for year in updated:
+                errors[str(year)] = (
+                    f"CACHE_WRITE_FAILED: {type(exc).__name__}: {str(exc)[:160]}"
+                )
+            updated = []
     return {
         "updated_years": updated, "skipped_years": skipped,
         "errors": errors, "cache_path": str(cache_path),
