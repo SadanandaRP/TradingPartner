@@ -315,6 +315,32 @@ def load_nse_holidays(*, require_current_year=True):
                     "retrieved_at": snapshot.get("retrieved_at"),
                     "source_sha256": snapshot.get("source_sha256"),
                 }
+            calendar_history = cache.get("history", {})
+            if not isinstance(calendar_history, dict):
+                raise ValueError("invalid NSE calendar history schema")
+            for year_text, versions in calendar_history.items():
+                year = int(year_text)
+                if not isinstance(versions, list):
+                    raise ValueError("invalid NSE calendar history versions")
+                for version in versions:
+                    if not isinstance(version, dict) or not isinstance(version.get("holidays"), list):
+                        raise ValueError("invalid historical NSE calendar snapshot")
+                    version_dates = {
+                        _parse_calendar_date(value) for value in version["holidays"]
+                    }
+                    version_hash = str(version.get("source_sha256") or "").lower()
+                    if (
+                        len(version_dates) < 5
+                        or any(value.year != year for value in version_dates)
+                        or not str(version.get("source_url") or "").startswith(
+                            "https://www.nseindia.com/api/holiday-master?"
+                        )
+                        or len(version_hash) != 64
+                        or any(char not in "0123456789abcdef" for char in version_hash)
+                    ):
+                        raise ValueError("historical NSE calendar snapshot failed validation")
+                    datetime.fromisoformat(str(version.get("retrieved_at") or ""))
+
             cached_special = _parse_special_sessions(cache.get("special_sessions", []))
             special_sessions.update(cached_special)
 
