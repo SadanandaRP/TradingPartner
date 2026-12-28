@@ -332,3 +332,42 @@ def test_historical_replay_accepts_full_configured_universe_and_rejects_overflow
     else:
         raise AssertionError("historical replay must reject symbols outside configured universe")
 
+
+
+def test_sensitivity_forwards_market_history_when_building_replay(monkeypatch):
+    from services import historical_validation as hv
+    from services import backtest as bt
+
+    captured = {}
+    def fake_replay(*args, **kwargs):
+        captured.update(kwargs)
+        return {"signals": [], "diagnostics": {"bars_evaluated": 0, "symbols_valid": 0}}
+
+    monkeypatch.setattr(hv, "generate_point_in_time_signals", fake_replay)
+    monkeypatch.setattr(hv, "historical_simulation_kwargs", lambda: {
+        "slippage_per_share": "0"
+    })
+    monkeypatch.setattr(bt, "simulate_trades", lambda *args, **kwargs: {})
+    index_bars = [{"timestamp": 1}]
+    vix_bars = [{"timestamp": 1}]
+    dates = {"2026-01-05"}
+    holidays = {"2026-01-26"}
+    special = {}
+    hv.parameter_sensitivity(
+        {}, {}, {}, [], index_5m=index_bars, vix_5m=vix_bars,
+        evaluation_session_dates=dates, holidays=holidays, special_sessions=special,
+    )
+    assert captured["index_5m"] is index_bars
+    assert captured["vix_5m"] is vix_bars
+    assert captured["evaluation_session_dates"] == dates
+    assert captured["holidays"] == holidays
+    assert captured["special_sessions"] == special
+    assert captured["minimum_score"] == 70
+
+
+def test_sensitivity_requires_market_history_without_cached_replay():
+    import pytest
+    from services import historical_validation as hv
+
+    with pytest.raises(ValueError, match="requires index_5m and vix_5m"):
+        hv.parameter_sensitivity({}, {}, {}, [])
