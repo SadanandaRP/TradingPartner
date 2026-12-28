@@ -460,7 +460,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if ts in indexed:raise ValueError(f"Duplicate candle timestamp for {symbol}")
             local=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST)
             observed_calendar_years.add(local.year)
-            schedule = nse_session_schedule(local.date(), calendar_holidays, special_sessions)
+            session_key = local.date().isoformat()
+            schedule = session_schedules.get(session_key)
+            if schedule is None:
+                schedule = nse_session_schedule(local.date(), calendar_holidays, special_sessions)
             clock = local.time().replace(tzinfo=None)
             if (ts % FIVE_MINUTE_INTERVAL_SECONDS or schedule is None
                     or not (schedule["open_time"] <= clock < schedule["close_time"])
