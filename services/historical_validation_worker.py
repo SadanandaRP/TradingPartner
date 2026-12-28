@@ -16,6 +16,7 @@ from services.historical_validation import (
     compare_paper_to_backtest, filter_nse_session_candles,
 )
 from services.backtest import simulate_trades
+from services.historical_trade_discriminator import analyze_single_best_discriminator
 from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, WEAK_REGIME_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
@@ -1335,6 +1336,18 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             calendar_years=calendar.get("calendar_years"),
         )
         _check_research_window()
+        # Research-only analysis: consumes immutable entry-time snapshots and
+        # completed net outcomes. It does not alter the replay trade set.
+        try:
+            backtest["trade_discriminator"] = analyze_single_best_discriminator(
+                backtest.get("trades", [])
+            )
+        except Exception as discriminator_exc:
+            backtest["trade_discriminator"] = {
+                "status": "ANALYSIS_ERROR",
+                "reason": f"{type(discriminator_exc).__name__}: {str(discriminator_exc)[:240]}",
+                "minimum_trade_retention_pct": 80.0,
+            }
         coverage_partial = bool(
             history_failures["daily"] or history_failures["intraday_5m"]
             or coverage_gap_symbols or intraday_5m_warmup_gap_symbols
