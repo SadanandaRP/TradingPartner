@@ -9,7 +9,8 @@ from services.historical_replay_policy import (
 D = Decimal
 
 def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None,
-                            reference_indicators=None):
+                            reference_indicators=None, relative_strength=None,
+                            time_of_day_rvol=None, spread_pct=None):
     """Independently verify the arithmetic and trigger conditions of a SIGNAL.
 
     Independently verify entry, trigger, score and structural-stop arithmetic.
@@ -138,8 +139,60 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             )
             if adx_value is None or adx_value < D("18"):
                 raise ValueError("INDEPENDENT_15M_ADX_BELOW_18")
+
+            # Rebuild every historical score component from raw point-in-time
+            # inputs and independently reconstructed candle/indicator evidence.
+            # Do not trust the producer's module_scores as the source of truth.
+            if relative_strength is None or time_of_day_rvol is None:
+                raise ValueError("INDEPENDENT_SCORE_RAW_INPUTS_UNAVAILABLE")
+            rs_input = _number(relative_strength, "RELATIVE_STRENGTH_INPUT")
+            rvol_input = _number(time_of_day_rvol, "TIME_OF_DAY_RVOL_INPUT")
+            if not D(0) <= rs_input <= D(100) or rvol_input <= 0:
+                raise ValueError("INDEPENDENT_SCORE_RAW_INPUTS_INVALID")
+            if result.get("time_of_day_rvol") is None or (
+                    _number(result["time_of_day_rvol"], "RESULT_TIME_OF_DAY_RVOL") != rvol_input):
+                raise ValueError("TIME_OF_DAY_RVOL_INPUT_MISMATCH")
+            if spread_pct is not None and _number(spread_pct, "SPREAD_PCT_INPUT") < 0:
+                raise ValueError("SPREAD_PCT_INPUT_INVALID")
+
+            expected_components = {
+                "adx_momentum": max(D(0), min(D(100), D(60) + (adx_value - D(18)) * D(5))),
+                "dual_relative_strength": rs_input if side == "LONG" else D(100) - rs_input,
+                "time_of_day_rvol": min(D(100), rvol_input / D("1.3") * D(100)),
+                "golden_retracement": max(D(0), D(100) - abs(retracement - D("0.425")) * D(400)),
+            }
+            body_score = min(D(100), abs(close - o) / (high - low) / D("0.75") * D(100))
+            close_score = (
+                (location - D("0.70")) / D("0.30") * D(100)
+                if side == "LONG" else
+                (D("0.30") - location) / D("0.30") * D(100)
+            )
+            close_score = max(D(0), min(D(100), close_score))
+            spread_score = D(50) if spread_pct is None else (
+                D(100) / (D(1) + _number(spread_pct, "SPREAD_PCT_INPUT"))
+            )
+            expected_components["candle_conviction_spread"] = (
+                body_score * D("0.40") + close_score * D("0.30")
+                + spread_score * D("0.30")
+            )
+            tolerance = D("0.00000001")
+            for component_name, expected_value in expected_components.items():
+                supplied_value = _number(modules[component_name], component_name)
+                if not D(0) <= supplied_value <= D(100):
+                    raise ValueError(f"{component_name.upper()}_OUT_OF_RANGE")
+                if abs(supplied_value - expected_value) > tolerance:
+                    raise ValueError(f"{component_name.upper()}_COMPONENT_MISMATCH")
+                checks[f"score_component_{component_name}"] = "PASS"
+
+            independent_composite = sum((
+                expected_components[name] * weight / D(100)
+                for name, weight in weights.items()
+            ), D(0))
+            if abs(independent_composite - score) > tolerance:
+                raise ValueError("INDEPENDENT_COMPOSITE_SCORE_MISMATCH")
             checks["impulse_pullback_reconstruction"] = "PASS"
             checks["independent_15m_adx"] = "PASS"
+            checks["independent_score_components"] = "PASS"
             
         # Validate the structural stop from the setup itself.
         if setup_window is not None and candles_15m is not None:
