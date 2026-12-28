@@ -2248,7 +2248,7 @@ function renderHistorical(payload){
    directionalRow('Independent indicator validation failed (candidate superset)','candidate-superset signals','indicator_validation_failures');
    directionalRow('Independent structural validation passed (candidate superset)','candidate-superset signals','decision_validation_passes');
    directionalRow('Independent structural validation failed (candidate superset)','candidate-superset signals','decision_validation_failures');
-   directionalRow('Final validated signals (adaptive baseline 75 / 82)','baseline signals','validated_signals');
+   directionalRow(`Final validated signals (adaptive baseline ${strongScore} / ${weakScore})`,'baseline signals','validated_signals');
   }else{
    common('Independent indicator failures','candidate signals',Object.values(candidateFunnel.independent_indicator_failures||{}).reduce((a,b)=>a+count(b),0));
    common('Independent structural failures','candidate signals',Object.values(candidateFunnel.independent_validation_failures||{}).reduce((a,b)=>a+count(b),0));
