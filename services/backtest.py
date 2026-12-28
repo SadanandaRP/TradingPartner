@@ -199,35 +199,94 @@ def _final_active_stop_kind(trade):
 
 
 def _historical_cost_aware_breakeven_stop(entry, quantity, side, tick_size, fixed, slippage):
-    """Find a tick-aligned stop whose modeled adverse fill covers replay exit costs."""
+    """Find the first tick-aligned stop whose modeled adverse fill covers replay costs.
+
+    Net proceeds are monotonic in the favorable stop direction for the supported
+    cash-equity charge schedule. Search integer tick offsets with exponential
+    bracketing + binary search so small tick sizes cannot exhaust an arbitrary
+    fixed iteration count.
+    """
     entry_value = dec(entry)
     tick = dec(tick_size)
-    if (entry_value <= 0 or tick <= 0 or quantity < 1
+    fixed_value = dec(fixed)
+    slippage_value = dec(slippage)
+    if (not entry_value.is_finite() or not tick.is_finite()
+            or not fixed_value.is_finite() or not slippage_value.is_finite()
+            or entry_value <= 0 or tick <= 0 or quantity < 1
+            or fixed_value < 0 or slippage_value < 0
             or side not in {"LONG", "SHORT"}):
         return None
-    candidate = entry_value
-    direction = tick if side == "LONG" else -tick
-    for _ in range(10000):
+
+    def evaluate(offset):
+        candidate = entry_value + tick * offset if side == "LONG" else entry_value - tick * offset
         if candidate <= 0:
             return None
-        raw_fill = candidate - dec(slippage) if side == "LONG" else candidate + dec(slippage)
+        raw_fill = (
+            candidate - slippage_value if side == "LONG"
+            else candidate + slippage_value
+        )
         modeled_fill = _round_historical_protective_stop(raw_fill, tick, side)
+        if modeled_fill <= 0:
+            return None
         gross = (
             (modeled_fill-entry_value) * quantity
             if side == "LONG" else (entry_value-modeled_fill) * quantity
         )
         costs, _ = _round_trip_cost(
-            entry_value, modeled_fill, quantity, side, fixed, Decimal("0")
+            entry_value, modeled_fill, quantity, side, fixed_value, Decimal("0")
         )
         net = gross - costs
-        if net >= 0:
-            return {
-                "stop_price": candidate,
-                "modeled_exit_fill": modeled_fill,
-                "modeled_net_pnl": net,
-            }
-        candidate += direction
-    return None
+        return {
+            "stop_price": candidate,
+            "modeled_exit_fill": modeled_fill,
+            "modeled_net_pnl": net,
+        }
+
+    zero = evaluate(0)
+    if zero is None:
+        return None
+    if zero["modeled_net_pnl"] >= 0:
+        return zero
+
+    if side == "SHORT":
+        # Stop must remain strictly positive; this is the finite maximum
+        # favorable offset for a short position.
+        max_offset = int((entry_value / tick).to_integral_value(rounding=ROUND_FLOOR)) - 1
+        if max_offset < 1:
+            return None
+        upper = evaluate(max_offset)
+        if upper is None or upper["modeled_net_pnl"] < 0:
+            return None
+    else:
+        lower = 0
+        upper_offset = 1
+        upper = evaluate(upper_offset)
+        # Exponential bracketing finds a profitable bound regardless of how
+        # many ticks are required. The guard protects against corrupted or
+        # non-monotonic external cost models rather than imposing a tick cap.
+        for _ in range(256):
+            if upper is not None and upper["modeled_net_pnl"] >= 0:
+                break
+            upper_offset *= 2
+            upper = evaluate(upper_offset)
+        else:
+            return None
+        if upper is None or upper["modeled_net_pnl"] < 0:
+            return None
+
+    # Find the smallest favorable tick offset that reaches non-negative net.
+    high_offset = upper_offset if side == "LONG" else max_offset
+    lower = 0
+    while lower + 1 < high_offset:
+        midpoint = (lower + high_offset) // 2
+        candidate_result = evaluate(midpoint)
+        if candidate_result is not None and candidate_result["modeled_net_pnl"] >= 0:
+            high_offset = midpoint
+            upper = candidate_result
+        else:
+            lower = midpoint
+
+    return upper
 
 
 def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
