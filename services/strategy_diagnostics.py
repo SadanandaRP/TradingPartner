@@ -28,7 +28,8 @@ def _summary(result):
     }
 
 
-def run_strategy_diagnostics(candles_by_symbol, signals, *, baseline_result):
+def run_strategy_diagnostics(candles_by_symbol, signals, *, baseline_result,
+                              atr_candles_by_symbol=None):
     """Compare capital and entry-window constraints under the same paper policy."""
     policy_kwargs = historical_simulation_kwargs()
     policy_kwargs.pop("starting_equity", None)
@@ -42,11 +43,13 @@ def run_strategy_diagnostics(candles_by_symbol, signals, *, baseline_result):
     capital_scenarios = {}
     for capital in ("5000", "10000", "15000", "25000"):
         capital_scenarios[capital] = _summary(simulate_trades(
-            candles_by_symbol, signals, starting_equity=capital, **policy_kwargs
+            candles_by_symbol, signals, starting_equity=capital,
+            atr_candles_by_symbol=atr_candles_by_symbol, **policy_kwargs
         ))
     counterfactual = simulate_trades(
         candles_by_symbol, signals, starting_equity=baseline_capital,
-        entry_windows=ENTRY_WINDOW_COUNTERFACTUAL, **policy_kwargs
+        entry_windows=ENTRY_WINDOW_COUNTERFACTUAL,
+        atr_candles_by_symbol=atr_candles_by_symbol, **policy_kwargs
     )
     return {
         "status": "RESEARCH_ONLY",

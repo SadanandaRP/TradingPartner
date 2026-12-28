@@ -40,7 +40,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v22"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v23"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -250,6 +250,7 @@ def historical_policy_snapshot():
         "breakeven_trigger_close_net_r": str(HISTORICAL_BREAKEVEN_TRIGGER_R),
         "atr_trail_activation_net_peak_r": str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
         "atr_trail_period": STRATEGY_ATR_PERIOD,
+        "atr_trail_history_scope": "WARMUP_PLUS_EVALUATION_CANDLES_EVALUATION_ONLY_PORTFOLIO_TIMELINE",
         "atr_trail_weak_adx_max": str(HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX),
         "atr_trail_strong_adx_min": str(HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN),
         "atr_trail_weak_multiplier": str(HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER),

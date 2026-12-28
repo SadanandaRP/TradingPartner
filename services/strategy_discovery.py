@@ -364,7 +364,8 @@ def _metrics(backtest):
     }
 
 
-def _evaluate_period(candles_by_symbol, signals, simulation_kwargs):
+def _evaluate_period(candles_by_symbol, signals, simulation_kwargs,
+                     atr_candles_by_symbol=None):
     from services.backtest import simulate_trades
     from services.exchange_calendar import load_nse_holidays, nse_session_schedule
     if not signals:
@@ -403,6 +404,7 @@ def _evaluate_period(candles_by_symbol, signals, simulation_kwargs):
                 )
     result = simulate_trades(
         candles_by_symbol, signals, **simulation_kwargs, fixed_cost="0",
+        atr_candles_by_symbol=atr_candles_by_symbol,
         enforce_slot_limit=False,
         enforce_daily_loss_count=False, entry_windows_by_date=entry_windows_by_date,
     )
@@ -513,7 +515,8 @@ def discover_strategies(candles_by_symbol, tick_sizes, *, simulation_kwargs=None
             signals = [row for row in signals
                        if (row["symbol"], normalize_epoch_seconds(row["timestamp"]) + FIVE_MINUTE_INTERVAL_SECONDS) in available]
             metrics, counts = _evaluate_period(
-                period_candles, signals, kwargs
+                period_candles, signals, kwargs,
+                atr_candles_by_symbol=candles_by_symbol,
             )
             period_results[label] = {**metrics, **counts}
         results.append({

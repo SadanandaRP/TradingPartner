@@ -1045,7 +1045,8 @@ def regime_breakdown(trades):
 
 
 def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
-                          progress_callback=None, replay_at_70=None, entry_windows=None):
+                          progress_callback=None, replay_at_70=None, entry_windows=None,
+                          atr_candles_by_symbol=None):
     """Compare 70/75/80/82 thresholds from one score-70 point-in-time replay.
 
     Higher-threshold subsets reuse the same scored signals. Sensitivity varies score
@@ -1074,7 +1075,8 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                     if dec(row.get("score", 0)) >= Decimal(str(threshold))]
         backtest = simulate_trades(
             candles_by_symbol, selected, **historical_simulation_kwargs(),
-            fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE), entry_windows=entry_windows)
+            fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE), entry_windows=entry_windows,
+            atr_candles_by_symbol=atr_candles_by_symbol)
         closed_rows = list(backtest.get("trades") or [])
         net_r_values = [
             dec(row.get("realised_r"))

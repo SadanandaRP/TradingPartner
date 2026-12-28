@@ -65,24 +65,27 @@ def test_atr_trail_activates_from_lifetime_peak_after_retracement():
         _epoch(10, 25), _epoch(10, 30), _epoch(10, 35),
         _epoch(10, 40), _epoch(10, 45),
     )
+    evaluation_candles = [
+        _candle(t0, 100, 100.1, 99.9, 100),
+        _candle(t1, 100, 100.1, 99.9, 100),
+        # Reach more than 1.5R intrabar, but close below the BE trigger.
+        _candle(t2, 100, 101.0, 100.1, 100.2),
+        # Retrace: this bar closes above the BE trigger but its own high
+        # is below 1.5R. Lifetime peak must still activate ATR trailing.
+        _candle(t3, 100.2, 100.6, 100.2, 100.5),
+        # ATR stop was published for this next bar and must be executable.
+        _candle(t4, 100.7, 100.8, 100.5, 100.6),
+    ]
     result = simulate_trades(
-        {"ABC": warmup + [
-            _candle(t0, 100, 100.1, 99.9, 100),
-            _candle(t1, 100, 100.1, 99.9, 100),
-            # Reach more than 1.5R intrabar, but close below the BE trigger.
-            _candle(t2, 100, 101.0, 100.1, 100.2),
-            # Retrace: this bar closes above the BE trigger but its own high
-            # is below 1.5R. Lifetime peak must still activate ATR trailing.
-            _candle(t3, 100.2, 100.6, 100.2, 100.5),
-            # ATR stop was published for this next bar and must be executable.
-            _candle(t4, 100.7, 100.8, 100.5, 100.6),
-        ]},
+        {"ABC": evaluation_candles},
         [{"status": "SIGNAL", "symbol": "ABC", "side": "LONG",
           "timestamp": t0, "entry": "100", "stop": "99.5",
           "tick_size": "0.05", "atr14": "0.2"}],
         starting_equity="100000", risk_pct=".5",
+        atr_candles_by_symbol={"ABC": warmup + evaluation_candles},
     )
     assert result["closed_trades"] == 1
+    assert result["equity_curve"][0]["timestamp"] == t0
     trade = result["trades"][0]
     assert Decimal(trade["peak_r"]) >= Decimal("1.5")
     assert any(item["kind"] == "ATR_TRAIL" for item in trade["stop_history"])

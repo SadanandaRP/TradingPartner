@@ -103,6 +103,62 @@ def _historical_atr_series(rows, period):
     return values
 
 
+def _historical_atr_series_with_context(portfolio_indexes, atr_candles_by_symbol, period):
+    """Calculate ATR from warm-up + evaluation candles without expanding portfolio time."""
+    if not isinstance(atr_candles_by_symbol, dict):
+        raise ValueError("ATR_CANDLE_SOURCE_MUST_BE_A_SYMBOL_MAPPING")
+
+    result = {}
+    for symbol, portfolio_index in portfolio_indexes.items():
+        source_rows = atr_candles_by_symbol.get(symbol)
+        if not portfolio_index and source_rows is None:
+            result[symbol] = {}
+            continue
+        if not isinstance(source_rows, (list, tuple)):
+            raise ValueError(f"ATR_CANDLE_SOURCE_UNAVAILABLE_FOR_{symbol}")
+
+        indexed = {}
+        for row in source_rows:
+            if not isinstance(row, dict):
+                raise ValueError(f"INVALID_ATR_CANDLE_FOR_{symbol}")
+            try:
+                stamp = normalize_epoch_seconds(row["timestamp"])
+                high, low, close = (dec(row[key]) for key in ("high", "low", "close"))
+            except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError) as exc:
+                raise ValueError(f"INVALID_ATR_CANDLE_FOR_{symbol}") from exc
+            if (
+                not all(value.is_finite() for value in (high, low, close))
+                or min(high, low, close) <= 0
+                or high < max(low, close)
+                or low > min(high, close)
+            ):
+                raise ValueError(f"INVALID_ATR_CANDLE_OHLC_FOR_{symbol}_{stamp}")
+            if stamp in indexed:
+                raise ValueError(f"DUPLICATE_ATR_CANDLE_TIMESTAMP_FOR_{symbol}_{stamp}")
+            indexed[stamp] = row
+
+        # The ATR input must contain the exact portfolio OHLC rows. This prevents
+        # a separate/stale indicator history from silently disagreeing at entry
+        # and exit timestamps.
+        for stamp, portfolio_candle in portfolio_index.items():
+            atr_candle = indexed.get(stamp)
+            if atr_candle is None:
+                raise ValueError(f"ATR_CANDLE_SOURCE_MISSING_PORTFOLIO_BAR_FOR_{symbol}_{stamp}")
+            try:
+                matches = all(
+                    dec(atr_candle[key]) == dec(portfolio_candle[key])
+                    for key in ("high", "low", "close")
+                )
+            except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+                raise ValueError(f"INVALID_ATR_PORTFOLIO_BAR_MATCH_FOR_{symbol}_{stamp}") from exc
+            if not matches:
+                raise ValueError(f"ATR_CANDLE_SOURCE_PORTFOLIO_BAR_MISMATCH_FOR_{symbol}_{stamp}")
+
+        ordered_rows = [indexed[stamp] for stamp in sorted(indexed)]
+        result[symbol] = _historical_atr_series(ordered_rows, period)
+    return result
+
+
 def _historical_atr_trail_multiplier(adx_at_entry):
     """Freeze the ATR multiplier from entry-time 15m ADX evidence."""
     try:
@@ -182,7 +238,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     entry_windows_by_date=None,
                     leverage_factor=str(MIS_MAX_LEVERAGE),
                     cash_utilization_cap=str(CASH_UTILIZATION_CAP),
-                    max_participation_pct=str(MAX_PARTICIPATION_PCT)):
+                    max_participation_pct=str(MAX_PARTICIPATION_PCT),
+                    atr_candles_by_symbol=None):
     if starting_equity is None:
         configured_capital = get_starting_capital()
         if configured_capital is None:
@@ -279,12 +336,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         if list(indexed)!=sorted(indexed):
             raise ValueError(f"Candles must be chronological for {symbol}")
         indexes[symbol]=indexed
-    atr_by_symbol = {
-        symbol: _historical_atr_series(
-            [indexed[stamp] for stamp in sorted(indexed)], STRATEGY_ATR_PERIOD
-        )
-        for symbol, indexed in indexes.items()
-    }
+    # Keep portfolio/equity accounting strictly inside candles_by_symbol.
+    # ATR alone may consume a wider warm-up-inclusive history so its Wilder seed
+    # and every point-in-time value match the actual historical indicator prefix.
+    atr_input_by_symbol = (
+        candles_by_symbol if atr_candles_by_symbol is None
+        else atr_candles_by_symbol
+    )
+    atr_by_symbol = _historical_atr_series_with_context(
+        indexes, atr_input_by_symbol, STRATEGY_ATR_PERIOD
+    )
     rejection_counts=defaultdict(int)
 
     def reject(signal, reason, **details):

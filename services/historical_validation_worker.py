@@ -1273,7 +1273,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         simulation_kwargs.pop("max_daily_losses", None)
         backtest = simulate_trades(
             evaluation_candles_by_symbol, replay["signals"], **simulation_kwargs,
-            fixed_cost="0",
+            fixed_cost="0", atr_candles_by_symbol=candles_by_symbol,
         )
         _check_research_window()
         coverage_partial = bool(
@@ -1332,7 +1332,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         _check_research_window()
         try:
             strategy_diagnostics = run_strategy_diagnostics(
-                evaluation_candles_by_symbol, baseline_signals, baseline_result=backtest
+                evaluation_candles_by_symbol, baseline_signals, baseline_result=backtest,
+                atr_candles_by_symbol=candles_by_symbol,
             )
         except _ResearchWindowClosed:
             raise
@@ -1443,7 +1444,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         try:
             sensitivity = parameter_sensitivity(
                 evaluation_candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
-                progress_callback=sensitivity_progress, replay_at_70=replay_at_70
+                progress_callback=sensitivity_progress, replay_at_70=replay_at_70,
+                atr_candles_by_symbol=candles_by_symbol,
             )
             _publish_partial_result(
                 "parameter_sensitivity",
