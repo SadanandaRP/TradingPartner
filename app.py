@@ -283,7 +283,11 @@ def dashboard():
             status_code=503,
             detail="Dashboard UI file is missing: static/index.html",
         )
-    return FileResponse(DASHBOARD_FILE, media_type="text/html")
+    return FileResponse(
+        DASHBOARD_FILE,
+        media_type="text/html",
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
 
 
 @app.get("/api/clock-sync")
