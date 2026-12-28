@@ -698,6 +698,23 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         intraday_history_start_date = history_start_date - timedelta(
             days=INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS
         )
+        required_calendar_start_date = min(
+            daily_history_start_date, intraday_history_start_date
+        )
+        required_calendar_years = set(range(
+            required_calendar_start_date.year, evaluation_end_date.year + 1
+        ))
+        available_calendar_years = set(calendar.get("calendar_years") or [])
+        missing_calendar_years = sorted(
+            required_calendar_years - available_calendar_years
+        )
+        if missing_calendar_years:
+            raise RuntimeError(
+                "NSE_HOLIDAY_CALENDAR_MISSING_REQUIRED_REPLAY_YEARS: "
+                f"missing={missing_calendar_years}; "
+                f"required={sorted(required_calendar_years)}; "
+                f"available={sorted(available_calendar_years)}"
+            )
         requested_calendar_days = (evaluation_end_date - history_start_date).days + 1
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
