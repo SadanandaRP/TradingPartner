@@ -6,7 +6,7 @@ from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 from services.scan_validation import (_number, _reference_atr, _reference_vwap, _reference_adx, _independent_intraday_structure_evidence)
 from services.historical_replay_policy import (
     HISTORICAL_MINIMUM_STOP_DISTANCE_PCT, HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
-    HISTORICAL_MINIMUM_15M_HISTORY_BARS, HISTORICAL_IMPULSE_BAR_COUNTS,
+    MINIMUM_15M_CONTEXT_BARS, HISTORICAL_IMPULSE_BAR_COUNTS,
     HISTORICAL_PULLBACK_BAR_COUNTS, HISTORICAL_MINIMUM_ADX_15M,
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE,
@@ -25,7 +25,8 @@ from services.historical_replay_policy import (
     HISTORICAL_CANDLE_BODY_SCORE_WEIGHT, HISTORICAL_CANDLE_CLOSE_SCORE_WEIGHT,
     HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT, HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE,
     HISTORICAL_SPREAD_SCORE_BASE,
-    FIVE_MINUTE_INTERVAL_SECONDS, STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD,
+    FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
+    STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD,
     TIME_OF_DAY_RVOL_SESSIONS,
 )
 D = Decimal
@@ -66,7 +67,7 @@ def _independent_time_of_day_rvol(candles, current_timestamp, expected_sessions,
     close_time = current_schedule["close_time"]
     clock = current_local.time().replace(tzinfo=None)
     elapsed = clock.hour * 60 + clock.minute - (open_time.hour * 60 + open_time.minute)
-    if elapsed < 0 or elapsed % 5 or clock >= close_time:
+    if elapsed < 0 or elapsed % FIVE_MINUTE_INTERVAL_MINUTES or clock >= close_time:
         raise ValueError("INDEPENDENT_TOD_RVOL_CURRENT_BAR_OFF_SESSION_GRID")
     current_count = elapsed // 5 + 1
 
@@ -248,7 +249,7 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 retracement = (reconstructed_pullback_high - impulse_low) / (impulse_high - impulse_low)
             if not HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT <= retracement <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT:
                 raise ValueError("INDEPENDENT_PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT")
-            if candles_15m is None or len(candles_15m) < HISTORICAL_MINIMUM_15M_HISTORY_BARS:
+            if candles_15m is None or len(candles_15m) < MINIMUM_15M_CONTEXT_BARS:
                 raise ValueError("INDEPENDENT_15M_ADX_INPUT_UNAVAILABLE")
             adx_value = (
                 _number(reference_indicators["adx14_15m"], "REFERENCE_ADX14_15M")
@@ -265,7 +266,7 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 raise ValueError("INDEPENDENT_SCORE_RAW_INPUTS_UNAVAILABLE")
             supplied_rs = _number(relative_strength, "RELATIVE_STRENGTH_INPUT")
             supplied_rvol = _number(time_of_day_rvol, "TIME_OF_DAY_RVOL_INPUT")
-            if not D(0) <= supplied_rs <= D(100) or supplied_rvol <= 0:
+            if not HISTORICAL_SCORE_COMPONENT_MINIMUM <= supplied_rs <= HISTORICAL_SCORE_COMPONENT_MAXIMUM or supplied_rvol <= 0:
                 raise ValueError("INDEPENDENT_SCORE_RAW_INPUTS_INVALID")
             if stock_daily is None or index_daily is None or rvol_candles is None:
                 raise ValueError("INDEPENDENT_RAW_HISTORY_NOT_PROVIDED")
@@ -273,9 +274,9 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             rvol_input = _independent_time_of_day_rvol(
                 rvol_candles, current["timestamp"], expected_rvol_sessions,
                 holidays, special_sessions)
-            if abs(rs_input - supplied_rs) > D("0.00000001"):
+            if abs(rs_input - supplied_rs) > HISTORICAL_SCORE_VALIDATION_TOLERANCE:
                 raise ValueError("INDEPENDENT_RELATIVE_STRENGTH_INPUT_MISMATCH")
-            if abs(rvol_input - supplied_rvol) > D("0.00000001"):
+            if abs(rvol_input - supplied_rvol) > HISTORICAL_SCORE_VALIDATION_TOLERANCE:
                 raise ValueError("INDEPENDENT_TIME_OF_DAY_RVOL_INPUT_MISMATCH")
             checks["independent_raw_relative_strength"] = "PASS"
             checks["independent_raw_time_of_day_rvol"] = "PASS"
@@ -309,14 +310,14 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             tolerance = HISTORICAL_SCORE_VALIDATION_TOLERANCE
             for component_name, expected_value in expected_components.items():
                 supplied_value = _number(modules[component_name], component_name)
-                if not D(0) <= supplied_value <= D(100):
+                if not HISTORICAL_SCORE_COMPONENT_MINIMUM <= supplied_value <= HISTORICAL_SCORE_COMPONENT_MAXIMUM:
                     raise ValueError(f"{component_name.upper()}_OUT_OF_RANGE")
                 if abs(supplied_value - expected_value) > tolerance:
                     raise ValueError(f"{component_name.upper()}_COMPONENT_MISMATCH")
                 checks[f"score_component_{component_name}"] = "PASS"
 
             independent_composite = sum((
-                expected_components[name] * weight / D(100)
+                expected_components[name] * weight / HISTORICAL_SCORE_COMPONENT_MAXIMUM
                 for name, weight in weights.items()
             ), D(0))
             if abs(independent_composite - score) > tolerance:
