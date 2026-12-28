@@ -99,3 +99,88 @@ def test_active_nse_session_is_excluded_until_scheduled_close():
     )
     assert _last_completed_session_end_date(session, before_close, set()) == date(2026, 12, 11)
     assert _last_completed_session_end_date(session, after_close, set()) == session
+
+
+def test_partial_replay_chunk_keeps_observed_bars_and_reports_gap(monkeypatch):
+    from services import historical_validation_worker as worker
+
+    day = date(2026, 12, 7)
+    now = datetime(2026, 12, 7, 16, 0, tzinfo=IST)
+    rows = [{
+        "timestamp": int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp()),
+        "open": "100", "high": "101", "low": "99", "close": "100", "volume": "10",
+    }]
+
+    def fetch(symbol, resolution, days, **kwargs):
+        assert kwargs["return_incomplete_for_replay"] is True
+        assert kwargs["cache_validator"](rows) is False
+        return rows
+
+    monkeypatch.setattr(worker, "fetch_history", fetch)
+    monkeypatch.setattr(worker, "history_diagnostics", lambda *a, **kw: {
+        "source": "FYERS_REST_INCOMPLETE_NOT_CACHED", "coverage_validated": False
+    })
+    observed, diagnostics, errors = worker._fetch_history_range(
+        "AAA", "5", start_date=day, end_date=day, max_request_calendar_days=98,
+        now=now, holidays=set(), special_sessions={},
+    )
+    assert observed == rows
+    assert diagnostics["chunks_requested"] == 1
+    assert diagnostics["chunks_completed"] == 1
+    assert errors[0]["request_failed"] is False
+    assert errors[0]["coverage_check"]["missing_candles"] == 74
+
+
+def test_provider_failure_preserves_its_cause(monkeypatch):
+    from services import historical_validation_worker as worker
+
+    def unavailable(*args, **kwargs):
+        raise worker.MarketDataUnavailable("provider unavailable")
+
+    monkeypatch.setattr(worker, "fetch_history", unavailable)
+    day = date(2026, 12, 7)
+    observed, diagnostics, errors = worker._fetch_history_range(
+        "AAA", "5", start_date=day, end_date=day, max_request_calendar_days=98,
+        now=datetime(2026, 12, 7, 16, 0, tzinfo=IST), holidays=set(), special_sessions={},
+    )
+    assert observed == []
+    assert diagnostics["chunks_requested"] == 1
+    assert errors[0]["error"] == "provider unavailable"
+
+
+def test_history_adapter_returns_incomplete_replay_without_caching(monkeypatch):
+    import sys
+    import time
+    import types
+    import pytest
+    from services import fyers_history as history
+
+    telemetry = types.ModuleType("services.fyers_rest_telemetry")
+    telemetry.record_request = lambda *args, **kwargs: "test"
+    telemetry.record_outcome = lambda *args, **kwargs: None
+    monkeypatch.setitem(sys.modules, "services.fyers_rest_telemetry", telemetry)
+    timestamp = int(datetime(2026, 12, 7, 9, 15, tzinfo=IST).timestamp())
+
+    def provider(*args, **kwargs):
+        kwargs["dispatch_timestamp_callback"](time.time())
+        return {"s": "ok", "candles": [[timestamp, 100, 101, 99, 100, 10]]}
+
+    monkeypatch.setattr(history, "run_fyers_rest_call", provider)
+    monkeypatch.setattr(history, "_CACHE", {})
+    monkeypatch.setattr(history, "_HISTORY_DIAGNOSTICS", {})
+    writes = []
+    monkeypatch.setattr(history, "_write_daily_disk_cache", lambda *a: writes.append(a))
+    monkeypatch.setattr(history, "persist_history_cache", lambda *a: writes.append(a))
+    monkeypatch.setattr(history, "_capture_history_sample", lambda *a, **kw: None)
+    kwargs = dict(resolution="5", days=1, end_date=date(2026, 12, 7),
+                  use_cache=False, cache_validator=lambda rows: False)
+    with pytest.raises(history.MarketDataUnavailable, match="coverage validation"):
+        history.fetch_history("NSE:TEST-EQ", **kwargs)
+    rows = history.fetch_history("NSE:TEST-EQ", **kwargs, return_incomplete_for_replay=True)
+    assert len(rows) == 1
+    assert rows[0]["timestamp"] == timestamp
+    assert history.history_diagnostics("NSE:TEST-EQ", "5", 1, date(2026, 12, 7))[
+        "coverage_validated"
+    ] is False
+    assert history._CACHE == {}
+    assert writes == []

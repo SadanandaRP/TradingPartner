@@ -543,6 +543,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         # request below FYERS' documented limit and trim its extra edge day.
         request_days = max(1, (span_days + 1) // 2)
         cache_validator = None
+        coverage_rejection = {}
         if resolution == "D":
             def cache_validator(cached, _start=chunk_start, _end=cursor_end):
                 try:
@@ -582,15 +583,27 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                         (filter_info.get("invalid_by_symbol") or {}).get(symbol, 0)
                         or (filter_info.get("misaligned_by_symbol") or {}).get(symbol, 0)
                     )
-                    return (
-                        not invalid
-                        and _five_minute_coverage(
-                            filtered.get(symbol, []), start_date=_start, end_date=_end,
-                            holidays=holidays, now=now,
-                            special_sessions=special_sessions,
-                        )["status"] == "COMPLETE"
+                    coverage = _five_minute_coverage(
+                        filtered.get(symbol, []), start_date=_start, end_date=_end,
+                        holidays=holidays, now=now,
+                        special_sessions=special_sessions,
                     )
-                except Exception:
+                    coverage_rejection.clear()
+                    if invalid or coverage["status"] != "COMPLETE":
+                        coverage_rejection.update({
+                            "status": coverage["status"],
+                            "missing_candles": coverage["missing_candles"],
+                            "duplicate_timestamps": coverage.get("duplicate_timestamps", 0),
+                            "unexpected_timestamps": coverage.get("unexpected_timestamps", 0),
+                            "invalid_timestamps": invalid,
+                            "gap_samples": coverage.get("gap_samples", [])[:3],
+                        })
+                        return False
+                    return True
+                except Exception as exc:
+                    coverage_rejection.clear()
+                    coverage_rejection.update({"status": "COVERAGE_CHECK_ERROR",
+                                               "error_type": type(exc).__name__})
                     return False
         try:
             fetched = fetch_history(
@@ -598,6 +611,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 use_cache=True, budget_wait_seconds=65,
                 cache_validator=cache_validator,
                 cancel_check=_check_research_window,
+                return_incomplete_for_replay=(resolution == "5"),
             )
             diagnostic = history_diagnostics(
                 symbol, resolution, request_days, end_date=cursor_end
@@ -608,6 +622,14 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 "request_days_argument": request_days,
                 **diagnostic,
             })
+            if resolution == "5" and not cache_validator(fetched):
+                chunk_errors.append({
+                    "start_date": chunk_start.isoformat(),
+                    "end_date": cursor_end.isoformat(),
+                    "error": "INCOMPLETE_5M_COVERAGE_OBSERVED_BARS_ONLY",
+                    "coverage_check": dict(coverage_rejection),
+                    "request_failed": False,
+                })
             for item in fetched:
                 try:
                     item_day = datetime.fromtimestamp(
@@ -625,6 +647,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 "start_date": chunk_start.isoformat(),
                 "end_date": cursor_end.isoformat(),
                 "error": str(exc)[:240],
+                **({"last_coverage_check": dict(coverage_rejection)} if coverage_rejection else {}),
             })
             # Stop older chunks after a provider failure. Final coverage checks
             # quarantine the series instead of silently accepting a short range.
@@ -645,7 +668,9 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         "source": "CHUNKED_HISTORY" if len(chunk_diagnostics) > 1 else (
             chunk_diagnostics[0].get("source", "UNKNOWN") if chunk_diagnostics else "NO_CHUNK_RETURNED"
         ),
-        "chunks_requested": len(chunk_diagnostics) + len(chunk_errors),
+        "chunks_requested": len(chunk_diagnostics) + sum(
+            item.get("request_failed", True) for item in chunk_errors
+        ),
         "chunks_completed": len(chunk_diagnostics),
         "chunk_details": chunk_diagnostics,
         "chunk_errors": chunk_errors,
@@ -835,15 +860,20 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 history_integrity["intraday_5m"][symbol] = range_diagnostics
                 if range_errors:
                     history_failures["intraday_5m"][symbol] = (
-                        "INTRADAY_5M_HISTORY_CHUNK_FAILURE: " + str(range_errors[:2])[:240]
+                        "INTRADAY_5M_HISTORY_CHUNK_FAILURE: " + str(range_errors[:2])[:480]
                     )
                 raw_intraday_integrity = validate_candles(rows)
                 history_integrity["intraday_5m"][symbol]["ohlcv_validation"] = raw_intraday_integrity
                 if not raw_intraday_integrity["valid"]:
-                    history_failures["intraday_5m"][symbol] = (
+                    # Empty input commonly means a provider/chunk failure.
+                    # Preserve that cause instead of replacing it with an empty
+                    # OHLCV error list.
+                    reason = (
                         "INVALID_RAW_INTRADAY_5M_OHLCV_HISTORY: "
                         + str(raw_intraday_integrity.get("errors") or [])[:240]
+                        if rows else "EMPTY_RAW_INTRADAY_5M_HISTORY"
                     )
+                    history_failures["intraday_5m"].setdefault(symbol, reason)
                     rows = _valid_candle_prefix(rows, raw_intraday_integrity)
                 candles_by_symbol[symbol] = [
                     x for x in rows if candle_is_complete(x["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)

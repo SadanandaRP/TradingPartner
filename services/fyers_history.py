@@ -354,7 +354,7 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                   *, use_cache: bool=True, budget_wait_seconds: float|None=None,
                   cache_ttl_seconds: float|None=None, require_cached: bool=False,
                   allow_socket_bootstrap: bool=True, cache_validator=None,
-                  cancel_check=None):
+                  cancel_check=None, return_incomplete_for_replay: bool=False):
     if resolution not in {"1","5","15","D"}:raise ValueError("resolution must be 1, 5, 15 or D")
     if not 1<=days<=365:raise ValueError("days must be 1..365")
     today=datetime.now(ZoneInfo("Asia/Kolkata")).date()
@@ -513,6 +513,19 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         if not candles:
             raise MarketDataUnavailable("FYERS returned no valid historical candles.")
         if not cache_is_acceptable(candles):
+            if return_incomplete_for_replay and resolution == "5":
+                # Historical replay can inspect genuine observed bars and reset at
+                # gaps. Never cache an incomplete response as a complete window.
+                with _CACHE_LOCK:
+                    _HISTORY_DIAGNOSTICS[key] = {
+                        "source": "FYERS_REST_INCOMPLETE_NOT_CACHED",
+                        "provider_rows": len(raw_candles),
+                        "unique_candles": len(candles),
+                        "duplicate_rows_collapsed": duplicate_rows_collapsed,
+                        "coverage_validated": False,
+                        "dispatch_cutoff_epoch": dispatch_epoch,
+                    }
+                return [dict(x) for x in candles]
             raise MarketDataUnavailable(
                 f"FYERS history for {key[0]} resolution {resolution} failed the caller's "
                 "required historical coverage validation; incomplete data was not cached."
