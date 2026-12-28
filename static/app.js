@@ -2032,7 +2032,10 @@ function renderHistorical(payload){
  const timestampValue=reportCreated||reportCompleted||reportStarted;
  set('historical-report-timestamp',timestampLabel+' · '+formatReportTimestamp(timestampValue));
  set('historical-status',String(payload?.status||'NOT RUN').replaceAll('_',' '));
- set('historical-progress',String(payload?.progress??0)+'%');
+ const progressValue=Math.max(0,Math.min(100,Number(payload?.progress)||0));
+ const progressStage=String(payload?.stage||'Waiting to start').replaceAll('_',' ').toUpperCase();
+ set('historical-progress-label',String(progressValue)+'%');
+ set('historical-progress-stage',progressStage);
  set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??'—'));
  set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
  const runStatus=String(payload?.status||'').toUpperCase();
@@ -2061,7 +2064,7 @@ function renderHistorical(payload){
  if(periodSelect)periodSelect.disabled=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(runStatus);
  const failedStage=payload?.failed_stage||'UNKNOWN';
  set('historical-detail',runStatus==='ERROR'?(payload?.detail||('Failed during '+String(failedStage).replaceAll('_',' ').toLowerCase()+': '+(payload?.last_error||'No exception detail was recorded.'))):(payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.'));
- const bar=$('historical-progress-bar');if(bar){bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
+ const bar=$('historical-progress-bar');if(bar){bar.style.width=progressValue+'%';const track=bar.closest('[role="progressbar"]');if(track)track.setAttribute('aria-valuenow',String(progressValue));const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
  const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.historical_validation_allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Replay running…':windowBlocked?'Research unavailable':'Run historical replay ↗';historicalButton.title=windowBlocked?'The research service is currently unavailable.':'';}
  const result=payload?.result;
  renderHistoricalDiscriminator(result?.backtest?.trade_discriminator,runStatus);
@@ -2091,6 +2094,8 @@ function renderHistorical(payload){
   state.historicalTradeChartMode='full';
   state.historicalTradeChartVisibleBars=1;
   state.historicalTradeRows=[];
+  const copyTradesButton=$('copy-historical-trades');if(copyTradesButton){copyTradesButton.disabled=true;copyTradesButton.textContent='Copy all trades (JSON)';}
+  const copyTradesStatus=$('historical-trade-copy-status');if(copyTradesStatus)copyTradesStatus.textContent='No completed trade records are available for this replay.';
   const entryEvidence=$('historical-trade-entry-evidence');if(entryEvidence)entryEvidence.textContent='Run a historical replay and select a closed trade to inspect its recorded entry evidence.';
   const tradeOutcome=$('historical-trade-outcome-details');if(tradeOutcome)tradeOutcome.textContent='No trade selected.';
   set('historical-trade-ledger-summary',runStatus==='ERROR'?'Trade simulation did not complete; no final trade ledger is available.':'Individual closed replay trades will appear after trade simulation completes.');
@@ -2326,6 +2331,35 @@ function renderHistorical(payload){
 
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
+ const copyTradesButton=$('copy-historical-trades');
+ const copyTradesStatus=$('historical-trade-copy-status');
+ if(copyTradesButton){
+  copyTradesButton.disabled=!tradeRows.length;
+  copyTradesButton.textContent=tradeRows.length?'Copy all trades ('+tradeRows.length+')':'Copy all trades (JSON)';
+  if(!copyTradesButton.dataset.bound){
+   copyTradesButton.dataset.bound='1';
+   copyTradesButton.addEventListener('click',async()=>{
+    const current=Array.isArray(state.historicalTradeRows)?state.historicalTradeRows:[];
+    if(!current.length){if(copyTradesStatus)copyTradesStatus.textContent='No completed trade records are available to copy.';return;}
+    let copied=false;
+    const content=JSON.stringify(current,null,2);
+    try{
+     if(navigator.clipboard?.writeText){
+      try{await navigator.clipboard.writeText(content);copied=true;}catch(_error){}
+     }
+     if(!copied){
+      const helper=document.createElement('textarea');helper.value=content;helper.setAttribute('readonly','');
+      helper.style.position='fixed';helper.style.opacity='0';document.body.appendChild(helper);helper.select();
+      try{copied=document.execCommand('copy');}finally{helper.remove();}
+     }
+     if(!copied)throw new Error('Clipboard copy was blocked by the browser.');
+     if(copyTradesStatus)copyTradesStatus.textContent='Copied '+current.length+' completed trade record(s), preserving their original values and nested evidence.';
+    }catch(error){
+     if(copyTradesStatus)copyTradesStatus.textContent='Copy unavailable: '+String(error?.message||error)+'. Retry clipboard permission or manually select the raw trade data.';
+    }
+   });
+  }
+ }
  const tradePicker=$('historical-trade-chart-select');
  if(tradePicker){
   const options=tradeRows.map((row,rowIndex)=>{
