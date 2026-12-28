@@ -118,6 +118,29 @@ def _historical_atr_trail_multiplier(adx_at_entry):
     return HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER, "NORMAL_ADX_AT_ENTRY"
 
 
+def _final_active_stop_kind(trade):
+    """Return the last stop stage active at the start of the exit bar."""
+    if trade.get("exit_reason") != "STOP":
+        return None
+    exit_bar = int(trade.get("exit_bar_start_timestamp", 0))
+    active = [
+        item for item in (trade.get("stop_history") or [])
+        if int(item.get("effective_from_timestamp", item.get("timestamp", 0))) <= exit_bar
+    ]
+    if not active:
+        return None
+    # The stop history is append-ordered. Use that order to break equal
+    # activation timestamps because multiple stages may update on one bar.
+    latest = max(
+        enumerate(active),
+        key=lambda indexed: (
+            int(indexed[1].get("effective_from_timestamp", indexed[1].get("timestamp", 0))),
+            indexed[0],
+        ),
+    )[1]
+    return latest.get("kind")
+
+
 def _historical_cost_aware_breakeven_stop(entry, quantity, side, tick_size, fixed, slippage):
     """Find a tick-aligned stop whose modeled adverse fill covers replay exit costs."""
     entry_value = dec(entry)
@@ -991,37 +1014,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     avg_loss=gross_loss/Decimal(losses) if losses else Decimal(0)
     expectancy=sum((dec(x["net_pnl"]) for x in closed),Decimal(0))/Decimal(len(closed)) if closed else Decimal(0)
     stop_exits=sum(1 for x in closed if x.get("exit_reason") in {"STOP","TRAILING_STOP_SAME_BAR","ENTRY_BAR_STOP"})
-    def final_active_stop_kind(trade):
-        if trade.get("exit_reason")!="STOP":
-            return None
-        exit_bar=int(trade.get("exit_bar_start_timestamp",0))
-        active=[
-            item for item in (trade.get("stop_history") or [])
-            if int(item.get("effective_from_timestamp",item.get("timestamp",0)))<=exit_bar
-        ]
-        if not active:
-            return None
-        # Stop-history entries are appended in update order. If multiple
-        # stages are created on the same completed bar, the later entry is
-        # the final stop that remains active from the shared next-bar boundary.
-        latest=max(
-            enumerate(active),
-            key=lambda indexed: (
-                int(indexed[1].get("effective_from_timestamp",indexed[1].get("timestamp",0))),
-                indexed[0],
-            ),
-        )[1]
-        return latest.get("kind")
     breakeven_stop_exits=sum(
-        1 for trade in closed if final_active_stop_kind(trade)=="BREAKEVEN"
+        1 for trade in closed if _final_active_stop_kind(trade)=="BREAKEVEN"
     )
     atr_trailing_stop_exits=sum(
-        1 for trade in closed if final_active_stop_kind(trade)=="ATR_TRAIL"
+        1 for trade in closed if _final_active_stop_kind(trade)=="ATR_TRAIL"
     )
     trailing_stop_exits=sum(
         1 for trade in closed
         if trade.get("exit_reason")=="TRAILING_STOP_SAME_BAR"
-        or final_active_stop_kind(trade) in {"BREAKEVEN","ATR_TRAIL"}
+        or _final_active_stop_kind(trade) in {"BREAKEVEN","ATR_TRAIL"}
     )
     eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
     # R is consistently measured against the original entry-to-initial-stop
