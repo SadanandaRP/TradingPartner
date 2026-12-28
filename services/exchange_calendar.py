@@ -7,7 +7,6 @@ import hashlib
 import http.cookiejar
 import json
 import os
-import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import date, datetime, time, timedelta, timezone
@@ -238,6 +237,7 @@ def load_nse_holidays():
         declared_years = base.get("calendar_years")
         if declared_years is None:
             calendar_years = {_parse_calendar_date(value).year for value in holidays}
+            calendar_years.update(date.fromisoformat(value).year for value in special_sessions)
         else:
             if (
                 not isinstance(declared_years, list) or not declared_years
@@ -256,7 +256,6 @@ def load_nse_holidays():
         if cache is not None:
             if cache.get("segment", "CM") != "CM" or not isinstance(cache.get("years"), dict):
                 raise ValueError("invalid NSE calendar cache schema")
-            cached_years = set()
             for year_text, snapshot in cache["years"].items():
                 year = int(year_text)
                 if not isinstance(snapshot, dict) or not isinstance(snapshot.get("holidays"), list):
@@ -264,7 +263,6 @@ def load_nse_holidays():
                 dates = {_parse_calendar_date(value).isoformat() for value in snapshot["holidays"]}
                 if any(date.fromisoformat(value).year != year for value in dates):
                     raise ValueError("cached NSE holiday date outside its declared year")
-                cached_years.add(year)
                 holidays = {
                     value for value in holidays
                     if date.fromisoformat(value).year != year
@@ -279,6 +277,12 @@ def load_nse_holidays():
                 }
             cached_special = _parse_special_sessions(cache.get("special_sessions", []))
             special_sessions.update(cached_special)
+
+        special_session_years = {
+            date.fromisoformat(value).year for value in special_sessions
+        }
+        if not special_session_years.issubset(calendar_years):
+            raise ValueError("special sessions fall outside declared calendar_years")
 
         if not calendar_years:
             return {
