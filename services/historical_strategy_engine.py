@@ -266,7 +266,7 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                    relative_strength=50,liquidity=50,spread_pct=None,minimum_score=BASELINE_SCORE_THRESHOLD,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
-                   require_indicator_snapshot=False,historical_indicators=None,
+                   require_indicator_snapshot=False,historical_indicators=None,market_regime=None,
 ):
     if (len(candles_5m) < INDICATOR_WARMUP_5M_BARS
             or len(candles_15m) < MINIMUM_15M_CONTEXT_BARS):
@@ -419,6 +419,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         ),
         "failed_stage": None,
         "failure_reason": None,
+        "market_regime": str(market_regime or "").upper(),
+        "regime_alignment_rejections": 0,
         "windows_tested": 0, "directional_impulses": 0,
         "pullbacks_in_range": 0, "directional_trigger_bars": 0,
         "valid_triggers": 0, "score_passes": 0,
@@ -430,6 +432,17 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "session_bars": len(session_rows), "window_records": [],
     }
     results=[]
+    normalized_regime = str(market_regime or "").upper()
+    allowed_side = {
+        "STRONG_BULLISH": "LONG", "WEAK_BULLISH": "LONG",
+        "STRONG_BEARISH": "SHORT", "WEAK_BEARISH": "SHORT",
+    }.get(normalized_regime)
+    if allowed_side is None:
+        diagnostics["failed_stage"] = "REGIME_ALIGNMENT"
+        diagnostics["failure_reason"] = "HISTORICAL_MARKET_REGIME_UNCLASSIFIED"
+        return {"symbol": symbol, "status": "NO_SIGNAL",
+                "reason": "HISTORICAL_MARKET_REGIME_UNCLASSIFIED",
+                "setup_diagnostics": diagnostics}
     for impulse_len,pull_len,impulse,pull in disjoint_impulse_pullback_windows(session_rows):
         diagnostics["windows_tested"] += 1
         imp_high=max(dec(x["high"]) for x in impulse)
@@ -490,8 +503,13 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                     diagnostics["stop_distance_failures"] += 1
                 long_attempt["trigger_candle_direction_match"]=dec(c["close"])>dec(c["open"])
                 if long_attempt["trigger_candle_direction_match"]:
-                    diagnostics["directional_trigger_bars"] += 1
-                    sides.append(("LONG",retrace,long_attempt))
+                    if allowed_side == "LONG":
+                        diagnostics["directional_trigger_bars"] += 1
+                        sides.append(("LONG",retrace,long_attempt))
+                    else:
+                        diagnostics["regime_alignment_rejections"] += 1
+                        long_attempt["rejection_stage"] = "REGIME_ALIGNMENT"
+                        long_attempt["rejection_reason"] = f"LONG_NOT_ALIGNED_WITH_{normalized_regime}"
                 else:
                     long_attempt["rejection_stage"]="DIRECTION_CONFIRMATION"
                     long_attempt["rejection_reason"]="LATEST_CANDLE_NOT_BULLISH"
@@ -526,8 +544,13 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                     diagnostics["stop_distance_failures"] += 1
                 short_attempt["trigger_candle_direction_match"]=dec(c["close"])<dec(c["open"])
                 if short_attempt["trigger_candle_direction_match"]:
-                    diagnostics["directional_trigger_bars"] += 1
-                    sides.append(("SHORT",retrace,short_attempt))
+                    if allowed_side == "SHORT":
+                        diagnostics["directional_trigger_bars"] += 1
+                        sides.append(("SHORT",retrace,short_attempt))
+                    else:
+                        diagnostics["regime_alignment_rejections"] += 1
+                        short_attempt["rejection_stage"] = "REGIME_ALIGNMENT"
+                        short_attempt["rejection_reason"] = f"SHORT_NOT_ALIGNED_WITH_{normalized_regime}"
                 else:
                     short_attempt["rejection_stage"]="DIRECTION_CONFIRMATION"
                     short_attempt["rejection_reason"]="LATEST_CANDLE_NOT_BEARISH"
@@ -572,6 +595,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 "dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),
                 "golden_retracement":str(pull_score),"candle_conviction_spread":str(candle_score)}
             results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),
+                "market_regime": normalized_regime,
                 # Execution contract needs the same tick size used by strategy level construction.
                 "tick_size":str(dec(tick_size)),
                 "time_of_day_rvol":str(tod_rvol),"trigger_bar_volume":str(dec(c.get("volume",0))),
@@ -590,5 +614,11 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
     if results:
         results[0]["setup_diagnostics"] = diagnostics
         return results[0]
-    return {"symbol":symbol,"status":"NO_SIGNAL","reason":setup_no_signal_reason(diagnostics),
+    if diagnostics["regime_alignment_rejections"]:
+        diagnostics["failed_stage"] = "REGIME_ALIGNMENT"
+        diagnostics["failure_reason"] = "DIRECTIONAL_REGIME_ALIGNMENT_BLOCKED"
+    return {"symbol":symbol,"status":"NO_SIGNAL","reason":(
+            "DIRECTIONAL_REGIME_ALIGNMENT_BLOCKED"
+            if diagnostics["regime_alignment_rejections"]
+            else setup_no_signal_reason(diagnostics)),
         "setup_diagnostics":diagnostics}
