@@ -531,12 +531,70 @@ def _daily_coverage(rows, *, start_date, end_date, holidays, as_of_date,
 
 def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                          max_request_calendar_days, now, holidays, special_sessions=None):
-    """Fetch a requested range in provider-safe chunks and preserve exact coverage."""
+    """Fetch a requested range in provider-safe chunks and recover missing 5m sessions.
+
+    Recovery is restricted to historical replay: re-request only NSE sessions
+    whose original 5m response failed exact coverage, merge only unambiguous
+    provider candles, and never synthesize or overwrite conflicting candles.
+    """
     rows = []
     chunk_diagnostics = []
     chunk_errors = []
     cursor_end = end_date
     local_today = now.astimezone(IST).date()
+
+    def make_five_minute_validator(range_start, range_end, rejection):
+        def validate(cached):
+            try:
+                completed = [
+                    item for item in cached
+                    if candle_is_complete(
+                        item["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now
+                    )
+                ]
+                completed = [
+                    item for item in completed
+                    if range_start <= datetime.fromtimestamp(
+                        int(item["timestamp"]), timezone.utc
+                    ).astimezone(IST).date() <= range_end
+                ]
+                filtered, filter_info = filter_nse_session_candles(
+                    {symbol: completed}, holidays, special_sessions
+                )
+                invalid = (
+                    (filter_info.get("invalid_by_symbol") or {}).get(symbol, 0)
+                    or (filter_info.get("misaligned_by_symbol") or {}).get(symbol, 0)
+                )
+                coverage = _five_minute_coverage(
+                    filtered.get(symbol, []), start_date=range_start,
+                    end_date=range_end, holidays=holidays, now=now,
+                    special_sessions=special_sessions,
+                )
+                rejection.clear()
+                if invalid or coverage["status"] != "COMPLETE":
+                    rejection.update({
+                        "status": coverage["status"],
+                        "missing_candles": coverage["missing_candles"],
+                        "duplicate_timestamps": coverage.get("duplicate_timestamps", 0),
+                        "unexpected_timestamps": coverage.get("unexpected_timestamps", 0),
+                        "invalid_timestamps": invalid,
+                        "gap_samples": coverage.get("gap_samples", [])[:3],
+                        "gap_sessions": [
+                            item["session_date"] for item in coverage.get("sessions", [])
+                            if item.get("missing_candles", 0) > 0
+                        ],
+                    })
+                    return False
+                return True
+            except Exception as exc:
+                rejection.clear()
+                rejection.update({
+                    "status": "COVERAGE_CHECK_ERROR",
+                    "error_type": type(exc).__name__,
+                })
+                return False
+        return validate
+
     while cursor_end >= start_date:
         chunk_start = max(
             start_date,
@@ -566,49 +624,10 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 except Exception:
                     return False
         elif resolution == "5":
-            def cache_validator(cached, _start=chunk_start, _end=cursor_end):
-                try:
-                    completed = [
-                        item for item in cached
-                        if candle_is_complete(
-                            item["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now
-                        )
-                    ]
-                    completed = [
-                        item for item in completed
-                        if _start <= datetime.fromtimestamp(
-                            int(item["timestamp"]), timezone.utc
-                        ).astimezone(IST).date() <= _end
-                    ]
-                    filtered, filter_info = filter_nse_session_candles(
-                        {symbol: completed}, holidays, special_sessions
-                    )
-                    invalid = (
-                        (filter_info.get("invalid_by_symbol") or {}).get(symbol, 0)
-                        or (filter_info.get("misaligned_by_symbol") or {}).get(symbol, 0)
-                    )
-                    coverage = _five_minute_coverage(
-                        filtered.get(symbol, []), start_date=_start, end_date=_end,
-                        holidays=holidays, now=now,
-                        special_sessions=special_sessions,
-                    )
-                    coverage_rejection.clear()
-                    if invalid or coverage["status"] != "COMPLETE":
-                        coverage_rejection.update({
-                            "status": coverage["status"],
-                            "missing_candles": coverage["missing_candles"],
-                            "duplicate_timestamps": coverage.get("duplicate_timestamps", 0),
-                            "unexpected_timestamps": coverage.get("unexpected_timestamps", 0),
-                            "invalid_timestamps": invalid,
-                            "gap_samples": coverage.get("gap_samples", [])[:3],
-                        })
-                        return False
-                    return True
-                except Exception as exc:
-                    coverage_rejection.clear()
-                    coverage_rejection.update({"status": "COVERAGE_CHECK_ERROR",
-                                               "error_type": type(exc).__name__})
-                    return False
+            cache_validator = make_five_minute_validator(
+                chunk_start, cursor_end, coverage_rejection
+            )
+
         try:
             fetched = fetch_history(
                 symbol, resolution, request_days, end_date=cursor_end,
@@ -621,12 +640,125 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             diagnostic = history_diagnostics(
                 symbol, resolution, request_days, end_date=cursor_end
             )
-            chunk_diagnostics.append({
-                "start_date": chunk_start.isoformat(),
-                "end_date": cursor_end.isoformat(),
-                "request_days_argument": request_days,
-                **diagnostic,
-            })
+            recovery_diagnostics = []
+            if resolution == "5" and not cache_validator(fetched):
+                # A successful REST response can still omit completed candles.
+                # Retry only affected NSE sessions, not the entire 1M/3M/6M
+                # range. A bounded retry avoids unbounded quota consumption.
+                gap_sessions = list(coverage_rejection.get("gap_sessions") or [])
+                integrity_ambiguous = bool(
+                    diagnostic.get("conflicting_duplicate_timestamps", 0)
+                )
+                if (
+                    coverage_rejection.get("status") == "GAPS_DETECTED"
+                    and not coverage_rejection.get("duplicate_timestamps")
+                    and not coverage_rejection.get("unexpected_timestamps")
+                    and not coverage_rejection.get("invalid_timestamps")
+                    and not integrity_ambiguous
+                ):
+                    merged_by_timestamp = {
+                        int(item["timestamp"]): dict(item) for item in fetched
+                    }
+                    ambiguous_timestamps = set()
+                    for gap_session in gap_sessions:
+                        _check_research_window()
+                        retry_day = date.fromisoformat(gap_session)
+                        attempts_for_session = []
+                        for attempt in range(1, 3):
+                            _check_research_window()
+                            retry_rejection = {}
+                            retry_validator = make_five_minute_validator(
+                                retry_day, retry_day, retry_rejection
+                            )
+                            try:
+                                retry_rows = fetch_history(
+                                    symbol, "5", 1, end_date=retry_day,
+                                    use_cache=False, budget_wait_seconds=65,
+                                    cache_validator=retry_validator,
+                                    cancel_check=_check_research_window,
+                                    return_incomplete_for_replay=True,
+                                    single_flight=False, cache_result=False,
+                                )
+                                retry_diagnostic = history_diagnostics(
+                                    symbol, "5", 1, end_date=retry_day
+                                )
+                                retry_conflicts = int(
+                                    retry_diagnostic.get("conflicting_duplicate_timestamps") or 0
+                                )
+                                for item in retry_rows:
+                                    try:
+                                        stamp = int(item["timestamp"])
+                                        item_day = datetime.fromtimestamp(
+                                            stamp, timezone.utc
+                                        ).astimezone(IST).date()
+                                    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                                        continue
+                                    if item_day != retry_day or stamp in ambiguous_timestamps:
+                                        continue
+                                    existing = merged_by_timestamp.get(stamp)
+                                    if existing is None:
+                                        merged_by_timestamp[stamp] = dict(item)
+                                        continue
+                                    fields = ("open", "high", "low", "close", "volume")
+                                    if any(
+                                        Decimal(str(existing.get(field)))
+                                        != Decimal(str(item.get(field)))
+                                        for field in fields
+                                    ):
+                                        # The provider returned different revisions
+                                        # across requests. Exclude the timestamp rather
+                                        # than selecting either version.
+                                        merged_by_timestamp.pop(stamp, None)
+                                        ambiguous_timestamps.add(stamp)
+                                merged_rows = sorted(
+                                    merged_by_timestamp.values(),
+                                    key=lambda item: int(item["timestamp"]),
+                                )
+                                date_rows = [
+                                    item for item in merged_rows
+                                    if datetime.fromtimestamp(
+                                        int(item["timestamp"]), timezone.utc
+                                    ).astimezone(IST).date() == retry_day
+                                ]
+                                complete_after_retry = retry_validator(date_rows)
+                                attempts_for_session.append({
+                                    "attempt": attempt,
+                                    "provider_rows": len(retry_rows),
+                                    "conflicting_provider_timestamps": retry_conflicts,
+                                    "coverage_after_retry": dict(retry_rejection),
+                                    "complete": complete_after_retry,
+                                })
+                                if complete_after_retry:
+                                    break
+                                if retry_conflicts:
+                                    # Ambiguous source data cannot be repaired by
+                                    # repeating the same request.
+                                    break
+                            except MarketDataUnavailable as exc:
+                                attempts_for_session.append({
+                                    "attempt": attempt,
+                                    "error": str(exc)[:200],
+                                })
+                        recovery_diagnostics.append({
+                            "session_date": gap_session,
+                            "attempts": attempts_for_session,
+                        })
+                    fetched = sorted(
+                        merged_by_timestamp.values(),
+                        key=lambda item: int(item["timestamp"]),
+                    )
+                    cache_validator(fetched)
+                diagnostic["gap_recovery"] = {
+                    "policy": "TWO_TARGETED_SESSION_RETRIES_MAX_NO_SYNTHETIC_CANDLES",
+                    "sessions_attempted": recovery_diagnostics,
+                    "ambiguous_cross_request_timestamps": len(ambiguous_timestamps)
+                    if "ambiguous_timestamps" in locals() else 0,
+                }
+
+            diagnostic["start_date"] = chunk_start.isoformat()
+            diagnostic["end_date"] = cursor_end.isoformat()
+            diagnostic["request_days_argument"] = request_days
+            chunk_diagnostics.append(diagnostic)
             if resolution == "5" and not cache_validator(fetched):
                 chunk_errors.append({
                     "start_date": chunk_start.isoformat(),
@@ -634,6 +766,9 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     "error": "INCOMPLETE_5M_COVERAGE_OBSERVED_BARS_ONLY",
                     "coverage_check": dict(coverage_rejection),
                     "request_failed": False,
+                    **({
+                        "gap_recovery": diagnostic.get("gap_recovery")
+                    } if diagnostic.get("gap_recovery") else {}),
                 })
             for item in fetched:
                 try:
@@ -658,6 +793,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             # Continue toward the requested start; final coverage checks still
             # quarantine an incomplete series rather than accepting a short range.
         cursor_end = chunk_start - timedelta(days=1)
+
     def _sort_key(item):
         try:
             return int(item.get("timestamp", 0)) if isinstance(item, dict) else 0
@@ -702,7 +838,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         ),
     }
     return rows, diagnostics, chunk_errors
-
 
 class _ResearchWindowClosed(Exception):
     """Legacy control-flow sentinel retained for compatibility; no market gate raises it."""
