@@ -1076,11 +1076,11 @@ def regime_breakdown(trades):
 def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
                           progress_callback=None, replay_at_70=None, entry_windows=None,
                           atr_candles_by_symbol=None):
-    """Compare 70/75/80/82 thresholds from one score-70 point-in-time replay.
+    """Compare configured score-floor sensitivity thresholds from one candidate replay.
 
     Higher-threshold subsets reuse the same scored signals. Sensitivity varies score
-    floors only; its 82-point result does not isolate weak-regime trades or independently
-    validate the adaptive 75/82 baseline rule.
+    floors only; the highest sensitivity threshold does not isolate weak-regime trades
+    or independently validate the regime-adaptive baseline rule.
     """
     from services.backtest import simulate_trades
     def replay_progress(info):
@@ -1145,7 +1145,11 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             })
     return {"baseline_threshold": str(BASELINE_SCORE_THRESHOLD), "thresholds": runs,
             "replay_passes": 1,
-            "warning": "Sensitivity is diagnostic only: thresholds vary the score floor across the same score-70 point-in-time signal set, then each threshold is simulated independently through portfolio slot and risk constraints. Completed trade counts are therefore path-dependent and are not expected to be monotonic as the score floor rises. Results include itemised brokerage and statutory charges plus configured adverse per-side slippage; historical bid/ask and depth are unavailable, and the fixed-cost adjustment is an additional diagnostic amount. The 82-point result does not isolate weak-regime trades or validate the adaptive 75/82 baseline rule. Do not select a threshold from the same sample used to report performance."}
+            "warning": (
+                "Sensitivity is diagnostic only: thresholds vary the score floor across the same minimum-floor point-in-time signal set, then each threshold is simulated independently through portfolio slot and risk constraints. Completed trade counts are therefore path-dependent and are not expected to be monotonic as the score floor rises. Results include itemised brokerage and statutory charges plus configured adverse per-side slippage; historical bid/ask and depth are unavailable, and the fixed-cost adjustment is an additional diagnostic amount. "
+                f"The {SENSITIVITY_SCORE_THRESHOLDS[-1]}-point result does not isolate weak-regime trades or validate the adaptive {BASELINE_SCORE_THRESHOLD}/{WEAK_REGIME_SCORE_THRESHOLD} baseline rule. "
+                "Do not select a threshold from the same sample used to report performance."
+            )"}
 
 
 def compare_paper_to_backtest(paper_positions, backtest_trades):
