@@ -25,7 +25,7 @@ def test_calendar_loading_is_not_tied_to_the_machine_current_year(tmp_path, monk
     monkeypatch.setenv("NSE_HOLIDAYS_FILE", str(seed))
     monkeypatch.setenv("NSE_HOLIDAYS_CACHE_FILE", str(tmp_path / "cache.json"))
 
-    result = calendar.load_nse_holidays()
+    result = calendar.load_nse_holidays(require_current_year=False)
 
     assert result["available"] is True
     assert result["calendar_years"] == [2024]
@@ -51,7 +51,7 @@ def test_calendar_cache_can_be_the_only_available_calendar_source(tmp_path, monk
     monkeypatch.setenv("NSE_HOLIDAYS_FILE", str(tmp_path / "missing-seed.json"))
     monkeypatch.setenv("NSE_HOLIDAYS_CACHE_FILE", str(cache_path))
 
-    result = calendar.load_nse_holidays()
+    result = calendar.load_nse_holidays(require_current_year=False)
 
     assert result["available"] is True
     assert result["calendar_years"] == [2028]
