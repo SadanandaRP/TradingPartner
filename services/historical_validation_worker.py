@@ -669,6 +669,17 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         for item in chunk_diagnostics
         if isinstance(item.get("duplicate_rows_collapsed"), int)
     ]
+    known_conflicts = [
+        item.get("conflicting_duplicate_timestamps")
+        for item in chunk_diagnostics
+        if isinstance(item.get("conflicting_duplicate_timestamps"), int)
+    ]
+    conflict_samples = [
+        sample
+        for item in chunk_diagnostics
+        for sample in (item.get("conflicting_duplicate_samples") or [])
+        if isinstance(sample, dict)
+    ][:COVERAGE_GAP_SAMPLE_LIMIT]
     diagnostics = {
         "source": "CHUNKED_HISTORY" if len(chunk_diagnostics) > 1 else (
             chunk_diagnostics[0].get("source", "UNKNOWN") if chunk_diagnostics else "NO_CHUNK_RETURNED"
@@ -681,6 +692,13 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         "chunk_errors": chunk_errors,
         "duplicate_rows_collapsed": (
             sum(known_duplicates) if len(known_duplicates) == len(chunk_diagnostics) else None
+        ),
+        "conflicting_duplicate_timestamps": sum(known_conflicts),
+        "ambiguous_timestamps_excluded": sum(known_conflicts),
+        "conflicting_duplicate_samples": conflict_samples,
+        "conflict_policy": (
+            "AMBIGUOUS_5M_TIMESTAMPS_EXCLUDED; OTHER_OBSERVED_ROWS_RETAINED; "
+            "NO_SYNTHETIC_CANDLES; COVERAGE_AND_CONTINUITY_REVALIDATED"
         ),
     }
     return rows, diagnostics, chunk_errors
