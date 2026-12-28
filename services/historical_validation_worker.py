@@ -1470,7 +1470,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     parameter_sensitivity={
                         "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
                         "thresholds": info["threshold_results"],
-                        "replay_passes": 1,
+                        "replay_passes": len(SENSITIVITY_SCORE_THRESHOLDS),
                         "status": "IN_PROGRESS",
                     },
                 )
@@ -1483,9 +1483,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
 
         try:
             sensitivity = parameter_sensitivity(
-                evaluation_candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
+                candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
                 progress_callback=sensitivity_progress,
                 atr_candles_by_symbol=candles_by_symbol,
+                evaluation_candles_by_symbol=evaluation_candles_by_symbol,
                 index_5m=index_intraday_5m, vix_5m=vix_intraday_5m,
                 evaluation_session_dates=evaluation_session_dates,
                 holidays=nse_holidays, special_sessions=nse_special_sessions,
