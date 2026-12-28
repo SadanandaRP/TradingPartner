@@ -168,7 +168,7 @@ def test_historical_replay_reports_misaligned_candles():
     assert diagnostics["excluded_samples"][0]["reason"] == "MISALIGNED_5M_TIMESTAMP"
 
 
-def test_parameter_sensitivity_replays_each_score_floor_independently(monkeypatch):
+def test_parameter_sensitivity_generates_one_candidate_set_and_simulates_each_floor(monkeypatch):
     from services import historical_validation as hv
     from services import backtest as bt
 
@@ -183,10 +183,9 @@ def test_parameter_sensitivity_replays_each_score_floor_independently(monkeypatc
     replay_floors = []
 
     def fake_replay(*args, **kwargs):
-        floor = kwargs["minimum_score"]
-        replay_floors.append(floor)
+        replay_floors.append(kwargs["minimum_score"])
         return {
-            "signals": [row for row in source_signals if float(row["score"]) >= floor],
+            "signals": source_signals,
             "diagnostics": {"bars_evaluated": 1200, "symbols_valid": 2},
         }
 
@@ -204,7 +203,7 @@ def test_parameter_sensitivity_replays_each_score_floor_independently(monkeypatc
         {}, {}, {}, [], index_5m=[{"timestamp": 1}], vix_5m=[{"timestamp": 1}]
     )
 
-    assert replay_floors == [70, 75, 80, 82]
+    assert replay_floors == [70]
     assert seen == [["A", "B", "C", "D"], ["C", "D"], ["D"], ["D"]]
     from services.historical_replay_policy import historical_simulation_kwargs
     expected_kwargs = {
@@ -214,7 +213,11 @@ def test_parameter_sensitivity_replays_each_score_floor_independently(monkeypatc
         "atr_candles_by_symbol": None,
     }
     assert seen_kwargs == [expected_kwargs] * 4
-    assert result["replay_passes"] == 4
+    assert result["replay_passes"] == 1
+    assert result["signal_generation_passes"] == 1
+    assert result["portfolio_simulation_passes"] == 4
+    assert result["candidate_generation_score_floor"] == 70
+    assert result["candidate_signals_generated"] == len(source_signals)
 
 
 
@@ -355,7 +358,7 @@ def test_historical_replay_accepts_full_configured_universe_and_rejects_overflow
 
 
 
-def test_sensitivity_forwards_market_history_when_building_replay(monkeypatch):
+def test_sensitivity_forwards_market_history_to_single_candidate_replay(monkeypatch):
     from services import historical_validation as hv
     from services import backtest as bt
 
@@ -378,13 +381,14 @@ def test_sensitivity_forwards_market_history_when_building_replay(monkeypatch):
         {}, {}, {}, [], index_5m=index_bars, vix_5m=vix_bars,
         evaluation_session_dates=dates, holidays=holidays, special_sessions=special,
     )
-    assert len(captured) == 4
-    assert all(item["index_5m"] is index_bars for item in captured)
-    assert all(item["vix_5m"] is vix_bars for item in captured)
-    assert all(item["evaluation_session_dates"] == dates for item in captured)
-    assert all(item["holidays"] == holidays for item in captured)
-    assert all(item["special_sessions"] == special for item in captured)
-    assert [item["minimum_score"] for item in captured] == [70, 75, 80, 82]
+    assert len(captured) == 1
+    replay_kwargs = captured[0]
+    assert replay_kwargs["index_5m"] is index_bars
+    assert replay_kwargs["vix_5m"] is vix_bars
+    assert replay_kwargs["evaluation_session_dates"] == dates
+    assert replay_kwargs["holidays"] == holidays
+    assert replay_kwargs["special_sessions"] == special
+    assert replay_kwargs["minimum_score"] == 70
 
 
 def test_sensitivity_requires_market_history_without_cached_replay():
