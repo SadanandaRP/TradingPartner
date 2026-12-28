@@ -184,3 +184,43 @@ def test_history_adapter_returns_incomplete_replay_without_caching(monkeypatch):
     ] is False
     assert history._CACHE == {}
     assert writes == []
+
+def test_provider_failure_in_recent_chunk_does_not_skip_older_history(monkeypatch):
+    from services import historical_validation_worker as worker
+
+    calls = []
+    older_timestamp = int(datetime(2026, 1, 15, 9, 15, tzinfo=IST).timestamp())
+    older_row = {
+        "timestamp": older_timestamp, "open": "100", "high": "101",
+        "low": "99", "close": "100", "volume": "1000",
+    }
+
+    def fetch(symbol, resolution, days, **kwargs):
+        calls.append(kwargs["end_date"])
+        if len(calls) == 1:
+            raise worker.MarketDataUnavailable("recent chunk unavailable")
+        if len(calls) == 2:
+            return [older_row]
+        return []
+
+    monkeypatch.setattr(worker, "fetch_history", fetch)
+    monkeypatch.setattr(worker, "history_diagnostics", lambda *a, **kw: {
+        "source": "FYERS_REST", "coverage_validated": True
+    })
+
+    observed, diagnostics, errors = worker._fetch_history_range(
+        "AAA", "D",
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 3, 15),
+        max_request_calendar_days=30,
+        now=datetime(2026, 3, 16, 16, 0, tzinfo=IST),
+        holidays=set(), special_sessions={},
+    )
+
+    assert len(calls) == 3
+    assert observed == [older_row]
+    assert diagnostics["chunks_requested"] == 3
+    assert diagnostics["chunks_completed"] == 2
+    assert len(errors) == 1
+    assert errors[0]["error"] == "recent chunk unavailable"
+
