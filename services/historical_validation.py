@@ -407,7 +407,7 @@ def _historical_symbol_worker(task):
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
                                    index_daily, *, minimum_score=BASELINE_SCORE_THRESHOLD, progress_callback=None,
                                    evaluation_session_dates=None,
-                                   holidays=None, special_sessions=None,
+                                   holidays=None, special_sessions=None, calendar_years=None,
                                    index_5m=None, vix_5m=None,
                                    market_context_timeline=None):
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
@@ -422,6 +422,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         market_context_timeline, market_context_diagnostics = build_historical_regime_timeline(
             candles_by_symbol, daily_by_symbol, index_5m or [], vix_5m or [],
             holidays=holidays, special_sessions=special_sessions,
+            calendar_years=calendar_years,
         )
     signals = []
     evaluation_dates = (None if evaluation_session_dates is None
@@ -1212,7 +1213,8 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                           progress_callback=None, entry_windows=None,
                           atr_candles_by_symbol=None, evaluation_candles_by_symbol=None,
                           index_5m=None, vix_5m=None,
-                          evaluation_session_dates=None, holidays=None, special_sessions=None):
+                          evaluation_session_dates=None, holidays=None, special_sessions=None,
+                          calendar_years=None):
     """Generate one lowest-floor candidate superset, then simulate each score floor independently."""
     from services.backtest import simulate_trades
 
@@ -1273,6 +1275,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         index_5m=index_5m, vix_5m=vix_5m,
         evaluation_session_dates=evaluation_session_dates,
         holidays=holidays, special_sessions=special_sessions,
+        calendar_years=calendar_years,
     )
     candidate_signals = list(replay.get("signals") or [])
     replay_diagnostics = replay.get("diagnostics") or {}
