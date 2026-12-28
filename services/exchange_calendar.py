@@ -262,6 +262,16 @@ def load_nse_holidays(*, require_current_year=True):
                 if not isinstance(snapshot, dict) or not isinstance(snapshot.get("holidays"), list):
                     raise ValueError("invalid cached NSE calendar year")
                 dates = {_parse_calendar_date(value).isoformat() for value in snapshot["holidays"]}
+                source_url = str(snapshot.get("source_url") or "")
+                source_hash = str(snapshot.get("source_sha256") or "")
+                retrieved_at = str(snapshot.get("retrieved_at") or "")
+                if len(dates) < 5:
+                    raise ValueError("cached NSE holiday year is incomplete")
+                if not source_url.startswith("https://www.nseindia.com/api/holiday-master?"):
+                    raise ValueError("cached NSE holiday source is not the official CM endpoint")
+                if len(source_hash) != 64 or any(char not in "0123456789abcdef" for char in source_hash.lower()):
+                    raise ValueError("cached NSE holiday source hash is invalid")
+                datetime.fromisoformat(retrieved_at)
                 if any(date.fromisoformat(value).year != year for value in dates):
                     raise ValueError("cached NSE holiday date outside its declared year")
                 holidays = {
