@@ -2242,7 +2242,7 @@ function renderHistorical(payload){
   }
   section('3 · INDEPENDENT VALIDATION — SCORE-FLOOR CANDIDATE SUPERSET');
   common('Candidate generation score floor','score',candidateFunnel.candidate_generation_score_floor??'—');
-  common('Baseline adaptive score policy','policy',candidateFunnel.baseline_score_policy??'75 strong / 82 weak');
+  common('Baseline adaptive score policy','policy',candidateFunnel.baseline_score_policy??`${strongScore} strong / ${weakScore} weak`);
   if(directional){
    directionalRow('Independent indicator validation passed (candidate superset)','candidate-superset signals','indicator_validation_passes');
    directionalRow('Independent indicator validation failed (candidate superset)','candidate-superset signals','indicator_validation_failures');
