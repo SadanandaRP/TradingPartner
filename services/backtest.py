@@ -40,6 +40,7 @@ from services.trade_excursion_analytics import bucket_for_r, finalize_excursion_
 IST=ZoneInfo("Asia/Kolkata")
 
 def _round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=Decimal("0")):
+    """Return itemised charges plus one fixed adjustment per round-trip trade and per-share slippage."""
     charge = calculate_equity_intraday_charges(entry_price=entry, exit_price=exit_price, quantity=int(qty), side=side)
     return Decimal(charge["total_charges"]) + fixed + slippage * Decimal(qty), charge
 
@@ -1699,7 +1700,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "brokerage":"0.03% per executed order capped at ₹20",
         "includes":["brokerage","NSE transaction charges","STT sell side","GST","SEBI turnover fee","stamp duty buy side","NSE IPFT"],
         "fixed_round_trip_adjustment":str(fixed),"slippage_per_share_per_side":str(slippage),
-        "slippage_source":"HISTORICAL_SLIPPAGE_PER_SHARE environment setting (default ₹0.05); scenario assumption, not measured historical spread",
+        "slippage_source":"HISTORICAL_SLIPPAGE_PER_SHARE environment variable (default ₹0.05); scenario assumption, not measured historical spread",
+        "fixed_cost_adjustment_unit":"RUPEES_PER_ROUND_TRIP_TRADE",
         "entry_slippage_accounting":"EMBEDDED_IN_ADVERSE_TICK_ALIGNED_ENTRY_FILL; NOT_ADDED_AGAIN_TO_TOTAL_ESTIMATED_COSTS",
         "exit_slippage_accounting":"ADVERSE_EXIT_FILL_ADJUSTMENT; INCLUDED_IN_TOTAL_ESTIMATED_COSTS",
         "note":"Estimated from FYERS published NSE equity intraday rates plus the explicitly configured adverse slippage assumption. Entry and exit fills are penalized; paise rounding and contract-note clearing adjustments may differ. Reconcile actual broker charges against FYERS contract notes."},

@@ -163,7 +163,7 @@ def test_parameter_sensitivity_reuses_one_score_70_replay(monkeypatch):
             {"status": "SIGNAL", "symbol": "A", "score": "70"},
             {"status": "SIGNAL", "symbol": "B", "score": "74.99"},
             {"status": "SIGNAL", "symbol": "C", "score": "75"},
-            {"status": "SIGNAL", "symbol": "D", "score": "80"},
+            {"status": "SIGNAL", "symbol": "D", "score": "85"},
         ],
         "diagnostics": {"bars_evaluated": 1200, "symbols_valid": 2},
     }
@@ -179,40 +179,65 @@ def test_parameter_sensitivity_reuses_one_score_70_replay(monkeypatch):
 
     result = hv.parameter_sensitivity({}, {}, {}, [], replay_at_70=replay)
 
-    assert seen == [["A", "B", "C", "D"], ["C", "D"], ["D"]]
-    assert seen_kwargs == [{
-        "starting_equity": os.environ["PAPER_STARTING_CAPITAL"], "risk_pct": "2.00",
-        "max_slots": 2, "max_daily_losses": 3, "daily_loss_limit_pct": "6.00",
-        "slippage_per_share": "0.05", "fixed_cost": "0",
-    }] * 3
+    assert seen == [["A", "B", "C", "D"], ["C", "D"], ["D"], ["D"]]
+    from services.historical_replay_policy import historical_simulation_kwargs
+    expected_kwargs = {
+        **historical_simulation_kwargs(),
+        "fixed_cost": "0",
+        "entry_windows": None,
+        "atr_candles_by_symbol": None,
+    }
+    assert seen_kwargs == [expected_kwargs] * 4
     assert result["replay_passes"] == 1
 
 
 
-def test_phase_one_historical_risk_configuration_matches_paper_account():
-    from services.paper_risk_config import (
-        get_starting_capital, RISK_PER_TRADE_PCT, DAILY_LOSS_LIMIT_PCT,
-        MAX_OPEN_POSITIONS, MAX_DAILY_LOSSES, GLOBAL_ACTIVE_STOP_RISK_PCT,
-        MAX_STOP_DISTANCE_PCT, historical_simulation_kwargs,
+def test_historical_replay_uses_its_independent_risk_configuration():
+    from services.historical_replay_policy import (
+        get_historical_starting_capital, historical_simulation_kwargs,
+        HISTORICAL_RISK_PER_TRADE_PCT, HISTORICAL_DAILY_LOSS_LIMIT_PCT,
+        HISTORICAL_MAX_OPEN_POSITIONS, HISTORICAL_MAX_DAILY_LOSSES,
+        HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT,
+        HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
+        HISTORICAL_MIS_MAX_LEVERAGE, HISTORICAL_CASH_UTILIZATION_CAP,
+        HISTORICAL_MAX_PARTICIPATION_PCT,
     )
     from services.backtest import simulate_trades
     import inspect
 
-    assert get_starting_capital() == Decimal(os.environ["PAPER_STARTING_CAPITAL"])
-    assert str(RISK_PER_TRADE_PCT) == "2.00"
-    assert str(DAILY_LOSS_LIMIT_PCT) == "6.00"
-    assert MAX_OPEN_POSITIONS == 2
-    assert MAX_DAILY_LOSSES == 3
-    assert str(GLOBAL_ACTIVE_STOP_RISK_PCT) == "4.00"
-    assert str(MAX_STOP_DISTANCE_PCT) == "1.50"
     kwargs = historical_simulation_kwargs()
+    assert get_historical_starting_capital() == Decimal(os.environ["PAPER_STARTING_CAPITAL"])
+    assert kwargs["starting_equity"] == str(get_historical_starting_capital())
+    assert kwargs["risk_pct"] == str(HISTORICAL_RISK_PER_TRADE_PCT)
+    assert kwargs["daily_loss_limit_pct"] == str(HISTORICAL_DAILY_LOSS_LIMIT_PCT)
+    assert kwargs["max_slots"] == HISTORICAL_MAX_OPEN_POSITIONS == 2
+    assert kwargs["max_daily_losses"] == HISTORICAL_MAX_DAILY_LOSSES == 3
+    assert str(HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT) == "4.00"
+    assert str(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT) == "1.50"
+    assert kwargs["leverage_factor"] == str(HISTORICAL_MIS_MAX_LEVERAGE)
+    assert kwargs["cash_utilization_cap"] == str(HISTORICAL_CASH_UTILIZATION_CAP)
+    assert kwargs["max_participation_pct"] == str(HISTORICAL_MAX_PARTICIPATION_PCT)
     signature = inspect.signature(simulate_trades)
-    assert kwargs["starting_equity"] == str(get_starting_capital())
     assert signature.parameters["starting_equity"].default is None
-    assert kwargs["risk_pct"] == signature.parameters["risk_pct"].default
-    assert kwargs["max_slots"] == signature.parameters["max_slots"].default
-    assert kwargs["max_daily_losses"] == signature.parameters["max_daily_losses"].default
-    assert kwargs["daily_loss_limit_pct"] == signature.parameters["daily_loss_limit_pct"].default
+    assert signature.parameters["max_slots"].default is None
+    assert signature.parameters["max_daily_losses"].default is None
+
+
+def test_historical_replay_slippage_uses_validated_environment_override(monkeypatch):
+    from services import historical_replay_policy as policy
+
+    monkeypatch.setenv("HISTORICAL_SLIPPAGE_PER_SHARE", "0.12")
+    assert policy.get_historical_slippage_per_share() == Decimal("0.12")
+    assert policy.historical_simulation_kwargs()["slippage_per_share"] == "0.12"
+    assert policy.historical_policy_snapshot()["slippage_per_share_rupees"] == "0.12"
+
+    monkeypatch.setenv("HISTORICAL_SLIPPAGE_PER_SHARE", "-0.01")
+    try:
+        policy.get_historical_slippage_per_share()
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("negative historical slippage must be rejected")
 
 
 

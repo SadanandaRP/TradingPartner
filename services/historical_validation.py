@@ -40,7 +40,7 @@ from services.historical_replay_policy import (
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES, COVERAGE_GAP_SAMPLE_LIMIT,
     RELATIVE_STRENGTH_LONG_LOOKBACK,
     RELATIVE_STRENGTH_SHORT_LOOKBACK, PROGRESS_BAR_REPORT_INTERVAL,
-    PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE, NSE_REGULAR_SESSION_OPEN_MINUTES,
+    PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE, NSE_REGULAR_SESSION_OPEN_MINUTES,
     NSE_REGULAR_SESSION_CLOSE_MINUTES, EOD_CUTOFF,
     historical_simulation_kwargs,
 )
@@ -921,10 +921,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "side": result.get("side"),
                     "entry_reference": result.get("entry_reference"),
                     "stop_loss": result.get("stop_loss"),
-                    "target_price": result.get("target_price"),
                     "score": result.get("score"),
                     "one_r": result.get("one_r"),
-                    "runway_r": result.get("runway_r"),
                     "tick_size": result.get("tick_size"),
                     "trigger_bar_volume": result.get("trigger_bar_volume"),
                 },
@@ -1093,6 +1091,9 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
         minimum_score=SENSITIVITY_SCORE_THRESHOLDS[0], progress_callback=replay_progress)
     base_signals = replay.get("signals", [])
+    # Freeze capital, risk and execution assumptions once so every threshold
+    # scenario is directly comparable within this sensitivity run.
+    simulation_kwargs = historical_simulation_kwargs()
     runs = {}
     for threshold_index, threshold in enumerate(SENSITIVITY_SCORE_THRESHOLDS, start=1):
         if progress_callback:
@@ -1103,8 +1104,8 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         selected = [row for row in base_signals
                     if dec(row.get("score", 0)) >= Decimal(str(threshold))]
         backtest = simulate_trades(
-            candles_by_symbol, selected, **historical_simulation_kwargs(),
-            fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE), entry_windows=entry_windows,
+            candles_by_symbol, selected, **simulation_kwargs,
+            fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE), entry_windows=entry_windows,
             atr_candles_by_symbol=atr_candles_by_symbol)
         closed_rows = list(backtest.get("trades") or [])
         net_r_values = [
@@ -1124,11 +1125,11 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             "expectancy_net_per_trade": backtest.get("expectancy_net_per_trade") if closed_rows else None,
             "cost_model": {
                 "type": "ITEMISED_EXCHANGE_CHARGES_PLUS_CONFIGURED_SLIPPAGE",
-                "fixed_cost_adjustment_per_share_round_trip": str(PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE),
+                "fixed_cost_adjustment_rupees_per_round_trip_trade": str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE),
                 "fixed_cost_adjustment_is_additional_to_exchange_charges": True,
                 "itemised_brokerage_and_statutory_charges": True,
                 "configured_adverse_slippage_per_share_per_executed_side": str(
-                    historical_simulation_kwargs()["slippage_per_share"]
+                    simulation_kwargs["slippage_per_share"]
                 ),
                 "historical_bid_ask_and_depth": "UNAVAILABLE_NOT_MODELED",
             },
@@ -1146,7 +1147,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
     return {"baseline_threshold": str(BASELINE_SCORE_THRESHOLD), "thresholds": runs,
             "replay_passes": 1,
             "warning": (
-                "Sensitivity is diagnostic only: thresholds vary the score floor across the same minimum-floor point-in-time signal set, then each threshold is simulated independently through portfolio slot and risk constraints. Completed trade counts are therefore path-dependent and are not expected to be monotonic as the score floor rises. Results include itemised brokerage and statutory charges plus configured adverse per-side slippage; historical bid/ask and depth are unavailable, and the fixed-cost adjustment is an additional diagnostic amount. "
+                "Sensitivity is diagnostic only: thresholds vary the score floor across the same minimum-floor point-in-time signal set, then each threshold is simulated independently through portfolio slot and risk constraints. Completed trade counts are therefore path-dependent and are not expected to be monotonic as the score floor rises. Results include itemised brokerage and statutory charges plus configured adverse per-side slippage; historical bid/ask and depth are unavailable, and the fixed-cost adjustment is an additional per-round-trip-trade amount. "
                 f"The {SENSITIVITY_SCORE_THRESHOLDS[-1]}-point result does not isolate weak-regime trades or validate the adaptive {BASELINE_SCORE_THRESHOLD}/{WEAK_REGIME_SCORE_THRESHOLD} baseline rule. "
                 "Do not select a threshold from the same sample used to report performance."
             )"}

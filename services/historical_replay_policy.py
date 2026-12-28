@@ -27,6 +27,28 @@ HISTORICAL_MIS_MAX_LEVERAGE = Decimal("4.00")
 HISTORICAL_CASH_UTILIZATION_CAP = Decimal("0.98")
 HISTORICAL_MAX_PARTICIPATION_PCT = Decimal("2.00")
 
+HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT = Decimal("0.05")
+HISTORICAL_SLIPPAGE_PER_SHARE_ENV = "HISTORICAL_SLIPPAGE_PER_SHARE"
+
+
+def get_historical_slippage_per_share():
+    """Return the validated replay slippage assumption, with its documented default."""
+    raw = os.getenv(
+        HISTORICAL_SLIPPAGE_PER_SHARE_ENV,
+        str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT),
+    ).strip()
+    try:
+        amount = Decimal(raw)
+    except (InvalidOperation, TypeError, ValueError) as exc:
+        raise RuntimeError(
+            f"{HISTORICAL_SLIPPAGE_PER_SHARE_ENV} must be a finite non-negative rupee amount."
+        ) from exc
+    if not amount.is_finite() or amount < 0:
+        raise RuntimeError(
+            f"{HISTORICAL_SLIPPAGE_PER_SHARE_ENV} must be a finite non-negative rupee amount."
+        )
+    return amount
+
 
 def get_historical_starting_capital():
     raw = os.getenv(HISTORICAL_STARTING_CAPITAL_ENV, "").strip()
@@ -40,7 +62,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v26"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v27"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -50,8 +72,6 @@ SENSITIVITY_SCORE_THRESHOLDS = (70, 75, 80, 82)
 DAILY_REGIME_PROXY_CHANGE_PCT = Decimal("1.5")
 
 # Explicit research assumptions, not observed historical market data.
-HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT = Decimal("0.05")
-
 # Replay data sufficiency and warm-up requirements.
 REQUIRED_PRIOR_DAILY_SESSIONS = 21
 ADR_LOOKBACK_SESSIONS = 14
@@ -153,7 +173,9 @@ OUTCOME_RUIN_PER_TRADE_FLOOR = Decimal("0.000001")
 OUTCOME_TIME_BUCKET_MINUTES = 30
 RISK_ADJUSTED_ANNUAL_TRADING_SESSIONS = 252
 MINIMUM_RISK_ADJUSTED_DAILY_OBSERVATIONS = 30
-PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE = Decimal("0")
+PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE = Decimal("0")
+# Deprecated compatibility alias. The value is a per-trade fixed amount, not a per-share rate.
+PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE = PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE
 NSE_REGULAR_SESSION_OPEN_MINUTES = 9 * 60 + 15
 NSE_REGULAR_SESSION_CLOSE_MINUTES = 15 * 60 + 30
 MINIMUM_WALK_FORWARD_TRADES = 150
@@ -271,7 +293,7 @@ def historical_simulation_kwargs():
         "max_slots": HISTORICAL_MAX_OPEN_POSITIONS,
         "max_daily_losses": HISTORICAL_MAX_DAILY_LOSSES,
         "daily_loss_limit_pct": str(HISTORICAL_DAILY_LOSS_LIMIT_PCT),
-        "slippage_per_share": str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT),
+        "slippage_per_share": str(get_historical_slippage_per_share()),
         "leverage_factor": str(HISTORICAL_MIS_MAX_LEVERAGE),
         "cash_utilization_cap": str(HISTORICAL_CASH_UTILIZATION_CAP),
         "max_participation_pct": str(HISTORICAL_MAX_PARTICIPATION_PCT),
@@ -301,7 +323,9 @@ def historical_policy_snapshot():
         "spread_assumption_pct": None,
         "spread_is_observed": False,
         "spread_handling": "UNKNOWN_NOT_MODELED_NEUTRAL_STRATEGY_SCORE",
+        "slippage_per_share_rupees": str(get_historical_slippage_per_share()),
         "slippage_per_share_default_rupees": str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT),
+        "slippage_per_share_environment_variable": HISTORICAL_SLIPPAGE_PER_SHARE_ENV,
         "required_prior_daily_sessions": REQUIRED_PRIOR_DAILY_SESSIONS,
         "adr_lookback_sessions": ADR_LOOKBACK_SESSIONS,
         "turnover_lookback_sessions": TURNOVER_LOOKBACK_SESSIONS,
@@ -387,7 +411,7 @@ def historical_policy_snapshot():
         "outcome_time_bucket_minutes": OUTCOME_TIME_BUCKET_MINUTES,
         "risk_adjusted_annual_trading_sessions": RISK_ADJUSTED_ANNUAL_TRADING_SESSIONS,
         "minimum_risk_adjusted_daily_observations": MINIMUM_RISK_ADJUSTED_DAILY_OBSERVATIONS,
-        "price_only_diagnostic_costs_per_share": str(PRICE_ONLY_DIAGNOSTIC_COSTS_PER_SHARE),
+        "price_only_diagnostic_fixed_cost_per_trade_rupees": str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE),
         "nse_regular_session_open_minutes": NSE_REGULAR_SESSION_OPEN_MINUTES,
         "nse_regular_session_close_minutes": NSE_REGULAR_SESSION_CLOSE_MINUTES,
         "outcome_ruin_simulation_trades": OUTCOME_RUIN_SIMULATION_TRADES,

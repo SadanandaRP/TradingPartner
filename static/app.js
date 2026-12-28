@@ -2086,7 +2086,7 @@ function renderHistorical(payload){
   ['Estimated costs / gross profitable trade P&L',bt.estimated_cost_consumption_pct_of_gross_profit==null?'—':pct(bt.estimated_cost_consumption_pct_of_gross_profit)],
   ['Annualised Sharpe / Sortino (zero risk-free / target return)',String(bt.risk_adjusted_metrics?.sharpe_ratio??'—')+' / '+String(bt.risk_adjusted_metrics?.sortino_ratio??'—')+' · '+String(bt.risk_adjusted_metrics?.daily_observations??0)+' sessions'],
   ['Risk-adjusted metric status',String(bt.risk_adjusted_metrics?.status??'NOT AVAILABLE')+' · minimum '+String(bt.risk_adjusted_metrics?.minimum_daily_observations??'—')+' daily observations'],
-  ['Stop / trailing-stop / EOD exits',String(bt.stop_exits??0)+' / '+String(bt.trailing_stop_exits??0)+' / '+String(bt.eod_exits??0)],
+  ['Stop exits (all, trailing included) / trailing subset / EOD exits',String(bt.stop_exits??0)+' / '+String(bt.trailing_stop_exits??0)+' / '+String(bt.eod_exits??((bt.exit_reason_breakdown||{}).EOD_SQUARE_OFF??0))],
   ['Unresolved at end',String(bt.open_at_end??0)],['Rejected signals',String((bt.rejected_signals||[]).length)],
   ['Outcome bootstrap',String(result.outcome_validation?.status||'NOT RUN')+' · '+String(result.outcome_validation?.trades??0)+' trades'],
   ['Bootstrap expectancy 95% CI',Array.isArray(result.outcome_validation?.bootstrap_expectancy_95pct)?result.outcome_validation.bootstrap_expectancy_95pct.join(' to ')+' R':'—'],
