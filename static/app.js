@@ -1963,6 +1963,57 @@ function renderHistoricalTradeChart(trade,index){
  if(outcomeNode){const netValue=num(trade.net_pnl);const outcomeLabel=netValue===null?'OUTCOME UNKNOWN':netValue>0?'WIN':netValue<0?'LOSS':'BREAKEVEN';const details=[['Outcome',outcomeLabel],['Entry price',money(trade.entry)],['Exit price',money(trade.exit)],['Initial stop',money(trade.initial_stop)],['Final stop',money(trade.stop)],['Quantity',String(trade.qty??'—')],['Exit reason',String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')],['Gross P&L',money(trade.gross_pnl)],['Estimated costs',money(trade.costs)],['Net P&L',money(trade.net_pnl)],['Realised R',num(trade.realised_r)===null?'—':num(trade.realised_r).toFixed(2)+'R'],['Exit time precision',String(trade.exit_time_precision||'FIVE_MINUTE_BAR_INTERVAL').replaceAll('_',' ')]];outcomeNode.innerHTML=details.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');}
  if(badge)badge.textContent='TRADE '+(index+1)+' · '+progress+' · HISTORICAL';
 }
+function renderHistoricalDiscriminator(report,runStatus){
+ const panel=$('historical-discriminator');
+ if(!panel)return;
+ const statusNode=$('historical-discriminator-status');
+ const featureNode=$('historical-discriminator-feature');
+ const thresholdNode=$('historical-discriminator-threshold');
+ const conclusionNode=$('historical-discriminator-conclusion');
+ const setText=(node,value)=>{if(node)node.textContent=value;};
+ const status=String(report?.status||'').toUpperCase();
+ panel.dataset.state='pending';
+ if(!report){
+  const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(runStatus||'').toUpperCase());
+  setText(statusNode,active?'ANALYSIS PENDING':'AWAITING REPLAY');
+  setText(featureNode,active?'Waiting for completed trade outcomes':'Best discriminator not yet identified');
+  setText(thresholdNode,'—');
+  setText(conclusionNode,'The engine will evaluate entry-time indicator snapshots after historical trade simulation. It will not change strategy rules.');
+  return;
+ }
+ if(status==='VALIDATED'){
+  panel.dataset.state='validated';
+  const operator=report.operator==='>='?'≥':report.operator==='<='?'≤':String(report.operator||'');
+  const threshold=compact(report.threshold);
+  const holdout=report.holdout||{};
+  const retained=num(holdout.trade_retention_pct);
+  setText(statusNode,'VALIDATED · UNSEEN HOLDOUT PASSED');
+  setText(featureNode,String(report.feature||'Single indicator'));
+  setText(thresholdNode,operator+' '+threshold);
+  setText(conclusionNode,'Strongest validated single-indicator discriminator. '+(retained===null?'':retained.toFixed(1)+'% of holdout trades retained; minimum required is 80%.')+' Research only; not activated as a strategy filter.');
+  return;
+ }
+ if(status==='NO_RELIABLE_DISCRIMINATOR'){
+  panel.dataset.state='rejected';
+  setText(statusNode,'NO RELIABLE DISCRIMINATOR FOUND');
+  setText(featureNode,'No indicator passed validation');
+  setText(thresholdNode,'—');
+  setText(conclusionNode,'No single threshold demonstrated reliable win/loss separation while retaining at least 80% of trades on unseen data.');
+  return;
+ }
+ if(status==='INSUFFICIENT_DATA'){
+  setText(statusNode,'INSUFFICIENT DATA');
+  setText(featureNode,'More completed trades required');
+  setText(thresholdNode,'—');
+  setText(conclusionNode,'The replay does not yet contain enough chronological WIN and LOSS samples for a reliable training, validation and holdout analysis.');
+  return;
+ }
+ panel.dataset.state='error';
+ setText(statusNode,status==='ANALYSIS_ERROR'?'ANALYSIS ERROR':'ANALYSIS NOT AVAILABLE');
+ setText(featureNode,'No validated result');
+ setText(thresholdNode,'—');
+ setText(conclusionNode,'The discriminator analysis could not produce a result. '+String(report.reason||'Check the historical research diagnostics.'));
+}
 function renderHistorical(payload){
  state.historical=payload||{};
  const reportCreated=payload?.result?.created_at;
@@ -2004,6 +2055,7 @@ function renderHistorical(payload){
  const bar=$('historical-progress-bar');if(bar){bar.style.width=Math.max(0,Math.min(100,Number(payload?.progress)||0))+'%';const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
  const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.historical_validation_allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Replay running…':windowBlocked?'Research unavailable':'Run historical replay ↗';historicalButton.title=windowBlocked?'The research service is currently unavailable.':'';}
  const result=payload?.result;
+ renderHistoricalDiscriminator(result?.backtest?.trade_discriminator,runStatus);
  if(!result){
   stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
   ['historical-signals','historical-trades','historical-pnl','historical-drawdown','historical-journal',
