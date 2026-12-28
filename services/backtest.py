@@ -244,6 +244,13 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         raise ValueError("daily-loss count limit must not exceed the configured paper policy")
     from services.exchange_calendar import load_nse_holidays, nse_session_schedule
     exchange_calendar = load_nse_holidays()
+    if exchange_calendar.get("available") is not True:
+        calendar_reason = str(
+            exchange_calendar.get("reason") or "NSE_HOLIDAY_CALENDAR_UNAVAILABLE"
+        )
+        raise ValueError(
+            f"Historical replay requires a verified NSE holiday calendar: {calendar_reason}"
+        )
     calendar_holidays = exchange_calendar.get("holidays") or set()
     special_sessions = exchange_calendar.get("special_sessions") or {}
     indexes={}
@@ -1487,6 +1494,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       },
       "breakeven_stop_exits":breakeven_stop_exits,
       "atr_trailing_stop_exits":atr_trailing_stop_exits,
+      "trailing_stop_exits":trailing_stop_exits,
+      "eod_exits":eod_exits,
       "excursion_summary":excursion_summary,"starting_equity":str(starting_equity),"ending_equity":str(equity),
       "ending_equity_mark_to_market":str(ending_marked_equity),
       "ending_unrealized_net_pnl":str(ending_unrealized),
