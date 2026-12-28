@@ -71,16 +71,22 @@ def load_nse_holidays():
         years = {date.fromisoformat(x).year for x in holidays}
         years.update(date.fromisoformat(x).year for x in special_sessions)
         declared_years = data.get("calendar_years")
-        if (
-            not isinstance(declared_years, list)
-            or not declared_years
-            or any(isinstance(value, bool) or not isinstance(value, int) for value in declared_years)
-            or len(declared_years) != len(set(declared_years))
-        ):
-            raise ValueError("invalid calendar_years schema")
-        calendar_years = set(declared_years)
-        if not years.issubset(calendar_years):
-            raise ValueError("calendar dates fall outside declared calendar_years")
+        if declared_years is None:
+            # Preserve compatibility for other callers using older calendar
+            # files; historical replay separately fails closed if these
+            # inferred years do not cover its requested warm-up and replay.
+            calendar_years = set(years)
+        else:
+            if (
+                not isinstance(declared_years, list)
+                or not declared_years
+                or any(isinstance(value, bool) or not isinstance(value, int) for value in declared_years)
+                or len(declared_years) != len(set(declared_years))
+            ):
+                raise ValueError("invalid calendar_years schema")
+            calendar_years = set(declared_years)
+            if not years.issubset(calendar_years):
+                raise ValueError("calendar dates fall outside declared calendar_years")
         current_year = datetime.now(IST).date().year
         if current_year not in calendar_years:
             return {"available": False, "reason": "NSE_HOLIDAY_CALENDAR_STALE",
