@@ -2755,14 +2755,16 @@ if(diagnosticsCopyButton&&!diagnosticsCopyButton.dataset.bound){
   const content=source?.textContent||'';
   if(!content.trim()){if(status)status.textContent='No diagnostics are available to copy.';return;}
   try{
-   if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(content);
-   else{
+   let copied=false;
+   if(navigator.clipboard?.writeText){
+    try{await navigator.clipboard.writeText(content);copied=true;}catch(_error){}
+   }
+   if(!copied){
     const helper=document.createElement('textarea');helper.value=content;helper.setAttribute('readonly','');
     helper.style.position='fixed';helper.style.opacity='0';document.body.appendChild(helper);helper.select();
-    let copied=false;
     try{copied=document.execCommand('copy');}finally{helper.remove();}
-    if(!copied)throw new Error('Clipboard copy was blocked by the browser.');
    }
+   if(!copied)throw new Error('Clipboard copy was blocked by the browser.');
    if(status)status.textContent='Copied complete historical replay diagnostics.';
   }catch(error){
    if(status)status.textContent='Copy unavailable: '+String(error?.message||error)+'. Select the JSON text above and copy it manually.';
