@@ -1,5 +1,7 @@
 (()=>{
 'use strict';
+const diag=(message,level='info')=>window.__tpDiag?.record?.(message,level);
+diag('APP SCRIPT EXECUTING · '+location.pathname);
 const $=id=>document.getElementById(id);
 const state={page:'overview',dashboard:null,gold:null,monitor:null,analytics:null,health:null,fyers:null,scanner:null,premarket:null,missedAudit:null,historical:null,dataFeedQuality:null,quotes:[],scanResult:null,busy:false,socketBusy:false,depthBusy:false,marketStream:null,monitorSeen:false,openPositionIds:new Set(),snapshotMeta:{},historicalTradeChartMode:'full',historicalTradeChartVisibleBars:1,historicalTradeChartPlaying:false,historicalTradeChartSpeed:4,historicalTradeChartTimer:null};
 const panelRequestSeq={datafeed:0,journal:0};
@@ -56,16 +58,19 @@ const sign=v=>Number(v)>0?'+':'';
 const toast=(message)=>{const el=$('toast');el.textContent=message;el.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove('show'),3200)};
  function tradeStartedAlert(symbol,quantity){const el=$('toast');el.innerHTML='<span class="trade-sparkle" aria-hidden="true">✦　✧　✦</span><span class="toast-kicker">✨  A NEW TRADE IS LIVE</span><span class="toast-symbol">'+esc(symbol)+'</span><span class="toast-details">'+esc(quantity)+' units · Paper position opened</span><span class="trade-surprise-foot">THE MARKET IS IN MOTION</span>';el.classList.add('show','trade-started');clearTimeout(toast.timer);toast.timer=setTimeout(()=>{el.classList.remove('show','trade-started');el.textContent=''},6500);}
 async function api(path,options={},timeout=20000){
+ const diagnosticPath=String(path).split('?')[0];diag('API REQUEST STARTED · '+diagnosticPath);
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
  try{const res=await fetch(path,{...options,cache:'no-store',signal:controller.signal,headers:{'Accept':'application/json',...(options.body?{'Content-Type':'application/json'}:{}),...(options.headers||{})}});
  let data;try{data=await res.json()}catch{data=null}
  if(!res.ok){const detail=data?.detail;let msg=typeof detail==='string'?detail:detail?.message||'Request could not be completed';throw new Error(msg)}
+ diag('API REQUEST OK · '+diagnosticPath+' · HTTP '+res.status);
  return data;
- }catch(e){if(e.name==='AbortError')throw new Error('Request timed out');throw e}finally{clearTimeout(timer)}
+ }catch(e){const error=e.name==='AbortError'?new Error('Request timed out'):e;diag('API REQUEST FAILED · '+diagnosticPath+' · '+(error?.message||'Unknown error'),'error');throw error}finally{clearTimeout(timer)}
 }
 function navigate(page){if(!pages[page])return;if(page!=='validation')stopHistoricalTradePlayback();state.page=page;document.body.classList.toggle('overview-active',page==='overview');document.querySelectorAll('.page-view').forEach(el=>el.classList.toggle('active',el.id==='page-'+page));document.querySelectorAll('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.page===page));set('page-title',pages[page][0]);set('page-subtitle',pages[page][1]);if(page==='positions')setTimeout(refreshCandleCharts,0);if(page==='datafeed')setTimeout(refreshDataFeedQuality,0);if(page==='markets'){setTimeout(startMarketStream,0);}if(['overview','audit','risk','execution'].includes(page))refreshJournalEvents();if(['risk','execution'].includes(page))setTimeout(renderGovernancePages,0);if(page==='validation'){setTimeout(refreshHistorical,0);setTimeout(refreshMissedAudit,0);}}
 document.querySelectorAll('[data-page]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.page)));
 document.querySelectorAll('[data-goto]').forEach(el=>el.addEventListener('click',()=>navigate(el.dataset.goto)));
+diag('DOM HANDLERS REGISTERED');
 function updateLocalClock(){const now=new Date();const timeText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(now);const dateText=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',weekday:'short',day:'2-digit',month:'short',year:'numeric'}).format(now);set('local-clock-time',timeText+' IST');set('local-clock-date',dateText+' · INDIA');}
 
 let clockSyncBusy=false,clockOffsetSamples=[];
@@ -2680,6 +2685,7 @@ async function refreshPositionSnapshot(){
 let refreshQueued=false,refreshGeneration=0;
 async function refreshAll(){
  if(state.busy){refreshQueued=true;return;}
+ diag('INITIAL SNAPSHOT REFRESH STARTED');
  state.busy=true;refreshQueued=false;const generation=++refreshGeneration;++positionRefreshGeneration;
  const feedSeq=++panelRequestSeq.datafeed,journalSeq=++panelRequestSeq.journal;
  try{
@@ -2711,6 +2717,7 @@ async function refreshAll(){
   const val=i=>tasks[i].status==='fulfilled'?tasks[i].value:null;
   if(generation!==refreshGeneration)return;
   const successCount=tasks.filter(t=>t.status==='fulfilled').length;
+  diag('INITIAL SNAPSHOT RESULTS · '+successCount+'/'+tasks.length+' endpoints succeeded'+(successCount<tasks.length?' · '+failedSources.join(' | '):''),successCount===0?'error':'info');
   const failedSources=tasks.map((task,index)=>task.status==='rejected'?sources[index].name+' ('+sources[index].path+'): '+(task.reason?.message||'request failed'):null).filter(Boolean);
   if(val(1)&&journalSeq===panelRequestSeq.journal){state.gold=asObject(val(1));markSnapshot('closed-positions','snapshot-closed-positions-freshness',null,'closed paper trades');}
   if(val(0))safeRender('portfolio',()=>renderDashboard(asObject(val(0))));else showError('Dashboard');
@@ -2762,6 +2769,7 @@ if(freshCheckButton)freshCheckButton.addEventListener('click',startFreshDataFeed
 
 const freezeButton=$('freeze-button');
 async function initial(){
+ diag('APP INITIALIZATION STARTED');
  updateLocalClock();setInterval(updateLocalClock,1000);syncClockOffset();setInterval(syncClockOffset,1000);
  navigate('overview');
  set('last-updated','STARTING · LOADING DASHBOARD SNAPSHOTS');
@@ -2793,6 +2801,7 @@ async function initial(){
  setInterval(()=>{if(!document.hidden&&state.page==='datafeed')refreshDataFeedQuality()},5000);
  setInterval(()=>{if(!document.hidden&&['overview','positions'].includes(state.page))refreshPositionSnapshot()},5000);
  setInterval(()=>{if(!document.hidden&&['overview','positions'].includes(state.page))refreshCandleCharts()},5000);
+ diag('APP INITIALIZATION COMPLETE');
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){refreshAll();startMarketStream();}else{stopMarketStream();}});
 initial();
