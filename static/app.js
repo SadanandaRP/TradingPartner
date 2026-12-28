@@ -2303,7 +2303,6 @@ function renderHistorical(payload){
       ?fallbackCostInclusiveRatio:null);
    const stopHistory=Array.isArray(row.stop_history)?row.stop_history:[];
    const trailingHistory=stopHistory.filter(item=>item&&['BREAKEVEN','ATR_TRAIL'].includes(String(item.kind||'').toUpperCase()));
-   const latestTrailing=trailingHistory.length?trailingHistory[trailingHistory.length-1]:null;
    const exitBarStart=Number(row.exit_bar_start_timestamp??row.exit_timestamp);
    const protectiveStopsActiveAtExit=trailingHistory.filter(item=>{
     const effective=Number(item.effective_from_timestamp??item.timestamp);
@@ -2311,6 +2310,7 @@ function renderHistorical(payload){
    });
    const latestProtectiveStopAtExit=protectiveStopsActiveAtExit.length
     ?protectiveStopsActiveAtExit[protectiveStopsActiveAtExit.length-1]:null;
+   const latestTrailing=latestProtectiveStopAtExit;
    const exitStopKind=String(latestProtectiveStopAtExit?.kind||'').toUpperCase();
    const exitReasonLabel=String(row.exit_reason||'').toUpperCase()==='STOP'
     ?(exitStopKind==='ATR_TRAIL'?'ATR TRAILING STOP'
@@ -2318,7 +2318,7 @@ function renderHistorical(payload){
     :String(row.exit_reason||'—').replaceAll('_',' ');
    const peakR=num(row.peak_r),mfeR=num(row.mfe_r),maeR=num(row.mae_r);
    const stopHistoryDetail=stopHistory.length
-    ?'<details><summary>'+trailingHistory.length+' BE / ATR protective update(s) · '+stopHistory.length+' total</summary><pre class="mono">'+esc(JSON.stringify(stopHistory.map(item=>({
+    ?'<details><summary>'+protectiveStopsActiveAtExit.length+' BE / ATR stop update(s) active at exit · '+stopHistory.length+' total</summary><pre class="mono">'+esc(JSON.stringify(stopHistory.map(item=>({
       kind:item?.kind??null,
       timestamp:item?.timestamp??null,
       effective_from_timestamp:item?.effective_from_timestamp??null,
@@ -2358,8 +2358,8 @@ function renderHistorical(payload){
     +'<td class="mono">'+(realisedR===null?'—':realisedR.toFixed(2)+'R')+'</td>'
     +'<td class="mono">'+(costInclusiveR===null?'—':costInclusiveR.toFixed(2)+'R')+'</td>'
     +'<td class="mono">'+(peakR===null?'—':peakR.toFixed(2)+'R')+'</td>'
-    +'<td>'+(trailingHistory.length?'YES':'NO')+'</td>'
-    +'<td class="mono">'+trailingHistory.length+'</td>'
+    +'<td>'+(protectiveStopsActiveAtExit.length?'YES':'NO')+'</td>'
+    +'<td class="mono">'+protectiveStopsActiveAtExit.length+'</td>'
     +'<td class="mono">'+(latestTrailing?esc(latestTrailing.price??'—'):'—')+'</td>'
     +'<td class="mono">'+(mfeR===null?'—':mfeR.toFixed(2)+'R')+' / '+(maeR===null?'—':maeR.toFixed(2)+'R')+'</td>'
     +'<td>'+stopHistoryDetail+'<span>'+esc(exitReasonLabel)+'</span></td></tr>';
