@@ -1,12 +1,185 @@
 """Historical-only evaluator; shared live strategy code remains unchanged."""
 from __future__ import annotations
-from decimal import ROUND_FLOOR, ROUND_CEILING, InvalidOperation
-from services.strategy_engine import *
-from services.strategy_engine import _setup_input_diagnostics as _shared_setup_input_diagnostics
-from services.historical_replay_policy import (
-    HISTORICAL_MINIMUM_STOP_DISTANCE_PCT,
-    HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
+from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING, InvalidOperation
+from core.time_utils import normalize_epoch_seconds, epoch_ist_date
+from services.strategy_engine import (
+    dec, ema, atr, vwap, relative_volume, adx, setup_no_signal_reason,
+    _setup_input_diagnostics as _shared_setup_input_diagnostics,
 )
+from services.historical_replay_policy import (
+    BASELINE_SCORE_THRESHOLD,
+    STRATEGY_EMA_PERIOD, STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD, STRATEGY_RVOL_PERIOD,
+    FIVE_MINUTE_INTERVAL_SECONDS,
+    HISTORICAL_MINIMUM_STOP_DISTANCE_PCT, HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
+    HISTORICAL_MINIMUM_5M_HISTORY_BARS, HISTORICAL_MINIMUM_15M_HISTORY_BARS,
+    HISTORICAL_MINIMUM_SESSION_5M_BARS,
+    HISTORICAL_IMPULSE_BAR_COUNTS, HISTORICAL_PULLBACK_BAR_COUNTS,
+    HISTORICAL_MINIMUM_ADX_15M,
+    HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
+    HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE,
+    HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
+    HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
+    HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
+    HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
+    HISTORICAL_SCORE_WEIGHTS, HISTORICAL_SCORE_COMPONENT_MINIMUM,
+    HISTORICAL_SCORE_COMPONENT_MAXIMUM,
+    HISTORICAL_ADX_SCORE_BASE, HISTORICAL_ADX_SCORE_ANCHOR,
+    HISTORICAL_ADX_SCORE_POINTS_PER_UNIT, HISTORICAL_RVOL_SCORE_NORMALIZER,
+    HISTORICAL_PULLBACK_SCORE_CENTER, HISTORICAL_PULLBACK_SCORE_SCALE,
+    HISTORICAL_CANDLE_BODY_SCORE_FULL_SCALE_FRACTION,
+    HISTORICAL_CANDLE_LONG_CLOSE_SCORE_ANCHOR,
+    HISTORICAL_CANDLE_SHORT_CLOSE_SCORE_ANCHOR,
+    HISTORICAL_CANDLE_CLOSE_SCORE_RANGE,
+    HISTORICAL_CANDLE_BODY_SCORE_WEIGHT, HISTORICAL_CANDLE_CLOSE_SCORE_WEIGHT,
+    HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT, HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE,
+    HISTORICAL_SPREAD_SCORE_BASE,
+)
+
+D = Decimal
+
+
+
+def score_signal(parts):
+    """Frozen historical composite score; independent of live strategy weights."""
+    weights = dict(HISTORICAL_SCORE_WEIGHTS)
+    if set(parts) != set(weights):
+        raise ValueError("all five historical score components are required")
+    total = D(0)
+    for key, weight in weights.items():
+        value = dec(parts[key])
+        if not HISTORICAL_SCORE_COMPONENT_MINIMUM <= value <= HISTORICAL_SCORE_COMPONENT_MAXIMUM:
+            raise ValueError(f"{key} score must be within the historical 0..100 range")
+        total += value * D(weight) / HISTORICAL_SCORE_COMPONENT_MAXIMUM
+    return total
+
+
+def directional_relative_strength_score(relative_strength, side):
+    value = dec(relative_strength)
+    if not HISTORICAL_SCORE_COMPONENT_MINIMUM <= value <= HISTORICAL_SCORE_COMPONENT_MAXIMUM:
+        raise ValueError("relative_strength must be between 0 and 100")
+    normalized_side = str(side).upper()
+    if normalized_side not in {"LONG", "SHORT"}:
+        raise ValueError("side must be LONG or SHORT")
+    return value if normalized_side == "LONG" else HISTORICAL_SCORE_COMPONENT_MAXIMUM - value
+
+
+def adx_momentum_score(adx_value):
+    value = dec(adx_value)
+    return max(
+        HISTORICAL_SCORE_COMPONENT_MINIMUM,
+        min(
+            HISTORICAL_SCORE_COMPONENT_MAXIMUM,
+            HISTORICAL_ADX_SCORE_BASE
+            + (value - HISTORICAL_ADX_SCORE_ANCHOR) * HISTORICAL_ADX_SCORE_POINTS_PER_UNIT,
+        ),
+    )
+
+
+def candle_conviction_spread_score(side, candle, spread_pct):
+    if side not in {"LONG", "SHORT"}:
+        raise ValueError("side must be LONG or SHORT")
+    opening, high, low, close = [dec(candle[key]) for key in ("open", "high", "low", "close")]
+    spread = None if spread_pct is None else dec(spread_pct)
+    if high <= low or (spread is not None and spread < 0):
+        raise ValueError("invalid historical trigger candle or spread")
+    body = min(
+        HISTORICAL_SCORE_COMPONENT_MAXIMUM,
+        abs(close - opening) / (high - low)
+        / HISTORICAL_CANDLE_BODY_SCORE_FULL_SCALE_FRACTION
+        * HISTORICAL_SCORE_COMPONENT_MAXIMUM,
+    )
+    location = (close - low) / (high - low)
+    close_score = (
+        (location - HISTORICAL_CANDLE_LONG_CLOSE_SCORE_ANCHOR)
+        / HISTORICAL_CANDLE_CLOSE_SCORE_RANGE * HISTORICAL_SCORE_COMPONENT_MAXIMUM
+        if side == "LONG" else
+        (HISTORICAL_CANDLE_SHORT_CLOSE_SCORE_ANCHOR - location)
+        / HISTORICAL_CANDLE_CLOSE_SCORE_RANGE * HISTORICAL_SCORE_COMPONENT_MAXIMUM
+    )
+    close_score = max(
+        HISTORICAL_SCORE_COMPONENT_MINIMUM,
+        min(HISTORICAL_SCORE_COMPONENT_MAXIMUM, close_score),
+    )
+    spread_score = (
+        HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE if spread is None
+        else HISTORICAL_SPREAD_SCORE_BASE / (D(1) + spread)
+    )
+    return (
+        body * HISTORICAL_CANDLE_BODY_SCORE_WEIGHT
+        + close_score * HISTORICAL_CANDLE_CLOSE_SCORE_WEIGHT
+        + spread_score * HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT
+    )
+
+
+def trigger_diagnostic(side, candle, previous, atr14, vwap_value):
+    opening, high, low, close = [dec(candle[key]) for key in ("open", "high", "low", "close")]
+    valid = high > low
+    body = abs(close - opening) / (high - low) if valid else None
+    location = (close - low) / (high - low) if valid else None
+    distance = abs(close - dec(vwap_value)) if vwap_value is not None else None
+    limit = (
+        HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR * dec(atr14)
+        if atr14 is not None and dec(atr14) > 0 else None
+    )
+    checks = {
+        "candle_range_valid": valid,
+        "atr_available": atr14 is not None and dec(atr14) > 0,
+        "vwap_available": vwap_value is not None,
+        "previous_bar_break": (
+            close > dec(previous["high"]) if side == "LONG"
+            else close < dec(previous["low"])
+        ),
+        "body_at_least_50pct": body is not None and body >= HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
+        "close_location": (
+            location is not None and (
+                location >= HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM
+                if side == "LONG"
+                else location <= HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM
+            )
+        ),
+        "vwap_distance_within_2_2_atr": distance is not None and limit is not None and distance <= limit,
+    }
+    return {
+        "side": side,
+        "latest_candle": {key: str(candle[key]) for key in ("open", "high", "low", "close")},
+        "previous_candle": {key: str(previous[key]) for key in ("open", "high", "low", "close")},
+        "latest_candle_direction": "BULLISH" if close > opening else ("BEARISH" if close < opening else "DOJI"),
+        "body_fraction": str(body) if body is not None else None,
+        "close_location_fraction": str(location) if location is not None else None,
+        "vwap": str(vwap_value) if vwap_value is not None else None,
+        "atr14": str(atr14) if atr14 is not None else None,
+        "vwap_distance": str(distance) if distance is not None else None,
+        "vwap_distance_limit": str(limit) if limit is not None else None,
+        "checks": checks,
+        "passed": all(checks.values()),
+        "failed_checks": [key for key, value in checks.items() if not value],
+    }
+
+
+def disjoint_impulse_pullback_windows(session_rows):
+    """Yield historical-policy impulse/pullback windows before the trigger bar."""
+    count = len(session_rows)
+    for impulse_len in HISTORICAL_IMPULSE_BAR_COUNTS:
+        for pullback_len in HISTORICAL_PULLBACK_BAR_COUNTS:
+            start = count - (impulse_len + pullback_len + 1)
+            if start < 0:
+                continue
+            impulse = session_rows[start:start + impulse_len]
+            pullback = session_rows[start + impulse_len:count - 1]
+            if len(impulse) == impulse_len and len(pullback) == pullback_len:
+                yield impulse_len, pullback_len, impulse, pullback
+
+
+def pullback_retracement(side, impulse_high, impulse_low, pullback):
+    high, low = dec(impulse_high), dec(impulse_low)
+    impulse_range = high - low
+    if impulse_range <= 0 or side not in {"LONG", "SHORT"}:
+        return None
+    if side == "LONG":
+        deepest = min(dec(row["low"]) for row in pullback)
+        return (high - deepest) / impulse_range
+    deepest = max(dec(row["high"]) for row in pullback)
+    return (deepest - low) / impulse_range
 
 
 def _historical_setup_input_diagnostics(*args, **kwargs):
@@ -14,6 +187,21 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
     result = _shared_setup_input_diagnostics(*args, **kwargs)
     thresholds = result.get("thresholds")
     if isinstance(thresholds, dict):
+        thresholds.update({
+            "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
+            "minimum_setup_score": str(kwargs.get("minimum_score")) if kwargs.get("minimum_score") is not None else None,
+            "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
+            "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
+            "minimum_trigger_body_fraction": str(HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION),
+            "long_trigger_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
+            "short_trigger_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
+            "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "structural_stop_atr_buffer_multiple": str(HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE),
+            "minimum_stop_distance_pct": str(HISTORICAL_MINIMUM_STOP_DISTANCE_PCT),
+            "maximum_stop_distance_pct": str(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT),
+            "impulse_bar_counts": list(HISTORICAL_IMPULSE_BAR_COUNTS),
+            "pullback_bar_counts": list(HISTORICAL_PULLBACK_BAR_COUNTS),
+        })
         thresholds.pop("minimum_runway_r", None)
     return result
 
@@ -22,7 +210,9 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
     e, a, ts = dec(entry), dec(atr14), dec(tick)
     if a <= 0 or ts <= 0: return None, "STOP_DISTANCE_INPUT_INVALID"
     if side not in {"LONG", "SHORT"}: return None, "INVALID_SETUP_DIRECTION"
-    raw = dec(pullback["low"]) - D("0.5") * a if side == "LONG" else dec(pullback["high"]) + D("0.5") * a
+    raw = (dec(pullback["low"]) - HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE * a
+           if side == "LONG" else
+           dec(pullback["high"]) + HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE * a)
     mode = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
     stop = (raw / ts).to_integral_value(rounding=mode) * ts
     if (side == "LONG" and stop >= e) or (side == "SHORT" and stop <= e) or stop <= 0: return None, "STOP_NOT_BEYOND_SETUP_INVALIDATION"
@@ -39,11 +229,12 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
 
 
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
-                   relative_strength=50,liquidity=50,spread_pct=None,minimum_score=75,
+                   relative_strength=50,liquidity=50,spread_pct=None,minimum_score=BASELINE_SCORE_THRESHOLD,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
                    require_indicator_snapshot=False,
 ):
-    if len(candles_5m)<40 or len(candles_15m)<30:
+    if (len(candles_5m) < HISTORICAL_MINIMUM_5M_HISTORY_BARS
+            or len(candles_15m) < HISTORICAL_MINIMUM_15M_HISTORY_BARS):
         diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_candles,
             failed_stage="HISTORICAL_INPUT",
@@ -92,8 +283,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         rv_value=dec(indicator_snapshot["relative_volume20"]) if indicator_snapshot.get("relative_volume20") is not None else None
         adx_value=dec(indicator_snapshot["adx14"]) if indicator_snapshot.get("adx14") is not None else None
     else:
-        e20=ema(closes,20);a14=atr(candles_5m,14);vw=vwap(candles_5m);rv=relative_volume(candles_5m,20)
-        adx15=adx(candles_15m,14)
+        e20=ema(closes,STRATEGY_EMA_PERIOD);a14=atr(candles_5m,STRATEGY_ATR_PERIOD);vw=vwap(candles_5m);rv=relative_volume(candles_5m,STRATEGY_RVOL_PERIOD)
+        adx15=adx(candles_15m,STRATEGY_ADX_PERIOD)
         e20_value=e20[i];a14_value=a14[i];vw_value=vw[i];rv_value=rv[i]
         adx_value=adx15[-1] if adx15 else None
     indicator_values = {
@@ -115,7 +306,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         )
         return {"symbol":symbol,"status":"REJECTED","reason":"INDICATOR_WARMUP",
                 "setup_diagnostics":diagnostic}
-    if adx_value<D(18):
+    if adx_value < HISTORICAL_MINIMUM_ADX_15M:
         diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="TREND_STRENGTH", reason="ADX_BELOW_18",
@@ -168,7 +359,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         )
         return {"symbol":symbol,"status":"REJECTED","reason":"OUT_OF_ORDER_OR_DUPLICATE_SESSION_CANDLES",
                 "setup_diagnostics":diagnostic}
-    if len(session_rows)<5:
+    if len(session_rows) < HISTORICAL_MINIMUM_SESSION_5M_BARS:
         diagnostic = _historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
             failed_stage="SAME_SESSION_SETUP", reason="INSUFFICIENT_SAME_SESSION_SETUP_BARS",
@@ -213,7 +404,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             "trigger_candle_timestamp":c.get("timestamp"),
             "trigger_candle":{k:c.get(k) for k in ("timestamp","open","high","low","close","volume")},"attempts":[]}
         window_stamps=[normalize_epoch_seconds(x["timestamp"]) for x in impulse+pull+[c]]
-        if any(b-a!=300 for a,b in zip(window_stamps,window_stamps[1:])):
+        if any(b - a != FIVE_MINUTE_INTERVAL_SECONDS for a, b in zip(window_stamps, window_stamps[1:])):
             window_record["rejection_stage"]="SETUP_WINDOW"
             window_record["rejection_reason"]="GAP_IN_SETUP_WINDOW"
             diagnostics["window_records"].append(window_record)
@@ -226,7 +417,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         diagnostics["directional_impulses"] += 1
         if bullish:
             retrace=pullback_retracement("LONG",imp_high,imp_low,pull)
-            in_band=retrace is not None and D(".25")<=retrace<=D(".60")
+            in_band=retrace is not None and HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
             long_attempt={"side":"LONG","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
             window_record["attempts"].append(long_attempt)
             if not in_band:
@@ -258,7 +449,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                     long_attempt["rejection_reason"]="LATEST_CANDLE_NOT_BULLISH"
         if bearish:
             retrace=pullback_retracement("SHORT",imp_high,imp_low,pull)
-            in_band=retrace is not None and D(".25")<=retrace<=D(".60")
+            in_band=retrace is not None and HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
             short_attempt={"side":"SHORT","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
             window_record["attempts"].append(short_attempt)
             if not in_band:
@@ -301,8 +492,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             # Relative strength is directional: reward outperformance for longs
             # and underperformance versus NIFTY for shorts on the same 0..100 scale.
             dual_rs_score=directional_relative_strength_score(relative_strength,side)
-            rvol_score=min(D(100),tod_rvol/D("1.3")*100)
-            pull_score=max(D(0),100-abs(retrace-D(".425"))*400)
+            rvol_score=min(HISTORICAL_SCORE_COMPONENT_MAXIMUM,tod_rvol/HISTORICAL_RVOL_SCORE_NORMALIZER*HISTORICAL_SCORE_COMPONENT_MAXIMUM)
+            pull_score=max(HISTORICAL_SCORE_COMPONENT_MINIMUM,HISTORICAL_SCORE_COMPONENT_MAXIMUM-abs(retrace-HISTORICAL_PULLBACK_SCORE_CENTER)*HISTORICAL_PULLBACK_SCORE_SCALE)
             candle_score=candle_conviction_spread_score(side,c,spread_pct)
             score=score_signal({"adx_momentum":adx_score,
                 "dual_relative_strength":dual_rs_score,"time_of_day_rvol":rvol_score,
