@@ -752,7 +752,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         required_calendar_years = set(range(
             required_calendar_start_date.year, evaluation_end_date.year + 1
         ))
-        calendar = ensure_nse_calendar_years(required_calendar_years)
+        calendar = ensure_nse_calendar_years(
+            required_calendar_years, refresh_current_year=False
+        )
         calendar["initial_refresh"] = calendar_refresh
         if not calendar.get("available"):
             raise RuntimeError(
