@@ -2,6 +2,10 @@
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_CEILING
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 from services.scan_validation import (_number, _reference_atr, _reference_vwap, _reference_adx, _independent_intraday_structure_evidence)
+from services.historical_replay_policy import (
+    HISTORICAL_MINIMUM_STOP_DISTANCE_PCT,
+    HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
+)
 D = Decimal
 
 def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None,
@@ -151,12 +155,11 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         if ((side == "LONG" and expected_stop >= entry)
                 or (side == "SHORT" and expected_stop <= entry) or expected_stop <= 0):
             raise ValueError("STOP_NOT_BEYOND_SETUP_INVALIDATION")
-        from services.paper_risk_config import MINIMUM_STOP_DISTANCE_PCT, MAX_STOP_DISTANCE_PCT
         minimum_stop_distance = max(
             atr_value,
-            entry * _number(MINIMUM_STOP_DISTANCE_PCT, "MINIMUM_STOP_DISTANCE_PCT") / D(100),
+            entry * HISTORICAL_MINIMUM_STOP_DISTANCE_PCT / D(100),
         )
-        maximum_stop_distance = entry * _number(MAX_STOP_DISTANCE_PCT, "MAX_STOP_DISTANCE_PCT") / D(100)
+        maximum_stop_distance = entry * HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT / D(100)
         if minimum_stop_distance > maximum_stop_distance:
             raise ValueError("STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM")
         if abs(entry - expected_stop) < minimum_stop_distance:
