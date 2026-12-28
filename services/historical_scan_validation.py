@@ -376,7 +376,7 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         if abs(entry - stop) > maximum_stop_distance:
             raise ValueError(
                 "STOP_DISTANCE_EXCEEDS_"
-                f"{_historical_policy_reason_token(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT, percentage=True)}_PERCENT_MAXIMUM"
+                f"{_historical_policy_reason_token(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT)}_PERCENT_MAXIMUM"
             )
         checks["structural_stop"] = "PASS"
 
