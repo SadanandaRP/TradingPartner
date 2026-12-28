@@ -63,7 +63,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v30"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v31"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -525,6 +525,7 @@ def historical_policy_snapshot():
         "weekly_loss_warning_pct": str(HISTORICAL_WEEKLY_LOSS_WARNING_PCT),
         "weekly_loss_limit_pct": str(HISTORICAL_WEEKLY_LOSS_LIMIT_PCT),
         "max_peak_drawdown_pct": str(HISTORICAL_MAX_PEAK_DRAWDOWN_PCT),
+        "peak_drawdown_halt_recovery": "ENTRY_HALT_FOR_BREACH_WEEK_ONLY; REENABLE_AT_NEXT_ISO_WEEK_FIRST_SESSION; PRESERVE_PEAK_EQUITY",
         "max_daily_losses": HISTORICAL_MAX_DAILY_LOSSES,
         "minimum_stop_distance_pct": str(HISTORICAL_MINIMUM_STOP_DISTANCE_PCT),
         "maximum_stop_distance_pct": str(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT),
