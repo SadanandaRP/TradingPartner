@@ -33,7 +33,7 @@ def _candle(stamp, open_, high, low, close):
     }
 
 
-def test_new_trailing_stop_becomes_active_on_next_ohlc_bar():
+def test_cost_aware_breakeven_stop_becomes_active_on_next_ohlc_bar():
     t0, t1, t2 = _epoch(9, 40), _epoch(9, 45), _epoch(9, 50)
     result = simulate_trades(
         {"ABC": [
@@ -50,19 +50,23 @@ def test_new_trailing_stop_becomes_active_on_next_ohlc_bar():
     assert result["trailing_stop_exits"] == 0
     position = result["unresolved_positions"][0]
     trailing_updates = [item for item in position.get("stop_history", [])
-                        if item.get("kind") == "ATR_TRAIL"]
+                        if item.get("kind") == "BREAKEVEN"]
     assert trailing_updates
     assert trailing_updates[-1]["activation"] == "NEXT_5M_BAR"
     assert trailing_updates[-1]["effective_from_timestamp"] == t2 + 300
 
 
 def test_atr_trail_activates_from_lifetime_peak_after_retracement():
+    warmup = [
+        _candle(_epoch(9, 15) + 300 * index, 100, 100.1, 99.9, 100)
+        for index in range(14)
+    ]
     t0, t1, t2, t3, t4 = (
-        _epoch(9, 40), _epoch(9, 45), _epoch(9, 50),
-        _epoch(9, 55), _epoch(10, 0),
+        _epoch(10, 25), _epoch(10, 30), _epoch(10, 35),
+        _epoch(10, 40), _epoch(10, 45),
     )
     result = simulate_trades(
-        {"ABC": [
+        {"ABC": warmup + [
             _candle(t0, 100, 100.1, 99.9, 100),
             _candle(t1, 100, 100.1, 99.9, 100),
             # Reach more than 1.5R intrabar, but close below the BE trigger.
