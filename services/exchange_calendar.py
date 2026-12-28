@@ -187,13 +187,15 @@ def refresh_nse_holiday_calendar(years, *, force=False, timeout=20):
                 existing_dates = {
                     _parse_calendar_date(value) for value in existing["holidays"]
                 }
+                source_hash = str(existing.get("source_sha256") or "").lower()
                 valid_snapshot = (
                     len(existing_dates) >= 5
                     and all(value.year == year for value in existing_dates)
                     and str(existing.get("source_url") or "").startswith(
                         "https://www.nseindia.com/api/holiday-master?"
                     )
-                    and len(str(existing.get("source_sha256") or "")) == 64
+                    and len(source_hash) == 64
+                    and all(char in "0123456789abcdef" for char in source_hash)
                 )
                 if valid_snapshot and 0 <= (now - checked).total_seconds() < 86400:
                     skipped.append(year)
