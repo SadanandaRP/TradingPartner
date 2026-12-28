@@ -1559,3 +1559,18 @@ td{color:#b8c4ce}
 .runtime-diag-list li.error time{color:#c58b92}
 .runtime-diag-list li.warn{border-left-color:#c99b55;color:#e4c58f}
 @media(max-width:620px){.runtime-diag-list li{grid-template-columns:54px minmax(0,1fr);font-size:8px}}
+
+
+/* Single validated historical win/loss discriminator result. */
+.historical-discriminator-panel{
+ display:flex;align-items:center;min-height:132px;margin:12px 0 18px;
+ border-color:var(--border);background:linear-gradient(110deg,var(--surface2),var(--surface));
+}
+.historical-discriminator-copy{min-width:0;width:100%}
+.historical-discriminator-status{display:inline-flex;margin-top:8px;color:var(--muted);font:700 9px var(--mono);letter-spacing:.08em}
+.historical-discriminator-panel h3{margin:8px 0 0;color:var(--text);font:700 16px Manrope,sans-serif}
+.historical-discriminator-threshold{margin-top:5px;color:var(--text);font:700 clamp(24px,3vw,34px) var(--mono);letter-spacing:-.04em;overflow-wrap:anywhere}
+.historical-discriminator-panel p{margin:8px 0 0;color:var(--muted);font-size:11px;line-height:1.55}
+.historical-discriminator-panel[data-state="validated"] .historical-discriminator-status{color:var(--positive,#55c69a)}
+.historical-discriminator-panel[data-state="rejected"] .historical-discriminator-status{color:var(--warning,#d8a85e)}
+.historical-discriminator-panel[data-state="error"] .historical-discriminator-status{color:var(--negative,#df7b85)}
