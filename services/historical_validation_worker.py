@@ -1247,7 +1247,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     replay_symbol=info.get("symbol"), replay_symbols_completed=done,
                     replay_symbols_total=total, replay_bars_evaluated=info.get("bars_evaluated", 0))
 
-        # One score-70 pass supplies the baseline (75) and sensitivity (70/75/80/82).
+        # One minimum-floor pass supplies the adaptive baseline and all configured sensitivity thresholds.
         # This avoids repeating the expensive prefix replay four times.
         replay_at_70 = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
