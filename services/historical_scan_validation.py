@@ -67,8 +67,10 @@ def _independent_time_of_day_rvol(candles, current_timestamp, expected_sessions,
         expected_count = int(schedule["expected_candles"])
         if not regular or len(regular) < count or (complete and len(regular) < expected_count):
             raise ValueError("INDEPENDENT_TOD_RVOL_SESSION_INCOMPLETE")
-        if len(regular) > expected_count:
+        if complete and len(regular) > expected_count:
             raise ValueError("INDEPENDENT_TOD_RVOL_SESSION_HAS_EXCESS_BARS")
+        if not complete and len(regular) > count:
+            raise ValueError("INDEPENDENT_TOD_RVOL_CURRENT_SESSION_HAS_BARS_AFTER_CUTOFF")
         first = datetime.fromtimestamp(regular[0][0], _IST).time().replace(tzinfo=None)
         if first != schedule["open_time"]:
             raise ValueError("INDEPENDENT_TOD_RVOL_OPENING_BAR_MISSING")
@@ -93,8 +95,10 @@ def _independent_time_of_day_rvol(candles, current_timestamp, expected_sessions,
         schedule = nse_session_schedule(day, holidays, special_sessions)
         if schedule is None:
             raise ValueError("INDEPENDENT_TOD_RVOL_REFERENCE_SESSION_UNVERIFIED")
+        # Reference sessions must be complete, but compare the cumulative
+        # volume at the same time-of-day as the current replay bar.
         reference.append(prefix_volume(day, grouped.get(day, []),
-                                       int(schedule["expected_candles"]), True))
+                                       current_count, True))
     average = sum(reference, D(0)) / D(len(reference))
     if average <= 0:
         raise ValueError("INDEPENDENT_TOD_RVOL_REFERENCE_AVERAGE_INVALID")
