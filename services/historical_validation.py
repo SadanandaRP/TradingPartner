@@ -1073,7 +1073,8 @@ def regime_breakdown(trades):
 
 def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
                           progress_callback=None, replay_at_70=None, entry_windows=None,
-                          atr_candles_by_symbol=None):
+                          atr_candles_by_symbol=None, index_5m=None, vix_5m=None,
+                          evaluation_session_dates=None, holidays=None, special_sessions=None):
     """Compare configured score-floor sensitivity thresholds from one candidate replay.
 
     Higher-threshold subsets reuse the same scored signals. Sensitivity varies score
@@ -1087,9 +1088,20 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                 "thresholds_total": len(SENSITIVITY_SCORE_THRESHOLDS),
                 "detail": f"Threshold {SENSITIVITY_SCORE_THRESHOLDS[0]} · {info.get('detail', '')}"})
 
-    replay = replay_at_70 or generate_point_in_time_signals(
-        candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
-        minimum_score=SENSITIVITY_SCORE_THRESHOLDS[0], progress_callback=replay_progress)
+    if replay_at_70 is None:
+        if not index_5m or not vix_5m:
+            raise ValueError(
+                "Sensitivity replay requires index_5m and vix_5m when replay_at_70 is not supplied."
+            )
+        replay = generate_point_in_time_signals(
+            candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
+            minimum_score=SENSITIVITY_SCORE_THRESHOLDS[0], progress_callback=replay_progress,
+            index_5m=index_5m, vix_5m=vix_5m,
+            evaluation_session_dates=evaluation_session_dates,
+            holidays=holidays, special_sessions=special_sessions,
+        )
+    else:
+        replay = replay_at_70
     base_signals = replay.get("signals", [])
     # Freeze capital, risk and execution assumptions once so every threshold
     # scenario is directly comparable within this sensitivity run.
