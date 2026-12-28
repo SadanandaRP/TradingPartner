@@ -63,7 +63,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v29"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v30"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -513,6 +513,7 @@ def historical_policy_snapshot():
             "validation_end_fraction": str(DISCOVERY_VALIDATION_END_FRACTION),
         },
         "simulator_risk_policy_source": "services.historical_replay_policy (historical-only independent constants)",
+        "risk_sizing_basis": "CURRENT_MARKED_PORTFOLIO_EQUITY_AT_EACH_ENTRY",
         "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],
         "eod_cutoff_ist": EOD_CUTOFF.strftime("%H:%M"),
         "residual_stop_risk_fallback_r": str(RESIDUAL_STOP_RISK_FALLBACK_R),
