@@ -17,6 +17,17 @@ def test_fyers_nse_intraday_charge_breakdown_contains_all_standard_levies():
     assert charges["rate_card"] == "FYERS_NSE_EQUITY_INTRADAY_PUBLISHED_RATES"
 
 
+def test_nse_cash_equity_ipft_uses_ten_rupees_per_crore_and_is_gst_taxable():
+    # ₹100 buy + ₹100 sell at 50,000 shares = ₹1 crore total turnover.
+    charges = calculate_equity_intraday_charges(
+        entry_price="100", exit_price="100", quantity=50000, side="LONG"
+    )
+    assert Decimal(charges["nse_ipft"]) == Decimal("10.00")
+    # GST includes brokerage, exchange, SEBI and IPFT charges.
+    assert Decimal(charges["gst"]) == Decimal("66.06")
+    assert Decimal(charges["total_charges"]) == Decimal("1833.05")
+
+
 def test_intraday_short_trade_applies_stt_to_buyback_sell_leg():
     long = calculate_equity_intraday_charges(
         entry_price="100", exit_price="102", quantity=10, side="LONG"
