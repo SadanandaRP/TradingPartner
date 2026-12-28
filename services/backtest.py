@@ -346,7 +346,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     leverage_factor=str(MIS_MAX_LEVERAGE),
                     cash_utilization_cap=str(CASH_UTILIZATION_CAP),
                     max_participation_pct=str(MAX_PARTICIPATION_PCT),
-                    atr_candles_by_symbol=None, holidays=None, special_sessions=None):
+                    atr_candles_by_symbol=None, holidays=None, special_sessions=None,
+                    calendar_years=None):
     if starting_equity is None:
         configured_capital = get_starting_capital()
         if configured_capital is None:
@@ -407,7 +408,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             or not 1<=max_daily_losses<=current_max_daily_losses)):
         raise ValueError("daily-loss count limit must not exceed the configured paper policy")
     from services.exchange_calendar import load_nse_holidays, nse_session_schedule
-    if holidays is None or special_sessions is None:
+    if holidays is None and special_sessions is None and calendar_years is None:
         exchange_calendar = load_nse_holidays()
         if exchange_calendar.get("available") is not True:
             calendar_reason = str(
@@ -416,10 +417,20 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             raise ValueError(
                 f"Historical replay requires a verified NSE holiday calendar: {calendar_reason}"
             )
-        if holidays is None:
-            holidays = exchange_calendar.get("holidays") or set()
-        if special_sessions is None:
-            special_sessions = exchange_calendar.get("special_sessions") or {}
+        holidays = exchange_calendar.get("holidays") or set()
+        special_sessions = exchange_calendar.get("special_sessions") or {}
+        calendar_years = exchange_calendar.get("calendar_years") or []
+    elif holidays is None or special_sessions is None or calendar_years is None:
+        raise ValueError(
+            "EXPLICIT_HISTORICAL_CALENDAR_REQUIRES_HOLIDAYS_SPECIAL_SESSIONS_AND_VERIFIED_YEARS"
+        )
+    verified_calendar_years = {
+        int(year) for year in (calendar_years or [])
+        if not isinstance(year, bool)
+    }
+    if not verified_calendar_years:
+        raise ValueError("HISTORICAL_CALENDAR_HAS_NO_VERIFIED_YEAR_COVERAGE")
+    observed_calendar_years = set()
     calendar_holidays = holidays
     indexes={}
     session_schedules={}
@@ -432,6 +443,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             except (KeyError,TypeError,ValueError) as exc:raise ValueError(f"Invalid candle timestamp for {symbol}") from exc
             if ts in indexed:raise ValueError(f"Duplicate candle timestamp for {symbol}")
             local=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST)
+            observed_calendar_years.add(local.year)
             schedule = nse_session_schedule(local.date(), calendar_holidays, special_sessions)
             clock = local.time().replace(tzinfo=None)
             if (ts % FIVE_MINUTE_INTERVAL_SECONDS or schedule is None
@@ -454,6 +466,19 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         candles_by_symbol if atr_candles_by_symbol is None
         else atr_candles_by_symbol
     )
+    for rows in atr_input_by_symbol.values():
+        for candle in rows or []:
+            stamp = normalize_epoch_seconds(candle["timestamp"])
+            observed_calendar_years.add(
+                datetime.fromtimestamp(stamp, timezone.utc).astimezone(IST).year
+            )
+    missing_calendar_years = sorted(observed_calendar_years - verified_calendar_years)
+    if missing_calendar_years:
+        raise ValueError(
+            "HISTORICAL_CALENDAR_DOES_NOT_COVER_INPUT_DATA_YEARS: "
+            f"missing={missing_calendar_years}; "
+            f"verified={sorted(verified_calendar_years)}"
+        )
     atr_by_symbol = _historical_atr_series_with_context(
         indexes, atr_input_by_symbol, STRATEGY_ATR_PERIOD,
         calendar_holidays, special_sessions,
