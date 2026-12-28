@@ -5,8 +5,28 @@ from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 from services.scan_validation import (_number, _reference_atr, _reference_vwap, _reference_adx, _independent_intraday_structure_evidence)
 from services.historical_replay_policy import (
-    HISTORICAL_MINIMUM_STOP_DISTANCE_PCT,
-    HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
+    HISTORICAL_MINIMUM_STOP_DISTANCE_PCT, HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
+    HISTORICAL_MINIMUM_15M_HISTORY_BARS, HISTORICAL_IMPULSE_BAR_COUNTS,
+    HISTORICAL_PULLBACK_BAR_COUNTS, HISTORICAL_MINIMUM_ADX_15M,
+    HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
+    HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE,
+    HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
+    HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
+    HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
+    HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
+    HISTORICAL_SCORE_WEIGHTS, HISTORICAL_SCORE_COMPONENT_MINIMUM,
+    HISTORICAL_SCORE_COMPONENT_MAXIMUM, HISTORICAL_SCORE_VALIDATION_TOLERANCE,
+    HISTORICAL_ADX_SCORE_BASE, HISTORICAL_ADX_SCORE_ANCHOR,
+    HISTORICAL_ADX_SCORE_POINTS_PER_UNIT, HISTORICAL_RVOL_SCORE_NORMALIZER,
+    HISTORICAL_PULLBACK_SCORE_CENTER, HISTORICAL_PULLBACK_SCORE_SCALE,
+    HISTORICAL_CANDLE_BODY_SCORE_FULL_SCALE_FRACTION,
+    HISTORICAL_CANDLE_LONG_CLOSE_SCORE_ANCHOR, HISTORICAL_CANDLE_SHORT_CLOSE_SCORE_ANCHOR,
+    HISTORICAL_CANDLE_CLOSE_SCORE_RANGE,
+    HISTORICAL_CANDLE_BODY_SCORE_WEIGHT, HISTORICAL_CANDLE_CLOSE_SCORE_WEIGHT,
+    HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT, HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE,
+    HISTORICAL_SPREAD_SCORE_BASE,
+    FIVE_MINUTE_INTERVAL_SECONDS, STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD,
+    TIME_OF_DAY_RVOL_SESSIONS,
 )
 D = Decimal
 _IST = ZoneInfo("Asia/Kolkata")
@@ -29,7 +49,7 @@ def _independent_relative_strength(stock_daily, index_daily):
 
 def _independent_time_of_day_rvol(candles, current_timestamp, expected_sessions,
                                   holidays, special_sessions):
-    if not candles or not expected_sessions or len(expected_sessions) != 20:
+    if not candles or not expected_sessions or len(expected_sessions) != TIME_OF_DAY_RVOL_SESSIONS:
         raise ValueError("INDEPENDENT_TOD_RVOL_HISTORY_UNAVAILABLE")
     grouped = {}
     for row in candles:
@@ -78,7 +98,7 @@ def _independent_time_of_day_rvol(candles, current_timestamp, expected_sessions,
         first_stamp = regular[0][0]
         for index in range(count):
             stamp, raw_volume = regular[index]
-            if stamp != first_stamp + index * 300:
+            if stamp != first_stamp + index * FIVE_MINUTE_INTERVAL_SECONDS:
                 raise ValueError("INDEPENDENT_TOD_RVOL_PREFIX_GAP")
             volume = _number(raw_volume, "TOD_RVOL_VOLUME")
             if volume < 0 or volume != volume.to_integral_value():
@@ -142,15 +162,13 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                             for price in (entry, stop)):
             raise ValueError("ENTRY_OR_STOP_NOT_ALIGNED_TO_INSTRUMENT_TICK")
         modules = result.get("module_scores") or {}
-        weights = {"adx_momentum": D(25), "dual_relative_strength": D(25),
-                   "time_of_day_rvol": D(20), "golden_retracement": D(15),
-                   "candle_conviction_spread": D(15)}
+        weights = {name: D(weight) for name, weight in HISTORICAL_SCORE_WEIGHTS}
         if set(modules) != set(weights):
             raise ValueError("INCOMPLETE_SCORE_COMPONENTS")
         recomputed = sum((_number(modules[key], key) * weight / D(100)
                           for key, weight in weights.items()), D(0))
         score = _number(result["score"], "SCORE")
-        if abs(recomputed - score) > D("0.00000001"):
+        if abs(recomputed - score) > HISTORICAL_SCORE_VALIDATION_TOLERANCE:
             raise ValueError("COMPOSITE_SCORE_MISMATCH")
         if score < _number(minimum_score, "MINIMUM_SCORE"):
             raise ValueError("SCORE_BELOW_REQUIRED_MINIMUM")
@@ -163,7 +181,7 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         atr_value = (
             _number(reference_indicators["atr14"], "REFERENCE_ATR14")
             if reference_indicators.get("atr14") is not None
-            else _reference_atr(candles_5m, 14)
+            else _reference_atr(candles_5m, STRATEGY_ATR_PERIOD)
         )
         vwap_value = (
             _number(reference_indicators["vwap"], "REFERENCE_VWAP")
@@ -180,12 +198,16 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             raise ValueError("TRIGGER_INDICATORS_UNAVAILABLE")
         body = abs(close - o) / (high - low)
         location = (close - low) / (high - low)
-        if abs(close - vwap_value) > D("2.20") * atr_value:
+        if abs(close - vwap_value) > HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR * atr_value:
             raise ValueError("TRIGGER_TOO_FAR_FROM_VWAP")
         if side == "LONG":
-            trigger_valid = close > previous_high and close > o and body >= D(".50") and location >= D(".70")
+            trigger_valid = (close > previous_high and close > o
+                             and body >= HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION
+                             and location >= HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM)
         else:
-            trigger_valid = close < previous_low and close < o and body >= D(".50") and location <= D(".30")
+            trigger_valid = (close < previous_low and close < o
+                             and body >= HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION
+                             and location <= HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM)
         if not trigger_valid:
             raise ValueError("TRIGGER_CANDLE_CONDITIONS_NOT_MET")
         checks["trigger_candle"] = "PASS"
@@ -197,7 +219,7 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             setup_window = result.get("setup_window") or {}
             impulse_len = int(setup_window.get("impulse_bars") or 0)
             pullback_len = int(setup_window.get("pullback_bars") or 0)
-            if impulse_len not in (3, 4, 5) or pullback_len not in (1, 2, 3, 4):
+            if impulse_len not in HISTORICAL_IMPULSE_BAR_COUNTS or pullback_len not in HISTORICAL_PULLBACK_BAR_COUNTS:
                 raise ValueError("INVALID_IMPULSE_PULLBACK_WINDOW_LENGTH")
             start = len(session_rows) - (impulse_len + pullback_len + 1)
             if start < 0 or not session_rows or normalize_epoch_seconds(session_rows[-1]["timestamp"]) != normalize_epoch_seconds(current["timestamp"]):
@@ -207,7 +229,7 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             reconstructed_window = impulse + pullback + [current]
             stamps = [normalize_epoch_seconds(row["timestamp"]) for row in reconstructed_window]
             if len(impulse) != impulse_len or len(pullback) != pullback_len or any(
-                    right-left != 300 for left, right in zip(stamps, stamps[1:])):
+                    right-left != FIVE_MINUTE_INTERVAL_SECONDS for left, right in zip(stamps, stamps[1:])):
                 raise ValueError("INDEPENDENT_SETUP_WINDOW_GAP_OR_LENGTH_MISMATCH")
             impulse_open = _number(impulse[0]["open"], "IMPULSE_OPEN")
             impulse_close = _number(impulse[-1]["close"], "IMPULSE_CLOSE")
@@ -224,16 +246,16 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 retracement = (impulse_high - reconstructed_pullback_low) / (impulse_high - impulse_low)
             else:
                 retracement = (reconstructed_pullback_high - impulse_low) / (impulse_high - impulse_low)
-            if not D("0.25") <= retracement <= D("0.60"):
+            if not HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT <= retracement <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT:
                 raise ValueError("INDEPENDENT_PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT")
-            if candles_15m is None or len(candles_15m) < 30:
+            if candles_15m is None or len(candles_15m) < HISTORICAL_MINIMUM_15M_HISTORY_BARS:
                 raise ValueError("INDEPENDENT_15M_ADX_INPUT_UNAVAILABLE")
             adx_value = (
                 _number(reference_indicators["adx14_15m"], "REFERENCE_ADX14_15M")
                 if reference_indicators.get("adx14_15m") is not None
-                else _reference_adx(candles_15m, 14)
+                else _reference_adx(candles_15m, STRATEGY_ADX_PERIOD)
             )
-            if adx_value is None or adx_value < D("18"):
+            if adx_value is None or adx_value < HISTORICAL_MINIMUM_ADX_15M:
                 raise ValueError("INDEPENDENT_15M_ADX_BELOW_18")
 
             # Rebuild every historical score component from raw point-in-time
@@ -264,26 +286,27 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 raise ValueError("SPREAD_PCT_INPUT_INVALID")
 
             expected_components = {
-                "adx_momentum": max(D(0), min(D(100), D(60) + (adx_value - D(18)) * D(5))),
-                "dual_relative_strength": rs_input if side == "LONG" else D(100) - rs_input,
-                "time_of_day_rvol": min(D(100), rvol_input / D("1.3") * D(100)),
-                "golden_retracement": max(D(0), D(100) - abs(retracement - D("0.425")) * D(400)),
+                "adx_momentum": max(HISTORICAL_SCORE_COMPONENT_MINIMUM, min(HISTORICAL_SCORE_COMPONENT_MAXIMUM, HISTORICAL_ADX_SCORE_BASE + (adx_value - HISTORICAL_ADX_SCORE_ANCHOR) * HISTORICAL_ADX_SCORE_POINTS_PER_UNIT)),
+                "dual_relative_strength": rs_input if side == "LONG" else HISTORICAL_SCORE_COMPONENT_MAXIMUM - rs_input,
+                "time_of_day_rvol": min(HISTORICAL_SCORE_COMPONENT_MAXIMUM, rvol_input / HISTORICAL_RVOL_SCORE_NORMALIZER * HISTORICAL_SCORE_COMPONENT_MAXIMUM),
+                "golden_retracement": max(HISTORICAL_SCORE_COMPONENT_MINIMUM, HISTORICAL_SCORE_COMPONENT_MAXIMUM - abs(retracement - HISTORICAL_PULLBACK_SCORE_CENTER) * HISTORICAL_PULLBACK_SCORE_SCALE),
             }
-            body_score = min(D(100), abs(close - o) / (high - low) / D("0.75") * D(100))
+            body_score = min(HISTORICAL_SCORE_COMPONENT_MAXIMUM, abs(close - o) / (high - low) / HISTORICAL_CANDLE_BODY_SCORE_FULL_SCALE_FRACTION * HISTORICAL_SCORE_COMPONENT_MAXIMUM)
             close_score = (
-                (location - D("0.70")) / D("0.30") * D(100)
+                (location - HISTORICAL_CANDLE_LONG_CLOSE_SCORE_ANCHOR) / HISTORICAL_CANDLE_CLOSE_SCORE_RANGE * HISTORICAL_SCORE_COMPONENT_MAXIMUM
                 if side == "LONG" else
-                (D("0.30") - location) / D("0.30") * D(100)
+                (HISTORICAL_CANDLE_SHORT_CLOSE_SCORE_ANCHOR - location) / HISTORICAL_CANDLE_CLOSE_SCORE_RANGE * HISTORICAL_SCORE_COMPONENT_MAXIMUM
             )
-            close_score = max(D(0), min(D(100), close_score))
-            spread_score = D(50) if spread_pct is None else (
-                D(100) / (D(1) + _number(spread_pct, "SPREAD_PCT_INPUT"))
+            close_score = max(HISTORICAL_SCORE_COMPONENT_MINIMUM, min(HISTORICAL_SCORE_COMPONENT_MAXIMUM, close_score))
+            spread_score = HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE if spread_pct is None else (
+                HISTORICAL_SPREAD_SCORE_BASE / (D(1) + _number(spread_pct, "SPREAD_PCT_INPUT"))
             )
             expected_components["candle_conviction_spread"] = (
-                body_score * D("0.40") + close_score * D("0.30")
-                + spread_score * D("0.30")
+                body_score * HISTORICAL_CANDLE_BODY_SCORE_WEIGHT
+                + close_score * HISTORICAL_CANDLE_CLOSE_SCORE_WEIGHT
+                + spread_score * HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT
             )
-            tolerance = D("0.00000001")
+            tolerance = HISTORICAL_SCORE_VALIDATION_TOLERANCE
             for component_name, expected_value in expected_components.items():
                 supplied_value = _number(modules[component_name], component_name)
                 if not D(0) <= supplied_value <= D(100):
@@ -309,8 +332,8 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         else:
             pullback_low = _number(result.get("pullback_low"), "PULLBACK_LOW")
             pullback_high = _number(result.get("pullback_high"), "PULLBACK_HIGH")
-        raw_stop = (pullback_low - D("0.5") * atr_value if side == "LONG"
-                    else pullback_high + D("0.5") * atr_value)
+        raw_stop = (pullback_low - HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE * atr_value if side == "LONG"
+                    else pullback_high + HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE * atr_value)
         stop_rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
         expected_stop = (raw_stop / tick).to_integral_value(rounding=stop_rounding) * tick
         if ((side == "LONG" and expected_stop >= entry)
