@@ -2015,8 +2015,16 @@ function renderHistoricalDiscriminator(report,runStatus){
  setText(thresholdNode,'—');
  setText(conclusionNode,'The discriminator analysis could not produce a result. '+String(report.reason||'Check the historical research diagnostics.'));
 }
+function renderHistoricalDiagnosticsPayload(payload){
+ const node=$('historical-diagnostics-json');
+ if(!node)return;
+ try{node.textContent=payload?JSON.stringify(payload,null,2):'No historical replay status has been loaded yet.';}
+ catch(_error){node.textContent='The latest historical replay payload could not be serialized.';}
+}
 function renderHistorical(payload){
  state.historical=payload||{};
+ const diagnosticsPanel=$('historical-diagnostics');
+ if(diagnosticsPanel?.open)renderHistoricalDiagnosticsPayload(state.historical);
  const reportCreated=payload?.result?.created_at;
  const reportCompleted=payload?.completed_at;
  const reportStarted=payload?.started_at;
@@ -2247,8 +2255,9 @@ function renderHistorical(payload){
   const directional=candidateFunnel.directional_setup_funnel||null;
   const validationSamples=Array.isArray(candidateFunnel.independent_validation_failure_samples)?candidateFunnel.independent_validation_failure_samples:[];
   const long=directional?.LONG||{},short=directional?.SHORT||{};
-  const count=value=>Number.isFinite(Number(value))?Math.max(0,Number(value)):0;
-  const total=(field)=>count(long[field])+count(short[field]);
+  const count=value=>value===null||value===undefined||value===''||!Number.isFinite(Number(value))?null:Math.max(0,Number(value));
+  const total=(field)=>{const l=count(long[field]),s=count(short[field]);return l===null||s===null?null:l+s;};
+  const sumCounts=source=>{const values=Object.values(source||{});if(!values.length)return null;const normalized=values.map(count);return normalized.some(value=>value===null)?null:normalized.reduce((a,b)=>a+b,0);};
   const setupPolicy=candidateFunnel.setup_policy||{};
   const minimumAdx=String(candidateFunnel.minimum_adx_15m??18);
   const percent=value=>Number.isFinite(Number(value))?`${Number(value)*100}%`:'—';
@@ -2303,8 +2312,8 @@ function renderHistorical(payload){
    directionalRow('Independent structural validation failed (candidate superset)','candidate-superset signals','decision_validation_failures');
    directionalRow(`Final validated signals (adaptive baseline ${strongScore} / ${weakScore})`,'baseline signals','validated_signals');
   }else{
-   common('Independent indicator failures','candidate signals',Object.values(candidateFunnel.independent_indicator_failures||{}).reduce((a,b)=>a+count(b),0));
-   common('Independent structural failures','candidate signals',Object.values(candidateFunnel.independent_validation_failures||{}).reduce((a,b)=>a+count(b),0));
+   common('Independent indicator failures','candidate signals',sumCounts(candidateFunnel.independent_indicator_failures));
+   common('Independent structural failures','candidate signals',sumCounts(candidateFunnel.independent_validation_failures));
   }
   section('4 · RECONCILIATION');
   common('Evaluation bars accounted','bars',candidateFunnel.evaluation_bars_accounted);
@@ -2729,6 +2738,36 @@ async function refreshScannerProgress(){
 async function refreshHistorical(){
  try{renderHistorical(await api('/api/strategy/historical-validation/status',{},10000));}
  catch(error){set('historical-warning','Historical validation status unavailable: '+error.message);}
+}
+const diagnosticsPanel=$('historical-diagnostics');
+if(diagnosticsPanel&&!diagnosticsPanel.dataset.bound){
+ diagnosticsPanel.dataset.bound='1';
+ diagnosticsPanel.addEventListener('toggle',()=>{
+  if(diagnosticsPanel.open)renderHistoricalDiagnosticsPayload(state.historical);
+ });
+}
+const diagnosticsCopyButton=$('copy-historical-diagnostics');
+if(diagnosticsCopyButton&&!diagnosticsCopyButton.dataset.bound){
+ diagnosticsCopyButton.dataset.bound='1';
+ diagnosticsCopyButton.addEventListener('click',async()=>{
+  const source=$('historical-diagnostics-json');
+  const status=$('historical-diagnostics-copy-status');
+  const content=source?.textContent||'';
+  if(!content.trim()){if(status)status.textContent='No diagnostics are available to copy.';return;}
+  try{
+   if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(content);
+   else{
+    const helper=document.createElement('textarea');helper.value=content;helper.setAttribute('readonly','');
+    helper.style.position='fixed';helper.style.opacity='0';document.body.appendChild(helper);helper.select();
+    let copied=false;
+    try{copied=document.execCommand('copy');}finally{helper.remove();}
+    if(!copied)throw new Error('Clipboard copy was blocked by the browser.');
+   }
+   if(status)status.textContent='Copied complete historical replay diagnostics.';
+  }catch(error){
+   if(status)status.textContent='Copy unavailable: '+String(error?.message||error)+'. Select the JSON text above and copy it manually.';
+  }
+ });
 }
 const historicalButton=$('run-historical-validation');
 if(historicalButton)historicalButton.addEventListener('click',async()=>{
