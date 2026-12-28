@@ -4,7 +4,7 @@ from decimal import Decimal,ROUND_FLOOR,ROUND_CEILING
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
-from services.strategy_engine import dec, adx as strategy_adx, ema as strategy_ema
+from services.strategy_engine import dec
 from services.historical_replay_policy import (
     get_historical_starting_capital as get_starting_capital,
     HISTORICAL_RISK_PER_TRADE_PCT as RISK_PER_TRADE_PCT,
@@ -205,142 +205,6 @@ def _historical_atr_series_with_context(portfolio_indexes, atr_candles_by_symbol
         )
     return result
 
-
-
-def _historical_trend_state_series_with_context(
-    portfolio_indexes, candles_by_symbol, adx_period, ema_period,
-):
-    """Build point-in-time 5m ADX/EMA trend evidence from warm-up + evaluation bars."""
-    if not isinstance(candles_by_symbol, dict):
-        raise ValueError("TREND_CANDLE_SOURCE_MUST_BE_A_SYMBOL_MAPPING")
-
-    result = {}
-    for symbol, portfolio_index in portfolio_indexes.items():
-        source_rows = candles_by_symbol.get(symbol)
-        if not portfolio_index and source_rows is None:
-            result[symbol] = {}
-            continue
-        if not isinstance(source_rows, (list, tuple)):
-            raise ValueError(f"TREND_CANDLE_SOURCE_UNAVAILABLE_FOR_{symbol}")
-
-        indexed = {}
-        for row in source_rows:
-            if not isinstance(row, dict):
-                raise ValueError(f"INVALID_TREND_CANDLE_FOR_{symbol}")
-            try:
-                stamp = normalize_epoch_seconds(row["timestamp"])
-                high, low, close = (dec(row[key]) for key in ("high", "low", "close"))
-            except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError) as exc:
-                raise ValueError(f"INVALID_TREND_CANDLE_FOR_{symbol}") from exc
-            if (
-                not all(value.is_finite() for value in (high, low, close))
-                or min(high, low, close) <= 0
-                or high < max(low, close)
-                or low > min(high, close)
-            ):
-                raise ValueError(f"INVALID_TREND_CANDLE_OHLC_FOR_{symbol}_{stamp}")
-            if stamp in indexed:
-                raise ValueError(f"DUPLICATE_TREND_CANDLE_TIMESTAMP_FOR_{symbol}_{stamp}")
-            indexed[stamp] = row
-
-        # Trend evidence must be based on the exact OHLC bars used by the
-        # portfolio timeline, while retaining the preceding warm-up history.
-        for stamp, portfolio_candle in portfolio_index.items():
-            source_candle = indexed.get(stamp)
-            if source_candle is None:
-                raise ValueError(f"TREND_CANDLE_SOURCE_MISSING_PORTFOLIO_BAR_FOR_{symbol}_{stamp}")
-            try:
-                matches = all(
-                    dec(source_candle[key]) == dec(portfolio_candle[key])
-                    for key in ("high", "low", "close")
-                )
-            except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
-                raise ValueError(f"INVALID_TREND_PORTFOLIO_BAR_MATCH_FOR_{symbol}_{stamp}") from exc
-            if not matches:
-                raise ValueError(f"TREND_CANDLE_SOURCE_PORTFOLIO_BAR_MISMATCH_FOR_{symbol}_{stamp}")
-
-        ordered_stamps = sorted(indexed)
-        ordered_rows = [indexed[stamp] for stamp in ordered_stamps]
-        adx_values = strategy_adx(ordered_rows, adx_period)
-        ema_values = strategy_ema(
-            [dec(row["close"]) for row in ordered_rows], ema_period
-        )
-        if len(adx_values) != len(ordered_rows) or len(ema_values) != len(ordered_rows):
-            raise ValueError(f"TREND_INDICATOR_LENGTH_MISMATCH_FOR_{symbol}")
-
-        symbol_result = {}
-        for index, stamp in enumerate(ordered_stamps):
-            current_adx = adx_values[index]
-            current_ema = ema_values[index]
-            previous_adx = adx_values[index - 1] if index else None
-            previous_ema = ema_values[index - 1] if index else None
-            for value, field in (
-                (current_adx, "ADX"),
-                (previous_adx, "PREVIOUS_ADX"),
-                (current_ema, "EMA"),
-                (previous_ema, "PREVIOUS_EMA"),
-            ):
-                if value is not None and (
-                    not value.is_finite()
-                    or (field.endswith("ADX") and not Decimal(0) <= value <= Decimal(100))
-                ):
-                    raise ValueError(f"INVALID_TREND_{field}_FOR_{symbol}_{stamp}")
-            symbol_result[stamp] = {
-                "adx14_5m": current_adx,
-                "previous_adx14_5m": previous_adx,
-                "ema20_5m": current_ema,
-                "previous_ema20_5m": previous_ema,
-                "close": dec(ordered_rows[index]["close"]),
-            }
-        result[symbol] = symbol_result
-    return result
-
-
-def _historical_dynamic_atr_trail_multiplier(
-    trend_evidence, side, fallback_multiplier, fallback_basis,
-):
-    """Tighten the ATR trail as the completed-bar trend weakens or loses alignment."""
-    if not isinstance(trend_evidence, dict):
-        return fallback_multiplier, f"{fallback_basis}_ENTRY_FALLBACK", "ENTRY_ADX_FALLBACK"
-
-    current_adx = trend_evidence.get("adx14_5m")
-    previous_adx = trend_evidence.get("previous_adx14_5m")
-    current_ema = trend_evidence.get("ema20_5m")
-    previous_ema = trend_evidence.get("previous_ema20_5m")
-    close = trend_evidence.get("close")
-    if any(value is None for value in (
-        current_adx, previous_adx, current_ema, previous_ema, close,
-    )):
-        return fallback_multiplier, f"{fallback_basis}_ENTRY_FALLBACK", "ENTRY_ADX_FALLBACK"
-
-    if side == "LONG":
-        aligned = close >= current_ema and current_ema >= previous_ema
-    elif side == "SHORT":
-        aligned = close <= current_ema and current_ema <= previous_ema
-    else:
-        raise ValueError("invalid side for historical trend-aware trailing")
-
-    strengthening = current_adx >= previous_adx
-    if not aligned or current_adx < HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX:
-        return (
-            HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER,
-            "WEAK_OR_MISALIGNED_CURRENT_5M_TREND",
-            "WEAK_OR_MISALIGNED",
-        )
-    if (
-        current_adx >= HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN
-        and strengthening
-    ):
-        return (
-            HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER,
-            "STRONG_ALIGNED_STRENGTHENING_CURRENT_5M_TREND",
-            "STRONG_ALIGNED_STRENGTHENING",
-        )
-    return (
-        HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER,
-        "NORMAL_OR_WEAKENING_ALIGNED_CURRENT_5M_TREND",
-        "NORMAL_OR_WEAKENING_ALIGNED",
-    )
 
 
 def _historical_atr_trail_multiplier(adx_at_entry):
@@ -593,9 +457,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     atr_by_symbol = _historical_atr_series_with_context(
         indexes, atr_input_by_symbol, STRATEGY_ATR_PERIOD,
         calendar_holidays, special_sessions,
-    )
-    trend_by_symbol = _historical_trend_state_series_with_context(
-        indexes, atr_input_by_symbol, STRATEGY_ADX_PERIOD, STRATEGY_EMA_PERIOD,
     )
     rejection_counts=defaultdict(int)
 
@@ -1044,11 +905,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "breakeven_stop":None,"trailing_stage":"STRUCTURAL",
                 "atr_trail_multiplier":str(atr_multiplier),
                 "atr_trail_multiplier_basis":atr_multiplier_basis,
-                "atr_trail_entry_multiplier":str(atr_multiplier),
-                "atr_trail_entry_multiplier_basis":atr_multiplier_basis,
                 "atr_trail_adx_at_entry":signal.get("adx14"),
-                "atr_trail_adx_current_5m":None,
-                "atr_trail_trend_state":"ENTRY_ADX_FALLBACK",
                 "stop_history":[{"timestamp":ts,"price":str(stop),"kind":"INITIAL"}],
                 "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),
@@ -1209,33 +1066,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                             "modeled_net_pnl":str(breakeven["modeled_net_pnl"]),
                         })
 
-            # Stage 3: after breakeven is secured, adapt the Chandelier ATR
-            # distance to the current completed 5m trend. Strong aligned and
-            # strengthening trends retain more room; weakening/misaligned trends
-            # use the tighter multiplier. Entry-time 15m ADX is only a warm-up
-            # fallback until point-in-time 5m ADX + EMA20 evidence is available.
-            trend_evidence = trend_by_symbol.get(p["symbol"], {}).get(ts)
-            fallback_multiplier = dec(
-                p.get("atr_trail_entry_multiplier", p["atr_trail_multiplier"])
-            )
-            fallback_basis = p.get(
-                "atr_trail_entry_multiplier_basis",
-                p.get("atr_trail_multiplier_basis", "ENTRY_ADX"),
-            )
-            dynamic_multiplier, dynamic_basis, dynamic_state = (
-                _historical_dynamic_atr_trail_multiplier(
-                    trend_evidence, p["side"], fallback_multiplier, fallback_basis,
-                )
-            )
-            p["atr_trail_multiplier"] = str(dynamic_multiplier)
-            p["atr_trail_multiplier_basis"] = dynamic_basis
-            p["atr_trail_trend_state"] = dynamic_state
-            p["atr_trail_adx_current_5m"] = (
-                str(trend_evidence["adx14_5m"])
-                if trend_evidence and trend_evidence.get("adx14_5m") is not None
-                else None
-            )
-
+            # Stage 3: after cost-aware breakeven is secured and lifetime net peak
+            # reaches +1.5R, apply Wilder ATR(14) using the multiplier fixed
+            # from the signal's entry-time 15m ADX. The multiplier never changes
+            # during the trade; only the protective stop ratchets tighter.
             breakeven_stop=p.get("breakeven_stop")
             current_atr=atr_by_symbol.get(p["symbol"],{}).get(ts)
             if (breakeven_stop is not None
@@ -1280,18 +1114,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                         "atr14":str(current_atr),
                         "atr_multiplier":str(multiplier),
                         "atr_multiplier_basis":p.get("atr_trail_multiplier_basis"),
-                        "trend_state":p.get("atr_trail_trend_state"),
-                        "adx14_5m":p.get("atr_trail_adx_current_5m"),
-                        "ema20_5m":(
-                            str(trend_evidence["ema20_5m"])
-                            if trend_evidence and trend_evidence.get("ema20_5m") is not None
-                            else None
-                        ),
-                        "previous_ema20_5m":(
-                            str(trend_evidence["previous_ema20_5m"])
-                            if trend_evidence and trend_evidence.get("previous_ema20_5m") is not None
-                            else None
-                        ),
+                        "adx14_at_entry":p.get("atr_trail_adx_at_entry"),
                         "favorable_peak_price":str(favorable_peak),
                         "peak_net_r":str(p["peak_r"]),
                     })
