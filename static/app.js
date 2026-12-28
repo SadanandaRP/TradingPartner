@@ -1984,7 +1984,8 @@ function renderHistoricalDiscriminator(report,runStatus){
  if(status==='VALIDATED'){
   panel.dataset.state='validated';
   const operator=report.operator==='>='?'≥':report.operator==='<='?'≤':String(report.operator||'');
-  const threshold=compact(report.threshold);
+  const thresholdValue=num(report.threshold);
+  const threshold=thresholdValue===null?'—':new Intl.NumberFormat('en-IN',{maximumFractionDigits:6}).format(thresholdValue);
   const holdout=report.holdout||{};
   const retained=num(holdout.trade_retention_pct);
   setText(statusNode,'VALIDATED · UNSEEN HOLDOUT PASSED');
