@@ -89,6 +89,7 @@ def test_parameter_sensitivity_keeps_production_baseline_explicit():
     result = parameter_sensitivity(
         {"TCS": _intraday()}, {"TCS": _daily()}, {"TCS": ".05"}, _daily(-5),
         index_5m=_intraday(), vix_5m=_intraday(), holidays=set(), special_sessions={},
+        calendar_years=[2026],
     )
     assert result["baseline_threshold"] == "75"
     assert set(result["thresholds"]) == {"70", "75", "80", "82"}
@@ -132,7 +133,7 @@ def test_parameter_sensitivity_reports_threshold_progress():
     result = parameter_sensitivity(
         {"TCS": _intraday()}, {"TCS": _daily()}, {"TCS": ".05"}, _daily(-5),
         progress_callback=events.append, index_5m=_intraday(), vix_5m=_intraday(),
-        holidays=set(), special_sessions={},
+        holidays=set(), special_sessions={}, calendar_years=[2026],
     )
     assert set(result["thresholds"]) == {"70", "75", "80", "82"}
     assert {event["threshold"] for event in events} == {70, 75, 80, 82}
@@ -381,6 +382,7 @@ def test_sensitivity_forwards_market_history_to_single_candidate_replay(monkeypa
     hv.parameter_sensitivity(
         {}, {}, {}, [], index_5m=index_bars, vix_5m=vix_bars,
         evaluation_session_dates=dates, holidays=holidays, special_sessions=special,
+        calendar_years=[2026],
     )
     assert len(captured) == 1
     replay_kwargs = captured[0]
