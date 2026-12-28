@@ -221,8 +221,9 @@ def refresh_nse_holiday_calendar(years, *, force=False, timeout=20):
 def load_nse_holidays(*, require_current_year=True):
     """Load the bundled verified calendar plus locally cached official NSE updates.
 
-    Calendar availability is not tied to the machine's current year. Callers
-    must validate that the exact historical replay/warm-up years are covered.
+    The default preserves the current-year guard for existing consumers.
+    Historical replay uses ensure_nse_calendar_years() for exact range-based
+    coverage instead of requiring the machine's current year in every snapshot.
     """
     source_path = Path(os.getenv("NSE_HOLIDAYS_FILE", "data/nse_holidays.json"))
     cache_path = _calendar_cache_path()
@@ -349,6 +350,7 @@ def ensure_nse_calendar_years(required_years, *, refresh_missing=True):
         calendar["available"] = False
         calendar["reason"] = "NSE_HOLIDAY_CALENDAR_MISSING_REQUIRED_REPLAY_YEARS"
     return calendar
+
 
 def nse_session_schedule(session_date: date, holidays=None, special_sessions=None):
     """Return verified 5m candle schedule, or None for a non-session/unknown special day."""
