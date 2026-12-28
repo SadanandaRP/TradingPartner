@@ -1329,6 +1329,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         backtest = simulate_trades(
             evaluation_candles_by_symbol, replay["signals"], **simulation_kwargs,
             fixed_cost="0", atr_candles_by_symbol=candles_by_symbol,
+            holidays=nse_holidays, special_sessions=nse_special_sessions,
+            calendar_years=calendar.get("calendar_years"),
         )
         _check_research_window()
         coverage_partial = bool(
