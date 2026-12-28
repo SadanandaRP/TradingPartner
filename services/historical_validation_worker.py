@@ -35,7 +35,10 @@ from services.historical_replay_policy import (
 from services.strategy_diagnostics import run_strategy_diagnostics
 from services.paper_broker import positions
 from core.time_utils import candle_is_complete, epoch_ist_date, normalize_epoch_seconds
-from services.exchange_calendar import load_nse_holidays
+from services.exchange_calendar import (
+    load_nse_holidays, refresh_nse_holiday_calendar,
+    ensure_nse_calendar_years,
+)
 
 IST = ZoneInfo("Asia/Kolkata")
 _LOCK = threading.RLock()
@@ -715,9 +718,20 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         master = load_instrument_tick_sizes()
         if not master.get("valid"):
             raise RuntimeError("VERIFIED_FYERS_INSTRUMENT_MASTER_UNAVAILABLE")
+        # Refresh the current CM calendar from NSE at most once per 24 hours.
+        # If NSE is temporarily unavailable, a locally verified snapshot remains
+        # usable; a missing current/replay year still fails closed below.
+        calendar_refresh = refresh_nse_holiday_calendar({local_date.year})
         calendar = load_nse_holidays()
         if not calendar.get("available"):
-            raise RuntimeError(str(calendar.get("reason") or "VERIFIED_NSE_HOLIDAY_CALENDAR_UNAVAILABLE"))
+            raise RuntimeError(
+                str(calendar.get("reason") or "VERIFIED_NSE_HOLIDAY_CALENDAR_UNAVAILABLE")
+            )
+        if local_date.year not in set(calendar.get("calendar_years") or []):
+            raise RuntimeError(
+                "NSE_HOLIDAY_CALENDAR_MISSING_CURRENT_YEAR: "
+                f"year={local_date.year}; refresh_errors={calendar_refresh.get('errors')}"
+            )
         nse_holidays = calendar["holidays"]
         nse_special_sessions = calendar.get("special_sessions") or {}
         evaluation_end_date = _last_completed_session_end_date(
@@ -738,17 +752,18 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         required_calendar_years = set(range(
             required_calendar_start_date.year, evaluation_end_date.year + 1
         ))
-        available_calendar_years = set(calendar.get("calendar_years") or [])
-        missing_calendar_years = sorted(
-            required_calendar_years - available_calendar_years
-        )
-        if missing_calendar_years:
+        calendar = ensure_nse_calendar_years(required_calendar_years)
+        calendar["initial_refresh"] = calendar_refresh
+        if not calendar.get("available"):
             raise RuntimeError(
                 "NSE_HOLIDAY_CALENDAR_MISSING_REQUIRED_REPLAY_YEARS: "
-                f"missing={missing_calendar_years}; "
+                f"missing={calendar.get('missing_calendar_years')}; "
                 f"required={sorted(required_calendar_years)}; "
-                f"available={sorted(available_calendar_years)}"
+                f"available={calendar.get('calendar_years')}; "
+                f"refresh_errors={calendar.get('refresh', {}).get('errors')}"
             )
+        nse_holidays = calendar["holidays"]
+        nse_special_sessions = calendar.get("special_sessions") or {}
         requested_calendar_days = (evaluation_end_date - history_start_date).days + 1
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
@@ -1276,6 +1291,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             minimum_score=SENSITIVITY_SCORE_THRESHOLDS[0], progress_callback=replay_progress,
             evaluation_session_dates=evaluation_session_dates,
             holidays=nse_holidays, special_sessions=nse_special_sessions,
+            calendar_years=calendar.get("calendar_years"),
             index_5m=index_intraday_5m, vix_5m=vix_intraday_5m,
         )
         baseline_signals = [
@@ -1493,6 +1509,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 index_5m=index_intraday_5m, vix_5m=vix_intraday_5m,
                 evaluation_session_dates=evaluation_session_dates,
                 holidays=nse_holidays, special_sessions=nse_special_sessions,
+                calendar_years=calendar.get("calendar_years"),
             )
             _publish_partial_result(
                 "parameter_sensitivity",
@@ -1758,6 +1775,27 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             "created_at": datetime.now(timezone.utc).isoformat(),
             "started_at": run_started_at,
             "code_provenance": code_provenance,
+            "exchange_calendar": {
+                "exchange": "NSE",
+                "segment": "CM",
+                "calendar_years": calendar.get("calendar_years", []),
+                "required_calendar_years": calendar.get("required_calendar_years", []),
+                "calendar_sources": calendar.get("calendar_sources", {}),
+                "refresh": {
+                    "current_year": calendar.get("initial_refresh", {}),
+                    "missing_years": calendar.get("refresh", {}),
+                },
+                "special_sessions": {
+                    day: {
+                        "session": item.get("session"),
+                        "status": item.get("status"),
+                        "source": item.get("source"),
+                    }
+                    for day, item in nse_special_sessions.items()
+                },
+                "coverage_start": required_calendar_start_date.isoformat(),
+                "coverage_end": evaluation_end_date.isoformat(),
+            },
             "requested_period": period,
             "replay_period": {
                 "key": period,
