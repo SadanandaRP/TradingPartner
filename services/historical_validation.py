@@ -395,8 +395,7 @@ def _historical_symbol_worker(task):
             evaluation_session_dates=context["evaluation_dates"],
             holidays=context["holidays"],
             special_sessions=context["special_sessions"],
-            index_5m=context["index_5m"],
-            vix_5m=context["vix_5m"],
+            # Shared market context is already prebuilt in the parent.
             market_context_timeline=context["market_context_timeline"],
         )
     except Exception as exc:
