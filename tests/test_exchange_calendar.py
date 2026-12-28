@@ -100,6 +100,17 @@ def test_ensure_calendar_fails_closed_when_required_year_cannot_be_fetched(tmp_p
     assert "2027" in result["refresh"]["errors"]
 
 
+def test_portfolio_simulator_rejects_unprovenanced_explicit_calendar():
+    from services.backtest import simulate_trades
+    from services.historical_replay_policy import historical_simulation_kwargs
+
+    with pytest.raises(ValueError, match="EXPLICIT_HISTORICAL_CALENDAR"):
+        simulate_trades(
+            {}, [], **historical_simulation_kwargs(),
+            holidays=set(), special_sessions={},
+        )
+
+
 def test_historical_regime_builder_rejects_unprovenanced_explicit_calendar():
     from services.historical_market_context import build_historical_regime_timeline
 
