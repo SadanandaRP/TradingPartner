@@ -1213,11 +1213,13 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                           atr_candles_by_symbol=None, evaluation_candles_by_symbol=None,
                           index_5m=None, vix_5m=None,
                           evaluation_session_dates=None, holidays=None, special_sessions=None):
-    """Replay each configured score floor independently, then simulate it."""
+    """Generate one lowest-floor candidate superset, then simulate each score floor independently."""
     from services.backtest import simulate_trades
 
     if not index_5m or not vix_5m:
         raise ValueError("Sensitivity replay requires index_5m and vix_5m.")
+    if not SENSITIVITY_SCORE_THRESHOLDS:
+        raise ValueError("Sensitivity score thresholds are not configured.")
 
     # Signal generation consumes warm-up + evaluation history; portfolio
     # accounting consumes evaluation candles only.
@@ -1230,35 +1232,71 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
     calendar_kwargs = {}
     if holidays is not None or special_sessions is not None:
         calendar_kwargs = {"holidays": holidays, "special_sessions": special_sessions}
+
+    # The strategy engine's score floor is a monotonic eligibility gate: it
+    # does not alter indicator, regime, setup, trigger, ranking, entry or stop
+    # calculations. Generate the superset once at the lowest configured floor.
+    # Higher thresholds then take a score-only subset of these same validated
+    # point-in-time candidates. Every threshold still receives its own complete
+    # portfolio simulation below.
+    generation_floor = min(SENSITIVITY_SCORE_THRESHOLDS)
+    threshold_count = len(SENSITIVITY_SCORE_THRESHOLDS)
+
+    def replay_progress(info):
+        if progress_callback:
+            progress_callback({
+                **info,
+                "threshold": generation_floor,
+                "threshold_index": 1,
+                "thresholds_total": threshold_count,
+                "detail": (
+                    f"Generating reusable candidate set at score floor {generation_floor} · "
+                    f"{info.get('detail', '')}"
+                ),
+            })
+
+    if progress_callback:
+        progress_callback({
+            "stage": "SENSITIVITY_AND_RECONCILIATION",
+            "threshold": generation_floor,
+            "threshold_index": 1,
+            "thresholds_total": threshold_count,
+            "detail": (
+                f"Generating one point-in-time candidate set at the lowest score floor "
+                f"{generation_floor} (reused across {threshold_count} thresholds)"
+            ),
+        })
+
+    replay = generate_point_in_time_signals(
+        candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
+        minimum_score=generation_floor, progress_callback=replay_progress,
+        index_5m=index_5m, vix_5m=vix_5m,
+        evaluation_session_dates=evaluation_session_dates,
+        holidays=holidays, special_sessions=special_sessions,
+    )
+    candidate_signals = list(replay.get("signals") or [])
+    replay_diagnostics = replay.get("diagnostics") or {}
+    bars_evaluated = int(replay_diagnostics.get("bars_evaluated", 0) or 0)
+    symbols_valid = int(replay_diagnostics.get("symbols_valid", 0) or 0)
+
     runs = {}
     for threshold_index, threshold in enumerate(SENSITIVITY_SCORE_THRESHOLDS, start=1):
-        def replay_progress(info):
-            if progress_callback:
-                progress_callback({
-                    **info,
-                    "threshold": threshold,
-                    "threshold_index": threshold_index,
-                    "thresholds_total": len(SENSITIVITY_SCORE_THRESHOLDS),
-                    "detail": f"Threshold {threshold} · {info.get('detail', '')}",
-                })
-
         if progress_callback:
             progress_callback({
                 "stage": "SENSITIVITY_AND_RECONCILIATION",
                 "threshold": threshold,
                 "threshold_index": threshold_index,
-                "thresholds_total": len(SENSITIVITY_SCORE_THRESHOLDS),
-                "detail": f"Replaying point-in-time signals at score floor {threshold} ({threshold_index}/{len(SENSITIVITY_SCORE_THRESHOLDS)})",
+                "thresholds_total": threshold_count,
+                "symbols_completed": len(candles_by_symbol),
+                "symbols_total": len(candles_by_symbol),
+                "detail": (
+                    f"Reusing {len(candidate_signals)} validated candidates; "
+                    f"simulating score floor {threshold} ({threshold_index}/{threshold_count})"
+                ),
             })
-        replay = generate_point_in_time_signals(
-            candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
-            minimum_score=threshold, progress_callback=replay_progress,
-            index_5m=index_5m, vix_5m=vix_5m,
-            evaluation_session_dates=evaluation_session_dates,
-            holidays=holidays, special_sessions=special_sessions,
-        )
+
         selected = [
-            row for row in replay.get("signals", [])
+            row for row in candidate_signals
             if dec(row.get("score", 0)) >= Decimal(str(threshold))
         ]
         backtest = simulate_trades(
@@ -1272,8 +1310,8 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         ]
         runs[str(threshold)] = {
             "signals": len(selected),
-            "bars_evaluated": replay["diagnostics"]["bars_evaluated"],
-            "symbols_valid": replay["diagnostics"]["symbols_valid"],
+            "bars_evaluated": bars_evaluated,
+            "symbols_valid": symbols_valid,
             "closed_trades": backtest.get("closed_trades", 0),
             "ending_equity": backtest.get("ending_equity"),
             "win_rate_pct": backtest.get("win_rate_pct") if backtest.get("closed_trades", 0) else None,
@@ -1298,19 +1336,32 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                 "stage": "SENSITIVITY_AND_RECONCILIATION",
                 "threshold": threshold,
                 "threshold_index": threshold_index,
-                "thresholds_total": len(SENSITIVITY_SCORE_THRESHOLDS),
+                "thresholds_total": threshold_count,
                 "threshold_results": dict(runs),
-                "detail": f"Completed threshold {threshold} sensitivity ({threshold_index}/{len(SENSITIVITY_SCORE_THRESHOLDS)})",
+                "symbols_completed": len(candles_by_symbol),
+                "symbols_total": len(candles_by_symbol),
+                "detail": (
+                    f"Completed independent portfolio simulation for score floor "
+                    f"{threshold} ({threshold_index}/{threshold_count})"
+                ),
             })
     return {
         "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
         "thresholds": runs,
-        "replay_passes": len(SENSITIVITY_SCORE_THRESHOLDS),
+        "replay_passes": 1,
+        "signal_generation_passes": 1,
+        "portfolio_simulation_passes": threshold_count,
+        "candidate_generation_score_floor": generation_floor,
+        "candidate_signals_generated": len(candidate_signals),
         "signal_history_scope": "WARMUP_PLUS_EVALUATION",
         "portfolio_simulation_scope": "EVALUATION_ONLY",
         "warning": (
-            "Each score threshold is generated from an independent point-in-time replay and simulated independently through portfolio slot and risk constraints. Results include itemised brokerage and statutory charges plus configured adverse per-side slippage; historical bid/ask and depth are unavailable, and the fixed-cost adjustment is an additional per-round-trip-trade amount. "
-            f"The {SENSITIVITY_SCORE_THRESHOLDS[-1]}-point result does not isolate weak-regime trades or validate the adaptive {BASELINE_SCORE_THRESHOLD}/{WEAK_REGIME_SCORE_THRESHOLD} baseline rule. "
+            "One point-in-time candidate set is generated at the lowest configured score floor and reused by score-only filtering. "
+            "Each threshold is still simulated independently through portfolio slot and risk constraints. Results include itemised brokerage "
+            "and statutory charges plus configured adverse per-side slippage; historical bid/ask and depth are unavailable, and the fixed-cost "
+            "adjustment is an additional per-round-trip-trade amount. "
+            f"The {SENSITIVITY_SCORE_THRESHOLDS[-1]}-point result does not isolate weak-regime trades or validate the adaptive "
+            f"{BASELINE_SCORE_THRESHOLD}/{WEAK_REGIME_SCORE_THRESHOLD} baseline rule. "
             "Do not select a threshold from the same sample used to report performance."
         ),
     }
