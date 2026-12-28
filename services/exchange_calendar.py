@@ -284,6 +284,20 @@ def load_nse_holidays():
         if not special_session_years.issubset(calendar_years):
             raise ValueError("special sessions fall outside declared calendar_years")
 
+        seed_hash = (
+            hashlib.sha256(source_path.read_bytes()).hexdigest()
+            if source_path.is_file() else None
+        )
+        seed_sources = {
+            str(year): {
+                "source": "BUNDLED_VERIFIED_SEED",
+                "source_path": str(source_path),
+                "source_sha256": seed_hash,
+            }
+            for year in sorted(calendar_years)
+            if seed_hash is not None
+        }
+
         if not calendar_years:
             return {
                 "available": False, "reason": "NSE_HOLIDAY_CALENDAR_EMPTY",
@@ -295,7 +309,7 @@ def load_nse_holidays():
             "special_sessions": special_sessions,
             "calendar_years": sorted(calendar_years),
             "calendar_sources": {
-                **(base.get("calendar_sources") or {}), **cache_sources,
+                **seed_sources, **(base.get("calendar_sources") or {}), **cache_sources,
             },
             "path": str(source_path), "cache_path": str(cache_path),
         }
