@@ -1899,7 +1899,7 @@ function renderHistoricalTradeChart(trade,index){
  const timeline=fullMode?points:playbackPoints;
  const playbackTotal=timeline.length;
  state.historicalTradeChartPlaybackTotal=playbackTotal;
- const visibleCount=fullMode?tradePoints.length:Math.max(1,Math.min(playbackTotal,Number(state.historicalTradeChartVisibleBars)||1));
+ const visibleCount=fullMode?timeline.length:Math.max(1,Math.min(playbackTotal,Number(state.historicalTradeChartVisibleBars)||1));
  if(!fullMode)state.historicalTradeChartVisibleBars=visibleCount;
  const shown=timeline.slice(0,visibleCount),lastShown=shown[shown.length-1];
  const entryReached=fullMode||visibleCount>entryIndex;
