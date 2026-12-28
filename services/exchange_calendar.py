@@ -222,8 +222,7 @@ def load_nse_holidays():
     cache_path = _calendar_cache_path()
     try:
         base = _read_calendar_json(source_path) or {
-            "exchange": "NSE", "holidays": [], "calendar_years": [],
-            "special_sessions": [],
+            "exchange": "NSE", "holidays": [], "special_sessions": [],
         }
         if not isinstance(base.get("holidays"), list):
             raise ValueError("invalid exchange calendar holidays schema")
