@@ -335,7 +335,7 @@ def breadth_percentage(advancers,decliners,observations=None):
     return Decimal(up)/Decimal(total)*100
 
 def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decliners,
-                  breadth_observations=None,*,breadth_total=None):
+                  breadth_observations=None,*,breadth_total=None,historical_indicator_evidence=None):
     """Classify regime from completed FYERS candles using directional v21.9 rules."""
     def blocked(reason, **extra):
         # Keep blocked-state diagnostics machine-readable for the scanner UI and
@@ -377,11 +377,19 @@ def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decline
             return blocked("GAP_IN_CURRENT_SESSION_5M_CANDLES")
     except (KeyError,IndexError,TypeError,ValueError,OverflowError):
         return blocked("INVALID_CURRENT_SESSION_5M_TIMESTAMPS")
-    closes15=[dec(x["close"]) for x in index_15m]
-    e20=ema(closes15,20)
-    adx_values=adx(index_15m,14)
-    atr_values=atr(index_5m,14)
-    valid_atr=[x for x in atr_values if x is not None and x>0]
+    if historical_indicator_evidence is None:
+        closes15=[dec(x["close"]) for x in index_15m]
+        e20=ema(closes15,20)
+        adx_values=adx(index_15m,14)
+        atr_values=atr(index_5m,14)
+        valid_atr=[x for x in atr_values if x is not None and x>0]
+    else:
+        # Historical replay supplies point-in-time recursive values. The live
+        # path continues to calculate its indicators from its candle input.
+        e20=[historical_indicator_evidence.get("ema20_previous"),
+             historical_indicator_evidence.get("ema20")]
+        adx_values=[historical_indicator_evidence.get("adx14")]
+        valid_atr=list(historical_indicator_evidence.get("atr14_sample") or [])
     if len(valid_atr)<40 or e20[-1] is None or e20[-2] is None or adx_values[-1] is None:
         return blocked("INDICATOR_WARMUP_OR_ATR_HISTORY")
     tr=Decimal(0);plus=Decimal(0);minus=Decimal(0)

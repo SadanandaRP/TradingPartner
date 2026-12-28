@@ -17,6 +17,7 @@ from services.strategy_engine import (
 )
 from services.historical_strategy_engine import evaluate_setup, historical_relative_strength_score
 from services.historical_candle_continuity import is_next_historical_bar
+from services.historical_indicator_state import HistoricalIndicatorState
 from services.market_context import (
     time_of_day_relative_volume_diagnostic,
     liquidity_score_from_average_turnover, adr_score_from_average_range_pct,
@@ -648,6 +649,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         # rebuilding/aggregating the entire history for every trigger bar.
         session_context = {}
         prefix = []
+        indicator_state = HistoricalIndicatorState()
         prefix_stamps = []
         rvol_sessions_by_date = {}
         prefix15 = []
@@ -674,6 +676,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             ):
                 # Restart indicator state after a missing bar.
                 prefix = []
+                indicator_state = HistoricalIndicatorState()
                 prefix_stamps = []
                 prefix15 = []
                 session_rows = []
@@ -681,6 +684,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["historical_continuity_resets"] += 1
             previous_timestamp = stamp
             prefix.append(candle)
+            indicator_state.push_5m(candle)
             prefix_stamps.append(stamp)
             session_date = epoch_ist_date(candle["timestamp"])
             diagnostics["bars_seen"] += 1
@@ -698,6 +702,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 completed_15m = aggregate_15m(prefix[-FIVE_MINUTE_BARS_PER_15M:])
                 if completed_15m:
                     prefix15.extend(completed_15m)
+                    for completed in completed_15m:
+                        indicator_state.push_15m(completed)
             # Earlier history is indicator/context warm-up only. It must not
             # generate candidate signals or inflate evaluation diagnostics.
             if not is_evaluation_bar:
@@ -851,6 +857,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 relative_strength=context["relative_strength"], liquidity=liquidity,
                 spread_pct=str(spread) if spread is not None else None, minimum_score=minimum_score,
                 session_candles=session_rows, time_of_day_rvol=tod_rvol,
+                historical_indicators=indicator_state.snapshot(),
             )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}

@@ -266,7 +266,7 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                    relative_strength=50,liquidity=50,spread_pct=None,minimum_score=BASELINE_SCORE_THRESHOLD,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
-                   require_indicator_snapshot=False,
+                   require_indicator_snapshot=False,historical_indicators=None,
 ):
     if (len(candles_5m) < INDICATOR_WARMUP_5M_BARS
             or len(candles_15m) < MINIMUM_15M_CONTEXT_BARS):
@@ -277,7 +277,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         )
         return {"symbol":symbol,"status":"REJECTED","reason":"INSUFFICIENT_HISTORICAL_BARS",
                 "setup_diagnostics":diagnostic}
-    closes=[dec(c["close"]) for c in candles_5m]
     i=len(candles_5m)-1
     snapshot_matches = bool(
         isinstance(indicator_snapshot, dict)
@@ -311,13 +310,23 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         return {"symbol": symbol, "status": "REJECTED",
                 "reason": "ROLLING_INDICATOR_SNAPSHOT_NOT_SYNCED",
                 "setup_diagnostics": diagnostic}
-    if snapshot_matches:
+    if historical_indicators is not None:
+        if (historical_indicators.get("timestamp_5m") != normalize_epoch_seconds(candles_5m[-1]["timestamp"])
+                or historical_indicators.get("timestamp_15m") != normalize_epoch_seconds(candles_15m[-1]["timestamp"])):
+            raise ValueError("Historical indicator timestamps do not match the replay prefix")
+        e20_value = historical_indicators.get("ema20")
+        a14_value = historical_indicators.get("atr14")
+        vw_value = historical_indicators.get("vwap")
+        rv_value = historical_indicators.get("relative_volume20")
+        adx_value = historical_indicators.get("adx14")
+    elif snapshot_matches:
         e20_value=dec(indicator_snapshot["ema20"]) if indicator_snapshot.get("ema20") is not None else None
         a14_value=dec(indicator_snapshot["atr14"]) if indicator_snapshot.get("atr14") is not None else None
         vw_value=dec(indicator_snapshot["vwap"]) if indicator_snapshot.get("vwap") is not None else None
         rv_value=dec(indicator_snapshot["relative_volume20"]) if indicator_snapshot.get("relative_volume20") is not None else None
         adx_value=dec(indicator_snapshot["adx14"]) if indicator_snapshot.get("adx14") is not None else None
     else:
+        closes=[dec(c["close"]) for c in candles_5m]
         e20=ema(closes,STRATEGY_EMA_PERIOD);a14=atr(candles_5m,STRATEGY_ATR_PERIOD);vw=vwap(candles_5m);rv=relative_volume(candles_5m,STRATEGY_RVOL_PERIOD)
         adx15=adx(candles_15m,STRATEGY_ADX_PERIOD)
         e20_value=e20[i];a14_value=a14[i];vw_value=vw[i];rv_value=rv[i]

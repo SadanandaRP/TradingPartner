@@ -9,7 +9,9 @@ from decimal import Decimal
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 from services.exchange_calendar import load_nse_holidays, nse_session_schedule, previous_nse_session
 from services.historical_candle_continuity import is_next_historical_bar
+from services.historical_indicator_state import HistoricalIndicatorState
 from services.market_context import market_regime
+from services.scan_validation import validate_candles
 from services.strategy_engine import aggregate_15m
 from services.historical_replay_policy import (
     MINIMUM_BREADTH_OBSERVATIONS, FIFTEEN_MINUTE_INTERVAL_SECONDS,
@@ -66,20 +68,37 @@ def build_historical_regime_timeline(
         symbol_rows_by_timestamp[symbol] = {
             normalize_epoch_seconds(row["timestamp"]): row for row in rows
         }
-    daily_rows = {
-        symbol: sorted(rows, key=lambda row: normalize_epoch_seconds(row["timestamp"]))
-        for symbol, rows in (daily_by_symbol or {}).items()
-    }
     if holidays is None or special_sessions is None:
         calendar = load_nse_holidays()
         if holidays is None:
             holidays = calendar.get("holidays") or set()
         if special_sessions is None:
             special_sessions = calendar.get("special_sessions") or {}
-    daily_closes = {
-        symbol: {epoch_ist_date(row["timestamp"]): row for row in rows}
-        for symbol, rows in daily_rows.items()
-    }
+    # Validate each daily observation before it can contribute to breadth.
+    # Duplicate session dates are ambiguous even when both rows look valid.
+    daily_closes = {}
+    daily_rejections = {"invalid_rows": 0, "duplicate_sessions": 0, "non_session_rows": 0}
+    for symbol, rows in (daily_by_symbol or {}).items():
+        by_day, seen_days = {}, set()
+        for row in rows or []:
+            try:
+                day = epoch_ist_date(row["timestamp"])
+            except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
+                daily_rejections["invalid_rows"] += 1
+                continue
+            if day in seen_days:
+                by_day.pop(day, None)
+                daily_rejections["duplicate_sessions"] += 1
+                continue
+            seen_days.add(day)
+            if not nse_session_schedule(day, holidays, special_sessions):
+                daily_rejections["non_session_rows"] += 1
+                continue
+            if not validate_candles([row])["valid"]:
+                daily_rejections["invalid_rows"] += 1
+                continue
+            by_day[day] = row
+        daily_closes[symbol] = by_day
     previous_session_cache = {}
     previous_close_cache = {}
 
@@ -119,6 +138,7 @@ def build_historical_regime_timeline(
         "breadth_observations_max": 0,
         "breadth_below_minimum_timestamps": 0,
         "breadth_expected_symbols": len(symbol_rows_by_timestamp),
+        "daily_breadth_input_rejections": daily_rejections,
         "breadth_basis": "COMPLETED_5M_CLOSE_VS_PRIOR_COMPLETED_DAILY_CLOSE",
         "vix_basis": "COMPLETED_5M_CLOSE_NOT_LIVE_LTP",
         "index_15m_basis": "AGGREGATED_FROM_COMPLETED_5M_WITH_SHARED_AGGREGATOR",
@@ -133,6 +153,8 @@ def build_historical_regime_timeline(
     active_session = None
     previous_index_timestamp = None
     segment_start = None
+    index_5m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
+    index_15m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
 
     for index_bar in index_rows:
         timestamp = normalize_epoch_seconds(index_bar["timestamp"])
@@ -147,12 +169,15 @@ def build_historical_regime_timeline(
                 previous_index_timestamp, timestamp, holidays, special_sessions)):
             index_5m_prefix = []
             index_15m_prefix = []
+            index_5m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
+            index_15m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
             candidate_regime = None
             confirmations = 0
             last_confirmation_bar = None
             segment_start = timestamp
         previous_index_timestamp = timestamp
         index_5m_prefix.append(index_bar)
+        index_5m_state.push_5m(index_bar)
         while index_15m_cursor < len(index_15m_all):
             completed = index_15m_all[index_15m_cursor]
             # A 15m candle stamped at its first 5m bucket is complete only
@@ -161,6 +186,8 @@ def build_historical_regime_timeline(
                 break
             if normalize_epoch_seconds(completed["timestamp"]) >= segment_start:
                 index_15m_prefix.append(completed)
+                index_15m_state.push_5m(completed)
+                index_15m_state.push_15m(completed)
             index_15m_cursor += 1
 
         breadth_up = 0
@@ -204,15 +231,18 @@ def build_historical_regime_timeline(
                 ],
             }
             diagnostics["unsupported_special_session_timestamps"] += 1
-        elif breadth_observations >= MINIMUM_BREADTH_OBSERVATIONS:
+        elif (breadth_observations >= MINIMUM_BREADTH_OBSERVATIONS
+              and index_15m_prefix
+              and epoch_ist_date(index_15m_prefix[-1]["timestamp"]) == session_date):
             try:
                 raw = market_regime(
-                    index_5m_prefix,
-                    index_15m_prefix,
+                    index_5m_prefix[-100:],
+                    index_15m_prefix[-55:],
                     vix_bar.get("close") if vix_bar is not None else None,
                     breadth_up,
                     breadth_down,
                     breadth_observations,
+                    historical_indicator_evidence=index_5m_state.market_evidence(index_15m_state),
                 )
             except (TypeError, ValueError, ArithmeticError, KeyError, IndexError):
                 raw = None

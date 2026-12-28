@@ -93,19 +93,20 @@ def test_continuity_requires_complete_session_boundaries():
 def test_breadth_uses_only_immediately_previous_session_and_resets_index(monkeypatch):
     from services import historical_market_context as context
     calls = []
-    def regime(index5, index15, vix, up, down, observations):
+    def regime(index5, index15, vix, up, down, observations, **kwargs):
         calls.append((len(index5), observations))
         return {"regime": "SIDEWAYS", "entries_allowed": False}
     monkeypatch.setattr(context, "market_regime", regime)
     t0 = stamp(7, 9, 15)
-    index = [bar(t0), bar(t0 + 300), bar(t0 + 900)]
+    index = [bar(t0 + i * 300) for i in (0, 1, 2, 6, 7, 8)]
     stocks = {str(i): list(index) for i in range(21)}
     daily = {str(i): [bar(stamp(4, 9, 15))] for i in range(21)}
     daily["0"] = [bar(stamp(3, 9, 15))]
     timeline, diagnostics = build_historical_regime_timeline(
         stocks, daily, index, index, holidays=set(), special_sessions={}
     )
-    assert [calls[i][0] for i in range(len(calls))] == [1, 2, 1]
+    assert [count for count, _ in calls] == [3, 3]
+    assert not timeline[t0 + 8 * 300]["entries_allowed"]
     assert timeline[t0]["breadth_observations"] == 20
     assert diagnostics["breadth_below_minimum_timestamps"] == 0
 
@@ -118,7 +119,7 @@ def test_empirical_tail_uses_fractional_boundary():
 
 def test_market_confirmation_cannot_revive_within_one_bucket(monkeypatch):
     from services import historical_market_context as context
-    def regime(index5, index15, vix, up, down, observations):
+    def regime(index5, index15, vix, up, down, observations, **kwargs):
         if len(index5) == 4:
             return {"regime": "SIDEWAYS", "entries_allowed": False}
         return {"regime": "STRONG_BULLISH", "entries_allowed": True}
@@ -166,3 +167,116 @@ def test_signal_prefix_resets_after_gap_and_empty_window_is_empty(monkeypatch):
     assert result["diagnostics"]["historical_continuity_resets"] == 1
     assert result["diagnostics"]["evaluation_bars_seen"] == 0
     assert not result["signals"]
+
+
+def test_breadth_excludes_invalid_duplicate_and_stale_daily_rows(monkeypatch):
+    from services import historical_market_context as context
+    monkeypatch.setattr(context, "market_regime", lambda *a, **kw: {
+        "regime": "STRONG_BULLISH", "entries_allowed": True
+    })
+    t0 = stamp(7, 9, 15)
+    index = [bar(t0 + i * 300) for i in range(3)]
+    stocks = {str(i): index for i in range(23)}
+    daily = {str(i): [bar(stamp(4, 9, 15))] for i in range(23)}
+    daily["0"][0]["high"] = "1"
+    daily["1"].append(bar(stamp(4, 10, 15)))
+    daily["2"] = [bar(stamp(3, 9, 15))]
+    timeline, diag = build_historical_regime_timeline(
+        stocks, daily, index, index, holidays=set(), special_sessions={}
+    )
+    assert timeline[t0 + 600]["breadth_observations"] == 20
+    assert diag["daily_breadth_input_rejections"]["invalid_rows"] == 1
+    assert diag["daily_breadth_input_rejections"]["duplicate_sessions"] == 1
+
+
+def test_incremental_indicators_and_regime_match_batch():
+    from services.historical_indicator_state import HistoricalIndicatorState
+    from services.strategy_engine import ema, atr, vwap, relative_volume, adx, aggregate_15m
+    from services.market_context import market_regime
+    state5, state15 = HistoricalIndicatorState(), HistoricalIndicatorState()
+    rows5, rows15 = [], []
+    for day in range(7, 12):
+        start = stamp(day, 9, 15)
+        for i in range(75):
+            n = len(rows5)
+            close = Decimal("100") + Decimal(n % 41) / 20 + Decimal(n) / 100
+            row = bar(start + i * 300, close, close + Decimal(".2"),
+                      close - Decimal(".1"), close)
+            row["volume"] = str(1000 + n % 17)
+            rows5.append(row)
+            state5.push_5m(row)
+            completed = aggregate_15m(rows5[-3:]) if len(rows5) >= 3 else []
+            if completed:
+                rows15.extend(completed)
+                state15.push_5m(completed[0])
+                state15.push_15m(completed[0])
+            if n not in (0, 13, 19, 20, 26, 39, 74, 99, 149, 224, 299, 374):
+                continue
+            snap = state5.snapshot()
+            assert snap["ema20"] == ema([Decimal(r["close"]) for r in rows5], 20)[-1]
+            assert snap["atr14"] == atr(rows5, 14)[-1]
+            assert snap["vwap"] == vwap(rows5)[-1]
+            assert snap["relative_volume20"] == relative_volume(rows5, 20)[-1]
+            assert state15.adx.value == (adx(rows15, 14)[-1] if rows15 else None)
+            batch = market_regime(rows5, rows15, "15", 12, 8, 20)
+            incremental = market_regime(
+                rows5[-100:], rows15[-55:], "15", 12, 8, 20,
+                historical_indicator_evidence=state5.market_evidence(state15),
+            )
+            assert incremental == batch
+
+
+def test_holdout_embargo_keeps_timestamp_groups_intact(monkeypatch):
+    from services import walk_forward
+    monkeypatch.setattr(walk_forward, "validate_outcomes", lambda *a, **kw: {})
+    base = stamp(7, 9, 15)
+    rows = [{"timestamp": base + i * 300, "entry_timestamp": base + i * 300,
+             "r_multiple": "1"} for i in range(180)]
+    result = walk_forward.chronological_validation(rows, embargo_trades=3)
+    assert result["status"] == "CHRONOLOGICAL_RESEARCH_ONLY"
+    assert result["holdout_embargo_trades_applied"] == 3
+    assert result["locked_holdout_trades"] == 36
+    assert result["development_trades"] + result["locked_holdout_trades"] + 3 == 180
+
+
+def test_incremental_setup_matches_batch_evaluation():
+    from services.historical_indicator_state import HistoricalIndicatorState
+    from services.historical_strategy_engine import evaluate_setup
+    from services.strategy_engine import aggregate_15m
+    state = HistoricalIndicatorState()
+    rows, fifteen, session = [], [], []
+    for day in range(7, 10):
+        session = []
+        for i in range(75):
+            n = len(rows)
+            close = Decimal("100") + Decimal(n % 19) / 25 + Decimal(n) / 100
+            row = bar(stamp(day, 9, 15) + i * 300, close, close + Decimal(".2"),
+                      close - Decimal(".15"), close + Decimal(".05"))
+            row["volume"] = str(1000 + n % 11)
+            rows.append(row)
+            session.append(row)
+            state.push_5m(row)
+            completed = aggregate_15m(rows[-3:]) if len(rows) >= 3 else []
+            if completed:
+                fifteen.extend(completed)
+                state.push_15m(completed[0])
+            if n in (89, 110, 149, 180, 224):
+                kwargs = dict(tick_size=".05", relative_strength=55, liquidity=60,
+                              session_candles=session, time_of_day_rvol="1.4")
+                assert evaluate_setup("AAA", rows, fifteen, **kwargs) == evaluate_setup(
+                    "AAA", rows, fifteen, historical_indicators=state.snapshot(), **kwargs
+                )
+
+
+def test_holdout_purges_entries_during_embargo(monkeypatch):
+    from services import walk_forward
+    monkeypatch.setattr(walk_forward, "validate_outcomes", lambda *a, **kw: {})
+    base = stamp(7, 9, 15)
+    rows = [{"timestamp": base + i * 300, "entry_timestamp": base + i * 300,
+             "r_multiple": "1"} for i in range(180)]
+    rows[144]["entry_timestamp"] = base + 142 * 300
+    result = walk_forward.chronological_validation(rows, embargo_trades=3)
+    assert result["status"] == "CHRONOLOGICAL_RESEARCH_ONLY"
+    assert result["holdout_embargo_trades_applied"] == 3
+    assert result["holdout_overlap_purged_trades"] == 1
+    assert result["locked_holdout_trades"] == 35

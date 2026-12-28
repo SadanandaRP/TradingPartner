@@ -63,9 +63,12 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
     if len(rows) < minimum_required:
         return {"status":"INSUFFICIENT_SAMPLE","trades":len(rows),"minimum_required":minimum_required}
     holdout_target=max(WALK_FORWARD_MINIMUM_HOLDOUT_TRADES,int(len(rows)*fraction))
+    # Reserve extra groups for the embargo so the locked sample can still
+    # meet the requested size after the boundary is removed.
+    holdout_raw_target=holdout_target+embargo_trades
     holdout_group_start=len(timestamp_groups)
     holdout_count=0
-    while holdout_group_start>0 and holdout_count<holdout_target:
+    while holdout_group_start>0 and holdout_count<holdout_raw_target:
         holdout_group_start-=1
         holdout_count+=len(timestamp_groups[holdout_group_start][1])
     development_groups=timestamp_groups[:holdout_group_start]
@@ -132,6 +135,8 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
             skipped_groups.append(skipped)
             skipped_trades+=len(skipped[1])
         prior_boundary = fold_groups[i-1][-1][0] if i else None
+        if skipped_groups:
+            prior_boundary = max(prior_boundary, skipped_groups[-1][0]) if prior_boundary is not None else skipped_groups[-1][0]
         groups, purged_trades = purge_overlapping(groups, prior_boundary)
         sample=[row for _,group in groups for row in group]
         if len(sample)<WALK_FORWARD_MINIMUM_TRADES_PER_FOLD:
@@ -147,10 +152,22 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
           "overlap_purged_trades":purged_trades,"validation_trades":len(sample),
           "metrics":metrics})
     holdout_groups, holdout_purged = purge_overlapping(holdout_groups, development_groups[-1][0])
+    holdout_embargo_groups=[]
+    holdout_embargo_count=0
+    while holdout_groups and holdout_embargo_count<embargo_trades:
+        group=holdout_groups.pop(0)
+        holdout_embargo_groups.append(group)
+        holdout_embargo_count+=len(group[1])
+    if holdout_embargo_groups:
+        holdout_groups, embargo_overlap_purged = purge_overlapping(
+            holdout_groups, holdout_embargo_groups[-1][0]
+        )
+        holdout_purged += embargo_overlap_purged
     holdout=[row for _,group in holdout_groups for row in group]
     if len(holdout)<WALK_FORWARD_MINIMUM_HOLDOUT_TRADES:
         return {"status":"INSUFFICIENT_PURGED_HOLDOUT_SAMPLE","trades":len(rows),
-                "holdout_trades":len(holdout),"holdout_overlap_purged_trades":holdout_purged}
+                "holdout_trades":len(holdout),"holdout_overlap_purged_trades":holdout_purged,
+                "holdout_embargo_trades_applied":holdout_embargo_count}
     locked=validate_outcomes([x["r_multiple"] for x in holdout],bootstrap_samples=WALK_FORWARD_HOLDOUT_BOOTSTRAP_SAMPLES)
     return {"status":"CHRONOLOGICAL_RESEARCH_ONLY","total_trades":len(rows),
       "development_trades":len(development),"locked_holdout_trades":len(holdout),
@@ -159,6 +176,9 @@ def chronological_validation(trades,*,folds=WALK_FORWARD_FOLDS,
       "holdout_timestamp_groups":len(holdout_groups),
       "same_timestamp_groups_kept_intact":True,
       "holdout_overlap_purged_trades":holdout_purged,
+      "holdout_embargo_trades_requested":embargo_trades,
+      "holdout_embargo_trades_applied":holdout_embargo_count,
+      "holdout_embargo_timestamp_groups":len(holdout_embargo_groups),
       "overlap_purge_status":"COMPLETE" if entry_coverage==len(rows) else "INCOMPLETE_ENTRY_TIMESTAMPS",
       "entry_timestamp_coverage":entry_coverage,
       "folds":results,"locked_holdout":locked,
