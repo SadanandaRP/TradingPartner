@@ -319,9 +319,9 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
     """Count window attempts and de-duplicated trigger opportunities separately.
 
     The replay calls this once per symbol/trigger bar. Multiple impulse/pullback
-    windows can therefore contribute to the legacy attempt counters, but each
-    direction contributes at most one unique opportunity for that trigger bar.
-    Structural-stop validity is counted independently of other setup stages.
+    windows can therefore contribute to attempt counters, but each direction
+    contributes at most one directional impulse-side candidate for that bar.
+    Structural-stop validity is counted independently of later setup stages.
     """
     unique = {}
     for window in (setup_diagnostics or {}).get("window_records") or []:
