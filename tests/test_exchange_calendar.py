@@ -83,6 +83,37 @@ def test_refresh_persists_official_cm_snapshot_and_loads_it(tmp_path, monkeypatc
     assert loaded["calendar_sources"]["2027"]["source_sha256"] == "a" * 64
 
 
+def test_refresh_preserves_superseded_calendar_snapshot(tmp_path, monkeypatch):
+    cache_path = tmp_path / "cache.json"
+    old_snapshot = {
+        "holidays": ["2027-01-26", "2027-03-10", "2027-03-22",
+                     "2027-03-26", "2027-04-14"],
+        "source_url": "https://www.nseindia.com/api/holiday-master?year=2027",
+        "source_sha256": "a" * 64,
+        "retrieved_at": "2026-01-01T00:00:00+00:00",
+    }
+    cache_path.write_text(json.dumps({
+        "exchange": "NSE", "segment": "CM",
+        "years": {"2027": old_snapshot},
+        "history": {}, "special_sessions": [],
+    }), encoding="utf-8")
+    monkeypatch.setenv("NSE_HOLIDAYS_CACHE_FILE", str(cache_path))
+    monkeypatch.setattr(calendar, "_fetch_nse_cm_holidays", lambda year, timeout=20: {
+        "holidays": [f"{year}-01-26", f"{year}-03-11", f"{year}-03-22",
+                     f"{year}-03-26", f"{year}-04-14"],
+        "source_url": f"https://www.nseindia.com/api/holiday-master?year={year}",
+        "source_sha256": "b" * 64,
+        "retrieved_at": datetime.now(calendar.timezone.utc).isoformat(),
+    })
+
+    refreshed = calendar.refresh_nse_holiday_calendar({2027}, force=True)
+    stored = json.loads(cache_path.read_text(encoding="utf-8"))
+
+    assert refreshed["updated_years"] == [2027]
+    assert stored["years"]["2027"]["source_sha256"] == "b" * 64
+    assert stored["history"]["2027"][0]["source_sha256"] == "a" * 64
+
+
 def test_ensure_calendar_fails_closed_when_required_year_cannot_be_fetched(tmp_path, monkeypatch):
     seed = tmp_path / "seed.json"
     _write_seed(seed, 2026)
