@@ -27,6 +27,7 @@ HISTORICAL_MIS_MAX_LEVERAGE = Decimal("4.00")
 HISTORICAL_CASH_UTILIZATION_CAP = Decimal("0.98")
 HISTORICAL_MAX_PARTICIPATION_PCT = Decimal("2.00")
 
+# Explicit research assumption, not an observed historical market-data measure.
 HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT = Decimal("0.05")
 HISTORICAL_SLIPPAGE_PER_SHARE_ENV = "HISTORICAL_SLIPPAGE_PER_SHARE"
 
@@ -71,7 +72,6 @@ WEAK_REGIME_SCORE_THRESHOLD = 82
 SENSITIVITY_SCORE_THRESHOLDS = (70, 75, 80, 82)
 DAILY_REGIME_PROXY_CHANGE_PCT = Decimal("1.5")
 
-# Explicit research assumptions, not observed historical market data.
 # Replay data sufficiency and warm-up requirements.
 REQUIRED_PRIOR_DAILY_SESSIONS = 21
 ADR_LOOKBACK_SESSIONS = 14
