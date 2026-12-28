@@ -6,7 +6,7 @@ execution simulator after a signal has been timestamped.
 """
 from collections import defaultdict
 from bisect import bisect_left
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -459,14 +459,18 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             (symbol, raw5, daily_by_symbol.get(symbol, []), tick_sizes.get(symbol))
             for symbol, raw5 in items
         ]
+        # Start the heaviest symbols first to reduce the final straggler tail.
+        # The original 'items' order is retained for deterministic aggregation.
+        tasks.sort(key=lambda task: -(len(task[1]) + len(task[2])))
         worker_context = {
             "index_daily": index_daily,
             "minimum_score": minimum_score,
             "evaluation_dates": evaluation_dates,
             "holidays": set(holidays or []),
             "special_sessions": dict(special_sessions or {}),
-            "index_5m": index_5m or [],
-            "vix_5m": vix_5m or [],
+            # The timeline was built in the parent before worker dispatch.
+            # Passing its source candle arrays as well would duplicate large,
+            # unused payloads in every spawned worker.
             "market_context_timeline": market_context_timeline,
         }
         worker_count = min(3, len(tasks))
@@ -477,27 +481,29 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "scope": "INDEPENDENT_PER_SYMBOL_POINT_IN_TIME_SIGNAL_COMPUTATION",
             "within_symbol_order": "CHRONOLOGICAL_SEQUENTIAL",
             "portfolio_simulation": "CENTRALIZED_AFTER_SIGNAL_AGGREGATION",
+            "scheduling": "LARGEST_SYMBOL_WORKLOAD_FIRST",
+            "submission": "BOUNDED_IN_FLIGHT_DYNAMIC_REFILL",
+            "max_in_flight_tasks": min(len(tasks), worker_count * 2),
+            "worker_context": "INITIALIZED_ONCE_PER_PROCESS_WITH_PREBUILT_MARKET_TIMELINE",
         }
         completed_results = {}
         completed = 0
+        completed_bars_evaluated = 0
         process_pool_fallback = None
         progress_callback_error = None
 
         def report_completion(symbol, part, *, fallback=False):
-            nonlocal completed
+            nonlocal completed, completed_bars_evaluated
             completed += 1
+            part_diag = (part or {}).get("diagnostics") or {}
+            completed_bars_evaluated += int(part_diag.get("bars_evaluated", 0) or 0)
             if progress_callback:
-                part_diag = (part or {}).get("diagnostics") or {}
-                bars_done = sum(
-                    (result.get("diagnostics") or {}).get("bars_evaluated", 0)
-                    for result in completed_results.values()
-                )
                 progress_callback({
                     "stage": "POINT_IN_TIME_REPLAY",
                     "symbol": symbol,
                     "symbols_completed": completed,
                     "symbols_total": total_symbols,
-                    "bars_evaluated": bars_done,
+                    "bars_evaluated": completed_bars_evaluated,
                     "symbol_bars_evaluated": part_diag.get("bars_evaluated", 0),
                     "detail": (
                         f"Sequential fallback completed {symbol} ({completed}/{total_symbols})"
@@ -511,19 +517,32 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 initializer=_initialize_historical_symbol_worker,
                 initargs=(worker_context,),
             ) as pool:
-                futures = {
-                    pool.submit(_historical_symbol_worker, task): task[0]
-                    for task in tasks
-                }
-                for future in as_completed(futures):
-                    symbol = futures[future]
-                    part = future.result()
-                    completed_results[symbol] = part
-                    try:
-                        report_completion(symbol, part)
-                    except Exception as callback_exc:
-                        progress_callback_error = callback_exc
-                        raise
+                # Bound queued IPC payloads while keeping workers continuously fed.
+                # Each completed task immediately makes room for the next stock.
+                max_in_flight = min(len(tasks), worker_count * 2)
+                next_task_index = 0
+                futures = {}
+                while next_task_index < max_in_flight:
+                    task = tasks[next_task_index]
+                    futures[pool.submit(_historical_symbol_worker, task)] = task[0]
+                    next_task_index += 1
+
+                while futures:
+                    finished, _ = wait(futures, return_when=FIRST_COMPLETED)
+                    # Stable handling when several workers finish in the same wait.
+                    for future in sorted(finished, key=lambda item: futures[item]):
+                        symbol = futures.pop(future)
+                        part = future.result()
+                        completed_results[symbol] = part
+                        try:
+                            report_completion(symbol, part)
+                        except Exception as callback_exc:
+                            progress_callback_error = callback_exc
+                            raise
+                        if next_task_index < len(tasks):
+                            task = tasks[next_task_index]
+                            futures[pool.submit(_historical_symbol_worker, task)] = task[0]
+                            next_task_index += 1
         except Exception as exc:
             if progress_callback_error is not None:
                 raise progress_callback_error
@@ -537,6 +556,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             }
             completed_results = {}
             completed = 0
+            completed_bars_evaluated = 0
             _initialize_historical_symbol_worker(worker_context)
             for task in tasks:
                 symbol = task[0]
