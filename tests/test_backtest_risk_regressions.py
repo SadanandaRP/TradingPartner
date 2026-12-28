@@ -2,7 +2,8 @@ from decimal import Decimal
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from services.backtest import (simulate_trades, _final_active_stop_kind,\n                               _historical_cost_aware_breakeven_stop)
+from services.backtest import (simulate_trades, _final_active_stop_kind,
+                               _historical_cost_aware_breakeven_stop)
 
 
 _raw_simulate_trades = simulate_trades
