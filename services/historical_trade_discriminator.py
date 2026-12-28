@@ -286,12 +286,14 @@ def analyze_single_best_discriminator(trades):
         base["reason"] = "INSUFFICIENT_CHRONOLOGICAL_SPLIT_OR_CLASS_COVERAGE"
         return base
 
+    # Feature availability is decided from training data only; holdout
+    # availability must not influence which candidate features are searched.
     feature_names = sorted({
-        name for row in rows for name in row["features"]
+        name for row in training for name in row["features"]
     })
     candidates = []
     for feature in feature_names:
-        coverage = sum(feature in row["features"] for row in rows) / len(rows)
+        coverage = sum(feature in row["features"] for row in training) / len(training)
         if coverage < MINIMUM_FEATURE_COVERAGE:
             continue
         for threshold in _threshold_candidates(training, feature):
