@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 import random
 
 
-MINIMUM_TOTAL_TRADES = 90
+MINIMUM_TOTAL_TRADES = 150
 MINIMUM_TRAINING_TRADES = 30
 MINIMUM_VALIDATION_TRADES = 20
 MINIMUM_HOLDOUT_TRADES = 20
@@ -87,6 +87,7 @@ def _entry_features(trade):
         add("ATR14 as % of entry", atr / entry * 100.0)
     if entry is not None and atr is not None and atr > 0 and vwap is not None:
         add("VWAP distance (ATR)", abs(entry - vwap) / atr)
+        add("Signed VWAP displacement (ATR)", (entry - vwap) / atr)
 
     # Match setup evidence to the exact impulse/pullback window and side
     # selected by the signal. Do not take the first value from another window.
