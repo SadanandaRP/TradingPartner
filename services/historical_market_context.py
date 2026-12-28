@@ -130,12 +130,16 @@ def build_historical_regime_timeline(
         normalize_epoch_seconds(row["timestamp"]): row for row in vix_rows
     }
     symbol_rows_by_timestamp = {}
+    breadth_rows_by_timestamp = {}
     breadth_rejected = {}
     for symbol, rows in (candles_by_symbol or {}).items():
         valid, rejected = validated_rows(rows, f"{symbol}_5M")
-        symbol_rows_by_timestamp[symbol] = {
+        indexed_rows = {
             normalize_epoch_seconds(row["timestamp"]): row for row in valid
         }
+        symbol_rows_by_timestamp[symbol] = indexed_rows
+        for stamp, row in indexed_rows.items():
+            breadth_rows_by_timestamp.setdefault(stamp, []).append((symbol, row))
         if rejected:
             breadth_rejected[symbol] = rejected
     # Validate each daily observation before it can contribute to breadth.
@@ -172,14 +176,21 @@ def build_historical_regime_timeline(
             f"missing={missing_observed_years}; verified={sorted(verified_years)}"
         )
 
+    prior_close_cache = {}
+
     def prior_close(symbol, session_date):
+        cache_key = (symbol, session_date)
+        if cache_key in prior_close_cache:
+            return prior_close_cache[cache_key]
         prior_day = previous_nse_session(session_date, holidays, special_sessions)
         row = daily_closes.get(symbol, {}).get(prior_day)
         try:
             value = Decimal(str(row["close"])) if row else None
-            return value if value is not None and value.is_finite() and value > 0 else None
+            result = value if value is not None and value.is_finite() and value > 0 else None
         except (TypeError, ValueError, ArithmeticError, KeyError):
-            return None
+            result = None
+        prior_close_cache[cache_key] = result
+        return result
 
     try:
         index_15m_all = aggregate_15m(index_rows) if index_rows else []
@@ -258,10 +269,10 @@ def build_historical_regime_timeline(
         breadth_up = 0
         breadth_down = 0
         breadth_observations = 0
-        for symbol, by_timestamp in symbol_rows_by_timestamp.items():
-            stock_bar = by_timestamp.get(timestamp)
-            if stock_bar is None:
-                continue
+        # Visit only symbols that actually have a completed bar at this
+        # timestamp. The previous implementation scanned the full universe
+        # for every index timestamp, including symbols with no matching bar.
+        for symbol, stock_bar in breadth_rows_by_timestamp.get(timestamp, ()):
             previous = prior_close(symbol, session_date)
             if previous is None or previous <= 0:
                 continue
@@ -281,7 +292,9 @@ def build_historical_regime_timeline(
             diagnostics["breadth_below_minimum_timestamps"] += 1
         vix_bar = vix_by_timestamp.get(timestamp)
         raw = None
-        schedule = nse_session_schedule(session_date, holidays, special_sessions)
+        # The index rows have already been calendar-validated, so reuse the
+        # cached session schedule instead of resolving it for every 5m bar.
+        schedule = schedules.get(session_date)
         # The shared live regime function explicitly requires a 09:15 first
         # candle. Do not mislabel a verified evening/short special session as
         # missing market data: it is outside the live regime function's
