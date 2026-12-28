@@ -191,14 +191,21 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         weights = {name: D(weight) for name, weight in HISTORICAL_SCORE_WEIGHTS}
         if set(modules) != set(weights):
             raise ValueError("INCOMPLETE_SCORE_COMPONENTS")
-        recomputed = sum((_number(modules[key], key) * weight / D(100)
-                          for key, weight in weights.items()), D(0))
         score = _number(result["score"], "SCORE")
-        if abs(recomputed - score) > HISTORICAL_SCORE_VALIDATION_TOLERANCE:
-            raise ValueError("COMPOSITE_SCORE_MISMATCH")
         if score < _number(minimum_score, "MINIMUM_SCORE"):
             raise ValueError("SCORE_BELOW_REQUIRED_MINIMUM")
-        checks["composite_score"] = "PASS"
+
+        # The production path below independently reconstructs every score
+        # component from raw point-in-time inputs and verifies the composite.
+        # Retain the producer-score consistency check only for legacy callers
+        # that do not provide the complete setup-window/15m validation context.
+        setup_window = result.get("setup_window")
+        if setup_window is None or candles_15m is None:
+            recomputed = sum((_number(modules[key], key) * weight / D(100)
+                              for key, weight in weights.items()), D(0))
+            if abs(recomputed - score) > HISTORICAL_SCORE_VALIDATION_TOLERANCE:
+                raise ValueError("COMPOSITE_SCORE_MISMATCH")
+            checks["composite_score"] = "PASS"
 
         # Reuse the independent reference values already calculated for this
         # exact candidate candle snapshot. Standalone callers retain the safe
