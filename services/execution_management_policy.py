@@ -74,9 +74,14 @@ def evaluate_protective_management(
     observed_spread=Decimal(str(spread_pct))
     if not observed_spread.is_finite() or observed_spread<0:
         raise ValueError("PROTECTIVE_STOP_OBSERVED_SPREAD_INVALID")
-    stop_half_spread=e*observed_spread/Decimal("200")
-    stop_extra_slippage=e*observed_spread/Decimal("100")*PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER
-    stop_execution_friction=stop_half_spread+stop_extra_slippage
+    # The management mark is already the executable L1 bid (LONG) or ask
+    # (SHORT). Do not add another half-spread to it. AUTO_STOP fills apply
+    # this same additional adverse slippage allowance in paper_broker.close_position.
+    stop_half_spread=Decimal("0")
+    stop_extra_slippage=(
+        e*observed_spread/Decimal("100")*PAPER_STOP_SLIPPAGE_SPREAD_MULTIPLIER
+    )
+    stop_execution_friction=stop_extra_slippage
     trailing = target_stop_r(peak, e, one_r, side, friction_per_share=stop_execution_friction)
     stop_friction = stop_execution_friction
     candidate = stop
