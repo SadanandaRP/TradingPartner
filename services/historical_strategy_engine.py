@@ -234,6 +234,21 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 long_attempt["rejection_reason"]="PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
             if in_band:
                 diagnostics["pullbacks_in_range"] += 1
+                pullback_range = {
+                    "low": min(dec(x["low"]) for x in pull),
+                    "high": max(dec(x["high"]) for x in pull),
+                }
+                stop_levels, stop_failure = build_structural_stop(
+                    "LONG", dec(c["close"]), pullback_range, a14_value, tick_size
+                )
+                if stop_levels:
+                    long_attempt["risk_result"] = {
+                        "stop": str(stop_levels["stop"]),
+                        "one_r": str(stop_levels["one_r"]),
+                    }
+                else:
+                    long_attempt["structural_stop_failure_reason"] = stop_failure
+                    diagnostics["stop_distance_failures"] += 1
                 long_attempt["trigger_candle_direction_match"]=dec(c["close"])>dec(c["open"])
                 if long_attempt["trigger_candle_direction_match"]:
                     diagnostics["directional_trigger_bars"] += 1
@@ -251,6 +266,21 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 short_attempt["rejection_reason"]="PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
             if in_band:
                 diagnostics["pullbacks_in_range"] += 1
+                pullback_range = {
+                    "low": min(dec(x["low"]) for x in pull),
+                    "high": max(dec(x["high"]) for x in pull),
+                }
+                stop_levels, stop_failure = build_structural_stop(
+                    "SHORT", dec(c["close"]), pullback_range, a14_value, tick_size
+                )
+                if stop_levels:
+                    short_attempt["risk_result"] = {
+                        "stop": str(stop_levels["stop"]),
+                        "one_r": str(stop_levels["one_r"]),
+                    }
+                else:
+                    short_attempt["structural_stop_failure_reason"] = stop_failure
+                    diagnostics["stop_distance_failures"] += 1
                 short_attempt["trigger_candle_direction_match"]=dec(c["close"])<dec(c["open"])
                 if short_attempt["trigger_candle_direction_match"]:
                     diagnostics["directional_trigger_bars"] += 1
@@ -282,16 +312,17 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             if score<D(minimum_score):
                 attempt["rejection_stage"]="SCORE"; attempt["rejection_reason"]="TRIGGER_SCORE_BELOW_MINIMUM"; continue
             diagnostics["score_passes"] += 1
-            pb={"low":min(dec(x["low"]) for x in pull),
-                "high":max(dec(x["high"]) for x in pull)}
-            entry=dec(c["close"])
-            levels, level_failure = build_structural_stop(side, entry, pb, a14_value, tick_size)
-            if not levels:
+            if not attempt.get("risk_result"):
                 attempt["rejection_stage"] = "STRUCTURAL_STOP"
-                attempt["rejection_reason"] = level_failure
-                diagnostics["stop_distance_failures"] += 1
+                attempt["rejection_reason"] = (
+                    attempt.get("structural_stop_failure_reason")
+                    or "STRUCTURAL_STOP_VALIDATION_FAILED"
+                )
                 continue
-            attempt["risk_result"] = {"stop":str(levels["stop"]), "one_r":str(levels["one_r"])}
+            levels = {
+                "stop": D(attempt["risk_result"]["stop"]),
+                "one_r": D(attempt["risk_result"]["one_r"]),
+            }
             attempt["decision"]="SIGNAL"
             module_scores={"adx_momentum":str(adx_score),
                 "dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),
