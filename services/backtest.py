@@ -450,6 +450,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     indexes={}
     session_schedules={}
     timeline_set=set()
+    opening_candles_by_timestamp=defaultdict(list)
     rejected_signals=[]
     for symbol,rows in candles_by_symbol.items():
         indexed={}
@@ -470,7 +471,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             o,h,l,cl=[dec(candle[k]) for k in ("open","high","low","close")]
             if min(o,h,l,cl)<=0 or h<max(o,cl) or l>min(o,cl) or h<l:
                 raise ValueError(f"Invalid OHLC values for {symbol} at {ts}")
-            indexed[ts]=candle;timeline_set.add(ts)
+            indexed[ts]=candle
+            timeline_set.add(ts)
+            opening_candles_by_timestamp[ts].append((symbol, candle))
         if list(indexed)!=sorted(indexed):
             raise ValueError(f"Candles must be chronological for {symbol}")
         indexes[symbol]=indexed
@@ -673,10 +676,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         # The opening print is observable before this bar's high, low or close.
         # Establish the weekly baseline before applying the opening gap.
         update_risk_governance(ts, bar_end)
-        for symbol, indexed in indexes.items():
-            opening_candle = indexed.get(ts)
-            if opening_candle is not None:
-                last_observed_mark_by_symbol[symbol] = dec(opening_candle["open"])
+        # Only visit symbols with a candle at this timestamp. Preserve the
+        # original symbol insertion order within each timestamp bucket.
+        for symbol, opening_candle in opening_candles_by_timestamp.get(ts, ()):
+            last_observed_mark_by_symbol[symbol] = dec(opening_candle["open"])
         governance = update_risk_governance(ts, bar_end)
         # When simultaneous signals compete for limited slots, use the live
         # scanner's final candidate ranking: 60/40 liquidity/ADR, then RVOL,
