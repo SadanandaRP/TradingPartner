@@ -1591,3 +1591,19 @@ td{color:#b8c4ce}
 .historical-diagnostics-json{max-height:460px;overflow:auto;margin:0 0 16px;padding:12px;border:1px solid var(--border-soft);border-radius:7px;background:#0b141e;color:#b9c9d8;font:10px/1.55 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 .historical-diagnostics-report{border-top:1px solid var(--border-soft);padding-top:8px}
 @media(max-width:640px){.historical-diagnostics>summary{align-items:flex-start}.diagnostics-toggle-label{font-size:9px;padding:6px 8px}.historical-diagnostics-actions{align-items:flex-start;flex-direction:column}}
+
+/* Research Lab: prominent replay progress and copyable exact trade ledger. */
+.historical-progress-panel{margin:12px 0 14px;padding:12px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface2)}
+.historical-progress-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:9px}
+.historical-progress-heading span{color:var(--muted);font:10px var(--mono);letter-spacing:.07em}
+.historical-progress-heading strong{color:var(--text);font:700 14px var(--mono);font-variant-numeric:tabular-nums}
+.historical-progress-track{height:10px;border-radius:99px;background:var(--surface3);overflow:hidden}
+.historical-progress-track .scan-progress-fill{height:100%;min-width:0;border-radius:99px;transition:width .25s ease}
+.historical-progress-panel #historical-detail{margin:8px 0 0}
+.historical-trade-ledger-header{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:18px}
+.historical-trade-ledger-header>div{min-width:0}
+.historical-trade-ledger-header h3{margin:0}
+.historical-trade-ledger-header #historical-trade-copy-status{margin:5px 0 0;max-width:760px}
+#copy-historical-trades{flex:0 0 auto;white-space:nowrap}
+#copy-historical-trades:disabled{opacity:.45;cursor:not-allowed}
+@media(max-width:700px){.historical-trade-ledger-header{align-items:flex-start;flex-direction:column}.historical-trade-ledger-header #copy-historical-trades{width:100%}.historical-progress-panel{padding:10px}}
