@@ -1547,3 +1547,15 @@ td{color:#b8c4ce}
 .historical-profitability-scorecard .value{font-size:clamp(17px,2vw,22px)}
 #historical-monthly-performance td{white-space:nowrap}
 @media(max-width:760px){.historical-profitability-scorecard{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Overview runtime diagnostics: keep visible even when the application bundle fails. */
+.runtime-diagnostics-panel{margin:8px 0 16px;border-color:#38506a;background:linear-gradient(145deg,#142333,#101923)}
+.runtime-diagnostics-panel .panel-header{margin-bottom:9px}
+.runtime-diag-summary{margin:0 0 8px;color:#c4d3e1;font:10px/1.5 var(--mono);overflow-wrap:anywhere}
+.runtime-diag-list{display:grid;gap:5px;max-height:230px;overflow:auto;margin:0;padding:0;list-style:none}
+.runtime-diag-list li{display:grid;grid-template-columns:68px minmax(0,1fr);gap:9px;padding:5px 7px;border-left:2px solid #48627c;background:#0d1823;color:#aebfd0;font:9px/1.45 var(--mono);overflow-wrap:anywhere}
+.runtime-diag-list li time{color:#7890a8}
+.runtime-diag-list li.error{border-left-color:#d36d78;color:#f0a7ae;background:#241821}
+.runtime-diag-list li.error time{color:#c58b92}
+.runtime-diag-list li.warn{border-left-color:#c99b55;color:#e4c58f}
+@media(max-width:620px){.runtime-diag-list li{grid-template-columns:54px minmax(0,1fr);font-size:8px}}
