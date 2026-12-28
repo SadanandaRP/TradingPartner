@@ -8,7 +8,7 @@ from decimal import Decimal
 from datetime import datetime
 
 from core.time_utils import IST, normalize_epoch_seconds, epoch_ist_date
-from services.exchange_calendar import load_nse_holidays, nse_session_schedule, previous_nse_session
+from services.exchange_calendar import ensure_nse_calendar_years, nse_session_schedule, previous_nse_session
 from services.historical_candle_continuity import is_next_historical_bar
 from services.historical_indicator_state import HistoricalIndicatorState
 from services.market_context import market_regime
@@ -52,8 +52,21 @@ def build_historical_regime_timeline(
     symbol with both observations, including unchanged symbols. This is a
     documented OHLC proxy for live quote breadth, not a historical quote feed.
     """
+    input_calendar_years = set()
+    input_collections = [
+        *(candles_by_symbol or {}).values(),
+        *(daily_by_symbol or {}).values(),
+        index_5m or [], vix_5m or [],
+    ]
+    for rows in input_collections:
+        for row in rows or []:
+            try:
+                input_calendar_years.add(epoch_ist_date(row["timestamp"]).year)
+            except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
+                continue
+
     if holidays is None and special_sessions is None and calendar_years is None:
-        calendar = load_nse_holidays()
+        calendar = ensure_nse_calendar_years(input_calendar_years)
         if not calendar.get("available"):
             raise RuntimeError(
                 str(calendar.get("reason") or "VERIFIED_NSE_HOLIDAY_CALENDAR_UNAVAILABLE")
