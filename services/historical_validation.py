@@ -6,6 +6,7 @@ execution simulator after a signal has been timestamped.
 """
 from collections import defaultdict
 from bisect import bisect_left
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -370,6 +371,40 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
 
 
 
+_HISTORICAL_SYMBOL_WORKER_CONTEXT = None
+
+
+def _initialize_historical_symbol_worker(context):
+    """Install immutable replay context once in each spawned process."""
+    global _HISTORICAL_SYMBOL_WORKER_CONTEXT
+    _HISTORICAL_SYMBOL_WORKER_CONTEXT = context
+
+
+def _historical_symbol_worker(task):
+    """Compute one symbol's point-in-time signals; portfolio accounting stays in parent."""
+    context = _HISTORICAL_SYMBOL_WORKER_CONTEXT
+    if not isinstance(context, dict):
+        raise RuntimeError("HISTORICAL_SYMBOL_WORKER_CONTEXT_NOT_INITIALIZED")
+    symbol, candles, daily, tick_size = task
+    try:
+        return generate_point_in_time_signals(
+            {symbol: candles}, {symbol: daily}, {symbol: tick_size},
+            context["index_daily"],
+            minimum_score=context["minimum_score"],
+            progress_callback=None,
+            evaluation_session_dates=context["evaluation_dates"],
+            holidays=context["holidays"],
+            special_sessions=context["special_sessions"],
+            index_5m=context["index_5m"],
+            vix_5m=context["vix_5m"],
+            market_context_timeline=context["market_context_timeline"],
+        )
+    except Exception as exc:
+        if type(exc).__name__ == "_ResearchWindowClosed":
+            raise
+        return _failed_symbol_replay_result(symbol, exc)
+
+
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
                                    index_daily, *, minimum_score=BASELINE_SCORE_THRESHOLD, progress_callback=None,
                                    evaluation_session_dates=None,
@@ -419,29 +454,94 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         )
     total_symbols = max(1, len(candles_by_symbol))
     if len(candles_by_symbol) > 1:
-        combined_signals = []
+        items = list(candles_by_symbol.items())
+        tasks = [
+            (symbol, raw5, daily_by_symbol.get(symbol, []), tick_sizes.get(symbol))
+            for symbol, raw5 in items
+        ]
+        worker_context = {
+            "index_daily": index_daily,
+            "minimum_score": minimum_score,
+            "evaluation_dates": evaluation_dates,
+            "holidays": set(holidays or []),
+            "special_sessions": dict(special_sessions or {}),
+            "index_5m": index_5m or [],
+            "vix_5m": vix_5m or [],
+            "market_context_timeline": market_context_timeline,
+        }
+        worker_count = min(3, len(tasks))
+        diagnostics["parallel_replay"] = {
+            "enabled": True,
+            "worker_processes": worker_count,
+            "worker_limit": 3,
+            "scope": "INDEPENDENT_PER_SYMBOL_POINT_IN_TIME_SIGNAL_COMPUTATION",
+            "within_symbol_order": "CHRONOLOGICAL_SEQUENTIAL",
+            "portfolio_simulation": "CENTRALIZED_AFTER_SIGNAL_AGGREGATION",
+        }
+        completed_results = {}
         completed = 0
-        for symbol, raw5 in candles_by_symbol.items():
-            try:
-                part = generate_point_in_time_signals(
-                    {symbol: raw5},
-                    {symbol: daily_by_symbol.get(symbol, [])},
-                    {symbol: tick_sizes.get(symbol)},
-                    index_daily,
-                    minimum_score=minimum_score,
-                    progress_callback=None,
-                    evaluation_session_dates=evaluation_dates,
-                    holidays=holidays,
-                    special_sessions=special_sessions,
-                    index_5m=index_5m,
-                    vix_5m=vix_5m,
-                    market_context_timeline=market_context_timeline,
-                )
-            except Exception as exc:
-                if type(exc).__name__ == "_ResearchWindowClosed":
-                    raise
-                part = _failed_symbol_replay_result(symbol, exc)
+        process_pool_fallback = None
 
+        def report_completion(symbol, part, *, fallback=False):
+            nonlocal completed
+            completed += 1
+            if progress_callback:
+                part_diag = (part or {}).get("diagnostics") or {}
+                bars_done = sum(
+                    (result.get("diagnostics") or {}).get("bars_evaluated", 0)
+                    for result in completed_results.values()
+                )
+                progress_callback({
+                    "stage": "POINT_IN_TIME_REPLAY",
+                    "symbol": symbol,
+                    "symbols_completed": completed,
+                    "symbols_total": total_symbols,
+                    "bars_evaluated": bars_done,
+                    "symbol_bars_evaluated": part_diag.get("bars_evaluated", 0),
+                    "detail": (
+                        f"Sequential fallback completed {symbol} ({completed}/{total_symbols})"
+                        if fallback else f"Completed {symbol} ({completed}/{total_symbols})"
+                    ),
+                })
+
+        try:
+            with ProcessPoolExecutor(
+                max_workers=worker_count,
+                initializer=_initialize_historical_symbol_worker,
+                initargs=(worker_context,),
+            ) as pool:
+                futures = {
+                    pool.submit(_historical_symbol_worker, task): task[0]
+                    for task in tasks
+                }
+                for future in as_completed(futures):
+                    symbol = futures[future]
+                    part = future.result()
+                    completed_results[symbol] = part
+                    report_completion(symbol, part)
+        except Exception as exc:
+            if type(exc).__name__ == "_ResearchWindowClosed":
+                raise
+            process_pool_fallback = {
+                "used": True,
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:240],
+                "strategy": "REPLAY_ALL_SYMBOLS_SEQUENTIALLY_IN_PARENT",
+            }
+            completed_results = {}
+            completed = 0
+            _initialize_historical_symbol_worker(worker_context)
+            for task in tasks:
+                symbol = task[0]
+                part = _historical_symbol_worker(task)
+                completed_results[symbol] = part
+                report_completion(symbol, part, fallback=True)
+
+        # Merge in source-universe order so output is deterministic even when
+        # worker completion order differs between runs.
+        combined_signals = []
+        for symbol, _ in items:
+            part = completed_results[symbol]
             combined_signals.extend(part.get("signals") or [])
             diag = part.get("diagnostics") or {}
             diagnostics["symbols_valid"] += diag.get("symbols_valid", 0)
@@ -489,18 +589,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             diagnostics["bars_evaluated"] += diag.get("bars_evaluated", 0)
             diagnostics["symbols_skipped"].update(diag.get("symbols_skipped") or {})
             diagnostics["symbol_errors"].update(diag.get("symbol_errors") or {})
-            completed += 1
-            if progress_callback:
-                progress_callback({
-                    "stage": "POINT_IN_TIME_REPLAY",
-                    "symbol": symbol,
-                    "symbols_completed": completed,
-                    "symbols_total": total_symbols,
-                    "bars_evaluated": diagnostics["bars_evaluated"],
-                    "detail": f"Completed {symbol} ({completed}/{total_symbols})",
-                })
 
-        diagnostics["historical_market_context"] = market_context_diagnostics
+        if process_pool_fallback:
+            diagnostics["process_pool_fallback"] = process_pool_fallback
         diagnostics["independent_validation_failure_samples"].sort(
             key=lambda item: (
                 str(item.get("symbol") or ""),
@@ -539,7 +630,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
                 "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
             },
-            "market_regime_block_reasons": dict(diagnostics["market_regime_block_reasons"]),
             "baseline_score_policy": f"{BASELINE_SCORE_THRESHOLD}_STRONG_REGIME_{WEAK_REGIME_SCORE_THRESHOLD}_WEAK_REGIME",
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
@@ -547,6 +637,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
             "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
             "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
+            "market_regime_block_reasons": dict(diagnostics["market_regime_block_reasons"]),
             "rvol_unavailable_reasons": dict(diagnostics["rvol_unavailable_reasons"]),
             "evaluation_dispositions": dict(diagnostics["evaluation_dispositions"]),
             "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
@@ -576,6 +667,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 f"The baseline applies {BASELINE_SCORE_THRESHOLD} points in strong regimes and {WEAK_REGIME_SCORE_THRESHOLD} points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
+                "All four directional regimes are broad-market entry-eligible when their volatility and confirmation gates pass; no separate symbol-side-to-market-regime alignment filter is applied. A LONG in STRONG_BEARISH is not automatically a regime-gate bypass.",
                 "Daily NIFTY proxy is retained as a separate diagnostic only; entry gating uses the reconstructed intraday regime.",
             ],
             "entry_authorized": False,
@@ -1090,7 +1182,8 @@ def regime_breakdown(trades):
 
 def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
                           progress_callback=None, entry_windows=None,
-                          atr_candles_by_symbol=None, index_5m=None, vix_5m=None,
+                          atr_candles_by_symbol=None, evaluation_candles_by_symbol=None,
+                          index_5m=None, vix_5m=None,
                           evaluation_session_dates=None, holidays=None, special_sessions=None):
     """Replay each configured score floor independently, then simulate it."""
     from services.backtest import simulate_trades
@@ -1098,6 +1191,13 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
     if not index_5m or not vix_5m:
         raise ValueError("Sensitivity replay requires index_5m and vix_5m.")
 
+    # Signal generation consumes warm-up + evaluation history; portfolio
+    # accounting consumes evaluation candles only.
+    simulation_candles_by_symbol = (
+        evaluation_candles_by_symbol
+        if evaluation_candles_by_symbol is not None
+        else candles_by_symbol
+    )
     simulation_kwargs = historical_simulation_kwargs()
     calendar_kwargs = {}
     if holidays is not None or special_sessions is not None:
@@ -1134,7 +1234,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             if dec(row.get("score", 0)) >= Decimal(str(threshold))
         ]
         backtest = simulate_trades(
-            candles_by_symbol, selected, **simulation_kwargs,
+            simulation_candles_by_symbol, selected, **simulation_kwargs,
             fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE), entry_windows=entry_windows,
             atr_candles_by_symbol=atr_candles_by_symbol, **calendar_kwargs)
         closed_rows = list(backtest.get("trades") or [])
@@ -1178,6 +1278,8 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
         "thresholds": runs,
         "replay_passes": len(SENSITIVITY_SCORE_THRESHOLDS),
+        "signal_history_scope": "WARMUP_PLUS_EVALUATION",
+        "portfolio_simulation_scope": "EVALUATION_ONLY",
         "warning": (
             "Each score threshold is generated from an independent point-in-time replay and simulated independently through portfolio slot and risk constraints. Results include itemised brokerage and statutory charges plus configured adverse per-side slippage; historical bid/ask and depth are unavailable, and the fixed-cost adjustment is an additional per-round-trip-trade amount. "
             f"The {SENSITIVITY_SCORE_THRESHOLDS[-1]}-point result does not isolate weak-regime trades or validate the adaptive {BASELINE_SCORE_THRESHOLD}/{WEAK_REGIME_SCORE_THRESHOLD} baseline rule. "
