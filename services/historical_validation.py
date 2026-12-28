@@ -953,6 +953,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "symbol": symbol, "status": "SIGNAL", "side": result["side"],
                 "tick_size": str(tick),
                 "atr14": (result.get("indicators") or {}).get("atr14"),
+                "adx14": (result.get("indicators") or {}).get("adx15"),
                 "timestamp": signal_ts, "entry": result["entry_reference"],
                 "stop": result["stop_loss"],
                 "score": result.get("score"), "regime_proxy": market_state["regime"],

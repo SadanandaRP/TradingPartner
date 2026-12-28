@@ -40,7 +40,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v17"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v18"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -194,8 +194,17 @@ MAX_HISTORICAL_RISK_FRACTION = Decimal("0.05")
 MAX_HISTORICAL_DAILY_LOSS_FRACTION = Decimal("0.10")
 RESIDUAL_STOP_RISK_FALLBACK_R = Decimal("0.35")
 
-# Mirrors live protective-management minimum stop-improvement defaults.
-# Kept historical-side so replay never imports or mutates live management state.
+# Historical-only hybrid trailing policy. These values are research parameters,
+# not validated profitability claims and do not affect paper/live execution.
+HISTORICAL_BREAKEVEN_TRIGGER_R = Decimal("0.85")
+HISTORICAL_ATR_TRAIL_ACTIVATION_R = Decimal("1.50")
+HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX = Decimal("20")
+HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN = Decimal("25")
+HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER = Decimal("1.50")
+HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER = Decimal("2.00")
+HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER = Decimal("2.50")
+
+# Historical-side ratchet granularity prevents tiny stop churn.
 TRAILING_STOP_MINIMUM_IMPROVEMENT_R = Decimal("0.25")
 TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS = Decimal("0.15")
 
@@ -237,7 +246,15 @@ def historical_policy_snapshot():
         "daily_regime_proxy_change_pct": str(DAILY_REGIME_PROXY_CHANGE_PCT),
         "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],
         "entry_window_counterfactual_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOW_COUNTERFACTUAL],
-        "trailing_stop_activation_policy": "NEW_TRAILING_STOP_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",
+        "trailing_stop_activation_policy": "COST_AWARE_BREAKEVEN_THEN_ADAPTIVE_ATR_CHANDELIER_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",
+        "breakeven_trigger_close_net_r": str(HISTORICAL_BREAKEVEN_TRIGGER_R),
+        "atr_trail_activation_net_peak_r": str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
+        "atr_trail_period": STRATEGY_ATR_PERIOD,
+        "atr_trail_weak_adx_max": str(HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX),
+        "atr_trail_strong_adx_min": str(HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN),
+        "atr_trail_weak_multiplier": str(HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER),
+        "atr_trail_normal_multiplier": str(HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER),
+        "atr_trail_strong_multiplier": str(HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER),
         "spread_assumption_pct": None,
         "spread_is_observed": False,
         "spread_handling": "UNKNOWN_NOT_MODELED_NEUTRAL_STRATEGY_SCORE",

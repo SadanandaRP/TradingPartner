@@ -4,7 +4,7 @@ from decimal import Decimal,ROUND_FLOOR,ROUND_CEILING
 from datetime import datetime,timezone,timedelta
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds
-from services.strategy_engine import dec,target_stop_r
+from services.strategy_engine import dec
 from services.historical_replay_policy import (
     get_historical_starting_capital as get_starting_capital,
     HISTORICAL_RISK_PER_TRADE_PCT as RISK_PER_TRADE_PCT,
@@ -26,6 +26,10 @@ from services.historical_replay_policy import (
     MAX_HISTORICAL_DAILY_LOSS_FRACTION, RESIDUAL_STOP_RISK_FALLBACK_R,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
     TRAILING_STOP_MINIMUM_IMPROVEMENT_R, TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
+    HISTORICAL_BREAKEVEN_TRIGGER_R, HISTORICAL_ATR_TRAIL_ACTIVATION_R,
+    HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX, HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN,
+    HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER, HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER,
+    HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER, STRATEGY_ATR_PERIOD,
     MAX_CONSECUTIVE_LOSSES,
     RISK_ADJUSTED_ANNUAL_TRADING_SESSIONS,
     MINIMUM_RISK_ADJUSTED_DAILY_OBSERVATIONS,
@@ -74,6 +78,76 @@ def _historical_stop_risk(entry, stop, qty, side, tick_size, fixed, slippage):
         + dec(fixed)
     )
     return risk, stop_fill, charges
+
+
+def _historical_atr_series(rows, period):
+    """Build point-in-time Wilder ATR values from completed historical OHLC bars."""
+    values = {}
+    true_ranges = []
+    previous_close = None
+    current_atr = None
+    for row in rows:
+        high, low, close = (dec(row[key]) for key in ("high", "low", "close"))
+        prior_close = close if previous_close is None else previous_close
+        true_range = max(high-low, abs(high-prior_close), abs(low-prior_close))
+        true_ranges.append(true_range)
+        if len(true_ranges) == period:
+            current_atr = sum(true_ranges, Decimal(0)) / Decimal(period)
+        elif len(true_ranges) > period:
+            current_atr = (
+                current_atr * Decimal(period-1) + true_range
+            ) / Decimal(period)
+        stamp = normalize_epoch_seconds(row["timestamp"])
+        values[stamp] = current_atr
+        previous_close = close
+    return values
+
+
+def _historical_atr_trail_multiplier(adx_at_entry):
+    """Freeze the ATR multiplier from entry-time 15m ADX evidence."""
+    try:
+        adx_value = dec(adx_at_entry)
+    except (ArithmeticError, TypeError, ValueError):
+        adx_value = None
+    if adx_value is None or not adx_value.is_finite() or not Decimal(0) <= adx_value <= Decimal(100):
+        return HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER, "ADX_UNAVAILABLE_DEFAULT_NORMAL"
+    if adx_value >= HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN:
+        return HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER, "STRONG_ADX_AT_ENTRY"
+    if adx_value < HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX:
+        return HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER, "WEAK_ADX_AT_ENTRY"
+    return HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER, "NORMAL_ADX_AT_ENTRY"
+
+
+def _historical_cost_aware_breakeven_stop(entry, quantity, side, tick_size, fixed, slippage):
+    """Find a tick-aligned stop whose modeled adverse fill covers replay exit costs."""
+    entry_value = dec(entry)
+    tick = dec(tick_size)
+    if (entry_value <= 0 or tick <= 0 or quantity < 1
+            or side not in {"LONG", "SHORT"}):
+        return None
+    candidate = entry_value
+    direction = tick if side == "LONG" else -tick
+    for _ in range(10000):
+        if candidate <= 0:
+            return None
+        raw_fill = candidate - dec(slippage) if side == "LONG" else candidate + dec(slippage)
+        modeled_fill = _round_historical_protective_stop(raw_fill, tick, side)
+        gross = (
+            (modeled_fill-entry_value) * quantity
+            if side == "LONG" else (entry_value-modeled_fill) * quantity
+        )
+        costs, _ = _round_trip_cost(
+            entry_value, modeled_fill, quantity, side, fixed, Decimal("0")
+        )
+        net = gross - costs
+        if net >= 0:
+            return {
+                "stop_price": candidate,
+                "modeled_exit_fill": modeled_fill,
+                "modeled_net_pnl": net,
+            }
+        candidate += direction
+    return None
 
 
 def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
@@ -175,6 +249,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         if list(indexed)!=sorted(indexed):
             raise ValueError(f"Candles must be chronological for {symbol}")
         indexes[symbol]=indexed
+    atr_by_symbol = {
+        symbol: _historical_atr_series(
+            [indexed[stamp] for stamp in sorted(indexed)], STRATEGY_ATR_PERIOD
+        )
+        for symbol, indexed in indexes.items()
+    }
     rejection_counts=defaultdict(int)
 
     def reject(signal, reason, **details):
@@ -593,6 +673,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        proposed_stop_risk=str(proposed_stop_risk),
                        active_stop_risk_cap=str(active_stop_risk_cap))
                 continue
+            atr_multiplier, atr_multiplier_basis = _historical_atr_trail_multiplier(
+                signal.get("adx14")
+            )
             position={
                 "symbol":symbol,"side":side,"entry":str(entry),
                 "entry_reference_price":str(raw_open),
@@ -601,6 +684,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "initial_stop":str(stop),"one_r":str(abs(entry-stop)),
                 "tick_size":signal.get("tick_size"),
                 "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
+                "peak_favorable_price":str(entry),
+                "breakeven_stop":None,"trailing_stage":"STRUCTURAL",
+                "atr_trail_multiplier":str(atr_multiplier),
+                "atr_trail_multiplier_basis":atr_multiplier_basis,
+                "atr_trail_adx_at_entry":signal.get("adx14"),
                 "stop_history":[{"timestamp":ts,"price":str(stop),"kind":"INITIAL"}],
                 "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),
@@ -720,35 +808,93 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             friction=(_round_trip_cost(entry_for_excursion,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
             net_peak=max(Decimal(0),(move-friction)/risk_for_excursion)
             p["peak_r"]=max(dec(p["peak_r"]),net_peak)
-            trailing=target_stop_r(
-                p["peak_r"],entry_for_excursion,risk_for_excursion,p["side"],
-                friction_per_share=friction,
+            previous_favorable_peak=dec(p.get("peak_favorable_price",p["entry"]))
+            favorable_peak=(
+                max(previous_favorable_peak,hi) if p["side"]=="LONG"
+                else min(previous_favorable_peak,lo)
             )
-            if trailing:
+            p["peak_favorable_price"]=str(favorable_peak)
+
+            # Stage 2: require a completed-bar CLOSE at net +0.85R before
+            # protecting the trade at cost-inclusive breakeven. The stop is
+            # modeled against charges, fixed adjustment and adverse exit
+            # slippage, then becomes active only on the next 5m bar.
+            if (p.get("breakeven_stop") is None
+                    and close_r >= HISTORICAL_BREAKEVEN_TRIGGER_R
+                    and bar_end.time().replace(tzinfo=None)<effective_eod_cutoff):
+                breakeven = _historical_cost_aware_breakeven_stop(
+                    entry_for_excursion, p["qty"], p["side"], p["tick_size"],
+                    fixed, slippage,
+                )
+                if breakeven is not None:
+                    candidate=breakeven["stop_price"]
+                    old=dec(p["stop"])
+                    candidate_tightens=(
+                        candidate>old if p["side"]=="LONG" else candidate<old
+                    )
+                    if candidate_tightens:
+                        p["stop"]=str(candidate)
+                        p["breakeven_stop"]=str(candidate)
+                        p["trailing_stage"]="BREAKEVEN"
+                        p.setdefault("stop_history", []).append({
+                            "timestamp":ts,
+                            "effective_from_timestamp":ts+FIVE_MINUTE_INTERVAL_SECONDS,
+                            "price":str(candidate),
+                            "kind":"BREAKEVEN",
+                            "activation":"NEXT_5M_BAR",
+                            "trigger_close_net_r":str(close_r),
+                            "modeled_exit_fill":str(breakeven["modeled_exit_fill"]),
+                            "modeled_net_pnl":str(breakeven["modeled_net_pnl"]),
+                        })
+
+            # Stage 3: after breakeven is secured, use a Chandelier-style
+            # ATR trail from the best completed-bar extreme. ATR is calculated
+            # point-in-time from this symbol's completed 5m OHLC history.
+            breakeven_stop=p.get("breakeven_stop")
+            current_atr=atr_by_symbol.get(p["symbol"],{}).get(ts)
+            if (breakeven_stop is not None
+                    and net_peak >= HISTORICAL_ATR_TRAIL_ACTIVATION_R
+                    and current_atr is not None and current_atr.is_finite()
+                    and current_atr>0
+                    and bar_end.time().replace(tzinfo=None)<effective_eod_cutoff):
+                multiplier=dec(p["atr_trail_multiplier"])
+                raw_candidate=(
+                    favorable_peak-current_atr*multiplier
+                    if p["side"]=="LONG"
+                    else favorable_peak+current_atr*multiplier
+                )
+                # Once cost-aware breakeven is reached, ATR trailing may
+                # never move the stop back into a modeled net-loss region.
+                floor=dec(breakeven_stop)
+                if p["side"]=="LONG":
+                    raw_candidate=max(raw_candidate,floor)
+                else:
+                    raw_candidate=min(raw_candidate,floor)
                 candidate=_round_historical_protective_stop(
-                    trailing["stop_price"], p.get("tick_size"), p["side"])
+                    raw_candidate,p.get("tick_size"),p["side"]
+                )
                 old=dec(p["stop"])
                 improvement=candidate-old if p["side"]=="LONG" else old-candidate
                 minimum_step=max(
                     risk_for_excursion*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
                     TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
                 )
-                candidate_tightens = candidate>old if p["side"]=="LONG" else candidate<old
-                # A trailing stop calculated from this bar's favourable
-                # extreme is not assumed to have been active during the same
-                # OHLC bar. The intrabar order of high/low is unknown; applying
-                # the new stop to this bar can manufacture a favourable exit.
-                # The pre-existing stop was already checked above. Persist a
-                # qualifying ratchet for the next completed 5m bar only.
-                if (candidate_tightens and improvement>=minimum_step
-                        and bar_end.time().replace(tzinfo=None)<effective_eod_cutoff):
+                candidate_tightens=candidate>old if p["side"]=="LONG" else candidate<old
+                # A candidate from this completed bar is never tested against
+                # the same bar's earlier OHLC range.
+                if candidate_tightens and improvement>=minimum_step:
                     p["stop"]=str(candidate)
+                    p["trailing_stage"]="ATR_TRAIL"
                     p.setdefault("stop_history", []).append({
-                        "timestamp": ts,
-                        "effective_from_timestamp": ts + FIVE_MINUTE_INTERVAL_SECONDS,
-                        "price": str(candidate),
-                        "kind": "TRAILING",
-                        "activation": "NEXT_5M_BAR",
+                        "timestamp":ts,
+                        "effective_from_timestamp":ts+FIVE_MINUTE_INTERVAL_SECONDS,
+                        "price":str(candidate),
+                        "kind":"ATR_TRAIL",
+                        "activation":"NEXT_5M_BAR",
+                        "atr14":str(current_atr),
+                        "atr_multiplier":str(multiplier),
+                        "favorable_peak_price":str(favorable_peak),
+                        "peak_net_r":str(p["peak_r"]),
                     })
             if p in open_trades and bar_end.time().replace(tzinfo=None)>=effective_eod_cutoff:
                 buckets=p.setdefault("time_in_r_buckets",{})
@@ -845,18 +991,22 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     avg_loss=gross_loss/Decimal(losses) if losses else Decimal(0)
     expectancy=sum((dec(x["net_pnl"]) for x in closed),Decimal(0))/Decimal(len(closed)) if closed else Decimal(0)
     stop_exits=sum(1 for x in closed if x.get("exit_reason") in {"STOP","TRAILING_STOP_SAME_BAR","ENTRY_BAR_STOP"})
-    trailing_stop_exits=sum(
-        1 for x in closed
-        if x.get("exit_reason") == "TRAILING_STOP_SAME_BAR"
-        or (
-            x.get("exit_reason") == "STOP"
+    def exited_after_stop_kind(trade, kinds):
+        exit_bar=int(trade.get("exit_bar_start_timestamp",0))
+        return (
+            trade.get("exit_reason")=="STOP"
             and any(
-                item.get("kind") == "TRAILING"
-                and int(item.get("effective_from_timestamp", item.get("timestamp", 0)))
-                    <= int(x.get("exit_bar_start_timestamp", 0))
-                for item in (x.get("stop_history") or [])
+                item.get("kind") in kinds
+                and int(item.get("effective_from_timestamp",item.get("timestamp",0)))<=exit_bar
+                for item in (trade.get("stop_history") or [])
             )
         )
+    breakeven_stop_exits=sum(1 for trade in closed if exited_after_stop_kind(trade,{"BREAKEVEN"}))
+    atr_trailing_stop_exits=sum(1 for trade in closed if exited_after_stop_kind(trade,{"ATR_TRAIL"}))
+    trailing_stop_exits=sum(
+        1 for trade in closed
+        if trade.get("exit_reason")=="TRAILING_STOP_SAME_BAR"
+        or exited_after_stop_kind(trade,{"BREAKEVEN","ATR_TRAIL"})
     )
     eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
     # R is consistently measured against the original entry-to-initial-stop
@@ -1300,7 +1450,27 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         str(trade.get("symbol") or ""),
         str(trade.get("side") or ""),
     ))
-    return {"mode":"HISTORICAL_RESEARCH_ONLY","excursion_summary":excursion_summary,"starting_equity":str(starting_equity),"ending_equity":str(equity),
+    return {"mode":"HISTORICAL_RESEARCH_ONLY",
+      "trailing_stop_policy":{
+          "model":"STRUCTURAL_TO_COST_AWARE_BREAKEVEN_TO_ADAPTIVE_ATR_CHANDELIER",
+          "breakeven_trigger_close_net_r":str(HISTORICAL_BREAKEVEN_TRIGGER_R),
+          "atr_trail_activation_net_peak_r":str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
+          "atr_period":STRATEGY_ATR_PERIOD,
+          "atr_multiplier_by_entry_adx":{
+              "weak_below":str(HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX),
+              "weak_multiplier":str(HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER),
+              "normal_below_strong":str(HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN),
+              "normal_multiplier":str(HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER),
+              "strong_at_or_above":str(HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN),
+              "strong_multiplier":str(HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER),
+          },
+          "stop_activation":"NEXT_COMPLETED_5M_BAR",
+          "breakeven_cost_basis":"ITEMISED_ROUND_TRIP_CHARGES_PLUS_FIXED_ADJUSTMENT_AND_ADVERSE_EXIT_SLIPPAGE",
+          "atr_basis":"POINT_IN_TIME_WILDER_ATR_FROM_COMPLETED_5M_OHLC",
+      },
+      "breakeven_stop_exits":breakeven_stop_exits,
+      "atr_trailing_stop_exits":atr_trailing_stop_exits,
+      "excursion_summary":excursion_summary,"starting_equity":str(starting_equity),"ending_equity":str(equity),
       "ending_equity_mark_to_market":str(ending_marked_equity),
       "ending_unrealized_net_pnl":str(ending_unrealized),
       "ending_reserved_notional":str(ending_reserved_notional),
