@@ -456,7 +456,10 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
             raise MarketDataUnavailable("FYERS historical response has no candle list.")
         record_outcome(request_event_id, "SUCCESS")
         candles_by_timestamp={}
+        candle_row_indices={}
         duplicate_rows_collapsed=0
+        conflicting_timestamps=set()
+        conflicting_duplicate_samples=[]
         interval_seconds={"1":60,"5":300,"15":900,"D":None}[resolution]
         dispatch_epoch = dispatch_cutoff.get("epoch")
         if interval_seconds and dispatch_epoch is None:
@@ -501,6 +504,10 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                     f"FYERS intraday candle timestamp misaligned for {key[0]} row {row_index}: {epoch}."
                 )
             normalized = {"timestamp":epoch,"open":str(op),"high":str(hi),"low":str(lo),"close":str(cl),"volume":str(vol)}
+            # Once a timestamp is known to contain conflicting provider values,
+            # exclude every row for that timestamp. Never select a winner.
+            if epoch in conflicting_timestamps:
+                continue
             existing = candles_by_timestamp.get(epoch)
             if existing is not None:
                 # FYERS can repeat an identical candle in its history payload. Collapse
@@ -508,12 +515,34 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 existing_values = tuple(Decimal(existing[field]) for field in ("open","high","low","close","volume"))
                 current_values = (op,hi,lo,cl,vol)
                 if existing_values != current_values:
+                    if return_incomplete_for_replay and resolution == "5":
+                        # Historical replay may continue with unambiguous observed bars.
+                        # Exclude the disputed timestamp entirely; do not synthesize or
+                        # choose between provider revisions. Coverage/continuity checks
+                        # downstream will see the missing bar and handle the gap.
+                        candles_by_timestamp.pop(epoch, None)
+                        conflicting_timestamps.add(epoch)
+                        if len(conflicting_duplicate_samples) < 10:
+                            conflicting_duplicate_samples.append({
+                                "timestamp": epoch,
+                                "first_row_index": candle_row_indices.get(epoch),
+                                "conflicting_row_index": row_index,
+                                "first_ohlcv": {field: existing[field] for field in ("open","high","low","close","volume")},
+                                "conflicting_ohlcv": {
+                                    "open": str(op), "high": str(hi), "low": str(lo),
+                                    "close": str(cl), "volume": str(vol),
+                                },
+                                "resolution": "5",
+                                "action": "EXCLUDED_AMBIGUOUS_TIMESTAMP",
+                            })
+                        continue
                     raise MarketDataUnavailable(
                         f"Conflicting FYERS candle rows share timestamp {epoch} for {key[0]}."
                     )
                 duplicate_rows_collapsed += 1
                 continue
             candles_by_timestamp[epoch] = normalized
+            candle_row_indices[epoch] = row_index
         candles = sorted(candles_by_timestamp.values(), key=lambda x:x["timestamp"])
         if not candles:
             raise MarketDataUnavailable("FYERS returned no valid historical candles.")
@@ -527,6 +556,9 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                         "provider_rows": len(raw_candles),
                         "unique_candles": len(candles),
                         "duplicate_rows_collapsed": duplicate_rows_collapsed,
+                        "conflicting_duplicate_timestamps": len(conflicting_timestamps),
+                        "conflicting_duplicate_samples": conflicting_duplicate_samples,
+                        "ambiguous_timestamps_excluded": len(conflicting_timestamps),
                         "coverage_validated": False,
                         "dispatch_cutoff_epoch": dispatch_epoch,
                     }
@@ -543,6 +575,9 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 "provider_rows": len(raw_candles),
                 "unique_candles": len(candles),
                 "duplicate_rows_collapsed": duplicate_rows_collapsed,
+                "conflicting_duplicate_timestamps": len(conflicting_timestamps),
+                "conflicting_duplicate_samples": conflicting_duplicate_samples,
+                "ambiguous_timestamps_excluded": len(conflicting_timestamps),
                 "dispatch_cutoff_epoch": dispatch_epoch,
             }
         if cache_result:
