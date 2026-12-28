@@ -48,20 +48,6 @@ def _timestamp(value):
         return None
 
 
-def _named_numeric_values(value, accepted_names, output):
-    if isinstance(value, dict):
-        for key, child in value.items():
-            normalized = str(key).strip().lower()
-            if normalized in accepted_names:
-                parsed = _number(child)
-                if parsed is not None:
-                    output.setdefault(normalized, parsed)
-            _named_numeric_values(child, accepted_names, output)
-    elif isinstance(value, list):
-        for child in value:
-            _named_numeric_values(child, accepted_names, output)
-
-
 def _entry_features(trade):
     snapshot = trade.get("entry_parameter_snapshot")
     if not isinstance(snapshot, dict):
@@ -102,26 +88,35 @@ def _entry_features(trade):
     if entry is not None and atr is not None and atr > 0 and vwap is not None:
         add("VWAP distance (ATR)", abs(entry - vwap) / atr)
 
-    named = {}
-    _named_numeric_values(
-        snapshot,
-        {
-            "body_fraction", "close_location_fraction",
-            "pullback_retracement", "pullback_retracement_fraction",
-            "retracement_fraction", "retracement_pct",
-        },
-        named,
-    )
-    aliases = {
-        "body_fraction": "Candle body %",
-        "close_location_fraction": "Candle close location %",
-    }
-    for key, label in aliases.items():
-        if key in named:
-            value = named[key]
-            if key in {"body_fraction", "close_location_fraction"}:
-                value *= 100.0
-            add(label, value)
+    # Match setup evidence to the exact impulse/pullback window and side
+    # selected by the signal. Do not take the first value from another window.
+    selected_impulse = _number(setup.get("impulse_bars"))
+    selected_pullback = _number(setup.get("pullback_bars"))
+    selected_side = str(signal.get("side") or trade.get("side") or "").upper()
+    for window in snapshot.get("setup_window_evidence") or []:
+        if not isinstance(window, dict):
+            continue
+        if (
+            _number(window.get("impulse_bars")) != selected_impulse
+            or _number(window.get("pullback_bars")) != selected_pullback
+        ):
+            continue
+        for attempt in window.get("attempts") or []:
+            if not isinstance(attempt, dict) or str(attempt.get("side") or "").upper() != selected_side:
+                continue
+            retracement = _number(attempt.get("retracement"))
+            if retracement is not None:
+                add("Pullback retracement %", retracement * 100.0)
+            trigger = attempt.get("trigger_evaluation") or {}
+            if isinstance(trigger, dict):
+                body = _number(trigger.get("body_fraction"))
+                close_location = _number(trigger.get("close_location_fraction"))
+                if body is not None:
+                    add("Candle body %", body * 100.0)
+                if close_location is not None:
+                    add("Candle close location %", close_location * 100.0)
+            break
+        break
     return features
 
 
