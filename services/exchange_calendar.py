@@ -164,9 +164,13 @@ def refresh_nse_holiday_calendar(years, *, force=False, timeout=20):
     try:
         cache = _read_calendar_json(cache_path) or {
             "exchange": "NSE", "segment": "CM", "years": {},
-            "special_sessions": [],
+            "history": {}, "special_sessions": [],
         }
-        if cache.get("segment", "CM") != "CM" or not isinstance(cache.get("years"), dict):
+        if (
+            cache.get("segment", "CM") != "CM"
+            or not isinstance(cache.get("years"), dict)
+            or not isinstance(cache.get("history", {}), dict)
+        ):
             raise ValueError("invalid NSE calendar cache schema")
     except Exception as exc:
         return {
@@ -204,6 +208,18 @@ def refresh_nse_holiday_calendar(years, *, force=False, timeout=20):
                 pass
         try:
             snapshot = _fetch_nse_cm_holidays(year, timeout=timeout)
+            previous = cache["years"].get(str(year))
+            if (
+                isinstance(previous, dict)
+                and previous.get("source_sha256") != snapshot.get("source_sha256")
+            ):
+                versions = cache.setdefault("history", {}).setdefault(str(year), [])
+                if not any(
+                    isinstance(item, dict)
+                    and item.get("source_sha256") == previous.get("source_sha256")
+                    for item in versions
+                ):
+                    versions.append(previous)
             cache["years"][str(year)] = snapshot
             updated.append(year)
         except Exception as exc:
