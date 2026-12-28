@@ -2,7 +2,21 @@ from decimal import Decimal
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from services.backtest import simulate_trades
+from services.backtest import simulate_trades, _final_active_stop_kind
+
+
+_raw_simulate_trades = simulate_trades
+
+
+def simulate_trades(candles, signals, **kwargs):
+    """Supply the current mandatory historical execution evidence to legacy fixtures."""
+    normalized_signals = []
+    for signal in signals:
+        row = dict(signal)
+        row.setdefault("tick_size", "0.05")
+        row.setdefault("atr14", "0.2")
+        normalized_signals.append(row)
+    return _raw_simulate_trades(candles, normalized_signals, **kwargs)
 
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -36,10 +50,51 @@ def test_new_trailing_stop_becomes_active_on_next_ohlc_bar():
     assert result["trailing_stop_exits"] == 0
     position = result["unresolved_positions"][0]
     trailing_updates = [item for item in position.get("stop_history", [])
-                        if item.get("kind") == "TRAILING"]
+                        if item.get("kind") == "ATR_TRAIL"]
     assert trailing_updates
     assert trailing_updates[-1]["activation"] == "NEXT_5M_BAR"
     assert trailing_updates[-1]["effective_from_timestamp"] == t2 + 300
+
+
+def test_atr_trail_activates_from_lifetime_peak_after_retracement():
+    t0, t1, t2, t3, t4 = (
+        _epoch(9, 40), _epoch(9, 45), _epoch(9, 50),
+        _epoch(9, 55), _epoch(10, 0),
+    )
+    result = simulate_trades(
+        {"ABC": [
+            _candle(t0, 100, 100.1, 99.9, 100),
+            _candle(t1, 100, 100.1, 99.9, 100),
+            # Reach more than 1.5R intrabar, but close below the BE trigger.
+            _candle(t2, 100, 101.0, 100.1, 100.2),
+            # Retrace: this bar closes above the BE trigger but its own high
+            # is below 1.5R. Lifetime peak must still activate ATR trailing.
+            _candle(t3, 100.2, 100.6, 100.2, 100.5),
+            # ATR stop was published for this next bar and must be executable.
+            _candle(t4, 100.7, 100.8, 100.5, 100.6),
+        ]},
+        [{"status": "SIGNAL", "symbol": "ABC", "side": "LONG",
+          "timestamp": t0, "entry": "100", "stop": "99.5",
+          "tick_size": "0.05", "atr14": "0.2"}],
+        starting_equity="100000", risk_pct=".5",
+    )
+    assert result["closed_trades"] == 1
+    trade = result["trades"][0]
+    assert Decimal(trade["peak_r"]) >= Decimal("1.5")
+    assert any(item["kind"] == "ATR_TRAIL" for item in trade["stop_history"])
+    assert trade["exit_reason"] == "STOP"
+
+
+def test_same_bar_stop_stage_tie_uses_last_published_update():
+    trade = {
+        "exit_reason": "STOP",
+        "exit_bar_start_timestamp": 900,
+        "stop_history": [
+            {"effective_from_timestamp": 900, "kind": "BREAKEVEN"},
+            {"effective_from_timestamp": 900, "kind": "ATR_TRAIL"},
+        ],
+    }
+    assert _final_active_stop_kind(trade) == "ATR_TRAIL"
 
 
 def test_open_position_is_marked_to_market_for_equity_and_drawdown():
