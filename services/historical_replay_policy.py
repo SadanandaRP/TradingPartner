@@ -63,7 +63,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v27"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v28"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -310,11 +310,17 @@ def historical_policy_snapshot():
         "daily_regime_proxy_change_pct": str(DAILY_REGIME_PROXY_CHANGE_PCT),
         "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],
         "entry_window_counterfactual_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOW_COUNTERFACTUAL],
-        "trailing_stop_activation_policy": "COST_AWARE_BREAKEVEN_THEN_ADAPTIVE_ATR_CHANDELIER_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",
+        "trailing_stop_activation_policy": "COST_AWARE_BREAKEVEN_THEN_DYNAMIC_TREND_AWARE_ATR_CHANDELIER_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",
         "breakeven_trigger_close_net_r": str(HISTORICAL_BREAKEVEN_TRIGGER_R),
         "atr_trail_activation_net_peak_r": str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
         "atr_trail_period": STRATEGY_ATR_PERIOD,
         "atr_trail_history_scope": "WARMUP_PLUS_EVALUATION_CANDLES_EVALUATION_ONLY_PORTFOLIO_TIMELINE",
+        "atr_trail_dynamic_trend_source": "CURRENT_COMPLETED_5M_ADX14_AND_EMA20",
+        "atr_trail_dynamic_trend_alignment": "LONG_CLOSE_ABOVE_RISING_EMA20;SHORT_CLOSE_BELOW_FALLING_EMA20",
+        "atr_trail_strong_state": "ADX14_5M_GE_25_AND_NONDECREASING_AND_DIRECTIONALLY_ALIGNED",
+        "atr_trail_normal_state": "ADX14_5M_GE_20_AND_DIRECTIONALLY_ALIGNED_BUT_NOT_STRONG",
+        "atr_trail_weak_state": "ADX14_5M_LT_20_OR_DIRECTIONAL_EMA20_ALIGNMENT_LOST",
+        "atr_trail_entry_fallback": "ENTRY_15M_ADX_UNTIL_CURRENT_5M_ADX_AND_EMA20_ARE_AVAILABLE",
         "atr_trail_weak_adx_max": str(HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX),
         "atr_trail_strong_adx_min": str(HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN),
         "atr_trail_weak_multiplier": str(HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER),
