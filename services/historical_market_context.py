@@ -43,7 +43,7 @@ def _assert_unique_timestamps(rows, label):
 
 def build_historical_regime_timeline(
     candles_by_symbol, daily_by_symbol, index_5m, vix_5m, *,
-    holidays=None, special_sessions=None,
+    holidays=None, special_sessions=None, calendar_years=None,
 ):
     """Build regime and two-distinct-15m-bar confirmation at each 5m close.
 
@@ -52,12 +52,33 @@ def build_historical_regime_timeline(
     symbol with both observations, including unchanged symbols. This is a
     documented OHLC proxy for live quote breadth, not a historical quote feed.
     """
-    if holidays is None or special_sessions is None:
+    if holidays is None and special_sessions is None and calendar_years is None:
         calendar = load_nse_holidays()
+        if not calendar.get("available"):
+            raise RuntimeError(
+                str(calendar.get("reason") or "VERIFIED_NSE_HOLIDAY_CALENDAR_UNAVAILABLE")
+            )
+        holidays = calendar.get("holidays") or set()
+        special_sessions = calendar.get("special_sessions") or {}
+        calendar_years = calendar.get("calendar_years") or []
+    elif calendar_years is None:
+        raise ValueError(
+            "EXPLICIT_HISTORICAL_CALENDAR_REQUIRES_VERIFIED_YEAR_PROVENANCE"
+        )
+    else:
         if holidays is None:
-            holidays = calendar.get("holidays") or set()
+            holidays = set()
         if special_sessions is None:
-            special_sessions = calendar.get("special_sessions") or {}
+            special_sessions = {}
+
+    verified_years = {
+        int(year) for year in (calendar_years or [])
+        if not isinstance(year, bool)
+    }
+    if not verified_years:
+        raise ValueError("HISTORICAL_CALENDAR_HAS_NO_VERIFIED_YEAR_COVERAGE")
+
+    observed_calendar_years = set()
 
     # Invalid intraday observations cannot contribute to indicators or breadth.
     # Check duplicate timestamps before dropping bad OHLC rows so ambiguous
@@ -74,6 +95,7 @@ def build_historical_regime_timeline(
                 rejected += 1
                 continue
             timestamped.append(row)
+            observed_calendar_years.add(datetime.fromtimestamp(stamp, IST).year)
         _assert_unique_timestamps(timestamped, label)
         valid = []
         for row in timestamped:
@@ -125,6 +147,7 @@ def build_historical_regime_timeline(
                 daily_rejections["duplicate_sessions"] += 1
                 continue
             seen_days.add(day)
+            observed_calendar_years.add(day.year)
             if not nse_session_schedule(day, holidays, special_sessions):
                 daily_rejections["non_session_rows"] += 1
                 continue
@@ -133,6 +156,14 @@ def build_historical_regime_timeline(
                 continue
             by_day[day] = row
         daily_closes[symbol] = by_day
+
+    missing_observed_years = sorted(observed_calendar_years - verified_years)
+    if missing_observed_years:
+        raise ValueError(
+            "HISTORICAL_CALENDAR_DOES_NOT_COVER_INPUT_DATA_YEARS: "
+            f"missing={missing_observed_years}; verified={sorted(verified_years)}"
+        )
+
     def prior_close(symbol, session_date):
         prior_day = previous_nse_session(session_date, holidays, special_sessions)
         row = daily_closes.get(symbol, {}).get(prior_day)
