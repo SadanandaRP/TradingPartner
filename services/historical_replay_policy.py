@@ -315,6 +315,8 @@ def historical_policy_snapshot():
         "atr_trail_activation_net_peak_r": str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
         "atr_trail_period": STRATEGY_ATR_PERIOD,
         "atr_trail_history_scope": "WARMUP_PLUS_EVALUATION_CANDLES_EVALUATION_ONLY_PORTFOLIO_TIMELINE",
+        "atr_trail_multiplier_adx_source": "ENTRY_SIGNAL_15M_ADX",
+        "atr_trail_multiplier_lifecycle": "FIXED_AT_ENTRY_FOR_ENTIRE_TRADE",
         "atr_trail_weak_adx_max": str(HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX),
         "atr_trail_strong_adx_min": str(HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN),
         "atr_trail_weak_multiplier": str(HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER),
