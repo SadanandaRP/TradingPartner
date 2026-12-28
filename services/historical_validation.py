@@ -481,6 +481,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         completed_results = {}
         completed = 0
         process_pool_fallback = None
+        progress_callback_error = None
 
         def report_completion(symbol, part, *, fallback=False):
             nonlocal completed
@@ -518,8 +519,14 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     symbol = futures[future]
                     part = future.result()
                     completed_results[symbol] = part
-                    report_completion(symbol, part)
+                    try:
+                        report_completion(symbol, part)
+                    except Exception as callback_exc:
+                        progress_callback_error = callback_exc
+                        raise
         except Exception as exc:
+            if progress_callback_error is not None:
+                raise progress_callback_error
             if type(exc).__name__ == "_ResearchWindowClosed":
                 raise
             process_pool_fallback = {
