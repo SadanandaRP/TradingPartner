@@ -531,11 +531,13 @@ def _daily_coverage(rows, *, start_date, end_date, holidays, as_of_date,
 
 def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                          max_request_calendar_days, now, holidays, special_sessions=None):
-    """Fetch a requested range in provider-safe chunks and recover missing 5m sessions.
+    """Load one replay history range through validated, provider-safe requests.
 
-    Recovery is restricted to historical replay: re-request only NSE sessions
-    whose original 5m response failed exact coverage, merge only unambiguous
-    provider candles, and never synthesize or overwrite conflicting candles.
+    Long windows are split into non-overlapping date chunks within FYERS limits.
+    Every chunk uses the shared history adapter's cache, single-flight
+    coalescing, REST quota limiter and caller-supplied completeness validator.
+    Incomplete or conflicting provider data rejects that chunk; no retry-based
+    gap repair, synthetic candles or silent acceptance of partial coverage.
     """
     rows = []
     chunk_diagnostics = []
@@ -631,8 +633,9 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         try:
             fetched = fetch_history(
                 symbol, resolution, request_days, end_date=cursor_end,
-                use_cache=True, budget_wait_seconds=65,
-                cache_validator=cache_validator,
+                use_cache=True, single_flight=True, cache_result=True,
+                return_incomplete_for_replay=False,
+                budget_wait_seconds=65, cache_validator=cache_validator,
                 cancel_check=_check_research_window,
             )
             diagnostic = history_diagnostics(
@@ -642,14 +645,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             diagnostic["end_date"] = cursor_end.isoformat()
             diagnostic["request_days_argument"] = request_days
             chunk_diagnostics.append(diagnostic)
-            if resolution == "5" and not cache_validator(fetched):
-                chunk_errors.append({
-                    "start_date": chunk_start.isoformat(),
-                    "end_date": cursor_end.isoformat(),
-                    "error": "INCOMPLETE_5M_COVERAGE_OBSERVED_BARS_ONLY",
-                    "coverage_check": dict(coverage_rejection),
-                    "request_failed": False,
-                })
             for item in fetched:
                 try:
                     item_day = datetime.fromtimestamp(
@@ -713,8 +708,8 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         "ambiguous_timestamps_excluded": sum(known_conflicts),
         "conflicting_duplicate_samples": conflict_samples,
         "conflict_policy": (
-            "AMBIGUOUS_5M_TIMESTAMPS_EXCLUDED; OTHER_OBSERVED_ROWS_RETAINED; "
-            "NO_SYNTHETIC_CANDLES; COVERAGE_AND_CONTINUITY_REVALIDATED"
+            "CONFLICTING_PROVIDER_ROWS_REJECT_THE_AFFECTED_CHUNK; "
+            "NO_SYNTHETIC_CANDLES; FINAL_RANGE_COVERAGE_REVALIDATED"
         ),
     }
     return rows, diagnostics, chunk_errors
@@ -901,8 +896,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             _update(stage="INTRADAY_HISTORY", progress=int(completed_requests / expected * 70),
                     detail=f"Loading historical 5-minute candles for {symbol}")
             try:
-                # Historical replay deliberately fetches each requested range from FYERS.
-                # It bypasses history-cache reads/writes and single-flight request coalescing.
+                # Reuse validated cache entries and coalesce identical chunk
+                # requests. Cache misses use the shared quota-limited FYERS adapter;
+                # incomplete chunks remain explicit history failures.
                 rows, range_diagnostics, range_errors = _fetch_history_range(
                     symbol, "5", start_date=intraday_history_start_date, end_date=local_date,
                     max_request_calendar_days=FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
