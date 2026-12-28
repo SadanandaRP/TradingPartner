@@ -2281,7 +2281,10 @@ function renderHistorical(payload){
  }
  if(tradeLedger){
   tradeLedger.innerHTML=tradeRows.length?tradeRows.map((row,rowIndex)=>{
-   const entryEvidence=asObject(row.entry_decision_evidence);\n   const entryParameters=asObject(row.entry_parameter_snapshot);\n   const setupScore=num(entryEvidence.score??entryParameters.signal?.score??row.score);\n   const regimeValue=row.market_regime??entryEvidence.market_regime??entryParameters.point_in_time_context?.market_regime??row.regime_proxy;
+   const entryEvidence=asObject(row.entry_decision_evidence);
+   const entryParameters=asObject(row.entry_parameter_snapshot);
+   const setupScore=num(entryEvidence.score??entryParameters.signal?.score??row.score);
+   const regimeValue=row.market_regime??entryEvidence.market_regime??entryParameters.point_in_time_context?.market_regime??row.regime_proxy;
    const entryRegime=regimeValue==null||String(regimeValue).trim()===''?'NOT RECORDED':String(regimeValue).toUpperCase();
    const realisedR=num(row.realised_r);
    const plannedStopRisk=num(row.estimated_stop_risk);
