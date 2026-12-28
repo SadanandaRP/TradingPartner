@@ -5,8 +5,9 @@ function but never reads or writes live quote stores, database state, locks,
 scanner state, or the persisted live regime guard.
 """
 from decimal import Decimal
+from datetime import datetime
 
-from core.time_utils import normalize_epoch_seconds, epoch_ist_date
+from core.time_utils import IST, normalize_epoch_seconds, epoch_ist_date
 from services.exchange_calendar import load_nse_holidays, nse_session_schedule, previous_nse_session
 from services.historical_candle_continuity import is_next_historical_bar
 from services.historical_indicator_state import HistoricalIndicatorState
@@ -51,29 +52,62 @@ def build_historical_regime_timeline(
     symbol with both observations, including unchanged symbols. This is a
     documented OHLC proxy for live quote breadth, not a historical quote feed.
     """
-    index_rows = sorted(
-        list(index_5m or []),
-        key=lambda row: normalize_epoch_seconds(row["timestamp"]),
-    )
-    vix_rows = list(vix_5m or [])
-    _assert_unique_timestamps(index_rows, "NIFTY_5M")
-    _assert_unique_timestamps(vix_rows, "VIX_5M")
-    vix_by_timestamp = {
-        normalize_epoch_seconds(row["timestamp"]): row
-        for row in vix_rows
-    }
-    symbol_rows_by_timestamp = {}
-    for symbol, rows in (candles_by_symbol or {}).items():
-        _assert_unique_timestamps(rows, f"{symbol}_5M")
-        symbol_rows_by_timestamp[symbol] = {
-            normalize_epoch_seconds(row["timestamp"]): row for row in rows
-        }
     if holidays is None or special_sessions is None:
         calendar = load_nse_holidays()
         if holidays is None:
             holidays = calendar.get("holidays") or set()
         if special_sessions is None:
             special_sessions = calendar.get("special_sessions") or {}
+
+    # Invalid intraday observations cannot contribute to indicators or breadth.
+    # Check duplicate timestamps before dropping bad OHLC rows so ambiguous
+    # observations never silently become authoritative.
+    schedules = {}
+
+    def validated_rows(rows, label):
+        timestamped = []
+        rejected = 0
+        for row in rows or []:
+            try:
+                stamp = normalize_epoch_seconds(row["timestamp"])
+            except (KeyError, TypeError, ValueError, ArithmeticError):
+                rejected += 1
+                continue
+            timestamped.append(row)
+        _assert_unique_timestamps(timestamped, label)
+        valid = []
+        for row in timestamped:
+            stamp = normalize_epoch_seconds(row["timestamp"])
+            local = datetime.fromtimestamp(stamp, IST)
+            day = local.date()
+            if day not in schedules:
+                schedules[day] = nse_session_schedule(day, holidays, special_sessions)
+            schedule = schedules[day]
+            if (stamp % 300 or schedule is None
+                    or not validate_candles([row])["valid"]):
+                rejected += 1
+                continue
+            if not schedule["open_time"] <= local.time() < schedule["close_time"]:
+                rejected += 1
+                continue
+            valid.append(row)
+        return valid, rejected
+
+    index_rows, index_rejected = validated_rows(index_5m, "NIFTY_5M")
+    index_rows.sort(key=lambda row: normalize_epoch_seconds(row["timestamp"]))
+    vix_rows, vix_rejected = validated_rows(vix_5m, "VIX_5M")
+    vix_by_timestamp = {
+        normalize_epoch_seconds(row["timestamp"]): row for row in vix_rows
+    }
+    symbol_rows_by_timestamp = {}
+    breadth_rejected = {}
+    for symbol, rows in (candles_by_symbol or {}).items():
+        valid, rejected = validated_rows(rows, f"{symbol}_5M")
+        symbol_rows_by_timestamp[symbol] = {
+            normalize_epoch_seconds(row["timestamp"]): row for row in valid
+        }
+        if rejected:
+            breadth_rejected[symbol] = rejected
     # Validate each daily observation before it can contribute to breadth.
     # Duplicate session dates are ambiguous even when both rows look valid.
     daily_closes = {}
@@ -139,6 +173,8 @@ def build_historical_regime_timeline(
         "breadth_below_minimum_timestamps": 0,
         "breadth_expected_symbols": len(symbol_rows_by_timestamp),
         "daily_breadth_input_rejections": daily_rejections,
+        "intraday_input_rejections": {"index": index_rejected, "vix": vix_rejected,
+                                      "symbols": breadth_rejected},
         "breadth_basis": "COMPLETED_5M_CLOSE_VS_PRIOR_COMPLETED_DAILY_CLOSE",
         "vix_basis": "COMPLETED_5M_CLOSE_NOT_LIVE_LTP",
         "index_15m_basis": "AGGREGATED_FROM_COMPLETED_5M_WITH_SHARED_AGGREGATOR",

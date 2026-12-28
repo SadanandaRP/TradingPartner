@@ -623,13 +623,21 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "symbols_completed": symbol_index - 1, "symbols_total": total_symbols,
                 "bars_evaluated": diagnostics["bars_evaluated"],
                 "detail": f"Preparing replay for {symbol} ({symbol_index}/{total_symbols})"})
-        rows = sorted(raw5, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+        try:
+            rows = sorted(raw5, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            diagnostics["symbols_skipped"][symbol] = "INVALID_5M_CANDLE_SERIES"
+            continue
         check = validate_candles(rows, interval_seconds=300)
         if not check["valid"]:
             diagnostics["symbols_skipped"][symbol] = "INVALID_5M_CANDLE_SERIES"
             continue
-        daily = sorted(daily_by_symbol.get(symbol, []),
-                       key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+        try:
+            daily = sorted(daily_by_symbol.get(symbol, []),
+                           key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            diagnostics["symbols_skipped"][symbol] = "INSUFFICIENT_OR_INVALID_DAILY_HISTORY"
+            continue
         daily_check = validate_candles(daily)
         if not daily_check["valid"] or len(daily) < REQUIRED_PRIOR_DAILY_SESSIONS:
             diagnostics["symbols_skipped"][symbol] = "INSUFFICIENT_OR_INVALID_DAILY_HISTORY"
@@ -1150,6 +1158,9 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
     # Freeze capital, risk and execution assumptions once so every threshold
     # scenario is directly comparable within this sensitivity run.
     simulation_kwargs = historical_simulation_kwargs()
+    calendar_kwargs = {}
+    if holidays is not None or special_sessions is not None:
+        calendar_kwargs = {"holidays": holidays, "special_sessions": special_sessions}
     runs = {}
     for threshold_index, threshold in enumerate(SENSITIVITY_SCORE_THRESHOLDS, start=1):
         if progress_callback:
@@ -1162,7 +1173,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         backtest = simulate_trades(
             candles_by_symbol, selected, **simulation_kwargs,
             fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE), entry_windows=entry_windows,
-            atr_candles_by_symbol=atr_candles_by_symbol)
+            atr_candles_by_symbol=atr_candles_by_symbol, **calendar_kwargs)
         closed_rows = list(backtest.get("trades") or [])
         net_r_values = [
             dec(row.get("realised_r"))

@@ -280,3 +280,138 @@ def test_holdout_purges_entries_during_embargo(monkeypatch):
     assert result["holdout_embargo_trades_applied"] == 3
     assert result["holdout_overlap_purged_trades"] == 1
     assert result["locked_holdout_trades"] == 35
+
+
+def test_invalid_intraday_candles_cannot_influence_breadth_or_market_state(monkeypatch):
+    from services import historical_market_context as context
+
+    t0 = stamp(7, 9, 15)
+    index = [bar(t0 + i * 300) for i in range(6)]
+    stocks = {str(i): [dict(row) for row in index] for i in range(20)}
+    daily = {str(i): [bar(stamp(4, 9, 15))] for i in range(20)}
+    stocks["0"][1]["high"] = "1"
+    stocks["1"][2]["timestamp"] = "bad"
+    vix = [dict(row) for row in index]
+    vix[1]["high"] = "1"
+    index[4]["high"] = "1"
+    observed = []
+
+    def regime(index5, index15, vix_value, up, down, count, **kwargs):
+        observed.append((vix_value, count))
+        return {"regime": "STRONG_BULLISH", "entries_allowed": vix_value is not None}
+
+    monkeypatch.setattr(context, "market_regime", regime)
+    timeline, diag = build_historical_regime_timeline(
+        stocks, daily, index, vix, holidays=set(), special_sessions={}
+    )
+    assert timeline[t0]["breadth_observations"] == 20
+    assert timeline[t0 + 300]["breadth_observations"] == 19
+    assert not timeline[t0 + 300]["vix_observed"]
+    assert timeline[t0 + 600]["breadth_observations"] == 19
+    assert t0 + 1200 not in timeline
+    assert not timeline[t0 + 1500]["entries_allowed"]
+    assert diag["intraday_input_rejections"]["index"] == 1
+    assert diag["intraday_input_rejections"]["vix"] == 1
+    assert diag["intraday_input_rejections"]["symbols"] == {"0": 1, "1": 1}
+
+
+def test_simulation_and_sensitivity_use_the_supplied_session_calendar(monkeypatch):
+    from services import backtest, exchange_calendar, historical_validation
+
+    def unexpected_calendar_load():
+        raise AssertionError("explicit session calendar must be used")
+
+    monkeypatch.setattr(exchange_calendar, "load_nse_holidays", unexpected_calendar_load)
+    t0 = stamp(7, 9, 45)
+    rows = {"AAA": [bar(t0), bar(t0 + 300)]}
+    result = backtest.simulate_trades(
+        rows, [], starting_equity="50000", holidays=set(), special_sessions={}
+    )
+    assert result["signal_diagnostics"]["entered"] == 0
+
+    holiday = {"2026-12-07"}
+    try:
+        backtest.simulate_trades(
+            rows, [], starting_equity="50000", holidays=holiday, special_sessions={}
+        )
+    except ValueError as exc:
+        assert "Out-of-session" in str(exc)
+    else:
+        raise AssertionError("the supplied holiday must be respected")
+
+    seen = []
+    def capture(*args, **kwargs):
+        seen.append((kwargs["holidays"], kwargs["special_sessions"]))
+        return {}
+
+    monkeypatch.setattr(backtest, "simulate_trades", capture)
+    historical_validation.parameter_sensitivity(
+        rows, {}, {}, [], replay_at_70={"signals": [], "diagnostics": {
+            "bars_evaluated": 0, "symbols_valid": 0
+        }}, holidays=holiday, special_sessions={}
+    )
+    assert seen == [(holiday, {})] * 4
+
+
+def test_real_market_timeline_is_prefix_invariant_and_rejects_bad_future_bars():
+    from datetime import date
+
+    index, vix = [], []
+    daily = {str(i): [] for i in range(20)}
+    stocks = {str(i): [] for i in range(20)}
+    for day, previous_day in ((3, 2), (4, 3), (7, 4)):
+        for symbol in stocks:
+            daily[symbol].append(bar(stamp(previous_day, 9, 15)))
+        for i in range(75):
+            timestamp = stamp(day, 9, 15) + i * 300
+            price = Decimal("2000") + Decimal(len(index)) * Decimal(".02")
+            index.append(bar(timestamp, price, price + Decimal(".10"),
+                             price - Decimal(".10"), price + Decimal(".02")))
+            vix.append(bar(timestamp, 15, 15.1, 14.9, 15))
+            for symbol in stocks:
+                stocks[symbol].append(bar(timestamp, 101, 101.1, 100.9, 101))
+
+    cutoff = 150 + 12
+    before, _ = build_historical_regime_timeline(
+        {s: rows[:cutoff] for s, rows in stocks.items()}, daily,
+        index[:cutoff], vix[:cutoff], holidays=set(), special_sessions={}
+    )
+    index[-1]["high"] = "1"
+    after, _ = build_historical_regime_timeline(
+        stocks, daily, index, vix, holidays=set(), special_sessions={}
+    )
+    assert any(row["entries_allowed"] for row in before.values())
+    assert before == {ts: row for ts, row in after.items() if ts <= index[cutoff - 1]["timestamp"]}
+
+
+def test_incremental_indicators_match_batch_on_varied_volume_and_ranges():
+    import random
+    from services.historical_indicator_state import HistoricalIndicatorState
+    from services.strategy_engine import ema, atr, vwap, relative_volume, adx, aggregate_15m
+
+    for seed in range(3):
+        rng = random.Random(seed)
+        state5, state15 = HistoricalIndicatorState(), HistoricalIndicatorState()
+        rows, fifteen = [], []
+        price = Decimal("100")
+        for day in (7, 8, 9):
+            for i in range(75):
+                opening = price
+                price += Decimal(rng.randint(-8, 8)) / 100
+                high = max(opening, price) + Decimal(rng.randint(0, 5)) / 100
+                low = min(opening, price) - Decimal(rng.randint(0, 5)) / 100
+                row = bar(stamp(day, 9, 15) + i * 300, opening, high, low, price)
+                row["volume"] = rng.choice((0, 10, 100, 1000))
+                rows.append(row)
+                state5.push_5m(row)
+                for completed in aggregate_15m(rows[-3:]):
+                    fifteen.append(completed)
+                    state15.push_5m(completed)
+                    state15.push_15m(completed)
+                if len(rows) % 17 == 0:
+                    snap = state5.snapshot()
+                    assert snap["ema20"] == ema([Decimal(r["close"]) for r in rows], 20)[-1]
+                    assert snap["atr14"] == atr(rows, 14)[-1]
+                    assert snap["vwap"] == vwap(rows)[-1]
+                    assert snap["relative_volume20"] == relative_volume(rows, 20)[-1]
+                    assert state15.adx.value == (adx(fifteen, 14)[-1] if fifteen else None)

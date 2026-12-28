@@ -45,10 +45,25 @@ def _intraday():
     return rows
 
 
+def _replay(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, **kwargs):
+    # These tests isolate symbol replay from market-regime reconstruction.
+    # Supply a known eligible context at each completed candle.
+    kwargs.setdefault("market_context_timeline", {
+        row["timestamp"]: {"regime": "STRONG_BULLISH", "entries_allowed": True}
+        for rows in candles_by_symbol.values() for row in rows
+    })
+    kwargs.setdefault("evaluation_session_dates", {"2026-12-07"})
+    kwargs.setdefault("holidays", set())
+    kwargs.setdefault("special_sessions", {})
+    return generate_point_in_time_signals(
+        candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, **kwargs
+    )
+
+
 def test_point_in_time_replay_only_returns_timestamped_research_signals():
     daily = _daily()
     index_daily = _daily(-5)
-    result = generate_point_in_time_signals(
+    result = _replay(
         {"TCS": _intraday()}, {"TCS": daily}, {"TCS": ".05"}, index_daily
     )
     assert result["method"] == "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD"
@@ -71,7 +86,8 @@ def test_regime_breakdown_uses_trade_regime_attribution():
 
 def test_parameter_sensitivity_keeps_production_baseline_explicit():
     result = parameter_sensitivity(
-        {"TCS": _intraday()}, {"TCS": _daily()}, {"TCS": ".05"}, _daily(-5)
+        {"TCS": _intraday()}, {"TCS": _daily()}, {"TCS": ".05"}, _daily(-5),
+        index_5m=_intraday(), vix_5m=_intraday(), holidays=set(), special_sessions={},
     )
     assert result["baseline_threshold"] == "75"
     assert set(result["thresholds"]) == {"70", "75", "80", "82"}
@@ -81,7 +97,7 @@ def test_future_candle_does_not_change_prior_historical_decisions():
     candles = _intraday()
     daily = _daily()
     index_daily = _daily(-5)
-    before = generate_point_in_time_signals(
+    before = _replay(
         {"TCS": candles}, {"TCS": daily}, {"TCS": ".05"}, index_daily
     )
     future = {
@@ -89,7 +105,7 @@ def test_future_candle_does_not_change_prior_historical_decisions():
         "open": "220", "high": "221", "low": "219", "close": "220.5",
         "volume": "1000",
     }
-    after = generate_point_in_time_signals(
+    after = _replay(
         {"TCS": candles + [future]}, {"TCS": daily}, {"TCS": ".05"}, index_daily
     )
     assert before["signals"] == [
@@ -100,7 +116,7 @@ def test_future_candle_does_not_change_prior_historical_decisions():
 def test_point_in_time_replay_reports_incremental_progress():
     daily = _daily()
     events = []
-    result = generate_point_in_time_signals(
+    result = _replay(
         {"TCS": _intraday()}, {"TCS": daily}, {"TCS": ".05"}, _daily(-5),
         progress_callback=events.append,
     )
@@ -114,7 +130,8 @@ def test_parameter_sensitivity_reports_threshold_progress():
     events = []
     result = parameter_sensitivity(
         {"TCS": _intraday()}, {"TCS": _daily()}, {"TCS": ".05"}, _daily(-5),
-        progress_callback=events.append,
+        progress_callback=events.append, index_5m=_intraday(), vix_5m=_intraday(),
+        holidays=set(), special_sessions={},
     )
     assert set(result["thresholds"]) == {"70", "75", "80", "82"}
     assert {event["threshold"] for event in events} == {70, 75, 80, 82}
@@ -137,21 +154,18 @@ def test_historical_replay_filters_weekend_candles_with_diagnostics():
     assert diagnostics["input_candles"] == 2
     assert diagnostics["accepted_candles"] == 1
     assert diagnostics["excluded_non_session_candles"] == 1
-    assert diagnostics["excluded_samples"][0]["reason"] == "NON_NSE_TRADING_DAY"
+    assert diagnostics["excluded_samples"][0]["reason"] == "NON_NSE_TRADING_DAY_OR_UNVERIFIED_SPECIAL_SESSION"
 
 
-def test_historical_replay_still_rejects_misaligned_candles():
+def test_historical_replay_reports_misaligned_candles():
     from services.historical_validation import filter_nse_session_candles
 
     bad = int(datetime(2026, 11, 9, 9, 15, tzinfo=IST).timestamp()) + 60
     rows = [{"timestamp": bad, "open": "100", "high": "101", "low": "99", "close": "100", "volume": "10"}]
-
-    try:
-        filter_nse_session_candles({"RELIANCE": rows}, set())
-    except ValueError as exc:
-        assert "Misaligned 5-minute candle" in str(exc)
-    else:
-        raise AssertionError("misaligned candle must not be silently filtered")
+    filtered, diagnostics = filter_nse_session_candles({"RELIANCE": rows}, set(), {})
+    assert filtered["RELIANCE"] == []
+    assert diagnostics["misaligned_by_symbol"] == {"RELIANCE": 1}
+    assert diagnostics["excluded_samples"][0]["reason"] == "MISALIGNED_5M_TIMESTAMP"
 
 
 def test_parameter_sensitivity_reuses_one_score_70_replay(monkeypatch):
@@ -271,14 +285,14 @@ def test_parallel_symbol_replay_matches_individual_replays():
         row["high"] = str(float(row["high"]) + 3)
         row["low"] = str(float(row["low"]) + 3)
     index_daily = _daily(-5)
-    combined = generate_point_in_time_signals(
+    combined = _replay(
         {"TCS": candles_a, "INFY": candles_b},
         {"TCS": daily_a, "INFY": daily_b},
         {"TCS": ".05", "INFY": ".05"}, index_daily)
     expected = []
     for symbol, candles, daily in (
         ("TCS", candles_a, daily_a), ("INFY", candles_b, daily_b)):
-        part = generate_point_in_time_signals(
+        part = _replay(
             {symbol: candles}, {symbol: daily}, {symbol: ".05"}, index_daily)
         expected.extend(part["signals"])
     expected.sort(key=lambda row: (row["timestamp"], row["symbol"]))
@@ -313,7 +327,7 @@ def test_historical_replay_accepts_full_configured_universe_and_rejects_overflow
     daily = {symbol: [] for symbol in symbols}
     ticks = {symbol: ".05" for symbol in symbols}
 
-    result = generate_point_in_time_signals(
+    result = _replay(
         candles, daily, ticks, [], _allow_process_pool=False
     )
     assert result["diagnostics"]["symbols_requested"] == len(WATCHLIST)
@@ -322,7 +336,7 @@ def test_historical_replay_accepts_full_configured_universe_and_rejects_overflow
 
     overflow = {**candles, "EXTRA_SYMBOL": []}
     try:
-        generate_point_in_time_signals(
+        _replay(
             overflow, {**daily, "EXTRA_SYMBOL": []},
             {**ticks, "EXTRA_SYMBOL": ".05"}, [],
             _allow_process_pool=False,

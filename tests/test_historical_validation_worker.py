@@ -46,7 +46,7 @@ def test_five_minute_coverage_reports_missing_bars_without_repairing_series():
     assert result["observed_candles"] == 72
     assert result["missing_candles"] == 3
     assert len(result["gap_samples"]) == 3
-    assert result["policy"] == "NO_SYNTHETIC_CANDLES_AFFECTED_SYMBOLS_QUARANTINED"
+    assert result["policy"] == "NO_SYNTHETIC_CANDLES_DUPLICATE_OR_UNEXPECTED_ROWS_REJECTED"
     assert len(rows) == 72
 
 

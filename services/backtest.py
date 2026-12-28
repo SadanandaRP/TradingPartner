@@ -345,7 +345,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     leverage_factor=str(MIS_MAX_LEVERAGE),
                     cash_utilization_cap=str(CASH_UTILIZATION_CAP),
                     max_participation_pct=str(MAX_PARTICIPATION_PCT),
-                    atr_candles_by_symbol=None):
+                    atr_candles_by_symbol=None, holidays=None, special_sessions=None):
     if starting_equity is None:
         configured_capital = get_starting_capital()
         if configured_capital is None:
@@ -406,16 +406,20 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             or not 1<=max_daily_losses<=current_max_daily_losses)):
         raise ValueError("daily-loss count limit must not exceed the configured paper policy")
     from services.exchange_calendar import load_nse_holidays, nse_session_schedule
-    exchange_calendar = load_nse_holidays()
-    if exchange_calendar.get("available") is not True:
-        calendar_reason = str(
-            exchange_calendar.get("reason") or "NSE_HOLIDAY_CALENDAR_UNAVAILABLE"
-        )
-        raise ValueError(
-            f"Historical replay requires a verified NSE holiday calendar: {calendar_reason}"
-        )
-    calendar_holidays = exchange_calendar.get("holidays") or set()
-    special_sessions = exchange_calendar.get("special_sessions") or {}
+    if holidays is None or special_sessions is None:
+        exchange_calendar = load_nse_holidays()
+        if exchange_calendar.get("available") is not True:
+            calendar_reason = str(
+                exchange_calendar.get("reason") or "NSE_HOLIDAY_CALENDAR_UNAVAILABLE"
+            )
+            raise ValueError(
+                f"Historical replay requires a verified NSE holiday calendar: {calendar_reason}"
+            )
+        if holidays is None:
+            holidays = exchange_calendar.get("holidays") or set()
+        if special_sessions is None:
+            special_sessions = exchange_calendar.get("special_sessions") or {}
+    calendar_holidays = holidays
     indexes={}
     session_schedules={}
     timeline_set=set()
