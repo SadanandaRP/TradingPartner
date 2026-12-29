@@ -75,7 +75,7 @@ def _update(**values):
 def _dashboard_trade_rows(trades, candles_by_symbol=None):
     """Return closed trades with bounded, normalized original 5m candles for their chart."""
     fields = (
-        "symbol", "side", "signal_timestamp", "entry_timestamp", "entry", "entry_reference_price", "entry_execution_slippage_cost",
+        "symbol", "side", "signal_timestamp", "entry_timestamp", "entry", "entry_reference", "entry_reference_price", "entry_execution_slippage_cost",
         "exit_timestamp", "exit_bar_start_timestamp", "exit_bar_end_timestamp",
         "exit", "exit_reference_price", "exit_execution_slippage_cost", "execution_slippage_cost",
         "qty", "initial_stop", "stop", "gross_pnl", "costs",
