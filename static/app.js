@@ -25,6 +25,8 @@ function safeRender(name,fn){try{fn();return true;}catch(error){console.error('D
 const num=v=>{if(v===null||v===undefined||v==='')return null;const n=Number(v);return Number.isFinite(n)?n:null};
 const money=v=>{const n=num(v);return n===null?'—':new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n)};
 const compact=v=>{const n=num(v);return n===null?'—':new Intl.NumberFormat('en-IN',{maximumFractionDigits:2}).format(n)};
+const formatR=v=>{const n=num(v);return n===null?'—':n.toFixed(4)+'R'};
+const formatProfitFactor=v=>{if(v===null||v===undefined||String(v).trim()==='')return '—';const s=String(v).trim();if(/^(?:inf(?:inity)?|∞)$/i.test(s))return '∞';const n=Number(s);return Number.isFinite(n)?n.toFixed(2):'—'};
 const pct=v=>{const n=num(v);return n===null?'—':n.toFixed(2)+'%'};
 const time=v=>{if(!v)return'—';const d=new Date(typeof v==='number'?v*1000:v);return Number.isNaN(d.getTime())?'—':d.toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});};
 const first=(o,keys,fallback=null)=>{for(const k of keys){if(o&&o[k]!==undefined&&o[k]!==null)return o[k]}return fallback};
@@ -420,7 +422,7 @@ function renderAnalytics(a){
  state.analytics=a||{};const o=a?.outcomes||{},wins=Number(o.wins)||0,losses=Number(o.losses)||0,be=Number(o.breakeven)||0,total=wins+losses+be;
  const trades=Array.isArray(a?.trades)?a.trades:[];
  set('analytics-trades',first(a,['trade_count'],0));set('analytics-pnl',money(a.realized_net_pnl));{const el=$('analytics-pnl');if(el)el.className='metric-value '+cls(a.realized_net_pnl);}
- set('analytics-pf',a.profit_factor===null?'—':a.profit_factor==='INF'?'∞':compact(a.profit_factor));set('analytics-expectancy',a.expectancy_per_trade===null||a.expectancy_per_trade===undefined?'—':money(a.expectancy_per_trade));
+ set('analytics-pf',formatProfitFactor(a.profit_factor));set('analytics-expectancy',a.expectancy_per_trade===null||a.expectancy_per_trade===undefined?'—':money(a.expectancy_per_trade));
  const winValues=trades.map(t=>num(t.net_pnl)).filter(v=>v!==null&&v>0),lossValues=trades.map(t=>num(t.net_pnl)).filter(v=>v!==null&&v<0);
  const avgWin=winValues.length?winValues.reduce((x,y)=>x+y,0)/winValues.length:null,avgLoss=lossValues.length?lossValues.reduce((x,y)=>x+y,0)/lossValues.length:null;
  set('analytics-average-win-loss',(avgWin===null?'—':money(avgWin))+' / '+(avgLoss===null?'—':money(avgLoss)));
@@ -432,7 +434,7 @@ function renderAnalytics(a){
 }
 function renderExcursionAnalytics(v){
  markSnapshot('excursions','snapshot-excursions-freshness',null,'MFE / MAE / realised R');
- const fmtR=x=>x===null||x===undefined?'—':Number(x).toFixed(2)+'R';
+ const fmtR=formatR;
  set('excursion-sample-count',(v?.measured_closed_trade_count??0)+' measured / '+(v?.closed_trade_count??0)+' closed');
  set('excursion-mfe',fmtR(v?.average_mfe_r));set('excursion-mae',fmtR(v?.average_mae_r));
  set('excursion-realised',fmtR(v?.average_realised_r));set('excursion-giveback',fmtR(v?.average_profit_given_back_r));
@@ -1864,7 +1866,7 @@ function renderHistoricalTradeChart(trade,index){
  const earlyEvidence=$('historical-trade-entry-evidence');
  if(earlyEvidence){const evidence=asObject(trade.entry_decision_evidence);const parameters=asObject(trade.entry_parameter_snapshot);const combined={decision_evidence:evidence,all_entry_parameters:parameters};earlyEvidence.textContent=Object.keys(evidence).length||Object.keys(parameters).length?JSON.stringify(combined,null,2):'Original entry indicator and validation evidence was not included in this report.';}
  const earlyOutcome=$('historical-trade-outcome-details');
- if(earlyOutcome){const netValue=num(trade.net_pnl);const label=netValue===null?'OUTCOME UNKNOWN':netValue>0?'WIN':netValue<0?'LOSS':'BREAKEVEN';const details=[['Outcome',label],['Entry price',money(trade.entry)],['Exit price',money(trade.exit)],['Initial stop',money(trade.initial_stop)],['Final stop',money(trade.stop)],['Quantity',String(trade.qty??'—')],['Exit reason',String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')],['Gross P&L',money(trade.gross_pnl)],['Estimated costs',money(trade.costs)],['Net P&L',money(trade.net_pnl)],['Realised R',num(trade.realised_r)===null?'—':num(trade.realised_r).toFixed(2)+'R']];earlyOutcome.innerHTML=details.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');}
+ if(earlyOutcome){const netValue=num(trade.net_pnl);const label=netValue===null?'OUTCOME UNKNOWN':netValue>0?'WIN':netValue<0?'LOSS':'BREAKEVEN';const details=[['Outcome',label],['Entry price',money(trade.entry)],['Exit price',money(trade.exit)],['Initial stop',money(trade.initial_stop)],['Final stop',money(trade.stop)],['Quantity',String(trade.qty??'—')],['Exit reason',String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')],['Gross P&L',money(trade.gross_pnl)],['Estimated costs',money(trade.costs)],['Net P&L',money(trade.net_pnl)],['Realised R',formatR(trade.realised_r)]];earlyOutcome.innerHTML=details.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');}
  const candles=Array.isArray(trade.chart_candles)?trade.chart_candles:[];
  if(!candles.length){
   stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
@@ -1956,11 +1958,11 @@ function renderHistoricalTradeChart(trade,index){
  const controls=$('historical-trade-playback-controls');if(controls)controls.hidden=fullMode;
  if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'')+' · '+String(trade.exit_reason||'CLOSED').replaceAll('_',' ');
  const progress=fullMode?'FULL CHART · '+points.length+' BARS':'PLAYBACK · '+visibleCount+'/'+timeline.length+' BARS';
- if(meta)meta.textContent='Entry '+fmtTime(entryTs)+' @ '+fmt(trade.entry)+' · Exit '+fmtTime(exitTs)+' @ '+fmt(trade.exit)+' · Qty '+trade.qty+' · Realised R '+(num(trade.realised_r)===null?'—':num(trade.realised_r).toFixed(2)+'R')+' · Net P&L '+money(trade.net_pnl)+' · Exit '+String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')+' · '+progress+' · original historical 5-minute candles; recorded trade decisions are not recalculated.';
+ if(meta)meta.textContent='Entry '+fmtTime(entryTs)+' @ '+fmt(trade.entry)+' · Exit '+fmtTime(exitTs)+' @ '+fmt(trade.exit)+' · Qty '+trade.qty+' · Realised R '+(formatR(trade.realised_r))+' · Net P&L '+money(trade.net_pnl)+' · Exit '+String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')+' · '+progress+' · original historical 5-minute candles; recorded trade decisions are not recalculated.';
  const evidenceNode=$('historical-trade-entry-evidence');
  if(evidenceNode){const evidence=asObject(trade.entry_decision_evidence);const parameters=asObject(trade.entry_parameter_snapshot);const combined={decision_evidence:evidence,all_entry_parameters:parameters};evidenceNode.textContent=Object.keys(evidence).length||Object.keys(parameters).length?JSON.stringify(combined,null,2):'Original entry indicator and validation evidence was not included in this report.';}
  const outcomeNode=$('historical-trade-outcome-details');
- if(outcomeNode){const netValue=num(trade.net_pnl);const outcomeLabel=netValue===null?'OUTCOME UNKNOWN':netValue>0?'WIN':netValue<0?'LOSS':'BREAKEVEN';const details=[['Outcome',outcomeLabel],['Entry price',money(trade.entry)],['Exit price',money(trade.exit)],['Initial stop',money(trade.initial_stop)],['Final stop',money(trade.stop)],['Quantity',String(trade.qty??'—')],['Exit reason',String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')],['Gross P&L',money(trade.gross_pnl)],['Estimated costs',money(trade.costs)],['Net P&L',money(trade.net_pnl)],['Realised R',num(trade.realised_r)===null?'—':num(trade.realised_r).toFixed(2)+'R'],['Exit time precision',String(trade.exit_time_precision||'FIVE_MINUTE_BAR_INTERVAL').replaceAll('_',' ')]];outcomeNode.innerHTML=details.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');}
+ if(outcomeNode){const netValue=num(trade.net_pnl);const outcomeLabel=netValue===null?'OUTCOME UNKNOWN':netValue>0?'WIN':netValue<0?'LOSS':'BREAKEVEN';const details=[['Outcome',outcomeLabel],['Entry price',money(trade.entry)],['Exit price',money(trade.exit)],['Initial stop',money(trade.initial_stop)],['Final stop',money(trade.stop)],['Quantity',String(trade.qty??'—')],['Exit reason',String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')],['Gross P&L',money(trade.gross_pnl)],['Estimated costs',money(trade.costs)],['Net P&L',money(trade.net_pnl)],['Realised R',formatR(trade.realised_r)],['Exit time precision',String(trade.exit_time_precision||'FIVE_MINUTE_BAR_INTERVAL').replaceAll('_',' ')]];outcomeNode.innerHTML=details.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');}
  if(badge)badge.textContent='TRADE '+(index+1)+' · '+progress+' · HISTORICAL';
 }
 function renderHistoricalDiscriminator(report,runStatus){
@@ -2136,7 +2138,7 @@ function renderHistorical(payload){
   ['Realised R coverage',String(bt.realised_r_coverage_count??'—')+' / '+String(bt.closed_trades??(Array.isArray(bt.trades)?bt.trades.length:0))],
   ['Average winning / losing R',(bt.average_winning_realised_r==null?'—':Number(bt.average_winning_realised_r).toFixed(3)+'R')+' / '+(bt.average_losing_realised_r==null?'—':Number(bt.average_losing_realised_r).toFixed(3)+'R')],
   ['Payoff ratio (average winning R / absolute losing R)',bt.payoff_ratio_r==null?'—':Number(bt.payoff_ratio_r).toFixed(3)],
-  ['Win rate',pct(bt.win_rate_pct)],['Profit factor',String(bt.profit_factor??'—')],
+  ['Win rate',pct(bt.win_rate_pct)],['Profit factor',formatProfitFactor(bt.profit_factor)],
   ['Net expectancy per closed trade',money(bt.expectancy_net_per_trade)],
   ['Cost-inclusive R coverage',String(bt.cost_inclusive_r_coverage_count??'—')+' / '+String(bt.closed_trades??(Array.isArray(bt.trades)?bt.trades.length:0))],
   ['Cost-inclusive expectancy (planned stop-risk R)',bt.expectancy_on_estimated_stop_risk==null?'—':Number(bt.expectancy_on_estimated_stop_risk).toFixed(3)+'R'],
@@ -2180,7 +2182,7 @@ function renderHistorical(payload){
   const cards=[
    ['MEAN REALISED R',bt.mean_realised_r==null?'—':Number(bt.mean_realised_r).toFixed(3)+'R',String(bt.realised_r_coverage_count??0)+' / '+String(bt.closed_trades??tradeRows.length)+' closed trades have R evidence'],
    ['NET EXPECTANCY / TRADE',money(bt.expectancy_net_per_trade),'Average net ₹ per closed trade after estimated costs'],
-   ['PROFIT FACTOR',String(bt.profit_factor??'—'),'Net winning P&L divided by net losing P&L'],
+   ['PROFIT FACTOR',formatProfitFactor(bt.profit_factor),'Net winning P&L divided by net losing P&L'],
    ['WIN RATE',pct(bt.win_rate_pct),'Based on closed-trade net P&L'],
    ['MAX DRAWDOWN',pct(bt.max_drawdown_pct),money(bt.max_drawdown_amount)+' · completed 5m close marks; intrabar DD unknown'],
    ['RECOVERY FACTOR',bt.recovery_factor==null?'—':Number(bt.recovery_factor).toFixed(3),'Mark-to-market net profit divided by 5m close max drawdown'],
@@ -2218,7 +2220,7 @@ function renderHistorical(payload){
   perSymbolTable.innerHTML=!haveBacktest
    ?'<tr><td colspan="13" class="empty-cell">Per-stock outcomes will appear after baseline trade simulation completes.</td></tr>'
    :perSymbolRows.length
-    ?perSymbolRows.map(row=>'<tr><td><b>'+esc(row.symbol)+'</b></td><td>'+esc(String(row.status||'UNKNOWN').replaceAll('_',' '))+'</td><td>'+esc(row.status_reason||'—')+'</td><td class="mono">'+esc(row.closed_trades??0)+'</td><td class="mono">'+esc(row.wins??0)+'</td><td class="mono">'+esc(row.losses??0)+'</td><td class="mono">'+esc(row.breakeven_trades??0)+'</td><td>'+esc(row.win_rate_pct==null?'—':pct(row.win_rate_pct))+'</td><td>'+esc(row.gross_pnl==null?'—':money(row.gross_pnl))+'</td><td>'+esc(row.estimated_costs==null?'—':money(row.estimated_costs))+'</td><td class="'+cls(num(row.net_pnl))+'">'+esc(row.net_pnl==null?'—':money(row.net_pnl))+'</td><td class="mono">'+esc(row.average_realised_r==null?'—':Number(row.average_realised_r).toFixed(3)+'R')+'</td><td class="mono">'+esc(row.profit_factor??'—')+'</td></tr>').join('')
+    ?perSymbolRows.map(row=>'<tr><td><b>'+esc(row.symbol)+'</b></td><td>'+esc(String(row.status||'UNKNOWN').replaceAll('_',' '))+'</td><td>'+esc(row.status_reason||'—')+'</td><td class="mono">'+esc(row.closed_trades??0)+'</td><td class="mono">'+esc(row.wins??0)+'</td><td class="mono">'+esc(row.losses??0)+'</td><td class="mono">'+esc(row.breakeven_trades??0)+'</td><td>'+esc(row.win_rate_pct==null?'—':pct(row.win_rate_pct))+'</td><td>'+esc(row.gross_pnl==null?'—':money(row.gross_pnl))+'</td><td>'+esc(row.estimated_costs==null?'—':money(row.estimated_costs))+'</td><td class="'+cls(num(row.net_pnl))+'">'+esc(row.net_pnl==null?'—':money(row.net_pnl))+'</td><td class="mono">'+esc(row.average_realised_r==null?'—':Number(row.average_realised_r).toFixed(3)+'R')+'</td><td class="mono">'+esc(formatProfitFactor(row.profit_factor))+'</td></tr>').join('')
     :'<tr><td colspan="13" class="empty-cell">No per-stock performance aggregates were included in this report.</td></tr>';
  }
  const reconciliation=bt.final_outcome_reconciliation||{};
@@ -2454,6 +2456,7 @@ function renderHistorical(payload){
     ['Risk per trade',row.risk_per_trade_pct_applied==null?'—':pct(row.risk_per_trade_pct_applied)],
     ['Equity basis at entry',row.risk_equity_basis==null?'—':money(row.risk_equity_basis)],
     ['Risk budget',row.risk_budget==null?'—':money(row.risk_budget)],
+    ['Estimated initial stop risk',row.estimated_stop_risk==null?'—':money(row.estimated_stop_risk)],
     ['Risk-budget utilisation',row.risk_budget_utilization_pct==null?'—':pct(row.risk_budget_utilization_pct)],
     ['Risk-limited quantity',row.risk_limited_quantity==null?'—':compact(row.risk_limited_quantity)],
     ['Margin-limited quantity',row.margin_limited_quantity==null?'—':compact(row.margin_limited_quantity)],
@@ -2486,7 +2489,7 @@ function renderHistorical(payload){
     +'<td class="mono">'+esc(row.initial_stop)+'</td><td class="mono">'+esc(row.stop)+'</td>'
     +'<td>'+esc(money(row.gross_pnl))+'</td>'
     +'<td>'+chargeDetail+'</td><td>'+esc(money(row.net_pnl))+'</td>'
-    +'<td class="mono">'+(realisedR===null?'—':realisedR.toFixed(2)+'R')+'</td>'
+    +'<td class="mono">'+(formatR(realisedR))+'</td>'
     +'<td class="mono">'+(costInclusiveR===null?'—':costInclusiveR.toFixed(2)+'R')+'</td>'
     +'<td class="mono">'+(peakR===null?'—':peakR.toFixed(2)+'R')+'</td>'
     +'<td>'+(protectiveStopsActiveAtExit.length?'YES':'NO')+'</td>'
@@ -2524,9 +2527,9 @@ function renderHistorical(payload){
   }
  }
  const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
- if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">'+esc(runStatus==='ERROR'?'Not available: historical trade simulation failed.':'Waiting for trade simulation.')+'</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(x.profit_factor)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
+ if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">'+esc(runStatus==='ERROR'?'Not available: historical trade simulation failed.':'Waiting for trade simulation.')+'</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(formatProfitFactor(x.profit_factor))+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
  const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{};
- if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.average_net_r==null?'—':Number(x.average_net_r).toFixed(3)+'R')+'</td><td>'+esc(x.profit_factor??'—')+'</td><td>'+esc(pct(x.max_drawdown_pct))+'</td></tr>').join(''): '<tr><td colspan="7" class="empty-cell">'+(runStatus==='ERROR'?'Not available: historical validation stopped before sensitivity.':result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
+ if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.average_net_r==null?'—':Number(x.average_net_r).toFixed(3)+'R')+'</td><td>'+esc(formatProfitFactor(x.profit_factor))+'</td><td>'+esc(pct(x.max_drawdown_pct))+'</td></tr>').join(''): '<tr><td colspan="7" class="empty-cell">'+(runStatus==='ERROR'?'Not available: historical validation stopped before sensitivity.':result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
  const strategyDiagnostics=result.strategy_diagnostics||{};
  const strategyDiagnosticsReady=availableSections.has('strategy_diagnostics')||!result.is_partial;
  const diagnosticRows=[];
@@ -2544,7 +2547,7 @@ function renderHistorical(payload){
  }
  const strategyDiagnosticsBody=$('historical-strategy-diagnostics');
  if(strategyDiagnosticsBody){
-  strategyDiagnosticsBody.innerHTML=diagnosticRows.length?diagnosticRows.map(([label,x])=>'<tr><td>'+esc(label)+'</td><td>'+esc(x.closed_trades??'—')+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.mean_realised_r==null?'—':Number(x.mean_realised_r).toFixed(3)+'R')+'</td><td>'+esc(x.profit_factor??'—')+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(pct(x.max_drawdown_pct))+'</td></tr>').join('')
+  strategyDiagnosticsBody.innerHTML=diagnosticRows.length?diagnosticRows.map(([label,x])=>'<tr><td>'+esc(label)+'</td><td>'+esc(x.closed_trades??'—')+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.mean_realised_r==null?'—':Number(x.mean_realised_r).toFixed(3)+'R')+'</td><td>'+esc(formatProfitFactor(x.profit_factor))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(pct(x.max_drawdown_pct))+'</td></tr>').join('')
    :'<tr><td colspan="7" class="empty-cell">'+(strategyDiagnosticsReady?'No strategy diagnostic comparisons were published.':'Waiting for baseline simulation and research diagnostics.')+'</td></tr>';
  }
  const strategyDiagnosticsWarnings=[
@@ -2601,11 +2604,11 @@ function renderHistorical(payload){
    return '<tr><td>'+esc(row.development_rank??'—')+'</td><td>'+esc(String(row.family||'').replaceAll('_',' '))+'</td>'
     +'<td class="mono">'+esc(JSON.stringify(row.parameters||{}))+'</td><td>'+esc(dev.trades??0)+'</td>'
     +'<td>'+esc(pct(dev.win_rate_pct))+'</td><td>'+esc(dev.average_net_r==null?'—':dev.average_net_r+' R')+'</td>'
-    +'<td>'+esc(dev.profit_factor??'—')+'</td><td>'+esc(pct(dev.max_drawdown_pct))+'</td>'
+    +'<td>'+esc(formatProfitFactor(dev.profit_factor))+'</td><td>'+esc(pct(dev.max_drawdown_pct))+'</td>'
     +'<td>'+esc(val.trades??0)+'</td><td>'+esc(pct(val.win_rate_pct))+'</td><td>'+esc(val.average_net_r==null?'—':val.average_net_r+' R')+'</td>'
-    +'<td>'+esc(val.profit_factor??'—')+'</td><td>'+esc(pct(val.max_drawdown_pct))+'</td>'
+    +'<td>'+esc(formatProfitFactor(val.profit_factor))+'</td><td>'+esc(pct(val.max_drawdown_pct))+'</td>'
     +'<td>'+esc(hold.trades??0)+'</td><td>'+esc(pct(hold.win_rate_pct))+'</td><td>'+esc(hold.average_net_r==null?'—':hold.average_net_r+' R')+'</td>'
-    +'<td>'+esc(hold.profit_factor??'—')+'</td><td>'+esc(pct(hold.max_drawdown_pct))+'</td></tr>';
+    +'<td>'+esc(formatProfitFactor(hold.profit_factor))+'</td><td>'+esc(pct(hold.max_drawdown_pct))+'</td></tr>';
   }).join(''):'<tr><td colspan="18" class="empty-cell">'+(discoveryReady?'No candidates met the development sample requirement.':'Waiting for independent strategy discovery.')+'</td></tr>';
  }
  const haveReconciliation=availableSections.has('scanner_reconciliation')||!result.is_partial;
@@ -2641,12 +2644,12 @@ function renderHistorical(payload){
  const wfStatus=String(wf.status||'NOT RUN').replaceAll('_',' ');
  set('historical-walk-forward',!wfReady
   ?(runStatus==='ERROR'?'Walk-forward not calculated · replay ended before validation completed':'Walk-forward pending final coverage assessment')
-  :'Chronological validation: '+wfStatus+' · '+(wf.total_trades??wf.trades_available??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0)+(wf.locked_holdout?.expectancy_r!==undefined?' · holdout expectancy '+wf.locked_holdout.expectancy_r+' R · PF '+wf.locked_holdout.profit_factor:''));
+  :'Chronological validation: '+wfStatus+' · '+(wf.total_trades??wf.trades_available??0)+' trades; locked holdout '+(wf.locked_holdout_trades??0)+(wf.locked_holdout?.expectancy_r!==undefined?' · holdout expectancy '+wf.locked_holdout.expectancy_r+' R · PF '+formatProfitFactor(wf.locked_holdout.profit_factor):''));
  const wfBody=$('historical-walk-forward-folds');
  const wfNote=$('historical-walk-forward-note');
  if(wfBody){
   const foldRows=Array.isArray(wf.folds)?wf.folds:[];
-  const renderWfRow=(label,period,count,metrics,embargo)=>'<tr><td>'+esc(label)+'</td><td>'+esc(period)+'</td><td>'+esc(count??'—')+'</td><td>'+esc(metrics?.expectancy_r==null?'—':Number(metrics.expectancy_r).toFixed(3)+'R')+'</td><td>'+esc(metrics?.win_rate_pct==null?'—':pct(metrics.win_rate_pct))+'</td><td>'+esc(metrics?.profit_factor??'—')+'</td><td>'+esc(Array.isArray(metrics?.bootstrap_expectancy_95pct)?metrics.bootstrap_expectancy_95pct.map(x=>Number(x).toFixed(3)).join(' to ')+'R':'—')+'</td><td>'+esc(embargo??'—')+'</td></tr>';
+  const renderWfRow=(label,period,count,metrics,embargo)=>'<tr><td>'+esc(label)+'</td><td>'+esc(period)+'</td><td>'+esc(count??'—')+'</td><td>'+esc(metrics?.expectancy_r==null?'—':Number(metrics.expectancy_r).toFixed(3)+'R')+'</td><td>'+esc(metrics?.win_rate_pct==null?'—':pct(metrics.win_rate_pct))+'</td><td>'+esc(formatProfitFactor(metrics?.profit_factor))+'</td><td>'+esc(Array.isArray(metrics?.bootstrap_expectancy_95pct)?metrics.bootstrap_expectancy_95pct.map(x=>Number(x).toFixed(3)).join(' to ')+'R':'—')+'</td><td>'+esc(embargo??'—')+'</td></tr>';
   const rows=foldRows.map(row=>renderWfRow('FOLD '+row.fold,String(row.validation_start||'—')+' → '+String(row.validation_end||'—'),row.validation_trades,row.metrics,String(row.embargo_trades_applied??0)+' trades / '+String(row.embargo_timestamp_groups??0)+' groups'));
   if(wf.locked_holdout)rows.push(renderWfRow('LOCKED HOLDOUT',String(wf.holdout_start||'—')+' → '+String(wf.holdout_end||'—'),wf.locked_holdout_trades,wf.locked_holdout,'NONE'));
   wfBody.innerHTML=rows.length?rows.join(''):'<tr><td colspan="8" class="empty-cell">'+esc(!wfReady?'Waiting for final coverage and walk-forward calculation.':wf.reason||wf.warning||('No fold results: '+wfStatus))+'</td></tr>';
