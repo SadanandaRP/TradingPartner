@@ -20,6 +20,7 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
+    HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
     HISTORICAL_SCORE_WEIGHTS, HISTORICAL_SCORE_COMPONENT_MINIMUM,
     HISTORICAL_SCORE_COMPONENT_MAXIMUM,
     HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE,
@@ -139,7 +140,7 @@ def candle_conviction_spread_score(side, candle, spread_pct):
     )
 
 
-def trigger_diagnostic(side, candle, previous, atr14, vwap_value):
+def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_reference):
     opening, high, low, close = [dec(candle[key]) for key in ("open", "high", "low", "close")]
     valid = high > low
     body = abs(close - opening) / (high - low) if valid else None
@@ -166,6 +167,12 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value):
             )
         ),
         "vwap_distance_within_2_2_atr": distance is not None and limit is not None and distance <= limit,
+        "vwap_side": vwap_value is not None and (close > dec(vwap_value) if side == "LONG" else close < dec(vwap_value)),
+        "vwap_slope_history_available": vwap_value is not None and vwap_slope_reference is not None,
+        "vwap_slope": vwap_value is not None and vwap_slope_reference is not None and (
+            dec(vwap_value) > dec(vwap_slope_reference) if side == "LONG"
+            else dec(vwap_value) < dec(vwap_slope_reference)
+        ),
     }
     return {
         "side": side,
@@ -178,6 +185,9 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value):
         "atr14": str(atr14) if atr14 is not None else None,
         "vwap_distance": str(distance) if distance is not None else None,
         "vwap_distance_limit": str(limit) if limit is not None else None,
+        "vwap_side_value": str(vwap_value) if vwap_value is not None else None,
+        "vwap_slope_reference": str(vwap_slope_reference) if vwap_slope_reference is not None else None,
+        "vwap_slope_lookback_bars": HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
         "checks": checks,
         "passed": all(checks.values()),
         "failed_checks": [key for key, value in checks.items() if not value],
@@ -231,6 +241,9 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
             "long_trigger_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
             "short_trigger_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "trigger_vwap_side_required": True,
+            "trigger_vwap_slope_required": True,
+            "trigger_vwap_slope_lookback_bars": HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
             "structural_stop_atr_buffer_multiple": str(HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE),
             "minimum_stop_distance_pct": str(HISTORICAL_MINIMUM_STOP_DISTANCE_PCT),
             "maximum_stop_distance_pct": str(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT),
@@ -412,6 +425,24 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"INSUFFICIENT_SAME_SESSION_SETUP_BARS",
                 "setup_diagnostics":diagnostic}
     c=session_rows[-1];prev=session_rows[-2]
+    session_vwap_values = vwap(session_rows)
+    vwap_slope_reference = None
+    vwap_slope_history_valid = len(session_rows) >= HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS + 1
+    slope_window = []
+    if vwap_slope_history_valid:
+        slope_window = session_rows[-(HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS + 1):]
+        slope_stamps = [normalize_epoch_seconds(row["timestamp"]) for row in slope_window]
+        vwap_slope_history_valid = all(
+            right - left == FIVE_MINUTE_INTERVAL_SECONDS
+            for left, right in zip(slope_stamps, slope_stamps[1:])
+        )
+        if vwap_slope_history_valid:
+            vwap_slope_reference = session_vwap_values[-(HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS + 1)]
+    current_session_vwap = session_vwap_values[-1] if session_vwap_values else None
+    vwap_session_consistent = current_session_vwap is not None and current_session_vwap == vw_value
+    if not vwap_session_consistent:
+        vwap_slope_history_valid = False
+        vwap_slope_reference = None
     diagnostics = {
         **_historical_setup_input_diagnostics(
             candles_5m, candles_15m, session_rows, indicators=indicator_values,
@@ -430,6 +461,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "latest_5m_candle": {k:c.get(k) for k in ("timestamp","open","high","low","close","volume")},
         "previous_5m_candle": {k:prev.get(k) for k in ("timestamp","open","high","low","close","volume")},
         "session_bars": len(session_rows), "window_records": [],
+        "vwap_side_rejections": 0, "vwap_slope_rejections": 0,
+        "vwap_slope_lookback_bars": HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
+        "vwap_slope_reference_timestamp": slope_window[0].get("timestamp") if vwap_slope_history_valid else None,
     }
     results=[]
     normalized_regime = str(market_regime or "").upper()
@@ -533,11 +567,19 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                     short_attempt["rejection_stage"]="DIRECTION_CONFIRMATION"
                     short_attempt["rejection_reason"]="LATEST_CANDLE_NOT_BEARISH"
         for side,retrace,attempt,pullback_range in sides:
-            trigger_eval=trigger_diagnostic(side,c,prev,a14_value,vw_value)
+            trigger_eval=trigger_diagnostic(
+                side, c, prev, a14_value,
+                vw_value if vwap_session_consistent else None,
+                vwap_slope_reference if vwap_slope_history_valid else None,
+            )
             attempt["trigger_evaluation"]=trigger_eval
             if not trigger_eval["passed"]:
                 attempt["rejection_stage"]="TRIGGER_CONFIRMATION"
                 attempt["rejection_reason"]=",".join(trigger_eval["failed_checks"])
+                if not trigger_eval["checks"].get("vwap_side"):
+                    diagnostics["vwap_side_rejections"] += 1
+                if not trigger_eval["checks"].get("vwap_slope"):
+                    diagnostics["vwap_slope_rejections"] += 1
                 continue
             attempt["trigger_valid"]=True
             diagnostics["valid_triggers"] += 1

@@ -417,3 +417,55 @@ def test_incremental_indicators_match_batch_on_varied_volume_and_ranges():
                     assert snap["vwap"] == vwap(rows)[-1]
                     assert snap["relative_volume20"] == relative_volume(rows, 20)[-1]
                     assert state15.adx.value == (adx(fifteen, 14)[-1] if fifteen else None)
+
+def test_historical_trigger_requires_vwap_side_and_three_bar_slope():
+    from services.historical_strategy_engine import trigger_diagnostic
+
+    previous = {"high": "100", "low": "99"}
+    long_bar = {"open": "100", "high": "102", "low": "99.8", "close": "101.8"}
+    passed = trigger_diagnostic(
+        "LONG", long_bar, previous, Decimal("1"),
+        Decimal("101"), Decimal("100.5")
+    )
+    assert passed["checks"]["vwap_side"] is True
+    assert passed["checks"]["vwap_slope"] is True
+    assert passed["passed"] is True
+
+    side_failure = trigger_diagnostic(
+        "LONG", long_bar, previous, Decimal("1"),
+        Decimal("102"), Decimal("100.5")
+    )
+    assert side_failure["checks"]["vwap_side"] is False
+
+    slope_failure = trigger_diagnostic(
+        "LONG", long_bar, previous, Decimal("1"),
+        Decimal("101"), Decimal("101")
+    )
+    assert slope_failure["checks"]["vwap_slope"] is False
+
+    short_bar = {"open": "100", "high": "100.2", "low": "98", "close": "98.2"}
+    short_pass = trigger_diagnostic(
+        "SHORT", short_bar, {"high": "101", "low": "99"},
+        Decimal("1"), Decimal("99"), Decimal("99.5")
+    )
+    assert short_pass["checks"]["vwap_side"] is True
+    assert short_pass["checks"]["vwap_slope"] is True
+
+
+def test_independent_session_vwap_series_uses_cumulative_typical_price():
+    from services.historical_scan_validation import _independent_session_vwap_series
+
+    t0 = stamp(7, 9, 15)
+    rows = [
+        bar(t0, 99, 102, 98, 101),
+        bar(t0 + 300, 100, 103, 99, 102),
+        bar(t0 + 600, 101, 104, 100, 103),
+        bar(t0 + 900, 102, 105, 101, 104),
+    ]
+    values = _independent_session_vwap_series(rows)
+    expected = sum(
+        ((Decimal(row["high"]) + Decimal(row["low"]) + Decimal(row["close"])) / 3)
+        * Decimal(row["volume"]) for row in rows
+    ) / sum(Decimal(row["volume"]) for row in rows)
+    assert values[-1] == expected
+    assert values[-1] > values[0]

@@ -14,6 +14,7 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
+    HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
     HISTORICAL_SCORE_WEIGHTS, HISTORICAL_SCORE_COMPONENT_MINIMUM,
     HISTORICAL_SCORE_COMPONENT_MAXIMUM, HISTORICAL_SCORE_VALIDATION_TOLERANCE,
     HISTORICAL_ADX_SCORE_BASE, HISTORICAL_ADX_SCORE_ANCHOR,
@@ -140,6 +141,24 @@ def _independent_time_of_day_rvol(candles, current_timestamp, expected_sessions,
         raise ValueError("INDEPENDENT_TOD_RVOL_REFERENCE_AVERAGE_INVALID")
     return current / average
 
+def _independent_session_vwap_series(session_rows):
+    """Rebuild cumulative typical-price VWAP independently for one IST session."""
+    total_pv = D(0)
+    total_volume = D(0)
+    values = []
+    for row in session_rows:
+        high = _number(row["high"], "VWAP_HIGH")
+        low = _number(row["low"], "VWAP_LOW")
+        close = _number(row["close"], "VWAP_CLOSE")
+        volume = _number(row["volume"], "VWAP_VOLUME")
+        if high < low or volume < 0:
+            raise ValueError("INDEPENDENT_SESSION_VWAP_INPUT_INVALID")
+        total_pv += ((high + low + close) / D(3)) * volume
+        total_volume += volume
+        values.append(total_pv / total_volume if total_volume > 0 else None)
+    return values
+
+
 def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None,
                             reference_indicators=None, relative_strength=None,
                             time_of_day_rvol=None, spread_pct=None, stock_daily=None, index_daily=None, rvol_candles=None, expected_rvol_sessions=None, holidays=None, special_sessions=None):
@@ -233,6 +252,31 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         location = (close - low) / (high - low)
         if abs(close - vwap_value) > HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR * atr_value:
             raise ValueError("TRIGGER_TOO_FAR_FROM_VWAP")
+        if len(session_rows) < HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS + 1:
+            raise ValueError("INDEPENDENT_TRIGGER_VWAP_SLOPE_HISTORY_UNAVAILABLE")
+        slope_window = session_rows[-(HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS + 1):]
+        slope_stamps = [normalize_epoch_seconds(row["timestamp"]) for row in slope_window]
+        if any(right - left != FIVE_MINUTE_INTERVAL_SECONDS
+               for left, right in zip(slope_stamps, slope_stamps[1:])):
+            raise ValueError("INDEPENDENT_TRIGGER_VWAP_SLOPE_HISTORY_GAP")
+        session_vwaps = _independent_session_vwap_series(session_rows)
+        if session_vwaps[-1] is None or session_vwaps[-(HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS + 1)] is None:
+            raise ValueError("INDEPENDENT_TRIGGER_SESSION_VWAP_UNAVAILABLE")
+        if session_vwaps[-1] != vwap_value:
+            raise ValueError("INDEPENDENT_TRIGGER_SESSION_VWAP_MISMATCH")
+        slope_reference = session_vwaps[-(HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS + 1)]
+        if side == "LONG":
+            if close <= session_vwaps[-1]:
+                raise ValueError("INDEPENDENT_TRIGGER_CLOSE_NOT_ABOVE_SESSION_VWAP")
+            if session_vwaps[-1] <= slope_reference:
+                raise ValueError("INDEPENDENT_TRIGGER_SESSION_VWAP_NOT_RISING")
+        else:
+            if close >= session_vwaps[-1]:
+                raise ValueError("INDEPENDENT_TRIGGER_CLOSE_NOT_BELOW_SESSION_VWAP")
+            if session_vwaps[-1] >= slope_reference:
+                raise ValueError("INDEPENDENT_TRIGGER_SESSION_VWAP_NOT_FALLING")
+        checks["trigger_vwap_side"] = "PASS"
+        checks["trigger_vwap_slope_3_bars"] = "PASS"
         if side == "LONG":
             trigger_valid = (close > previous_high and close > o
                              and body >= HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION

@@ -698,6 +698,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
                 "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
                 "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "trigger_vwap_side_required": True,
+            "trigger_vwap_slope_required": True,
+            "trigger_vwap_slope_lookback_bars": 3,
                 "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
                 "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
             },
@@ -1010,7 +1013,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         diagnostics["adx_gate_counts"]["failures"] += 1
                 for stage in ("windows_tested", "directional_impulses", "pullbacks_in_range",
                               "directional_trigger_bars", "regime_alignment_rejections",
-                              "valid_triggers", "score_passes"):
+                              "valid_triggers", "score_passes",
+                              "vwap_side_rejections", "vwap_slope_rejections"):
                     value = int(stage_diagnostics.get(stage, 0) or 0)
                     diagnostics["setup_stage_totals"][stage] = diagnostics["setup_stage_totals"].get(stage, 0) + value
                 status = str(result.get("status") or "UNKNOWN")

@@ -63,7 +63,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v31"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v32"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -102,6 +102,7 @@ HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION = Decimal("0.50")
 HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
 HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM = Decimal("0.30")
 HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR = Decimal("2.20")
+HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS = 3
 
 # Historical score rules are frozen separately from the live strategy engine.
 HISTORICAL_SCORE_WEIGHTS = (
