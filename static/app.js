@@ -55,7 +55,7 @@ function refreshSnapshotAges(){
  }
 }
 const sign=v=>Number(v)>0?'+':'';
-const toast=(message)=>{const el=$('toast');el.textContent=message;el.classList.add('show');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove('show'),3200)};
+const toast=(message)=>{const el=$('toast');clearTimeout(toast.timer);el.classList.remove('trade-started');el.textContent=message;el.classList.add('show');toast.timer=setTimeout(()=>{el.classList.remove('show','trade-started');el.textContent=''},3200)};
  function tradeStartedAlert(symbol,quantity){const el=$('toast');el.innerHTML='<span class="trade-sparkle" aria-hidden="true">✦　✧　✦</span><span class="toast-kicker">✨  A NEW TRADE IS LIVE</span><span class="toast-symbol">'+esc(symbol)+'</span><span class="toast-details">'+esc(quantity)+' units · Paper position opened</span><span class="trade-surprise-foot">THE MARKET IS IN MOTION</span>';el.classList.add('show','trade-started');clearTimeout(toast.timer);toast.timer=setTimeout(()=>{el.classList.remove('show','trade-started');el.textContent=''},6500);}
 async function api(path,options={},timeout=20000){
  const diagnosticPath=String(path).split('?')[0];diag('API REQUEST STARTED · '+diagnosticPath);
@@ -2084,8 +2084,8 @@ function renderHistorical(payload){
   set('historical-trade-ledger-summary','Individual closed replay trades will appear after trade simulation completes.');
   const wfNote=$('historical-walk-forward-note');if(wfNote)wfNote.textContent='Fold-level metrics and the untouched chronological holdout will appear when validation completes.';
   const emptyTables=[
-   ['historical-outcomes',2],['historical-monthly-performance',8],['historical-walk-forward-folds',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',14],
-   ['historical-rejected-ledger',9],['historical-signal-funnel',2],['historical-trade-ledger',24],['historical-per-symbol-performance',13],['historical-regimes',5],['historical-sensitivity',7],
+   ['historical-outcomes',2],['historical-monthly-performance',8],['historical-walk-forward-folds',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',13],
+   ['historical-rejected-ledger',9],['historical-signal-funnel',5],['historical-trade-ledger',25],['historical-per-symbol-performance',13],['historical-regimes',5],['historical-sensitivity',7],
    ['historical-enhancement',8],['historical-strategy-diagnostics',7],['strategy-discovery-table',18],['historical-scanner-trades',6]
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
@@ -2792,9 +2792,17 @@ async function refreshScannerProgress(){
  }catch(error){set('scan-progress-detail','Scanner progress poll failed; retaining last confirmed stage: '+error.message);}
  finally{scannerProgressBusy=false;}
 }
+let historicalRefreshSeq=0;
 async function refreshHistorical(){
- try{renderHistorical(await api('/api/strategy/historical-validation/status',{},10000));}
- catch(error){set('historical-warning','Historical validation status unavailable: '+error.message);}
+ const requestSeq=++historicalRefreshSeq;
+ try{
+  const payload=await api('/api/strategy/historical-validation/status',{},10000);
+  if(requestSeq!==historicalRefreshSeq)return;
+  renderHistorical(payload);
+ }catch(error){
+  if(requestSeq!==historicalRefreshSeq)return;
+  set('historical-warning','Historical validation status unavailable: '+error.message);
+ }
 }
 const diagnosticsPanel=$('historical-diagnostics');
 if(diagnosticsPanel&&!diagnosticsPanel.dataset.bound){
