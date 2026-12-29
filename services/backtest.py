@@ -845,7 +845,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     )
                     continue
                 mis_snapshot_date = day
-                mis_multiplier_source = "FYERS_PUBLIC_EQUITY_MARGIN_FEED"
+                mis_multiplier_source = "FYERS_USER_SUPPLIED_SNAPSHOT"
             if symbol in traded_symbols[day]:
                 reject(signal,"SYMBOL_ALREADY_TRADED_TODAY")
                 continue
