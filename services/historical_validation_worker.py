@@ -536,8 +536,9 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
     Long windows are split into non-overlapping date chunks within FYERS limits.
     Every chunk uses the shared history adapter's cache, single-flight
     coalescing, REST quota limiter and caller-supplied completeness validator.
-    Incomplete or conflicting provider data rejects that chunk; no retry-based
-    gap repair, synthetic candles or silent acceptance of partial coverage.
+    For 5-minute replay, conflicting timestamps are quarantined individually;
+    the returned chunk is still checked for completeness and any genuine gap
+    remains visible to final range coverage. No synthetic candles are created.
     """
     rows = []
     chunk_diagnostics = []
@@ -671,11 +672,11 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 "start_date": chunk_start.isoformat(),
                 "end_date": cursor_end.isoformat(),
                 "error": str(exc)[:240],
-                "request_failed": not bool(coverage_rejection),
-                "failure_type": (
-                    "COVERAGE_VALIDATION_REJECTED" if coverage_rejection
-                    else "HISTORY_REQUEST_OR_DATA_FAILURE"
-                ),
+                # A rejected cache candidate is only a cache miss. If this
+                # request raises, the provider/data operation failed; do not
+                # misclassify it using stale cache-validation diagnostics.
+                "request_failed": True,
+                "failure_type": "HISTORY_REQUEST_OR_DATA_FAILURE",
                 **({"last_coverage_check": dict(coverage_rejection)} if coverage_rejection else {}),
             })
             # A failed chunk must not suppress older independent history.
