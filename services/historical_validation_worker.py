@@ -87,10 +87,13 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
         "minimum_score_required", "breadth_pct", "india_vix",
         "risk_per_trade_pct_applied", "risk_budget", "risk_equity_basis", "risk_budget_utilization_pct",
         "risk_limited_quantity", "margin_limited_quantity", "participation_limited_quantity",
-        "final_quantity", "stop_distance_pct", "trigger_bar_volume", "participation_cap_pct",
+        "final_quantity", "quantity_limiting_constraint", "stop_distance_rupees",
+        "stop_distance_pct", "trigger_bar_volume", "participation_cap_pct",
         "daily_loss_limit_pct_applied", "mis_leverage_factor", "cash_utilization_cap_pct",
-        "margin_budget", "margin_reserved", "margin_utilization_pct",
-        "existing_active_stop_risk", "aggregate_active_stop_risk_cap",
+        "margin_budget", "margin_reserved", "committed_margin_before_entry",
+        "total_margin_reserved_after_entry", "margin_utilization_pct",
+        "existing_active_stop_risk", "aggregate_active_stop_risk_after_entry",
+        "aggregate_active_stop_risk_cap", "modeled_adverse_stop_fill",
         "exit_reason", "stop_history", "peak_r", "mfe_r", "mae_r", "one_r",
     )
     result = []
