@@ -2450,6 +2450,29 @@ function renderHistorical(payload){
       accounting_reconciliation:row.accounting_reconciliation??null
      },null,2))+'</pre></details>'
     :esc(money(row.costs));
+   const riskSizingRows=[
+    ['Risk per trade',row.risk_per_trade_pct_applied==null?'—':pct(row.risk_per_trade_pct_applied)],
+    ['Equity basis at entry',row.risk_equity_basis==null?'—':money(row.risk_equity_basis)],
+    ['Risk budget',row.risk_budget==null?'—':money(row.risk_budget)],
+    ['Risk-budget utilisation',row.risk_budget_utilization_pct==null?'—':pct(row.risk_budget_utilization_pct)],
+    ['Risk-limited quantity',row.risk_limited_quantity==null?'—':compact(row.risk_limited_quantity)],
+    ['Margin-limited quantity',row.margin_limited_quantity==null?'—':compact(row.margin_limited_quantity)],
+    ['Participation-limited quantity',row.participation_limited_quantity==null?'—':compact(row.participation_limited_quantity)],
+    ['Final quantity',row.final_quantity==null?'—':compact(row.final_quantity)],
+    ['Stop distance',row.stop_distance_pct==null?'—':pct(row.stop_distance_pct)],
+    ['Participation cap',row.participation_cap_pct==null?'—':pct(row.participation_cap_pct)],
+    ['Daily loss limit',row.daily_loss_limit_pct_applied==null?'—':pct(row.daily_loss_limit_pct_applied)],
+    ['MIS leverage',row.mis_leverage_factor==null?'—':compact(row.mis_leverage_factor)+'×'],
+    ['Cash utilisation cap',row.cash_utilization_cap_pct==null?'—':pct(row.cash_utilization_cap_pct)],
+    ['Margin budget',row.margin_budget==null?'—':money(row.margin_budget)],
+    ['Margin reserved',row.margin_reserved==null?'—':money(row.margin_reserved)],
+    ['Margin utilisation',row.margin_utilization_pct==null?'—':pct(row.margin_utilization_pct)],
+    ['Existing active stop risk',row.existing_active_stop_risk==null?'—':money(row.existing_active_stop_risk)],
+    ['Aggregate active-stop risk cap',row.aggregate_active_stop_risk_cap==null?'—':money(row.aggregate_active_stop_risk_cap)]
+   ];
+   const riskSizingDetail=riskSizingRows.some(([,value])=>value!=='—')
+    ?'<details class="historical-risk-sizing"><summary>'+esc(row.risk_budget==null?'View sizing':money(row.risk_budget)+' risk budget')+'</summary><div class="historical-risk-sizing-grid">'+riskSizingRows.map(([label,value])=>'<div class="detail-row"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>').join('')+'</div></details>'
+    :'—';
    return '<tr data-historical-trade-row="'+rowIndex+'"><td><button type="button" class="historical-trade-select" data-historical-trade-index="'+rowIndex+'" aria-label="Open '+esc(row.symbol)+' historical trade chart">'+esc(row.symbol)+'</button></td>'
     +'<td>'+esc(row.side)+'</td><td>'+esc(entryRegime)+'</td><td class="mono">'+(setupScore===null?'—':setupScore.toFixed(2))+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
     +'<td class="mono">'+esc(row.entry_reference??'—')+'</td>'
@@ -2459,7 +2482,7 @@ function renderHistorical(payload){
        ?time(row.exit_bar_start_timestamp)+'–'+time(row.exit_bar_end_timestamp)
        :time(row.exit_timestamp)
      )+'</td>'
-    +'<td class="mono">'+esc(row.exit)+'</td><td class="mono">'+esc(row.qty)+'</td>'
+    +'<td class="mono">'+esc(row.exit)+'</td><td class="mono">'+esc(row.qty)+'</td><td>'+riskSizingDetail+'</td>'
     +'<td class="mono">'+esc(row.initial_stop)+'</td><td class="mono">'+esc(row.stop)+'</td>'
     +'<td>'+esc(money(row.gross_pnl))+'</td>'
     +'<td>'+chargeDetail+'</td><td>'+esc(money(row.net_pnl))+'</td>'
@@ -2471,7 +2494,7 @@ function renderHistorical(payload){
     +'<td class="mono">'+(latestTrailing?esc(latestTrailing.price??'—'):'—')+'</td>'
     +'<td class="mono">'+(mfeR===null?'—':mfeR.toFixed(2)+'R')+' / '+(maeR===null?'—':maeR.toFixed(2)+'R')+'</td>'
     +'<td>'+stopHistoryDetail+'<span>'+esc(exitReasonLabel)+'</span></td></tr>';
-  }).join(''):'<tr><td colspan="24" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are reported separately and are not treated as closed.')+'</td></tr>';
+  }).join(''):'<tr><td colspan="25" class="empty-cell">'+(!haveBacktest?'Waiting for completed trade simulation.':'No completed replay trades; unresolved positions are reported separately and are not treated as closed.')+'</td></tr>';
   if(!tradeLedger.dataset.chartBound){
    tradeLedger.dataset.chartBound='1';
    tradeLedger.addEventListener('click',event=>{
