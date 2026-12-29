@@ -10,12 +10,6 @@ from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import os
 
-from services.historical_mis_multipliers import (
-    HISTORICAL_MIS_SNAPSHOT_DATE, HISTORICAL_MIS_SNAPSHOT_EXCHANGE,
-    HISTORICAL_MIS_SNAPSHOT_SOURCE, HISTORICAL_MIS_SNAPSHOT_SYMBOL_COUNT,
-    historical_mis_multipliers_by_session,
-)
-
 # Historical-only risk policy. Values are explicitly versioned here rather than
 # dynamically inherited from paper-risk settings.
 HISTORICAL_STARTING_CAPITAL_ENV = "PAPER_STARTING_CAPITAL"
@@ -29,7 +23,7 @@ HISTORICAL_MAX_DAILY_LOSSES = 3
 HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT = Decimal("4.00")
 HISTORICAL_MINIMUM_STOP_DISTANCE_PCT = Decimal("0.45")
 HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT = Decimal("1.50")
-HISTORICAL_MIS_MAX_LEVERAGE = Decimal("5.00")
+HISTORICAL_MIS_MAX_LEVERAGE = Decimal("4.00")
 HISTORICAL_CASH_UTILIZATION_CAP = Decimal("0.98")
 HISTORICAL_MAX_PARTICIPATION_PCT = Decimal("2.00")
 
@@ -69,7 +63,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v32"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v31"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -301,7 +295,6 @@ def historical_simulation_kwargs():
         "daily_loss_limit_pct": str(HISTORICAL_DAILY_LOSS_LIMIT_PCT),
         "slippage_per_share": str(get_historical_slippage_per_share()),
         "leverage_factor": str(HISTORICAL_MIS_MAX_LEVERAGE),
-        "mis_multipliers_by_session": historical_mis_multipliers_by_session(),
         "cash_utilization_cap": str(HISTORICAL_CASH_UTILIZATION_CAP),
         "max_participation_pct": str(HISTORICAL_MAX_PARTICIPATION_PCT),
     }
@@ -311,15 +304,6 @@ def historical_policy_snapshot():
     """JSON-safe record of all policy and approximation values used by replay."""
     return {
         "version": HISTORICAL_POLICY_VERSION,
-        "mis_margin_policy": {
-            "maximum_supported_leverage": str(HISTORICAL_MIS_MAX_LEVERAGE),
-            "source": HISTORICAL_MIS_SNAPSHOT_SOURCE,
-            "snapshot_date": HISTORICAL_MIS_SNAPSHOT_DATE,
-            "exchange": HISTORICAL_MIS_SNAPSHOT_EXCHANGE,
-            "mapped_symbols": HISTORICAL_MIS_SNAPSHOT_SYMBOL_COUNT,
-            "missing_snapshot_behavior": "REJECT_ENTRY",
-            "historical_backdating": False,
-        },
         "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
         "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
         "sensitivity_score_thresholds": list(SENSITIVITY_SCORE_THRESHOLDS),

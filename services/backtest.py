@@ -344,7 +344,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     slippage_per_share="0", entry_windows=None,
                     entry_windows_by_date=None,
                     leverage_factor=str(MIS_MAX_LEVERAGE),
-                    mis_multipliers_by_session=None,
                     cash_utilization_cap=str(CASH_UTILIZATION_CAP),
                     max_participation_pct=str(MAX_PARTICIPATION_PCT),
                     atr_candles_by_symbol=None, holidays=None, special_sessions=None,
@@ -370,34 +369,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     daily_loss_fraction=dec(daily_loss_limit_pct)/100
     leverage=dec(leverage_factor);cash_cap=dec(cash_utilization_cap)
     participation_cap=dec(max_participation_pct)
-    if mis_multipliers_by_session is not None and not isinstance(mis_multipliers_by_session, dict):
-        raise ValueError("mis_multipliers_by_session must be a session-date mapping")
-    active_mis_multipliers_by_session = None
-    if mis_multipliers_by_session is not None:
-        active_mis_multipliers_by_session = {}
-        for session_key, symbol_multipliers in mis_multipliers_by_session.items():
-            try:
-                parsed_session = datetime.strptime(str(session_key), "%Y-%m-%d").date()
-                if parsed_session.isoformat() != str(session_key) or not isinstance(symbol_multipliers, dict):
-                    raise ValueError("invalid MIS snapshot session mapping")
-                normalized_multipliers = {}
-                for raw_symbol, raw_multiplier in symbol_multipliers.items():
-                    if not isinstance(raw_symbol, str) or not raw_symbol.strip():
-                        raise ValueError("invalid MIS snapshot symbol")
-                    symbol_key = raw_symbol.strip().upper()
-                    multiplier = dec(raw_multiplier)
-                    if (not multiplier.is_finite()
-                            or multiplier != multiplier.to_integral_value()
-                            or not Decimal(1) <= multiplier <= leverage):
-                        raise ValueError("MIS snapshot multiplier is outside the permitted range")
-                    if symbol_key in normalized_multipliers:
-                        raise ValueError("duplicate MIS snapshot symbol")
-                    normalized_multipliers[symbol_key] = multiplier
-                if not normalized_multipliers:
-                    raise ValueError("empty MIS snapshot session")
-                active_mis_multipliers_by_session[parsed_session.isoformat()] = normalized_multipliers
-            except (TypeError, ValueError, ArithmeticError) as exc:
-                raise ValueError(f"invalid MIS multiplier snapshot for {session_key}") from exc
     active_entry_windows = None if entry_windows is None else tuple(entry_windows)
     if active_entry_windows is not None and (
             not active_entry_windows or any(start >= end for start, end in active_entry_windows)):
@@ -829,23 +800,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if symbol not in indexes:
                 reject(signal,"SYMBOL_CANDLES_UNAVAILABLE")
                 continue
-            if active_mis_multipliers_by_session is None:
-                candidate_leverage = leverage
-                mis_snapshot_date = None
-                mis_multiplier_source = "LEGACY_SIMULATION_ARGUMENT"
-            else:
-                session_multipliers = active_mis_multipliers_by_session.get(day, {})
-                candidate_leverage = session_multipliers.get(str(symbol).strip().upper())
-                if candidate_leverage is None:
-                    reject(
-                        signal, "HISTORICAL_MIS_MULTIPLIER_UNAVAILABLE",
-                        execution_timestamp=ts, session_date=day,
-                        exchange="NSE",
-                        available_mis_snapshot_dates=sorted(active_mis_multipliers_by_session),
-                    )
-                    continue
-                mis_snapshot_date = day
-                mis_multiplier_source = "FYERS_USER_SUPPLIED_SNAPSHOT"
             if symbol in traded_symbols[day]:
                 reject(signal,"SYMBOL_ALREADY_TRADED_TODAY")
                 continue
@@ -933,12 +887,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             committed_margin=Decimal(0)
             for position in open_trades:
                 position_leverage=dec(position.get("mis_leverage_factor", "1"))
-                if (not position_leverage.is_finite()
-                        or not Decimal(1)<=position_leverage<=leverage):
+                if not Decimal(1)<=position_leverage<=leverage:
                     raise ValueError("INVALID_OPEN_POSITION_MIS_LEVERAGE")
                 committed_margin += dec(position["entry"])*Decimal(position["qty"])/position_leverage
             margin_budget=max(Decimal(0),account_equity*cash_cap-committed_margin)
-            margin_limited_qty=int((margin_budget*candidate_leverage/entry).to_integral_value(rounding=ROUND_FLOOR))
+            margin_limited_qty=int((margin_budget*leverage/entry).to_integral_value(rounding=ROUND_FLOOR))
             trigger_bar=indexes[symbol][signal["_signal_timestamp"]]
             trigger_volume=dec(trigger_bar.get("volume",0))
             if (not trigger_volume.is_finite() or trigger_volume<=0
@@ -961,7 +914,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if qty<1:
                 reject(signal,"POSITION_SIZE_ZERO_AFTER_RISK_MARGIN_AND_PARTICIPATION_CAPS",
                        execution_timestamp=ts,risk_budget=str(risk_budget),
-                       margin_budget=str(margin_budget),leverage=str(candidate_leverage),
+                       margin_budget=str(margin_budget),leverage=str(leverage),
                        trigger_bar_volume=str(trigger_volume),
                        participation_cap_pct=str(participation_cap),
                        entry_price=str(entry),stop_distance=str(stop_distance))
@@ -973,7 +926,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 proposed_stop_risk / risk_budget * Decimal(100) if risk_budget > 0 else Decimal(0)
             )
             cash_margin_capacity = account_equity * cash_cap
-            margin_reserved = entry * Decimal(qty) / candidate_leverage
+            margin_reserved = entry * Decimal(qty) / leverage
             total_margin_reserved_after_entry = committed_margin + margin_reserved
             margin_utilization_pct = (
                 total_margin_reserved_after_entry / cash_margin_capacity * Decimal(100)
@@ -1064,10 +1017,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "trigger_bar_volume":str(trigger_volume),
                 "participation_cap_pct":str(participation_cap),
                 "daily_loss_limit_pct_applied":str(dec(daily_loss_limit_pct)),
-                "mis_leverage_factor":str(candidate_leverage),
-                "mis_snapshot_date":mis_snapshot_date,
-                "mis_exchange":"NSE",
-                "mis_multiplier_source":mis_multiplier_source,
+                "mis_leverage_factor":str(leverage),
                 "cash_utilization_cap_pct":str(cash_cap*100),
                 "margin_budget":str(margin_budget),
                 "margin_reserved":str(margin_reserved),
