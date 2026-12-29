@@ -2250,24 +2250,14 @@ function renderHistorical(payload){
  const rejectedLedger=$('historical-rejected-ledger');
  if(rejectedLedger)rejectedLedger.innerHTML=rejectedRows.length?rejectedRows.map(row=>{
   const details={...row};delete details.symbol;delete details.side;delete details.signal_timestamp;delete details.execution_timestamp;delete details.score;delete details.minimum_score_required;delete details.market_regime;delete details.reason;
-  return '<tr><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.signal_timestamp))+'</td><td class="mono">'+esc(time(row.execution_timestamp))+'</td><td>'+esc(row.score??'—')+'</td><td>'+esc(row.minimum_score_required??'—')+'</td><td>'+esc(row.market_regime??'—')+'</td><td>'+esc(row.reason==='HISTORICAL_MIS_MULTIPLIER_UNAVAILABLE'
-    ?(row.mis_data_status==='FYERS_SNAPSHOT_FETCH_FAILED'?'MIS DATA BLOCKED · FYERS SNAPSHOT FETCH FAILED':'MIS DATA BLOCKED · HISTORICAL SESSION SNAPSHOT MISSING')
-    :String(row.reason||'UNKNOWN').replaceAll('_',' '))+'</td><td><details><summary>Details</summary><pre class="mono">'+esc(JSON.stringify(details,null,2))+'</pre></details></td></tr>';
+  return '<tr><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.signal_timestamp))+'</td><td class="mono">'+esc(time(row.execution_timestamp))+'</td><td>'+esc(row.score??'—')+'</td><td>'+esc(row.minimum_score_required??'—')+'</td><td>'+esc(row.market_regime??'—')+'</td><td>'+esc(String(row.reason||'UNKNOWN').replaceAll('_',' '))+'</td><td><details><summary>Details</summary><pre class="mono">'+esc(JSON.stringify(details,null,2))+'</pre></details></td></tr>';
  }).join('')
   :'<tr><td colspan="9" class="empty-cell">'+(haveBacktest?'No rejected entry signals.':'Waiting for trade simulation.')+'</td></tr>';
  const rejectedSummary=$('historical-rejected-summary');
-  const misRejectedRows=rejectedRows.filter(row=>String(row.reason||'')==='HISTORICAL_MIS_MULTIPLIER_UNAVAILABLE');
-  const misFetchFailedCount=misRejectedRows.filter(row=>String(row.mis_data_status||'')==='FYERS_SNAPSHOT_FETCH_FAILED').length;
-  const misHistoricalMissingCount=misRejectedRows.filter(row=>String(row.mis_data_status||'')==='HISTORICAL_SESSION_SNAPSHOT_MISSING').length;
-  const misPolicy=result.historical_policy?.mis_margin_policy||{};
-  const misCoverageText=misRejectedRows.length
-   ?' MIS DATA BLOCKS: '+misRejectedRows.length+' total · '+misHistoricalMissingCount+' historical session snapshot(s) missing · '+misFetchFailedCount+' FYERS retrieval failure(s) · retrieved snapshot '+String(misPolicy.snapshot_date||'UNAVAILABLE')+' · NSE symbols mapped '+String(misPolicy.mapped_symbols??0)+'.'
-    +(misPolicy.snapshot_fetch_error?' FYERS retrieval error: '+String(misPolicy.snapshot_fetch_error):'')
-   :'';
-  if(rejectedSummary)rejectedSummary.textContent=!haveBacktest?'Waiting for trade simulation to publish rejected-signal outcomes.':rejectedRows.length
-   ?rejectedRows.length+' rejected signal(s) · every row retains its signal timestamp, score, regime, rejection reason and available execution-gate details.'+misCoverageText
-   :'No generated signal was rejected by the historical execution simulator.'+misCoverageText;
-  const funnel=$('historical-signal-funnel'),candidateFunnel=diag.candidate_funnel||{};
+ if(rejectedSummary)rejectedSummary.textContent=!haveBacktest?'Waiting for trade simulation to publish rejected-signal outcomes.':rejectedRows.length
+  ?rejectedRows.length+' rejected signal(s) · every row retains its signal timestamp, score, regime, rejection reason and available execution-gate details.'
+  :'No generated signal was rejected by the historical execution simulator.';
+ const funnel=$('historical-signal-funnel'),candidateFunnel=diag.candidate_funnel||{};
  if(funnel){
   const directional=candidateFunnel.directional_setup_funnel||null;
   const validationSamples=Array.isArray(candidateFunnel.independent_validation_failure_samples)?candidateFunnel.independent_validation_failure_samples:[];
