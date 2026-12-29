@@ -11,9 +11,7 @@ from decimal import Decimal, InvalidOperation
 import os
 
 from services.historical_mis_multipliers import (
-    HISTORICAL_MIS_SNAPSHOT_DATE, HISTORICAL_MIS_SNAPSHOT_EXCHANGE,
-    HISTORICAL_MIS_SNAPSHOT_SOURCE, HISTORICAL_MIS_SNAPSHOT_SYMBOL_COUNT,
-    historical_mis_multipliers_by_session,
+    load_historical_mis_snapshot, historical_mis_multipliers_by_session,
 )
 
 # Historical-only risk policy. Values are explicitly versioned here rather than
@@ -291,8 +289,9 @@ ENTRY_WINDOW_COUNTERFACTUAL = (
 EOD_CUTOFF = datetime.strptime("15:12", "%H:%M").time()
 
 
-def historical_simulation_kwargs():
-    """Return replay-owned risk settings; no paper-risk module dependency."""
+def historical_simulation_kwargs(mis_snapshot=None):
+    """Return replay-owned risk settings and the run's retrieved MIS snapshot."""
+    active_mis_snapshot = mis_snapshot if mis_snapshot is not None else load_historical_mis_snapshot()
     return {
         "starting_equity": str(get_historical_starting_capital()),
         "risk_pct": str(HISTORICAL_RISK_PER_TRADE_PCT),
@@ -301,24 +300,25 @@ def historical_simulation_kwargs():
         "daily_loss_limit_pct": str(HISTORICAL_DAILY_LOSS_LIMIT_PCT),
         "slippage_per_share": str(get_historical_slippage_per_share()),
         "leverage_factor": str(HISTORICAL_MIS_MAX_LEVERAGE),
-        "mis_multipliers_by_session": historical_mis_multipliers_by_session(),
+        "mis_multipliers_by_session": historical_mis_multipliers_by_session(active_mis_snapshot),
         "cash_utilization_cap": str(HISTORICAL_CASH_UTILIZATION_CAP),
         "max_participation_pct": str(HISTORICAL_MAX_PARTICIPATION_PCT),
     }
 
 
-def historical_policy_snapshot():
+def historical_policy_snapshot(mis_snapshot=None):
     """JSON-safe record of all policy and approximation values used by replay."""
+    active_mis_snapshot = mis_snapshot if mis_snapshot is not None else load_historical_mis_snapshot()
     return {
         "version": HISTORICAL_POLICY_VERSION,
         "mis_margin_policy": {
             "maximum_supported_leverage": str(HISTORICAL_MIS_MAX_LEVERAGE),
-            "source": HISTORICAL_MIS_SNAPSHOT_SOURCE,
-            "snapshot_date": HISTORICAL_MIS_SNAPSHOT_DATE,
-            "exchange": HISTORICAL_MIS_SNAPSHOT_EXCHANGE,
-            "mapped_symbols": HISTORICAL_MIS_SNAPSHOT_SYMBOL_COUNT,
-            "missing_snapshot_behavior": "REJECT_ENTRY",
-            "historical_backdating": False,
+            "source": active_mis_snapshot.get("source"),
+            "snapshot_date": active_mis_snapshot.get("date"),
+            "exchange": active_mis_snapshot.get("exchange"),
+            "mapped_symbols": active_mis_snapshot.get("mapped_symbols", 0),
+            "missing_snapshot_behavior": active_mis_snapshot.get("missing_snapshot_behavior", "REJECT_ENTRY"),
+            "historical_backdating": active_mis_snapshot.get("historical_backdating", False),
         },
         "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
         "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
