@@ -434,7 +434,7 @@ function renderAnalytics(a){
 }
 function renderExcursionAnalytics(v){
  markSnapshot('excursions','snapshot-excursions-freshness',null,'MFE / MAE / realised R');
- const fmtR=formatR;
+ const fmtR=x=>x===null||x===undefined?'—':Number(x).toFixed(2)+'R';
  set('excursion-sample-count',(v?.measured_closed_trade_count??0)+' measured / '+(v?.closed_trade_count??0)+' closed');
  set('excursion-mfe',fmtR(v?.average_mfe_r));set('excursion-mae',fmtR(v?.average_mae_r));
  set('excursion-realised',fmtR(v?.average_realised_r));set('excursion-giveback',fmtR(v?.average_profit_given_back_r));
