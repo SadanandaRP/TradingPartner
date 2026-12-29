@@ -1411,6 +1411,18 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             holidays=nse_holidays, special_sessions=nse_special_sessions,
             calendar_years=calendar.get("calendar_years"),
         )
+        # Attach run-level retrieval outcome to every MIS-blocked entry.
+        mis_policy_status = (
+            "FYERS_SNAPSHOT_FETCH_FAILED" if mis_snapshot_error
+            else "HISTORICAL_SESSION_SNAPSHOT_MISSING"
+        )
+        for rejected in backtest.get("rejected_signals", []):
+            if rejected.get("reason") == "HISTORICAL_MIS_MULTIPLIER_UNAVAILABLE":
+                rejected["mis_data_status"] = mis_policy_status
+                rejected["mis_snapshot_date"] = mis_snapshot.get("date")
+                rejected["mis_snapshot_source"] = mis_snapshot.get("source")
+                rejected["mis_snapshot_mapped_symbols"] = mis_snapshot.get("mapped_symbols", 0)
+                rejected["mis_snapshot_fetch_error"] = mis_snapshot_error
         _check_research_window()
         # Research-only analysis: consumes immutable entry-time snapshots and
         # completed net outcomes. It does not alter the replay trade set.
