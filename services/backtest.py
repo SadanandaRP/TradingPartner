@@ -902,6 +902,15 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 (trigger_volume*participation_cap/100).to_integral_value(rounding=ROUND_FLOOR)
             )
             qty=min(qty,margin_limited_qty,participation_limited_qty)
+            quantity_limit_candidates = {
+                "RISK": risk_limited_qty,
+                "MARGIN": margin_limited_qty,
+                "PARTICIPATION": participation_limited_qty,
+            }
+            quantity_limiting_constraint = "+".join(
+                name for name, limit in quantity_limit_candidates.items()
+                if limit == qty
+            )
             if qty<1:
                 reject(signal,"POSITION_SIZE_ZERO_AFTER_RISK_MARGIN_AND_PARTICIPATION_CAPS",
                        execution_timestamp=ts,risk_budget=str(risk_budget),
@@ -1000,6 +1009,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "margin_limited_quantity":margin_limited_qty,
                 "participation_limited_quantity":participation_limited_qty,
                 "final_quantity":qty,
+                "quantity_limiting_constraint":quantity_limiting_constraint,
+                "stop_distance_rupees":str(stop_distance),
                 "stop_distance_pct":str(stop_distance_pct),
                 "atr14_at_signal":str(atr14),
                 "minimum_stop_distance_at_execution":str(minimum_stop_distance),
@@ -1014,6 +1025,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "total_margin_reserved_after_entry":str(total_margin_reserved_after_entry),
                 "margin_utilization_pct":str(margin_utilization_pct),
                 "existing_active_stop_risk":str(existing_stop_risk),
+                "aggregate_active_stop_risk_after_entry":str(existing_stop_risk+proposed_stop_risk),
                 "aggregate_active_stop_risk_cap":str(active_stop_risk_cap),
                 "estimated_stop_risk":str(proposed_stop_risk),
                 "modeled_adverse_stop_fill":str(modeled_stop_fill)}
