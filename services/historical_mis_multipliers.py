@@ -5,7 +5,8 @@ Only the date supplied by FYERS is used; the snapshot is never backdated.
 """
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from urllib.error import URLError, HTTPError
 from urllib.request import Request, urlopen
@@ -27,7 +28,7 @@ def _parse_snapshot_date(value):
     for pattern in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y"):
         try:
             parsed = datetime.strptime(raw, pattern).date()
-            if parsed > date.today():
+            if parsed > datetime.now(ZoneInfo("Asia/Kolkata")).date():
                 raise RuntimeError("FYERS_MIS_SNAPSHOT_DATE_IS_IN_FUTURE")
             return parsed.isoformat()
         except ValueError:
