@@ -233,6 +233,9 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         location = (close - low) / (high - low)
         if abs(close - vwap_value) > HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR * atr_value:
             raise ValueError("TRIGGER_TOO_FAR_FROM_VWAP")
+        if (side == "LONG" and close <= vwap_value) or (side == "SHORT" and close >= vwap_value):
+            raise ValueError("TRIGGER_CLOSE_ON_WRONG_VWAP_SIDE")
+        checks["trigger_vwap_side"] = "PASS"
         if side == "LONG":
             trigger_valid = (close > previous_high and close > o
                              and body >= HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION
@@ -275,6 +278,16 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 raise ValueError("IMPULSE_RANGE_INVALID")
             reconstructed_pullback_low = min(_number(row["low"], "PULLBACK_LOW") for row in pullback)
             reconstructed_pullback_high = max(_number(row["high"], "PULLBACK_HIGH") for row in pullback)
+            trigger_volume = _number(current.get("volume"), "TRIGGER_VOLUME")
+            pullback_volumes = [
+                _number(row.get("volume"), "PULLBACK_VOLUME") for row in pullback
+            ]
+            if trigger_volume < 0 or any(volume < 0 for volume in pullback_volumes):
+                raise ValueError("TRIGGER_OR_PULLBACK_VOLUME_NEGATIVE")
+            average_pullback_volume = sum(pullback_volumes, D(0)) / D(len(pullback_volumes))
+            if trigger_volume <= average_pullback_volume:
+                raise ValueError("TRIGGER_VOLUME_NOT_ABOVE_AVERAGE_PULLBACK_VOLUME")
+            checks["trigger_volume_expansion"] = "PASS"
             if side == "LONG":
                 retracement = (impulse_high - reconstructed_pullback_low) / (impulse_high - impulse_low)
             else:

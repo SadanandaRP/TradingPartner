@@ -139,7 +139,7 @@ def candle_conviction_spread_score(side, candle, spread_pct):
     )
 
 
-def trigger_diagnostic(side, candle, previous, atr14, vwap_value):
+def trigger_diagnostic(side, candle, previous, atr14, vwap_value, pullback_candles):
     opening, high, low, close = [dec(candle[key]) for key in ("open", "high", "low", "close")]
     valid = high > low
     body = abs(close - opening) / (high - low) if valid else None
@@ -149,10 +149,32 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value):
         HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR * dec(atr14)
         if atr14 is not None and dec(atr14) > 0 else None
     )
+    try:
+        pullback_volumes = [dec(row.get("volume")) for row in pullback_candles]
+        trigger_volume = dec(candle.get("volume"))
+        pullback_volume_valid = bool(pullback_volumes) and all(
+            value >= 0 for value in pullback_volumes
+        ) and trigger_volume >= 0
+    except (AttributeError, TypeError, ValueError):
+        pullback_volumes = []
+        trigger_volume = None
+        pullback_volume_valid = False
+    average_pullback_volume = (
+        sum(pullback_volumes, D(0)) / D(len(pullback_volumes))
+        if pullback_volume_valid else None
+    )
     checks = {
         "candle_range_valid": valid,
         "atr_available": atr14 is not None and dec(atr14) > 0,
         "vwap_available": vwap_value is not None,
+        "vwap_side": (
+            close > dec(vwap_value) if side == "LONG"
+            else close < dec(vwap_value)
+        ) if vwap_value is not None else False,
+        "trigger_volume_above_average_pullback_volume": (
+            pullback_volume_valid and average_pullback_volume is not None
+            and trigger_volume > average_pullback_volume
+        ),
         "previous_bar_break": (
             close > dec(previous["high"]) if side == "LONG"
             else close < dec(previous["low"])
@@ -178,6 +200,9 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value):
         "atr14": str(atr14) if atr14 is not None else None,
         "vwap_distance": str(distance) if distance is not None else None,
         "vwap_distance_limit": str(limit) if limit is not None else None,
+        "trigger_volume": str(trigger_volume) if trigger_volume is not None else None,
+        "average_pullback_volume": str(average_pullback_volume) if average_pullback_volume is not None else None,
+        "pullback_volume_count": len(pullback_volumes),
         "checks": checks,
         "passed": all(checks.values()),
         "failed_checks": [key for key, value in checks.items() if not value],
@@ -231,6 +256,8 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
             "long_trigger_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
             "short_trigger_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "trigger_vwap_side_required": True,
+            "trigger_volume_must_exceed_average_pullback_volume": True,
             "structural_stop_atr_buffer_multiple": str(HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE),
             "minimum_stop_distance_pct": str(HISTORICAL_MINIMUM_STOP_DISTANCE_PCT),
             "maximum_stop_distance_pct": str(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT),
@@ -533,7 +560,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                     short_attempt["rejection_stage"]="DIRECTION_CONFIRMATION"
                     short_attempt["rejection_reason"]="LATEST_CANDLE_NOT_BEARISH"
         for side,retrace,attempt,pullback_range in sides:
-            trigger_eval=trigger_diagnostic(side,c,prev,a14_value,vw_value)
+            trigger_eval=trigger_diagnostic(side,c,prev,a14_value,vw_value,pull)
             attempt["trigger_evaluation"]=trigger_eval
             if not trigger_eval["passed"]:
                 attempt["rejection_stage"]="TRIGGER_CONFIRMATION"

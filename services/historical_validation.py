@@ -204,6 +204,7 @@ def _empty_directional_setup_funnel():
         "attempts", "impulse_windows", "pullback_passes",
         "trigger_direction_passes", "previous_bar_break_passes",
         "body_passes", "close_location_passes", "vwap_distance_passes",
+        "vwap_side_passes", "trigger_volume_expansion_passes",
         "trigger_confirmation_passes", "score_passes",
         "stop_valid_passes",
         "indicator_validation_passes", "decision_validation_passes",
@@ -214,7 +215,8 @@ def _empty_directional_setup_funnel():
         "unique_trigger_opportunities", "unique_pullback_passes",
         "unique_trigger_direction_passes", "unique_previous_bar_break_passes",
         "unique_body_passes", "unique_close_location_passes",
-        "unique_vwap_distance_passes", "unique_trigger_confirmation_passes",
+        "unique_vwap_distance_passes", "unique_vwap_side_passes",
+        "unique_trigger_volume_expansion_passes", "unique_trigger_confirmation_passes",
         "unique_score_passes", "unique_stop_valid_passes",
     )
     return {side: {field: 0 for field in fields} for side in ("LONG", "SHORT")}
@@ -321,6 +323,10 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                         counts["close_location_passes"] += 1
                         if checks.get("vwap_distance_within_2_2_atr") is True:
                             counts["vwap_distance_passes"] += 1
+            if checks.get("vwap_side") is True:
+                counts["vwap_side_passes"] += 1
+            if checks.get("trigger_volume_above_average_pullback_volume") is True:
+                counts["trigger_volume_expansion_passes"] += 1
             if trigger.get("passed") is True:
                 counts["trigger_confirmation_passes"] += 1
             try:
@@ -337,6 +343,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             state = unique.setdefault(side, {
                 "pullback": False, "direction": False, "break": False,
                 "body": False, "close": False, "vwap": False,
+                "vwap_side": False, "volume_expansion": False,
                 "trigger": False, "score": False, "stop_valid": False,
                 })
             state["pullback"] |= attempt.get("pullback_in_25_60_band") is True
@@ -345,6 +352,8 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             state["body"] |= checks.get("body_at_least_50pct") is True
             state["close"] |= checks.get("close_location") is True
             state["vwap"] |= checks.get("vwap_distance_within_2_2_atr") is True
+            state["vwap_side"] |= checks.get("vwap_side") is True
+            state["volume_expansion"] |= checks.get("trigger_volume_above_average_pullback_volume") is True
             state["trigger"] |= trigger.get("passed") is True
             if score_passed:
                 state["score"] = True
@@ -358,6 +367,8 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
         "body": "unique_body_passes",
         "close": "unique_close_location_passes",
         "vwap": "unique_vwap_distance_passes",
+        "vwap_side": "unique_vwap_side_passes",
+        "volume_expansion": "unique_trigger_volume_expansion_passes",
         "trigger": "unique_trigger_confirmation_passes",
         "score": "unique_score_passes",
         "stop_valid": "unique_stop_valid_passes",
