@@ -2462,16 +2462,24 @@ function renderHistorical(payload){
     ['Margin-limited quantity',row.margin_limited_quantity==null?'—':compact(row.margin_limited_quantity)],
     ['Participation-limited quantity',row.participation_limited_quantity==null?'—':compact(row.participation_limited_quantity)],
     ['Final quantity',row.final_quantity==null?'—':compact(row.final_quantity)],
-    ['Stop distance',row.stop_distance_pct==null?'—':pct(row.stop_distance_pct)],
+    ['Quantity-limiting constraint',row.quantity_limiting_constraint??'—'],
+    ['Stop distance',row.stop_distance_rupees==null?'—':money(row.stop_distance_rupees)],
+    ['Stop distance %',row.stop_distance_pct==null?'—':pct(row.stop_distance_pct)],
+    ['Trigger-bar volume',row.trigger_bar_volume==null?'—':compact(row.trigger_bar_volume)],
     ['Participation cap',row.participation_cap_pct==null?'—':pct(row.participation_cap_pct)],
     ['Daily loss limit',row.daily_loss_limit_pct_applied==null?'—':pct(row.daily_loss_limit_pct_applied)],
     ['MIS leverage',row.mis_leverage_factor==null?'—':compact(row.mis_leverage_factor)+'×'],
     ['Cash utilisation cap',row.cash_utilization_cap_pct==null?'—':pct(row.cash_utilization_cap_pct)],
     ['Margin budget',row.margin_budget==null?'—':money(row.margin_budget)],
-    ['Margin reserved',row.margin_reserved==null?'—':money(row.margin_reserved)],
+    ['Committed margin before entry',row.committed_margin_before_entry==null?'—':money(row.committed_margin_before_entry)],
+    ['Margin reserved for this entry',row.margin_reserved==null?'—':money(row.margin_reserved)],
+    ['Total margin reserved after entry',row.total_margin_reserved_after_entry==null?'—':money(row.total_margin_reserved_after_entry)],
     ['Margin utilisation',row.margin_utilization_pct==null?'—':pct(row.margin_utilization_pct)],
     ['Existing active stop risk',row.existing_active_stop_risk==null?'—':money(row.existing_active_stop_risk)],
-    ['Aggregate active-stop risk cap',row.aggregate_active_stop_risk_cap==null?'—':money(row.aggregate_active_stop_risk_cap)]
+    ['Proposed initial stop risk',row.estimated_stop_risk==null?'—':money(row.estimated_stop_risk)],
+    ['Aggregate active stop risk after entry',row.aggregate_active_stop_risk_after_entry==null?'—':money(row.aggregate_active_stop_risk_after_entry)],
+    ['Aggregate active-stop risk cap',row.aggregate_active_stop_risk_cap==null?'—':money(row.aggregate_active_stop_risk_cap)],
+    ['Modeled adverse stop fill',row.modeled_adverse_stop_fill==null?'—':money(row.modeled_adverse_stop_fill)]
    ];
    const riskSizingDetail=riskSizingRows.some(([,value])=>value!=='—')
     ?'<details class="historical-risk-sizing"><summary>'+esc(row.risk_budget==null?'View sizing':money(row.risk_budget)+' risk budget')+'</summary><div class="historical-risk-sizing-grid">'+riskSizingRows.map(([label,value])=>'<div class="detail-row"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>').join('')+'</div></details>'
