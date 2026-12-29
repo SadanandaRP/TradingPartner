@@ -3,7 +3,7 @@ from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_CEILING
 from datetime import time, datetime, date
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
-from services.scan_validation import (_number, _reference_atr, _reference_vwap, _reference_adx, _reference_ema, _independent_intraday_structure_evidence)
+from services.scan_validation import (_number, _reference_atr, _reference_vwap, _reference_adx, _independent_intraday_structure_evidence)
 from services.historical_replay_policy import (
     HISTORICAL_MINIMUM_STOP_DISTANCE_PCT, HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
     MINIMUM_15M_CONTEXT_BARS, HISTORICAL_IMPULSE_BAR_COUNTS,
@@ -26,7 +26,7 @@ from services.historical_replay_policy import (
     HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT, HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE,
     HISTORICAL_SPREAD_SCORE_BASE,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
-    STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD, STRATEGY_EMA_PERIOD,
+    STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD,
     TIME_OF_DAY_RVOL_SESSIONS,
     RELATIVE_STRENGTH_LONG_LOOKBACK, RELATIVE_STRENGTH_SHORT_LOOKBACK,
     HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE,
@@ -140,40 +140,6 @@ def _independent_time_of_day_rvol(candles, current_timestamp, expected_sessions,
         raise ValueError("INDEPENDENT_TOD_RVOL_REFERENCE_AVERAGE_INVALID")
     return current / average
 
-
-def _independent_15m_directional_indicators(candles, period):
-    """Independently reconstruct final Wilder +DI/-DI from raw completed 15m candles."""
-    if period < 1 or len(candles or []) < period + 1:
-        raise ValueError("INDEPENDENT_15M_DIRECTIONAL_INPUT_UNAVAILABLE")
-    directional = []
-    for index in range(1, len(candles)):
-        current, previous = candles[index], candles[index - 1]
-        high = _number(current["high"], "15M_HIGH")
-        low = _number(current["low"], "15M_LOW")
-        previous_high = _number(previous["high"], "15M_PREVIOUS_HIGH")
-        previous_low = _number(previous["low"], "15M_PREVIOUS_LOW")
-        previous_close = _number(previous["close"], "15M_PREVIOUS_CLOSE")
-        upward = high - previous_high
-        downward = previous_low - low
-        plus_dm = upward if upward > downward and upward > 0 else D(0)
-        minus_dm = downward if downward > upward and downward > 0 else D(0)
-        true_range = max(high - low, abs(high - previous_close), abs(low - previous_close))
-        directional.append((plus_dm, minus_dm, true_range))
-    smoothed_plus = sum((row[0] for row in directional[:period]), D(0))
-    smoothed_minus = sum((row[1] for row in directional[:period]), D(0))
-    smoothed_tr = sum((row[2] for row in directional[:period]), D(0))
-    for plus_dm, minus_dm, true_range in directional[period:]:
-        smoothed_plus = smoothed_plus - smoothed_plus / D(period) + plus_dm
-        smoothed_minus = smoothed_minus - smoothed_minus / D(period) + minus_dm
-        smoothed_tr = smoothed_tr - smoothed_tr / D(period) + true_range
-    if smoothed_tr <= 0:
-        raise ValueError("INDEPENDENT_15M_DIRECTIONAL_TRUE_RANGE_INVALID")
-    return (
-        smoothed_plus / smoothed_tr * D(100),
-        smoothed_minus / smoothed_tr * D(100),
-    )
-
-
 def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None,
                             reference_indicators=None, relative_strength=None,
                             time_of_day_rvol=None, spread_pct=None, stock_daily=None, index_daily=None, rvol_candles=None, expected_rvol_sessions=None, holidays=None, special_sessions=None):
@@ -198,27 +164,6 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         if side != regime_aligned_side:
             raise ValueError("SIGNAL_DIRECTION_NOT_ALIGNED_WITH_MARKET_REGIME")
         checks["directional_regime_alignment"] = "PASS"
-        if candles_15m is None or len(candles_15m) < MINIMUM_15M_CONTEXT_BARS:
-            raise ValueError("INDEPENDENT_15M_DIRECTIONAL_INPUT_UNAVAILABLE")
-        plus_di, minus_di = _independent_15m_directional_indicators(
-            candles_15m, STRATEGY_ADX_PERIOD
-        )
-        ema20_15m = _reference_ema(candles_15m, STRATEGY_EMA_PERIOD)
-        ema20_15m_previous = _reference_ema(candles_15m[:-1], STRATEGY_EMA_PERIOD)
-        if ema20_15m is None or ema20_15m_previous is None:
-            raise ValueError("INDEPENDENT_15M_EMA20_SLOPE_INPUT_UNAVAILABLE")
-        if side == "LONG":
-            if plus_di <= minus_di:
-                raise ValueError("INDEPENDENT_15M_PLUS_DI_NOT_GREATER_THAN_MINUS_DI")
-            if ema20_15m <= ema20_15m_previous:
-                raise ValueError("INDEPENDENT_15M_EMA20_NOT_RISING")
-        else:
-            if minus_di <= plus_di:
-                raise ValueError("INDEPENDENT_15M_MINUS_DI_NOT_GREATER_THAN_PLUS_DI")
-            if ema20_15m >= ema20_15m_previous:
-                raise ValueError("INDEPENDENT_15M_EMA20_NOT_FALLING")
-        checks["independent_15m_directional_movement"] = "PASS"
-        checks["independent_15m_ema20_slope"] = "PASS"
         if len(candles_5m) < 2:
             raise ValueError("INSUFFICIENT_TRIGGER_CANDLES")
         current, previous = candles_5m[-1], candles_5m[-2]
