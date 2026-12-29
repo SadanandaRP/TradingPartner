@@ -33,6 +33,7 @@ from services.historical_replay_policy import (
     MINIMUM_SENSITIVITY_COMPARISON_TRADES,
     historical_simulation_kwargs, historical_policy_snapshot,
 )
+from services.historical_mis_multipliers import load_historical_mis_snapshot
 from services.strategy_diagnostics import run_strategy_diagnostics
 from services.paper_broker import positions
 from core.time_utils import candle_is_complete, epoch_ist_date, normalize_epoch_seconds
@@ -770,6 +771,21 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
     try:
         now = datetime.now(timezone.utc)
         local_date = now.astimezone(IST).date()
+        try:
+            mis_snapshot = load_historical_mis_snapshot()
+            mis_snapshot_error = None
+        except Exception as exc:
+            # A missing current broker snapshot must not fabricate historical
+            # leverage. Continue the replay with all MIS entries fail-closed.
+            mis_snapshot = {
+                "date": None, "exchange": "NSE",
+                "source": "FYERS_PUBLIC_EQUITY_MARGIN_FEED",
+                "mapped_symbols": 0, "multipliers_by_session": {},
+                "historical_backdating": False,
+                "missing_snapshot_behavior": "REJECT_ENTRY",
+                "status": "UNAVAILABLE",
+            }
+            mis_snapshot_error = f"{type(exc).__name__}: {str(exc)[:240]}"
         run_started_at = snapshot().get("started_at") or datetime.now(timezone.utc).isoformat()
         code_provenance = _running_code_provenance()
         # The selected calendar window is anchored to the last completed
@@ -1382,7 +1398,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         _check_research_window()
         _update(stage="TRADE_SIMULATION", progress=86,
                 detail="Simulating next-bar entries, costs, structural/trailing-stop and EOD exits")
-        simulation_kwargs = historical_simulation_kwargs()
+        simulation_kwargs = historical_simulation_kwargs(mis_snapshot)
         # Let simulate_trades apply its own imported paper-policy slot and
         # daily-loss defaults. Passing a second snapshot of those same limits
         # can become stale across a module/config reload and fail the policy
@@ -1524,7 +1540,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             )
             strategy_discovery = discover_strategies(
                 candles_by_symbol, master["tick_sizes"],
-                simulation_kwargs=historical_simulation_kwargs(),
+                simulation_kwargs=historical_simulation_kwargs(mis_snapshot),
                 progress_callback=discovery_progress,
                 evaluation_session_dates=evaluation_session_dates,
                 coverage_context={
@@ -1989,8 +2005,14 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             },
             "point_in_time_replay": replay,
             "backtest": backtest,
-            "risk_configuration": historical_simulation_kwargs(),
-            "historical_policy": historical_policy_snapshot(),
+            "risk_configuration": historical_simulation_kwargs(mis_snapshot),
+            "historical_policy": {
+                **historical_policy_snapshot(mis_snapshot),
+                "mis_margin_policy": {
+                    **historical_policy_snapshot(mis_snapshot)["mis_margin_policy"],
+                    "snapshot_fetch_error": mis_snapshot_error,
+                },
+            },
             "parity_assessment": {
                 "strategy_decisions": "RECONSTRUCTED_WITH_HISTORICAL_CANDLE_INPUTS_AND_INDEPENDENT_SETUP_VALIDATION",
                 "market_regime": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_5M_VIX_AND_OHLC_BREADTH_PROXY",
