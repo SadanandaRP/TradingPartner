@@ -192,6 +192,7 @@ def test_breadth_excludes_invalid_duplicate_and_stale_daily_rows(monkeypatch):
 def test_incremental_indicators_and_regime_match_batch():
     from services.historical_indicator_state import HistoricalIndicatorState
     from services.strategy_engine import ema, atr, vwap, relative_volume, adx, aggregate_15m
+    from services.historical_indicator_parity import _reference_directional_indicators
     from services.market_context import market_regime
     state5, state15 = HistoricalIndicatorState(), HistoricalIndicatorState()
     rows5, rows15 = [], []
@@ -218,12 +219,56 @@ def test_incremental_indicators_and_regime_match_batch():
             assert snap["vwap"] == vwap(rows5)[-1]
             assert snap["relative_volume20"] == relative_volume(rows5, 20)[-1]
             assert state15.adx.value == (adx(rows15, 14)[-1] if rows15 else None)
+            ema15_values = ema([Decimal(row["close"]) for row in rows15], 20)
+            assert state15.ema20_15m == (ema15_values[-1] if ema15_values else None)
+            assert state15.previous_ema20_15m == (
+                ema15_values[-2] if len(ema15_values) >= 2 else None
+            )
+            expected_plus_di, expected_minus_di = _reference_directional_indicators(
+                rows15, 14
+            )
+            assert state15.adx.plus_di == expected_plus_di
+            assert state15.adx.minus_di == expected_minus_di
             batch = market_regime(rows5, rows15, "15", 12, 8, 20)
             incremental = market_regime(
                 rows5[-100:], rows15[-55:], "15", 12, 8, 20,
                 historical_indicator_evidence=state5.market_evidence(state15),
             )
             assert incremental == batch
+
+
+def test_historical_15m_directional_alignment_requires_both_strict_checks():
+    from services.historical_strategy_engine import _historical_15m_directional_alignment
+
+    long_pass = _historical_15m_directional_alignment(
+        "LONG", Decimal("28"), Decimal("19"), Decimal("101"), Decimal("102")
+    )
+    assert long_pass["passed"] is True
+
+    long_di_fail = _historical_15m_directional_alignment(
+        "LONG", Decimal("18"), Decimal("22"), Decimal("101"), Decimal("102")
+    )
+    assert long_di_fail["passed"] is False
+    assert "directional_movement" in long_di_fail["failed_checks"]
+
+    long_slope_fail = _historical_15m_directional_alignment(
+        "LONG", Decimal("28"), Decimal("19"), Decimal("102"), Decimal("101")
+    )
+    assert long_slope_fail["passed"] is False
+    assert "ema20_slope" in long_slope_fail["failed_checks"]
+
+    short_pass = _historical_15m_directional_alignment(
+        "SHORT", Decimal("17"), Decimal("26"), Decimal("102"), Decimal("101")
+    )
+    assert short_pass["passed"] is True
+
+    equal_values_fail = _historical_15m_directional_alignment(
+        "LONG", Decimal("20"), Decimal("20"), Decimal("101"), Decimal("101")
+    )
+    assert equal_values_fail["passed"] is False
+    assert set(equal_values_fail["failed_checks"]) == {
+        "directional_movement", "ema20_slope"
+    }
 
 
 def test_holdout_embargo_keeps_timestamp_groups_intact(monkeypatch):

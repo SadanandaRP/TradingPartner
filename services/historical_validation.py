@@ -275,6 +275,10 @@ def _failed_symbol_replay_result(symbol, exc):
         "setup_stage_totals": {},
         "directional_setup_funnel": _empty_directional_setup_funnel(),
         "adx_gate_counts": {"passes": 0, "failures": 0},
+        "directional_indicator_gate_counts": {
+            "evaluations": 0, "passes": 0, "directional_movement_failures": 0,
+            "ema20_slope_failures": 0, "unavailable": 0,
+        },
         "signals": 0,
         "symbols_skipped": {symbol: "UNEXPECTED_SYMBOL_REPLAY_ERROR"},
         "symbol_errors": {symbol: error},
@@ -485,6 +489,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "historical_continuity_resets": 0,
                    "symbol_errors": {},
                    "adx_gate_counts": {"passes": 0, "failures": 0},
+                   "directional_indicator_gate_counts": {
+                       "evaluations": 0, "passes": 0, "directional_movement_failures": 0,
+                       "ema20_slope_failures": 0, "unavailable": 0,
+                   },
                    "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "HISTORICAL_INTRADAY_MARKET_REGIME",
                    "regime_proxy_method": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_OHLC_BREADTH_AND_TWO_BAR_CONFIRMATION",
@@ -635,6 +643,11 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["adx_gate_counts"][gate] = (
                     diagnostics["adx_gate_counts"].get(gate, 0) + int(count or 0)
                 )
+            for gate, count in (diag.get("directional_indicator_gate_counts") or {}).items():
+                diagnostics["directional_indicator_gate_counts"][gate] = (
+                    diagnostics["directional_indicator_gate_counts"].get(gate, 0)
+                    + int(count or 0)
+                )
             remaining_samples = max(
                 0, 10 - len(diagnostics["independent_validation_failure_samples"])
             )
@@ -719,6 +732,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
             "directional_setup_funnel": diagnostics["directional_setup_funnel"],
             "adx_gate_counts": diagnostics["adx_gate_counts"],
+            "directional_indicator_gate_counts": diagnostics["directional_indicator_gate_counts"],
         }
         if progress_callback:
             progress_callback({
@@ -1002,6 +1016,24 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     diagnostics["directional_setup_funnel"], stage_diagnostics,
                     minimum_score_required,
                 )
+                alignment = stage_diagnostics.get("directional_indicator_alignment")
+                if not isinstance(alignment, dict):
+                    alignment = (stage_diagnostics.get("indicator_values") or {}).get(
+                        "directional_indicator_alignment"
+                    )
+                if isinstance(alignment, dict):
+                    gate_counts = diagnostics["directional_indicator_gate_counts"]
+                    gate_counts["evaluations"] += 1
+                    alignment_checks = alignment.get("checks") or {}
+                    if alignment_checks.get("indicators_available") is False:
+                        gate_counts["unavailable"] += 1
+                    elif alignment.get("passed") is True:
+                        gate_counts["passes"] += 1
+                    else:
+                        if alignment_checks.get("directional_movement") is False:
+                            gate_counts["directional_movement_failures"] += 1
+                        if alignment_checks.get("ema20_slope") is False:
+                            gate_counts["ema20_slope_failures"] += 1
                 adx_value = (stage_diagnostics.get("indicator_values") or {}).get("adx14_15m")
                 if adx_value is not None:
                     if dec(adx_value) >= HISTORICAL_MINIMUM_ADX_15M:
@@ -1197,6 +1229,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
             "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "15m_directional_movement_alignment_required": True,
+            "15m_ema20_slope_alignment_required": True,
             "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
             "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
         },

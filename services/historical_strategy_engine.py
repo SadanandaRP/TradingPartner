@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING, InvalidOperation
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 from services.strategy_engine import (
-    dec, ema, atr, vwap, relative_volume, adx, setup_no_signal_reason,
+    dec, ema, atr, vwap, relative_volume, adx_wilder_state, setup_no_signal_reason,
     _setup_input_diagnostics as _shared_setup_input_diagnostics,
 )
 from services.historical_replay_policy import (
@@ -65,6 +65,52 @@ def historical_relative_strength_score(stock_daily, index_daily, lookback):
 def _historical_policy_reason_token(value, *, percentage=False):
     scaled = dec(value) * (D(100) if percentage else D(1))
     return format(scaled.normalize(), "f").replace(".", "_")
+
+
+def _historical_15m_directional_alignment(side, plus_di, minus_di, ema_previous, ema_current):
+    """Require both completed-15m directional movement and EMA20 slope to align."""
+    normalized_side = str(side).upper()
+    if normalized_side not in {"LONG", "SHORT"}:
+        raise ValueError("side must be LONG or SHORT")
+    values = (plus_di, minus_di, ema_previous, ema_current)
+    if any(value is None for value in values):
+        checks = {
+            "indicators_available": False,
+            "directional_movement": False,
+            "ema20_slope": False,
+        }
+        return {
+            "required_side": normalized_side,
+            "plus_di14_15m": str(plus_di) if plus_di is not None else None,
+            "minus_di14_15m": str(minus_di) if minus_di is not None else None,
+            "ema20_15m_previous": str(ema_previous) if ema_previous is not None else None,
+            "ema20_15m": str(ema_current) if ema_current is not None else None,
+            "checks": checks,
+            "passed": False,
+            "failed_checks": [key for key, value in checks.items() if not value],
+        }
+    plus_value, minus_value, previous_ema, current_ema = (dec(value) for value in values)
+    checks = {
+        "indicators_available": True,
+        "directional_movement": (
+            plus_value > minus_value if normalized_side == "LONG"
+            else minus_value > plus_value
+        ),
+        "ema20_slope": (
+            current_ema > previous_ema if normalized_side == "LONG"
+            else current_ema < previous_ema
+        ),
+    }
+    return {
+        "required_side": normalized_side,
+        "plus_di14_15m": str(plus_value),
+        "minus_di14_15m": str(minus_value),
+        "ema20_15m_previous": str(previous_ema),
+        "ema20_15m": str(current_ema),
+        "checks": checks,
+        "passed": all(checks.values()),
+        "failed_checks": [key for key, value in checks.items() if not value],
+    }
 
 
 def score_signal(parts):
@@ -224,6 +270,8 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
     if isinstance(thresholds, dict):
         thresholds.update({
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
+            "15m_directional_movement_alignment_required": True,
+            "15m_ema20_slope_alignment_required": True,
             "minimum_setup_score": str(kwargs.get("minimum_score")) if kwargs.get("minimum_score") is not None else None,
             "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
@@ -319,24 +367,50 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         vw_value = historical_indicators.get("vwap")
         rv_value = historical_indicators.get("relative_volume20")
         adx_value = historical_indicators.get("adx14")
+        ema20_15m_previous_value = historical_indicators.get("ema20_15m_previous")
+        ema20_15m_value = historical_indicators.get("ema20_15m")
+        plus_di14_value = historical_indicators.get("plus_di14_15m")
+        minus_di14_value = historical_indicators.get("minus_di14_15m")
     elif snapshot_matches:
         e20_value=dec(indicator_snapshot["ema20"]) if indicator_snapshot.get("ema20") is not None else None
         a14_value=dec(indicator_snapshot["atr14"]) if indicator_snapshot.get("atr14") is not None else None
         vw_value=dec(indicator_snapshot["vwap"]) if indicator_snapshot.get("vwap") is not None else None
         rv_value=dec(indicator_snapshot["relative_volume20"]) if indicator_snapshot.get("relative_volume20") is not None else None
         adx_value=dec(indicator_snapshot["adx14"]) if indicator_snapshot.get("adx14") is not None else None
+        ema20_15m_previous_value=dec(indicator_snapshot["ema20_15m_previous"]) if indicator_snapshot.get("ema20_15m_previous") is not None else None
+        ema20_15m_value=dec(indicator_snapshot["ema20_15m"]) if indicator_snapshot.get("ema20_15m") is not None else None
+        plus_di14_value=dec(indicator_snapshot["plus_di14_15m"]) if indicator_snapshot.get("plus_di14_15m") is not None else None
+        minus_di14_value=dec(indicator_snapshot["minus_di14_15m"]) if indicator_snapshot.get("minus_di14_15m") is not None else None
     else:
         closes=[dec(c["close"]) for c in candles_5m]
         e20=ema(closes,STRATEGY_EMA_PERIOD);a14=atr(candles_5m,STRATEGY_ATR_PERIOD);vw=vwap(candles_5m);rv=relative_volume(candles_5m,STRATEGY_RVOL_PERIOD)
-        adx15=adx(candles_15m,STRATEGY_ADX_PERIOD)
+        adx15, directional_state=adx_wilder_state(candles_15m,STRATEGY_ADX_PERIOD)
         e20_value=e20[i];a14_value=a14[i];vw_value=vw[i];rv_value=rv[i]
         adx_value=adx15[-1] if adx15 else None
+        ema15_values=ema([dec(c["close"]) for c in candles_15m],STRATEGY_EMA_PERIOD)
+        ema20_15m_value=ema15_values[-1] if ema15_values else None
+        ema20_15m_previous_value=ema15_values[-2] if len(ema15_values) >= 2 else None
+        smoothed_tr=directional_state.get("smoothed_true_range")
+        plus_di14_value=(
+            directional_state["smoothed_plus_dm"] / smoothed_tr * D(100)
+            if smoothed_tr is not None and smoothed_tr > 0
+            and directional_state.get("smoothed_plus_dm") is not None else None
+        )
+        minus_di14_value=(
+            directional_state["smoothed_minus_dm"] / smoothed_tr * D(100)
+            if smoothed_tr is not None and smoothed_tr > 0
+            and directional_state.get("smoothed_minus_dm") is not None else None
+        )
     indicator_values = {
         "ema20_5m": str(e20_value) if e20_value is not None else None,
         "atr14_5m": str(a14_value) if a14_value is not None else None,
         "vwap_5m": str(vw_value) if vw_value is not None else None,
         "relative_volume20_5m": str(rv_value) if rv_value is not None else None,
         "adx14_15m": str(adx_value) if adx_value is not None else None,
+        "ema20_15m_previous": str(ema20_15m_previous_value) if ema20_15m_previous_value is not None else None,
+        "ema20_15m": str(ema20_15m_value) if ema20_15m_value is not None else None,
+        "plus_di14_15m": str(plus_di14_value) if plus_di14_value is not None else None,
+        "minus_di14_15m": str(minus_di14_value) if minus_di14_value is not None else None,
         "time_of_day_rvol": str(time_of_day_rvol) if time_of_day_rvol is not None else None,
     }
     session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
@@ -358,6 +432,33 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         )
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":f"ADX_BELOW_{_historical_policy_reason_token(HISTORICAL_MINIMUM_ADX_15M)}",
                 "setup_diagnostics":diagnostic}
+    regime_direction = {
+        "STRONG_BULLISH": "LONG", "WEAK_BULLISH": "LONG",
+        "STRONG_BEARISH": "SHORT", "WEAK_BEARISH": "SHORT",
+    }.get(str(market_regime or "").upper())
+    directional_alignment = None
+    if regime_direction is not None:
+        directional_alignment = _historical_15m_directional_alignment(
+            regime_direction, plus_di14_value, minus_di14_value,
+            ema20_15m_previous_value, ema20_15m_value,
+        )
+        if not directional_alignment["passed"]:
+            failure_reason = (
+                "15M_DIRECTIONAL_INDICATORS_UNAVAILABLE"
+                if directional_alignment["checks"].get("indicators_available") is False
+                else "15M_DIRECTIONAL_ALIGNMENT_FAILED:"
+                     + ",".join(name.upper() for name in directional_alignment["failed_checks"])
+            )
+            diagnostic = _historical_setup_input_diagnostics(
+                candles_5m, candles_15m, session_rows, indicators=indicator_values,
+                failed_stage="STOCK_LEVEL_DIRECTIONAL_FILTERS", reason=failure_reason,
+                minimum_score=minimum_score,
+            )
+            diagnostic["directional_indicator_alignment"] = directional_alignment
+            return {"symbol": symbol, "status": "NO_SIGNAL", "reason": failure_reason,
+                    "setup_diagnostics": diagnostic}
+    if directional_alignment is not None:
+        indicator_values["directional_indicator_alignment"] = directional_alignment
     tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv_value
     indicator_values["time_of_day_rvol"] = str(tod_rvol) if tod_rvol is not None else None
     if tod_rvol is None or tod_rvol<=0:
@@ -420,6 +521,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "failed_stage": None,
         "failure_reason": None,
         "market_regime": str(market_regime or "").upper(),
+        "directional_indicator_alignment": directional_alignment,
         "regime_alignment_rejections": 0,
         "windows_tested": 0, "directional_impulses": 0,
         "pullbacks_in_range": 0, "directional_trigger_bars": 0,
@@ -599,7 +701,11 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 "one_r":str(levels["one_r"]),
                 "indicators":{"ema20":str(e20_value),"atr14":str(a14_value),"vwap":str(vw_value),
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
-                    "adx15":str(adx_value)},
+                    "adx15":str(adx_value),
+                    "ema20_15m_previous":str(ema20_15m_previous_value),
+                    "ema20_15m":str(ema20_15m_value),
+                    "plus_di14_15m":str(plus_di14_value),
+                    "minus_di14_15m":str(minus_di14_value)},
                 "risk_checks":{"minimum_score":str(dec(minimum_score)),"trigger_valid":True}})
         diagnostics["window_records"].append(window_record)
     results.sort(key=lambda x:(-D(x["score"]), x["setup_window"]["pullback_bars"],x["setup_window"]["impulse_bars"]))

@@ -7,6 +7,7 @@ read or modified.
 from decimal import Decimal
 
 from services.scan_validation import (
+    _number,
     _reference_ema,
     _reference_relative_volume,
     _reference_atr,
@@ -20,12 +21,54 @@ from services.historical_replay_policy import (
 )
 
 
+def _reference_directional_indicators(candles, period=14):
+    """Return final Wilder +DI/-DI from completed candles using independent batch math."""
+    if period < 1 or len(candles) < period + 1:
+        return None, None
+    directional = []
+    for index in range(1, len(candles)):
+        current, previous = candles[index], candles[index - 1]
+        high = _number(current["high"], "HIGH")
+        low = _number(current["low"], "LOW")
+        previous_high = _number(previous["high"], "PREVIOUS_HIGH")
+        previous_low = _number(previous["low"], "PREVIOUS_LOW")
+        previous_close = _number(previous["close"], "PREVIOUS_CLOSE")
+        upward = high - previous_high
+        downward = previous_low - low
+        plus_dm = upward if upward > downward and upward > 0 else Decimal(0)
+        minus_dm = downward if downward > upward and downward > 0 else Decimal(0)
+        true_range = max(high - low, abs(high - previous_close), abs(low - previous_close))
+        directional.append((plus_dm, minus_dm, true_range))
+    smoothed_plus = sum((row[0] for row in directional[:period]), Decimal(0))
+    smoothed_minus = sum((row[1] for row in directional[:period]), Decimal(0))
+    smoothed_tr = sum((row[2] for row in directional[:period]), Decimal(0))
+    for plus_dm, minus_dm, true_range in directional[period:]:
+        smoothed_plus = smoothed_plus - smoothed_plus / Decimal(period) + plus_dm
+        smoothed_minus = smoothed_minus - smoothed_minus / Decimal(period) + minus_dm
+        smoothed_tr = smoothed_tr - smoothed_tr / Decimal(period) + true_range
+    if smoothed_tr <= 0:
+        return None, None
+    return (
+        smoothed_plus / smoothed_tr * Decimal(100),
+        smoothed_minus / smoothed_tr * Decimal(100),
+    )
+
+
 def verify_historical_indicators(candles_5m, candles_15m, strategy_indicators):
     """Compare strategy-engine outputs with independent reference calculations."""
     snapshot = strategy_indicators if isinstance(strategy_indicators, dict) else {}
     try:
+        plus_di, minus_di = _reference_directional_indicators(
+            candles_15m, STRATEGY_ADX_PERIOD
+        )
         reference = {
             "ema20": _reference_ema(candles_5m, STRATEGY_EMA_PERIOD),
+            "ema20_15m_previous": _reference_ema(
+                candles_15m[:-1], STRATEGY_EMA_PERIOD
+            ) if len(candles_15m) > 1 else None,
+            "ema20_15m": _reference_ema(candles_15m, STRATEGY_EMA_PERIOD),
+            "plus_di14_15m": plus_di,
+            "minus_di14_15m": minus_di,
             "atr14": _reference_atr(candles_5m, STRATEGY_ATR_PERIOD),
             "vwap": _reference_vwap(candles_5m),
             "relative_volume20": _reference_relative_volume(candles_5m, STRATEGY_RVOL_PERIOD),
@@ -37,6 +80,10 @@ def verify_historical_indicators(candles_5m, candles_15m, strategy_indicators):
             "vwap": "vwap",
             "relative_volume20": "rvol_per_bar",
             "adx14_15m": "adx15",
+            "ema20_15m_previous": "ema20_15m_previous",
+            "ema20_15m": "ema20_15m",
+            "plus_di14_15m": "plus_di14_15m",
+            "minus_di14_15m": "minus_di14_15m",
         }
         checks = {}
         for key, expected in reference.items():

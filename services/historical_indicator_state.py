@@ -17,6 +17,7 @@ class _WilderADX:
         self.previous = None
         self.plus_seed, self.minus_seed, self.tr_seed, self.dx_seed = [], [], [], []
         self.plus = self.minus = self.tr = self.value = None
+        self.plus_di = self.minus_di = None
 
     def push(self, candle):
         high, low, close = (dec(candle[key]) for key in ("high", "low", "close"))
@@ -42,6 +43,8 @@ class _WilderADX:
             self.plus = self.plus-self.plus/self.period+plus
             self.minus = self.minus-self.minus/self.period+minus
             self.tr = self.tr-self.tr/self.period+tr
+        self.plus_di = self.plus / self.tr * D(100) if self.tr > 0 else None
+        self.minus_di = self.minus / self.tr * D(100) if self.tr > 0 else None
         denominator = self.plus+self.minus
         dx = D(0) if self.tr == 0 or denominator == 0 else (
             abs(self.plus-self.minus)/denominator*D(100)
@@ -55,7 +58,7 @@ class _WilderADX:
 
 
 class HistoricalIndicatorState:
-    """Match the batch EMA, ATR, session VWAP, RVOL and 15m ADX seeds."""
+    """Match batch indicators and track completed-15m EMA20 slope and Wilder DI."""
     def __init__(self, *, ema_period=STRATEGY_EMA_PERIOD, atr_period=STRATEGY_ATR_PERIOD,
                  adx_period=STRATEGY_ADX_PERIOD):
         self.ema_period, self.atr_period = ema_period, atr_period
@@ -68,6 +71,8 @@ class HistoricalIndicatorState:
         self.previous_close = self.session = None
         self.pv = self.volume = D(0)
         self.adx = _WilderADX(adx_period)
+        self.ema20_15m_seed = []
+        self.ema20_15m = self.previous_ema20_15m = None
         self.last_5m = self.last_15m = None
 
     def push_5m(self, candle):
@@ -113,6 +118,15 @@ class HistoricalIndicatorState:
         if self.last_15m is not None and stamp <= self.last_15m:
             raise ValueError("Historical 15m indicator candles must be strictly ordered")
         self.last_15m = stamp
+        self.previous_ema20_15m = self.ema20_15m
+        close = dec(candle["close"])
+        if self.ema20_15m is None:
+            self.ema20_15m_seed.append(close)
+            if len(self.ema20_15m_seed) == self.ema_period:
+                self.ema20_15m = sum(self.ema20_15m_seed, D(0)) / self.ema_period
+        else:
+            alpha = D(2) / (self.ema_period + 1)
+            self.ema20_15m = close * alpha + self.ema20_15m * (D(1) - alpha)
         self.adx.push(candle)
 
     def market_evidence(self, index_15m_state):
@@ -124,4 +138,8 @@ class HistoricalIndicatorState:
     def snapshot(self):
         return {"timestamp_5m": self.last_5m, "timestamp_15m": self.last_15m,
                 "ema20": self.ema, "atr14": self.atr, "vwap": self.vwap,
-                "relative_volume20": self.rvol, "adx14": self.adx.value}
+                "relative_volume20": self.rvol, "adx14": self.adx.value,
+                "ema20_15m_previous": self.previous_ema20_15m,
+                "ema20_15m": self.ema20_15m,
+                "plus_di14_15m": self.adx.plus_di,
+                "minus_di14_15m": self.adx.minus_di}
