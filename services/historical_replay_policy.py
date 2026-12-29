@@ -67,7 +67,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v32"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v33"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
