@@ -634,7 +634,11 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             fetched = fetch_history(
                 symbol, resolution, request_days, end_date=cursor_end,
                 use_cache=True, single_flight=True, cache_result=True,
-                return_incomplete_for_replay=False,
+                # A conflicting 5-minute timestamp is ambiguous, but it must not
+                # discard every other valid candle in this independent date chunk.
+                # The adapter quarantines only that timestamp and returns the
+                # remaining observed bars; final range coverage still rejects gaps.
+                return_incomplete_for_replay=(resolution == "5"),
                 budget_wait_seconds=65, cache_validator=cache_validator,
                 cancel_check=_check_research_window,
             )
@@ -644,6 +648,11 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             diagnostic["start_date"] = chunk_start.isoformat()
             diagnostic["end_date"] = cursor_end.isoformat()
             diagnostic["request_days_argument"] = request_days
+            if resolution == "5":
+                diagnostic["coverage_validation"] = (
+                    {"status": "REJECTED", **dict(coverage_rejection)}
+                    if coverage_rejection else {"status": "PASSED"}
+                )
             chunk_diagnostics.append(diagnostic)
             for item in fetched:
                 try:
@@ -662,6 +671,11 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 "start_date": chunk_start.isoformat(),
                 "end_date": cursor_end.isoformat(),
                 "error": str(exc)[:240],
+                "request_failed": not bool(coverage_rejection),
+                "failure_type": (
+                    "COVERAGE_VALIDATION_REJECTED" if coverage_rejection
+                    else "HISTORY_REQUEST_OR_DATA_FAILURE"
+                ),
                 **({"last_coverage_check": dict(coverage_rejection)} if coverage_rejection else {}),
             })
             # A failed chunk must not suppress older independent history.
@@ -695,10 +709,22 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         "source": "CHUNKED_HISTORY" if len(chunk_diagnostics) > 1 else (
             chunk_diagnostics[0].get("source", "UNKNOWN") if chunk_diagnostics else "NO_CHUNK_RETURNED"
         ),
-        "chunks_requested": len(chunk_diagnostics) + sum(
-            item.get("request_failed", True) for item in chunk_errors
-        ),
+        # Every loop iteration is one attempted chunk, whether the provider
+        # returned data, coverage rejected it, or the request failed.
+        "chunks_requested": len(chunk_diagnostics) + len(chunk_errors),
         "chunks_completed": len(chunk_diagnostics),
+        "chunks_returned": len(chunk_diagnostics),
+        "chunks_failed": sum(bool(item.get("request_failed", True)) for item in chunk_errors),
+        "chunks_coverage_rejected": (
+            sum(
+                item.get("coverage_validation", {}).get("status") == "REJECTED"
+                for item in chunk_diagnostics
+            )
+            + sum(
+                item.get("failure_type") == "COVERAGE_VALIDATION_REJECTED"
+                for item in chunk_errors
+            )
+        ),
         "chunk_details": chunk_diagnostics,
         "chunk_errors": chunk_errors,
         "duplicate_rows_collapsed": (
@@ -708,8 +734,9 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         "ambiguous_timestamps_excluded": sum(known_conflicts),
         "conflicting_duplicate_samples": conflict_samples,
         "conflict_policy": (
-            "CONFLICTING_PROVIDER_ROWS_REJECT_THE_AFFECTED_CHUNK; "
-            "NO_SYNTHETIC_CANDLES; FINAL_RANGE_COVERAGE_REVALIDATED"
+            "EXACT_DUPLICATES_COLLAPSED; AMBIGUOUS_TIMESTAMP_QUARANTINED; "
+            "OTHER_VALID_PROVIDER_CANDLES_PRESERVED; NO_SYNTHETIC_CANDLES; "
+            "FINAL_RANGE_COVERAGE_REVALIDATED"
         ),
     }
     return rows, diagnostics, chunk_errors
