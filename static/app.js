@@ -25,7 +25,7 @@ function safeRender(name,fn){try{fn();return true;}catch(error){console.error('D
 const num=v=>{if(v===null||v===undefined||v==='')return null;const n=Number(v);return Number.isFinite(n)?n:null};
 const money=v=>{const n=num(v);return n===null?'—':new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n)};
 const compact=v=>{const n=num(v);return n===null?'—':new Intl.NumberFormat('en-IN',{maximumFractionDigits:2}).format(n)};
-const formatR=v=>{const n=num(v);return n===null?'—':n.toFixed(4)+'R'};
+const formatR=v=>{const n=num(v);if(n===null)return '—';const fixed=n.toFixed(4);return (n!==0&&Number(fixed)===0?n.toExponential(3):fixed)+'R'};
 const formatProfitFactor=v=>{if(v===null||v===undefined||String(v).trim()==='')return '—';const s=String(v).trim();if(/^(?:inf(?:inity)?|∞)$/i.test(s))return '∞';const n=Number(s);return Number.isFinite(n)?n.toFixed(2):'—'};
 const pct=v=>{const n=num(v);return n===null?'—':n.toFixed(2)+'%'};
 const time=v=>{if(!v)return'—';const d=new Date(typeof v==='number'?v*1000:v);return Number.isNaN(d.getTime())?'—':d.toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});};
