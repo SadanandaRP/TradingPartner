@@ -1,0 +1,681 @@
+{
+  "decision_evidence": {
+    "score": "81.80391519827796446164602631",
+    "minimum_score_required": 75,
+    "atr14": "7.443151055263217227232870879",
+    "market_regime": "STRONG_BEARISH",
+    "daily_regime_proxy": "BEARISH_DAILY_PROXY",
+    "regime_confirmations": 2,
+    "breadth_pct": "4.081632653061224489795918367",
+    "india_vix": "13.97",
+    "tod_rvol": "0.9385145549673561187387040771",
+    "liquidity_score": "100",
+    "adr_score": "46.64471264451497062123447368",
+    "candidate_composite_score": "78.65788505780598824849378947",
+    "signal_reason": "POINT_IN_TIME_STRATEGY_ENGINE_REPLAY",
+    "indicator_validation": {
+      "status": "PASS",
+      "valid": true,
+      "checks": {
+        "ema20": {
+          "status": "PASS",
+          "strategy_value": "2639.380775038596874096444717",
+          "reference_value": "2639.380775038596874096444717",
+          "absolute_difference": "0E-24",
+          "tolerance": "2.639380775038596874096444717E-7"
+        },
+        "atr14": {
+          "status": "PASS",
+          "strategy_value": "7.443151055263217227232870879",
+          "reference_value": "7.443151055263217227232870879",
+          "absolute_difference": "0E-27",
+          "tolerance": "1E-8"
+        },
+        "vwap": {
+          "status": "PASS",
+          "strategy_value": "2633.428230044453441978557752",
+          "reference_value": "2633.428230044453441978557752",
+          "absolute_difference": "0E-24",
+          "tolerance": "2.633428230044453441978557752E-7"
+        },
+        "relative_volume20": {
+          "status": "PASS",
+          "strategy_value": "0.8022414368946450439752105986",
+          "reference_value": "0.8022414368946450439752105986",
+          "absolute_difference": "0E-28",
+          "tolerance": "1E-8"
+        },
+        "adx14_15m": {
+          "status": "PASS",
+          "strategy_value": "49.96177934916154562486560483",
+          "reference_value": "49.96177934916154562486560483",
+          "absolute_difference": "0E-26",
+          "tolerance": "1E-8"
+        }
+      },
+      "method": "STRATEGY_ENGINE_VS_INDEPENDENT_DECIMAL_REFERENCE"
+    },
+    "decision_validation": {
+      "status": "PASS",
+      "valid": true,
+      "checks": {
+        "directional_regime_alignment": "PASS",
+        "trigger_candle": "PASS",
+        "independent_raw_relative_strength": "PASS",
+        "independent_raw_time_of_day_rvol": "PASS",
+        "score_component_adx_momentum": "PASS",
+        "score_component_dual_relative_strength": "PASS",
+        "score_component_time_of_day_rvol": "PASS",
+        "score_component_golden_retracement": "PASS",
+        "score_component_candle_conviction_spread": "PASS",
+        "impulse_pullback_reconstruction": "PASS",
+        "independent_15m_adx": "PASS",
+        "independent_score_components": "PASS",
+        "structural_stop": "PASS"
+      },
+      "method": "INDEPENDENT_TRIGGER_SCORE_AND_RISK_ARITHMETIC",
+      "minimum_score_checked": 70
+    }
+  },
+  "all_entry_parameters": {
+    "signal": {
+      "timestamp": 1790571000,
+      "side": "SHORT",
+      "entry_reference": "2622.2",
+      "stop_loss": "2637.6",
+      "score": "81.80391519827796446164602631",
+      "one_r": "15.4",
+      "tick_size": "0.1",
+      "trigger_bar_volume": "10809"
+    },
+    "indicators": {
+      "ema20": "2639.380775038596874096444717",
+      "atr14": "7.443151055263217227232870879",
+      "vwap": "2633.428230044453441978557752",
+      "rvol": "0.9385145549673561187387040771",
+      "rvol_per_bar": "0.8022414368946450439752105986",
+      "adx15": "49.96177934916154562486560483"
+    },
+    "module_scores": {
+      "adx_momentum": "100",
+      "dual_relative_strength": "81.67570416375208070941710108",
+      "time_of_day_rvol": "72.19342730518123990297723670",
+      "golden_retracement": "75.59440559440559440559440560",
+      "candle_conviction_spread": "70.71428571428571428571428571"
+    },
+    "setup_window": {
+      "impulse_bars": 5,
+      "pullback_bars": 4
+    },
+    "context_scores": {
+      "liquidity": "100"
+    },
+    "risk_checks": {
+      "minimum_score": "70",
+      "trigger_valid": true
+    },
+    "setup_window_evidence": [
+      {
+        "impulse_bars": 3,
+        "pullback_bars": 1,
+        "impulse_direction": "LONG",
+        "impulse_open": "2628.3",
+        "impulse_close": "2629.9",
+        "impulse_high": "2633.8",
+        "impulse_low": "2624.7",
+        "trigger_candle_timestamp": 1790571000,
+        "trigger_candle": {
+          "timestamp": 1790571000,
+          "open": "2626.4",
+          "high": "2627.0",
+          "low": "2621.4",
+          "close": "2622.2",
+          "volume": "10809"
+        },
+        "attempts": [
+          {
+            "side": "LONG",
+            "retracement": "1.076923076923076923076923077",
+            "pullback_in_25_60_band": false,
+            "rejection_stage": "PULLBACK_RETRACEMENT",
+            "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+          }
+        ]
+      },
+      {
+        "impulse_bars": 3,
+        "pullback_bars": 2,
+        "impulse_direction": "LONG",
+        "impulse_open": "2627.3",
+        "impulse_close": "2630.5",
+        "impulse_high": "2635.8",
+        "impulse_low": "2624.0",
+        "trigger_candle_timestamp": 1790571000,
+        "trigger_candle": {
+          "timestamp": 1790571000,
+          "open": "2626.4",
+          "high": "2627.0",
+          "low": "2621.4",
+          "close": "2622.2",
+          "volume": "10809"
+        },
+        "attempts": [
+          {
+            "side": "LONG",
+            "retracement": "1",
+            "pullback_in_25_60_band": false,
+            "rejection_stage": "PULLBACK_RETRACEMENT",
+            "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+          }
+        ]
+      },
+      {
+        "impulse_bars": 3,
+        "pullback_bars": 3,
+        "impulse_direction": "LONG",
+        "impulse_open": "2625.4",
+        "impulse_close": "2629.6",
+        "impulse_high": "2635.8",
+        "impulse_low": "2624.0",
+        "trigger_candle_timestamp": 1790571000,
+        "trigger_candle": {
+          "timestamp": 1790571000,
+          "open": "2626.4",
+          "high": "2627.0",
+          "low": "2621.4",
+          "close": "2622.2",
+          "volume": "10809"
+        },
+        "attempts": [
+          {
+            "side": "LONG",
+            "retracement": "1",
+            "pullback_in_25_60_band": false,
+            "rejection_stage": "PULLBACK_RETRACEMENT",
+            "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+          }
+        ]
+      },
+      {
+        "impulse_bars": 3,
+        "pullback_bars": 4,
+        "impulse_direction": "LONG",
+        "impulse_open": "2628.0",
+        "impulse_close": "2628.5",
+        "impulse_high": "2635.8",
+        "impulse_low": "2623.3",
+        "trigger_candle_timestamp": 1790571000,
+        "trigger_candle": {
+          "timestamp": 1790571000,
+          "open": "2626.4",
+          "high": "2627.0",
+          "low": "2621.4",
+          "close": "2622.2",
+          "volume": "10809"
+        },
+        "attempts": [
+          {
+            "side": "LONG",
+            "retracement": "0.944",
+            "pullback_in_25_60_band": false,
+            "rejection_stage": "PULLBACK_RETRACEMENT",
+            "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+          }
+        ]
+      },
+      {
+        "impulse_bars": 4,
+        "pullback_bars": 1,
+        "impulse_direction": "LONG",
+        "impulse_open": "2627.3",
+        "impulse_close": "2629.9",
+        "impulse_high": "2635.8",
+        "impulse_low": "2624.0",
+        "trigger_candle_timestamp": 1790571000,
+        "trigger_candle": {
+          "timestamp": 1790571000,
+          "open": "2626.4",
+          "high": "2627.0",
+          "low": "2621.4",
+          "close": "2622.2",
+          "volume": "10809"
+        },
+        "attempts": [
+          {
+            "side": "LONG",
+            "retracement": "1",
+            "pullback_in_25_60_band": false,
+            "rejection_stage": "PULLBACK_RETRACEMENT",
+            "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+          }
+        ]
+      },
+      {
+        "impulse_bars": 4,
+        "pullback_bars": 2,
+        "impulse_direction": "LONG",
+        "impulse_open": "2625.4",
+        "impulse_close": "2630.5",
+        "impulse_high": "2635.8",
+        "impulse_low": "2624.0",
+        "trigger_candle_timestamp": 1790571000,
+        "trigger_candle": {
+          "timestamp": 1790571000,
+          "open": "2626.4",
+          "high": "2627.0",
+          "low": "2621.4",
+          "close": "2622.2",
+          "volume": "10809"
+        },
+        "attempts": [
+          {
+            "side": "LONG",
+            "retracement": "1",
+            "pullback_in_25_60_band": false,
+            "rejection_stage": "PULLBACK_RETRACEMENT",
+            "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+          }
+        ]
+      },
+      {
+        "impulse_bars": 4,
+        "pullback_bars": 3,
+        "impulse_direction": "LONG",
+        "impulse_open": "2628.0",
+        "impulse_close": "2629.6",
+        "impulse_high": "2635.8",
+        "impulse_low": "2623.3",
+        "trigger_candle_timestamp": 1790571000,
+        "trigger_candle": {
+          "timestamp": 1790571000,
+          "open": "2626.4",
+          "high": "2627.0",
+          "low": "2621.4",
+          "close": "2622.2",
+          "volume": "10809"
+        },
+        "attempts": [
+          {
+            "side": "LONG",
+            "retracement": "0.944",
+            "pullback_in_25_60_band": false,
+            "rejection_stage": "PULLBACK_RETRACEMENT",
+            "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+          }
+        ]
+      },
+      {
+        "impulse_bars": 4,
+        "pullback_bars": 4,
+        "impulse_direction": "SHORT",
+        "impulse_open": "2628.6",
+        "impulse_close": "2628.5",
+        "impulse_high": "2635.8",
+        "impulse_low": "2619.9",
+        "trigger_candle_timestamp": 1790571000,
+        "trigger_candle": {
+          "timestamp": 1790571000,
+          "open": "2626.4",
+          "high": "2627.0",
+          "low": "2621.4",
+          "close": "2622.2",
+          "volume": "10809"
+        },
+        "attempts": [
+          {
+            "side": "SHORT",
+            "retracement": "0.8742138364779874213836477987",
+            "pullback_in_25_60_band": false,
+            "rejection_stage": "PULLBACK_RETRACEMENT",
+            "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+          }
+        ]
+      },
+      {
+        "impulse_bars": 5,
+        "pullback_bars": 1,
+        "impulse_direction": "LONG",
+        "impulse_open": "2625.4",
+        "impulse_close": "2629.9",
+        "impulse_high": "2635.8",
+        "impulse_low": "2624.0",
+        "trigger_candle_timestamp": 1790571000,
+        "trigger_candle": {
+          "timestamp": 1790571000,
+          "open": "2626.4",
+          "high": "2627.0",
+          "low": "2621.4",
+          "close": "2622.2",
+          "volume": "10809"
+        },
+        "attempts": [
+          {
+            "side": "LONG",
+            "retracement": "1",
+            "pullback_in_25_60_band": false,
+            "rejection_stage": "PULLBACK_RETRACEMENT",
+            "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+          }
+        ]
+      },
+      {
+        "impulse_bars": 5,
+        "pullback_bars": 2,
+        "impulse_direction": "LONG",
+        "impulse_open": "2628.0",
+        "impulse_close": "2630.5",
+        "impulse_high": "2635.8",
+        "impulse_low": "2623.3",
+        "trigger_candle_timestamp": 1790571000,
+        "trigger_candle": {
+          "timestamp": 1790571000,
+          "open": "2626.4",
+          "high": "2627.0",
+          "low": "2621.4",
+          "close": "2622.2",
+          "volume": "10809"
+        },
+        "attempts": [
+          {
+            "side": "LONG",
+            "retracement": "0.944",
+            "pullback_in_25_60_band": false,
+            "rejection_stage": "PULLBACK_RETRACEMENT",
+            "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+          }
+        ]
+      },
+      {
+        "impulse_bars": 5,
+        "pullback_bars": 3,
+        "impulse_direction": "LONG",
+        "impulse_open": "2628.6",
+        "impulse_close": "2629.6",
+        "impulse_high": "2635.8",
+        "impulse_low": "2619.9",
+        "trigger_candle_timestamp": 1790571000,
+        "trigger_candle": {
+          "timestamp": 1790571000,
+          "open": "2626.4",
+          "high": "2627.0",
+          "low": "2621.4",
+          "close": "2622.2",
+          "volume": "10809"
+        },
+        "attempts": [
+          {
+            "side": "LONG",
+            "retracement": "0.7421383647798742138364779874",
+            "pullback_in_25_60_band": false,
+            "rejection_stage": "PULLBACK_RETRACEMENT",
+            "rejection_reason": "PULLBACK_RETRACEMENT_OUTSIDE_25_60_PERCENT"
+          }
+        ]
+      },
+      {
+        "impulse_bars": 5,
+        "pullback_bars": 4,
+        "impulse_direction": "SHORT",
+        "impulse_open": "2646.9",
+        "impulse_close": "2628.5",
+        "impulse_high": "2648.5",
+        "impulse_low": "2619.9",
+        "trigger_candle_timestamp": 1790571000,
+        "trigger_candle": {
+          "timestamp": 1790571000,
+          "open": "2626.4",
+          "high": "2627.0",
+          "low": "2621.4",
+          "close": "2622.2",
+          "volume": "10809"
+        },
+        "attempts": [
+          {
+            "side": "SHORT",
+            "retracement": "0.4860139860139860139860139860",
+            "pullback_in_25_60_band": true,
+            "trigger_candle_direction_match": true,
+            "trigger_evaluation": {
+              "side": "SHORT",
+              "latest_candle": {
+                "open": "2626.4",
+                "high": "2627.0",
+                "low": "2621.4",
+                "close": "2622.2"
+              },
+              "previous_candle": {
+                "open": "2629.9",
+                "high": "2629.9",
+                "low": "2624.0",
+                "close": "2626.2"
+              },
+              "latest_candle_direction": "BEARISH",
+              "body_fraction": "0.75",
+              "close_location_fraction": "0.1428571428571428571428571429",
+              "vwap": "2633.428230044453441978557752",
+              "atr14": "7.443151055263217227232870879",
+              "vwap_distance": "11.228230044453441978557752",
+              "vwap_distance_limit": "16.37493232157907789991231593",
+              "checks": {
+                "candle_range_valid": true,
+                "atr_available": true,
+                "vwap_available": true,
+                "previous_bar_break": true,
+                "body_at_least_50pct": true,
+                "close_location": true,
+                "vwap_distance_within_2_2_atr": true
+              },
+              "passed": true,
+              "failed_checks": []
+            },
+            "trigger_valid": true,
+            "score": "81.80391519827796446164602631",
+            "minimum_score": "70",
+            "module_scores": {
+              "adx_momentum": "100",
+              "dual_relative_strength": "81.67570416375208070941710108",
+              "time_of_day_rvol": "72.19342730518123990297723670",
+              "golden_retracement": "75.59440559440559440559440560",
+              "candle_conviction_spread": "70.71428571428571428571428571"
+            },
+            "risk_result": {
+              "stop": "2637.6",
+              "one_r": "15.4"
+            },
+            "decision": "SIGNAL"
+          }
+        ]
+      }
+    ],
+    "setup_diagnostics": {
+      "failed_stage": null,
+      "failure_reason": null,
+      "input_bars": {
+        "historical_5m_available": 3089,
+        "historical_5m_required": 40,
+        "historical_15m_available": 1029,
+        "historical_15m_required": 30,
+        "same_session_5m_available": 14,
+        "same_session_5m_required": 5,
+        "first_same_session_timestamp": 1790567100,
+        "latest_same_session_timestamp": 1790571000,
+        "same_session_timestamp_gaps": [],
+        "invalid_timestamp_count": 0,
+        "timestamps_in_order": true,
+        "timestamps_unique": true,
+        "single_exchange_session": true,
+        "five_minute_sequence_contiguous": true
+      },
+      "indicator_values": {
+        "ema20_5m": "2639.380775038596874096444717",
+        "atr14_5m": "7.443151055263217227232870879",
+        "vwap_5m": "2633.428230044453441978557752",
+        "relative_volume20_5m": "0.8022414368946450439752105986",
+        "adx14_15m": "49.96177934916154562486560483",
+        "time_of_day_rvol": "0.9385145549673561187387040771"
+      },
+      "thresholds": {
+        "minimum_adx_15m": "18",
+        "minimum_setup_score": "70",
+        "pullback_retracement_minimum": "0.25",
+        "pullback_retracement_maximum": "0.60",
+        "minimum_trigger_body_fraction": "0.50",
+        "long_trigger_close_location_minimum": "0.70",
+        "short_trigger_close_location_maximum": "0.30",
+        "trigger_maximum_vwap_distance_atr": "2.20",
+        "structural_stop_atr_buffer_multiple": "0.50",
+        "minimum_stop_distance_pct": "0.45",
+        "maximum_stop_distance_pct": "1.50",
+        "impulse_bar_counts": [
+          3,
+          4,
+          5
+        ],
+        "pullback_bar_counts": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "market_regime": "STRONG_BEARISH",
+      "regime_alignment_rejections": 0,
+      "windows_tested": 12,
+      "directional_impulses": 12,
+      "pullbacks_in_range": 1,
+      "directional_trigger_bars": 1,
+      "valid_triggers": 1,
+      "score_passes": 1,
+      "stop_distance_failures": 0,
+      "level_validation_failures": 0,
+      "latest_5m_timestamp": 1790571000,
+      "latest_5m_candle": {
+        "timestamp": 1790571000,
+        "open": "2626.4",
+        "high": "2627.0",
+        "low": "2621.4",
+        "close": "2622.2",
+        "volume": "10809"
+      },
+      "previous_5m_candle": {
+        "timestamp": 1790570700,
+        "open": "2629.9",
+        "high": "2629.9",
+        "low": "2624.0",
+        "close": "2626.2",
+        "volume": "5407"
+      },
+      "session_bars": 14
+    },
+    "point_in_time_context": {
+      "relative_strength": "18.32429583624791929058289892",
+      "average_turnover": "1929400926.115",
+      "adr_pct": "2.166117816112874265530861842",
+      "gap_pct": "0.3484059491252388266586745589",
+      "liquidity_score": "100",
+      "adr_score": "46.64471264451497062123447368",
+      "candidate_composite_score": "78.65788505780598824849378947",
+      "time_of_day_rvol": "0.9385145549673561187387040771",
+      "market_regime": "STRONG_BEARISH",
+      "raw_market_regime": "STRONG_BEARISH",
+      "regime_confirmations": 2,
+      "required_regime_confirmations": 2,
+      "breadth_pct": "4.081632653061224489795918367",
+      "india_vix": "13.97",
+      "minimum_score_required": 75,
+      "historical_spread_pct": "UNAVAILABLE_HISTORICAL_QUOTE_SPREAD",
+      "historical_bid_ask": "UNAVAILABLE",
+      "historical_market_depth": "UNAVAILABLE"
+    },
+    "indicator_validation": {
+      "status": "PASS",
+      "valid": true,
+      "checks": {
+        "ema20": {
+          "status": "PASS",
+          "strategy_value": "2639.380775038596874096444717",
+          "reference_value": "2639.380775038596874096444717",
+          "absolute_difference": "0E-24",
+          "tolerance": "2.639380775038596874096444717E-7"
+        },
+        "atr14": {
+          "status": "PASS",
+          "strategy_value": "7.443151055263217227232870879",
+          "reference_value": "7.443151055263217227232870879",
+          "absolute_difference": "0E-27",
+          "tolerance": "1E-8"
+        },
+        "vwap": {
+          "status": "PASS",
+          "strategy_value": "2633.428230044453441978557752",
+          "reference_value": "2633.428230044453441978557752",
+          "absolute_difference": "0E-24",
+          "tolerance": "2.633428230044453441978557752E-7"
+        },
+        "relative_volume20": {
+          "status": "PASS",
+          "strategy_value": "0.8022414368946450439752105986",
+          "reference_value": "0.8022414368946450439752105986",
+          "absolute_difference": "0E-28",
+          "tolerance": "1E-8"
+        },
+        "adx14_15m": {
+          "status": "PASS",
+          "strategy_value": "49.96177934916154562486560483",
+          "reference_value": "49.96177934916154562486560483",
+          "absolute_difference": "0E-26",
+          "tolerance": "1E-8"
+        }
+      },
+      "method": "STRATEGY_ENGINE_VS_INDEPENDENT_DECIMAL_REFERENCE"
+    },
+    "decision_validation": {
+      "status": "PASS",
+      "valid": true,
+      "checks": {
+        "directional_regime_alignment": "PASS",
+        "trigger_candle": "PASS",
+        "independent_raw_relative_strength": "PASS",
+        "independent_raw_time_of_day_rvol": "PASS",
+        "score_component_adx_momentum": "PASS",
+        "score_component_dual_relative_strength": "PASS",
+        "score_component_time_of_day_rvol": "PASS",
+        "score_component_golden_retracement": "PASS",
+        "score_component_candle_conviction_spread": "PASS",
+        "impulse_pullback_reconstruction": "PASS",
+        "independent_15m_adx": "PASS",
+        "independent_score_components": "PASS",
+        "structural_stop": "PASS"
+      },
+      "method": "INDEPENDENT_TRIGGER_SCORE_AND_RISK_ARITHMETIC",
+      "minimum_score_checked": 70
+    }
+  }
+}
+
+Final trade outcome
+Outcome
+LOSS
+Entry price
+₹2,622.10
+Exit price
+₹2,637.70
+Initial stop
+₹2,637.60
+Final stop
+₹2,637.60
+Quantity
+216
+Exit reason
+STOP
+Gross P&L
+-₹3,348.00
+Estimated costs
+₹271.33
+Net P&L
+-₹3,619.33
+Realised R
+-1.08R
+Exit time precision
+FIVE MINUTE BAR INTERVAL
+Historical replay trades
