@@ -34,6 +34,7 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
+    HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
     DAILY_REGIME_PROXY_CHANGE_PCT,
     REQUIRED_PRIOR_DAILY_SESSIONS,
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
@@ -204,6 +205,7 @@ def _empty_directional_setup_funnel():
         "attempts", "impulse_windows", "pullback_passes",
         "trigger_direction_passes", "previous_bar_break_passes",
         "body_passes", "close_location_passes", "vwap_distance_passes",
+        "short_trigger_range_passes", "short_trigger_range_rejections",
         "trigger_confirmation_passes", "score_passes",
         "stop_valid_passes",
         "indicator_validation_passes", "decision_validation_passes",
@@ -313,6 +315,11 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 counts["trigger_direction_passes"] += 1
             trigger = attempt.get("trigger_evaluation") or {}
             checks = trigger.get("checks") or {}
+            if side == "SHORT":
+                if checks.get("short_trigger_range_within_limit") is True:
+                    counts["short_trigger_range_passes"] += 1
+                elif checks.get("short_trigger_range_within_limit") is False:
+                    counts["short_trigger_range_rejections"] += 1
             if checks.get("previous_bar_break") is True:
                 counts["previous_bar_break_passes"] += 1
                 if checks.get("body_at_least_50pct") is True:
@@ -698,6 +705,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
                 "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
                 "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+                "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
             "trigger_vwap_side_required": True,
             "trigger_vwap_slope_required": True,
             "trigger_vwap_slope_lookback_bars": 3,
@@ -1014,6 +1022,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 for stage in ("windows_tested", "directional_impulses", "pullbacks_in_range",
                               "directional_trigger_bars", "regime_alignment_rejections",
                               "valid_triggers", "score_passes",
+                              "short_trigger_range_passes", "short_trigger_range_rejections",
                               "vwap_side_rejections", "vwap_slope_rejections"):
                     value = int(stage_diagnostics.get(stage, 0) or 0)
                     diagnostics["setup_stage_totals"][stage] = diagnostics["setup_stage_totals"].get(stage, 0) + value
@@ -1201,6 +1210,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
             "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
             "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
             "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
         },

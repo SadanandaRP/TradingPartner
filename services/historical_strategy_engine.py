@@ -20,6 +20,7 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
+    HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
     HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
     HISTORICAL_SCORE_WEIGHTS, HISTORICAL_SCORE_COMPONENT_MINIMUM,
     HISTORICAL_SCORE_COMPONENT_MAXIMUM,
@@ -150,6 +151,11 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
         HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR * dec(atr14)
         if atr14 is not None and dec(atr14) > 0 else None
     )
+    trigger_range = high - low if valid else None
+    short_trigger_range_limit = (
+        HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR * dec(atr14)
+        if atr14 is not None and dec(atr14) > 0 else None
+    )
     checks = {
         "candle_range_valid": valid,
         "atr_available": atr14 is not None and dec(atr14) > 0,
@@ -174,6 +180,12 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
             else dec(vwap_value) < dec(vwap_slope_reference)
         ),
     }
+    if side == "SHORT":
+        checks["short_trigger_range_within_limit"] = (
+            trigger_range is not None
+            and short_trigger_range_limit is not None
+            and trigger_range <= short_trigger_range_limit
+        )
     return {
         "side": side,
         "latest_candle": {key: str(candle[key]) for key in ("open", "high", "low", "close")},
@@ -188,6 +200,13 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
         "vwap_side_value": str(vwap_value) if vwap_value is not None else None,
         "vwap_slope_reference": str(vwap_slope_reference) if vwap_slope_reference is not None else None,
         "vwap_slope_lookback_bars": HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
+        **({
+            "trigger_range": str(trigger_range) if trigger_range is not None else None,
+            "short_trigger_range_limit": (
+                str(short_trigger_range_limit)
+                if short_trigger_range_limit is not None else None
+            ),
+        } if side == "SHORT" else {}),
         "checks": checks,
         "passed": all(checks.values()),
         "failed_checks": [key for key, value in checks.items() if not value],
@@ -241,6 +260,7 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
             "long_trigger_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
             "short_trigger_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
             "trigger_vwap_side_required": True,
             "trigger_vwap_slope_required": True,
             "trigger_vwap_slope_lookback_bars": HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
@@ -455,6 +475,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "windows_tested": 0, "directional_impulses": 0,
         "pullbacks_in_range": 0, "directional_trigger_bars": 0,
         "valid_triggers": 0, "score_passes": 0,
+        "short_trigger_range_passes": 0,
+        "short_trigger_range_rejections": 0,
         "stop_distance_failures": 0,
         "level_validation_failures": 0,
         "latest_5m_timestamp": c.get("timestamp"),
@@ -573,6 +595,11 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 vwap_slope_reference if vwap_slope_history_valid else None,
             )
             attempt["trigger_evaluation"]=trigger_eval
+            if side == "SHORT":
+                if trigger_eval["checks"].get("short_trigger_range_within_limit") is True:
+                    diagnostics["short_trigger_range_passes"] += 1
+                else:
+                    diagnostics["short_trigger_range_rejections"] += 1
             if not trigger_eval["passed"]:
                 attempt["rejection_stage"]="TRIGGER_CONFIRMATION"
                 attempt["rejection_reason"]=",".join(trigger_eval["failed_checks"])
