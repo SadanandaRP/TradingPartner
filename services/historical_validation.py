@@ -34,6 +34,9 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
+    HISTORICAL_DIRECTIONAL_ER_LOOKBACK_BARS,
+    HISTORICAL_DIRECTIONAL_ER_LONG_MINIMUM,
+    HISTORICAL_DIRECTIONAL_ER_SHORT_MAXIMUM,
     DAILY_REGIME_PROXY_CHANGE_PCT,
     REQUIRED_PRIOR_DAILY_SESSIONS,
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
@@ -204,7 +207,9 @@ def _empty_directional_setup_funnel():
         "attempts", "impulse_windows", "pullback_passes",
         "trigger_direction_passes", "previous_bar_break_passes",
         "body_passes", "close_location_passes", "vwap_distance_passes",
-        "trigger_confirmation_passes", "score_passes",
+        "trigger_confirmation_passes", "directional_efficiency_ratio_passes",
+        "directional_efficiency_ratio_rejections", "directional_efficiency_ratio_unavailable_rejections",
+        "score_passes",
         "stop_valid_passes",
         "indicator_validation_passes", "decision_validation_passes",
         "validated_signals", "indicator_validation_failures",
@@ -215,6 +220,7 @@ def _empty_directional_setup_funnel():
         "unique_trigger_direction_passes", "unique_previous_bar_break_passes",
         "unique_body_passes", "unique_close_location_passes",
         "unique_vwap_distance_passes", "unique_trigger_confirmation_passes",
+        "unique_directional_efficiency_ratio_passes", "unique_directional_efficiency_ratio_rejections",
         "unique_score_passes", "unique_stop_valid_passes",
     )
     return {side: {field: 0 for field in fields} for side in ("LONG", "SHORT")}
@@ -323,6 +329,13 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                             counts["vwap_distance_passes"] += 1
             if trigger.get("passed") is True:
                 counts["trigger_confirmation_passes"] += 1
+            er_passed = attempt.get("directional_efficiency_ratio_passed")
+            if er_passed is True:
+                counts["directional_efficiency_ratio_passes"] += 1
+            elif er_passed is False:
+                counts["directional_efficiency_ratio_rejections"] += 1
+                if attempt.get("rejection_reason") == "DIRECTIONAL_EFFICIENCY_RATIO_UNAVAILABLE":
+                    counts["directional_efficiency_ratio_unavailable_rejections"] += 1
             try:
                 score = Decimal(str(attempt.get("score")))
                 minimum = Decimal(str(minimum_score_required))
@@ -337,7 +350,8 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             state = unique.setdefault(side, {
                 "pullback": False, "direction": False, "break": False,
                 "body": False, "close": False, "vwap": False,
-                "trigger": False, "score": False, "stop_valid": False,
+                "trigger": False, "directional_er_pass": False,
+                "directional_er_reject": False, "score": False, "stop_valid": False,
                 })
             state["pullback"] |= attempt.get("pullback_in_25_60_band") is True
             state["direction"] |= attempt.get("trigger_candle_direction_match") is True
@@ -346,6 +360,8 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             state["close"] |= checks.get("close_location") is True
             state["vwap"] |= checks.get("vwap_distance_within_2_2_atr") is True
             state["trigger"] |= trigger.get("passed") is True
+            state["directional_er_pass"] |= er_passed is True
+            state["directional_er_reject"] |= er_passed is False
             if score_passed:
                 state["score"] = True
             if attempt.get("risk_result"):
@@ -359,6 +375,8 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
         "close": "unique_close_location_passes",
         "vwap": "unique_vwap_distance_passes",
         "trigger": "unique_trigger_confirmation_passes",
+        "directional_er_pass": "unique_directional_efficiency_ratio_passes",
+        "directional_er_reject": "unique_directional_efficiency_ratio_rejections",
         "score": "unique_score_passes",
         "stop_valid": "unique_stop_valid_passes",
     }
@@ -698,6 +716,14 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
                 "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
                 "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+                "directional_efficiency_ratio": {
+                    "indicator": "SIGNED_KAUFMAN_EFFICIENCY_RATIO",
+                    "timeframe": "5m",
+                    "lookback_bars": HISTORICAL_DIRECTIONAL_ER_LOOKBACK_BARS,
+                    "long_minimum": str(HISTORICAL_DIRECTIONAL_ER_LONG_MINIMUM),
+                    "short_maximum": str(HISTORICAL_DIRECTIONAL_ER_SHORT_MAXIMUM),
+                    "source": "COMPLETED_SAME_SESSION_CANDLES_ONLY",
+                },
             "trigger_vwap_side_required": True,
             "trigger_vwap_slope_required": True,
             "trigger_vwap_slope_lookback_bars": 3,
@@ -1013,7 +1039,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         diagnostics["adx_gate_counts"]["failures"] += 1
                 for stage in ("windows_tested", "directional_impulses", "pullbacks_in_range",
                               "directional_trigger_bars", "regime_alignment_rejections",
-                              "valid_triggers", "score_passes",
+                              "valid_triggers", "directional_efficiency_ratio_passes",
+                              "directional_efficiency_ratio_rejections", "score_passes",
                               "vwap_side_rejections", "vwap_slope_rejections"):
                     value = int(stage_diagnostics.get(stage, 0) or 0)
                     diagnostics["setup_stage_totals"][stage] = diagnostics["setup_stage_totals"].get(stage, 0) + value

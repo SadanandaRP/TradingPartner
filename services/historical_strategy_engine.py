@@ -305,6 +305,50 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
     return {"stop":stop,"one_r":one_r}, None
 
 
+def setup_no_signal_reason(diagnostics):
+    """Return the furthest reached rejection stage across all setup attempts.
+
+    Window attempts are overlapping alternatives. Prefer the most advanced
+    pipeline stage reached by any attempt so an early rejection from another
+    window cannot hide a later, more informative failure.
+    """
+    stage_priority = {
+        "SETUP_WINDOW": 0,
+        "IMPULSE": 1,
+        "PULLBACK_RETRACEMENT": 2,
+        "DIRECTION_CONFIRMATION": 3,
+        "REGIME_ALIGNMENT": 4,
+        "TRIGGER_CONFIRMATION": 5,
+        "DIRECTIONAL_EFFICIENCY_RATIO": 6,
+        "SCORE": 7,
+        "STRUCTURAL_STOP": 8,
+    }
+    candidates = []
+    for window in (diagnostics or {}).get("window_records") or []:
+        if not isinstance(window, dict):
+            continue
+        stage = window.get("rejection_stage")
+        reason = window.get("rejection_reason")
+        if stage and reason:
+            candidates.append((stage_priority.get(str(stage), -1), str(stage), str(reason)))
+        for attempt in window.get("attempts") or []:
+            if not isinstance(attempt, dict):
+                continue
+            stage = attempt.get("rejection_stage")
+            reason = attempt.get("rejection_reason")
+            if stage and reason:
+                candidates.append((stage_priority.get(str(stage), -1), str(stage), str(reason)))
+    if candidates:
+        _, stage, reason = max(candidates, key=lambda item: (item[0], item[1], item[2]))
+        diagnostics["failed_stage"] = stage
+        diagnostics["failure_reason"] = reason
+        return reason
+    reason = (diagnostics or {}).get("failure_reason")
+    if reason:
+        return str(reason)
+    return "NO_VALID_SETUP_CANDIDATE"
+
+
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                    relative_strength=50,liquidity=50,spread_pct=None,minimum_score=BASELINE_SCORE_THRESHOLD,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
