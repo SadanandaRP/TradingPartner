@@ -17,10 +17,8 @@ class _WilderADX:
         self.previous = None
         self.plus_seed, self.minus_seed, self.tr_seed, self.dx_seed = [], [], [], []
         self.plus = self.minus = self.tr = self.value = None
-        self.previous_value = None
 
     def push(self, candle):
-        self.previous_value = self.value
         high, low, close = (dec(candle[key]) for key in ("high", "low", "close"))
         previous = self.previous
         self.previous = (high, low, close)
@@ -126,5 +124,4 @@ class HistoricalIndicatorState:
     def snapshot(self):
         return {"timestamp_5m": self.last_5m, "timestamp_15m": self.last_15m,
                 "ema20": self.ema, "atr14": self.atr, "vwap": self.vwap,
-                "relative_volume20": self.rvol, "adx14": self.adx.value,
-                "adx14_previous": self.adx.previous_value}
+                "relative_volume20": self.rvol, "adx14": self.adx.value}

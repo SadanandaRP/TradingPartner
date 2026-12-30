@@ -63,7 +63,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v33"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v32"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -94,13 +94,13 @@ STRATEGY_RVOL_PERIOD = 20
 # mutable live scanner/strategy helpers.
 HISTORICAL_IMPULSE_BAR_COUNTS = (3, 4, 5)
 HISTORICAL_PULLBACK_BAR_COUNTS = (1, 2, 3, 4)
-HISTORICAL_MINIMUM_ADX_15M = Decimal("16")
-HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.20")
+HISTORICAL_MINIMUM_ADX_15M = Decimal("18")
+HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.25")
 HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT = Decimal("0.60")
 HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE = Decimal("0.50")
-HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION = Decimal("0.45")
-HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.65")
-HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM = Decimal("0.35")
+HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION = Decimal("0.50")
+HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
+HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM = Decimal("0.30")
 HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR = Decimal("2.20")
 HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS = 3
 
@@ -345,8 +345,6 @@ def historical_policy_snapshot():
             "impulse_bar_counts": list(HISTORICAL_IMPULSE_BAR_COUNTS),
             "pullback_bar_counts": list(HISTORICAL_PULLBACK_BAR_COUNTS),
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
-            "minimum_adx_15m_rising_required": True,
-            "adx_slope_comparison": "LATEST_COMPLETED_15M_ADX_GREATER_THAN_PREVIOUS_COMPLETED_15M_ADX",
             "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
             "structural_stop_atr_buffer_multiple": str(HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE),
