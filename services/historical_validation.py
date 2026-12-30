@@ -1005,9 +1005,16 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     diagnostics["directional_setup_funnel"], stage_diagnostics,
                     minimum_score_required,
                 )
-                adx_value = (stage_diagnostics.get("indicator_values") or {}).get("adx14_15m")
+                indicator_values = stage_diagnostics.get("indicator_values") or {}
+                adx_value = indicator_values.get("adx14_15m")
+                adx_previous_value = indicator_values.get("adx14_15m_previous")
                 if adx_value is not None:
-                    if dec(adx_value) >= HISTORICAL_MINIMUM_ADX_15M:
+                    adx_gate_passed = (
+                        adx_previous_value is not None
+                        and dec(adx_value) >= HISTORICAL_MINIMUM_ADX_15M
+                        and dec(adx_value) > dec(adx_previous_value)
+                    )
+                    if adx_gate_passed:
                         diagnostics["adx_gate_counts"]["passes"] += 1
                     else:
                         diagnostics["adx_gate_counts"]["failures"] += 1

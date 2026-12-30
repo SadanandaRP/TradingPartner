@@ -158,7 +158,7 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
             close > dec(previous["high"]) if side == "LONG"
             else close < dec(previous["low"])
         ),
-        "body_at_least_50pct": body is not None and body >= HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
+        "body_at_least_45pct": body is not None and body >= HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
         "close_location": (
             location is not None and (
                 location >= HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM
@@ -332,24 +332,29 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         vw_value = historical_indicators.get("vwap")
         rv_value = historical_indicators.get("relative_volume20")
         adx_value = historical_indicators.get("adx14")
+        adx_previous_value = historical_indicators.get("adx14_previous")
     elif snapshot_matches:
         e20_value=dec(indicator_snapshot["ema20"]) if indicator_snapshot.get("ema20") is not None else None
         a14_value=dec(indicator_snapshot["atr14"]) if indicator_snapshot.get("atr14") is not None else None
         vw_value=dec(indicator_snapshot["vwap"]) if indicator_snapshot.get("vwap") is not None else None
         rv_value=dec(indicator_snapshot["relative_volume20"]) if indicator_snapshot.get("relative_volume20") is not None else None
         adx_value=dec(indicator_snapshot["adx14"]) if indicator_snapshot.get("adx14") is not None else None
+        adx_previous_value=(dec(indicator_snapshot["adx14_previous"])
+                            if indicator_snapshot.get("adx14_previous") is not None else None)
     else:
         closes=[dec(c["close"]) for c in candles_5m]
         e20=ema(closes,STRATEGY_EMA_PERIOD);a14=atr(candles_5m,STRATEGY_ATR_PERIOD);vw=vwap(candles_5m);rv=relative_volume(candles_5m,STRATEGY_RVOL_PERIOD)
         adx15=adx(candles_15m,STRATEGY_ADX_PERIOD)
         e20_value=e20[i];a14_value=a14[i];vw_value=vw[i];rv_value=rv[i]
         adx_value=adx15[-1] if adx15 else None
+        adx_previous_value=adx15[-2] if len(adx15) >= 2 else None
     indicator_values = {
         "ema20_5m": str(e20_value) if e20_value is not None else None,
         "atr14_5m": str(a14_value) if a14_value is not None else None,
         "vwap_5m": str(vw_value) if vw_value is not None else None,
         "relative_volume20_5m": str(rv_value) if rv_value is not None else None,
         "adx14_15m": str(adx_value) if adx_value is not None else None,
+        "adx14_15m_previous": str(adx_previous_value) if adx_previous_value is not None else None,
         "time_of_day_rvol": str(time_of_day_rvol) if time_of_day_rvol is not None else None,
     }
     session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
@@ -371,6 +376,24 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         )
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":f"ADX_BELOW_{_historical_policy_reason_token(HISTORICAL_MINIMUM_ADX_15M)}",
                 "setup_diagnostics":diagnostic}
+    if adx_previous_value is None:
+        diagnostic = _historical_setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="TREND_STRENGTH", reason="ADX_PREVIOUS_15M_VALUE_UNAVAILABLE",
+            minimum_score=minimum_score,
+        )
+        return {"symbol": symbol, "status": "NO_SIGNAL",
+                "reason": "ADX_PREVIOUS_15M_VALUE_UNAVAILABLE",
+                "setup_diagnostics": diagnostic}
+    if adx_value <= adx_previous_value:
+        diagnostic = _historical_setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows, indicators=indicator_values,
+            failed_stage="TREND_STRENGTH", reason="ADX_NOT_RISING",
+            minimum_score=minimum_score,
+        )
+        return {"symbol": symbol, "status": "NO_SIGNAL",
+                "reason": "ADX_NOT_RISING",
+                "setup_diagnostics": diagnostic}
     tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv_value
     indicator_values["time_of_day_rvol"] = str(tod_rvol) if tod_rvol is not None else None
     if tod_rvol is None or tod_rvol<=0:
@@ -509,7 +532,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         if bullish:
             retrace=pullback_retracement("LONG",imp_high,imp_low,pull)
             in_band=retrace is not None and HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
-            long_attempt={"side":"LONG","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
+            long_attempt={"side":"LONG","retracement":str(retrace) if retrace is not None else None,"pullback_in_20_60_band":in_band}
             window_record["attempts"].append(long_attempt)
             if not in_band:
                 long_attempt["rejection_stage"]="PULLBACK_RETRACEMENT"
@@ -539,7 +562,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         if bearish:
             retrace=pullback_retracement("SHORT",imp_high,imp_low,pull)
             in_band=retrace is not None and HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
-            short_attempt={"side":"SHORT","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
+            short_attempt={"side":"SHORT","retracement":str(retrace) if retrace is not None else None,"pullback_in_20_60_band":in_band}
             window_record["attempts"].append(short_attempt)
             if not in_band:
                 short_attempt["rejection_stage"]="PULLBACK_RETRACEMENT"
