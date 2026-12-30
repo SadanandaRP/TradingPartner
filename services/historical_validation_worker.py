@@ -39,7 +39,7 @@ from services.paper_broker import positions
 from core.time_utils import candle_is_complete, epoch_ist_date, normalize_epoch_seconds
 from services.exchange_calendar import (
     load_nse_holidays, refresh_nse_holiday_calendar,
-    ensure_nse_calendar_years,
+    ensure_nse_calendar_years, nse_session_schedule,
 )
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -73,8 +73,10 @@ def _update(**values):
         _STATE["heartbeat_at"] = datetime.now(timezone.utc).isoformat()
 
 
-def _dashboard_trade_rows(trades, candles_by_symbol=None):
-    """Return closed trades with bounded, normalized original 5m candles for their chart."""
+def _dashboard_trade_rows(
+    trades, candles_by_symbol=None, *, holidays=None, special_sessions=None
+):
+    """Return closed trades with bounded source candles and verified session context."""
     fields = (
         "symbol", "side", "signal_timestamp", "entry_timestamp", "entry", "entry_reference", "entry_reference_price", "entry_execution_slippage_cost",
         "exit_timestamp", "exit_bar_start_timestamp", "exit_bar_end_timestamp",
@@ -107,6 +109,7 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
         row["chart_candles"] = []
         row["chart_candles_status"] = "UNAVAILABLE"
         row["chart_candles_error"] = None
+        row["chart_post_exit_context"] = None
         try:
             entry_ts = normalize_epoch_seconds(trade.get("entry_timestamp"))
             exit_ts = normalize_epoch_seconds(trade.get("exit_timestamp"))
@@ -142,14 +145,42 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
             if exit_index < entry_index:
                 raise ValueError("EXIT_CANDLE_PRECEDES_ENTRY_CANDLE")
             chart_start = max(0, entry_index - 8)
-            # Include only genuine source candles whose starts fall within the
-            # elapsed 120-minute post-exit window. Using epoch time (rather than
-            # a fixed bar count) prevents the window from crossing overnight or
-            # weekend gaps; missing bars remain missing and are never filled.
+            # Cap observations at the verified close of the exit session.
+            # This distinguishes EOD-limited coverage from missing source data
+            # and prevents any later-session candles from entering the chart.
             post_exit_window_end = exit_ts + 2 * 60 * 60
+            exit_day = epoch_ist_date(exit_ts)
+            session = nse_session_schedule(
+                exit_day, holidays=holidays, special_sessions=special_sessions
+            )
+            session_close_ts = None
+            if session:
+                session_close_ts = int(datetime.combine(
+                    exit_day, session["close_time"], tzinfo=IST
+                ).timestamp())
+            effective_observation_end = (
+                min(post_exit_window_end, session_close_ts)
+                if session_close_ts is not None else post_exit_window_end
+            )
+            eod_before_window_end = (
+                session_close_ts is not None
+                and session_close_ts < post_exit_window_end
+            )
+            expected_post_exit_candles = max(
+                0, (effective_observation_end - exit_ts) // FIVE_MINUTE_INTERVAL_SECONDS
+            )
+            row["chart_post_exit_context"] = {
+                "session_date": exit_day.isoformat(),
+                "session_close_timestamp": session_close_ts,
+                "window_end_timestamp": post_exit_window_end,
+                "effective_observation_end_timestamp": effective_observation_end,
+                "eod_before_window_end": eod_before_window_end,
+                "expected_post_exit_candles": expected_post_exit_candles,
+                "session_kind": session.get("kind") if session else None,
+            }
             post_exit_end = next(
                 (index for index, (stamp, _) in enumerate(normalized)
-                 if stamp >= post_exit_window_end),
+                 if stamp >= effective_observation_end),
                 len(normalized),
             )
             chart_end = min(len(normalized), max(exit_index + 1, post_exit_end))
@@ -1471,7 +1502,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             backtest={
                 **{key: value for key, value in backtest.items()
                    if key not in {"trades", "equity_curve"}},
-                "trades": _dashboard_trade_rows(backtest.get("trades", []), candles_by_symbol),
+                "trades": _dashboard_trade_rows(
+                    backtest.get("trades", []), candles_by_symbol,
+                    holidays=nse_holidays, special_sessions=nse_special_sessions,
+                ),
                 "per_symbol_performance": per_symbol_performance,
             },
             regime_breakdown=regime,
@@ -2158,7 +2192,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 key: value for key, value in backtest.items()
                 if key not in {"trades", "equity_curve"}
             },
-            "trades": _dashboard_trade_rows(backtest.get("trades", []), candles_by_symbol),
+            "trades": _dashboard_trade_rows(
+                    backtest.get("trades", []), candles_by_symbol,
+                    holidays=nse_holidays, special_sessions=nse_special_sessions,
+                ),
             "per_symbol_performance": per_symbol_performance,
         }
         result["per_symbol_performance"] = per_symbol_performance
