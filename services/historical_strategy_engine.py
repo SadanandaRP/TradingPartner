@@ -626,9 +626,9 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             entry = dec(c["close"])
             one_r = D(attempt["risk_result"]["one_r"])
             if one_r <= 0:
-                attempt["rejection_stage"] = "MINIMUM_RUNWAY"
+                attempt["rejection_stage"] = "STRUCTURAL_STOP"
                 attempt["rejection_reason"] = "INVALID_STRUCTURAL_RISK_DISTANCE"
-                diagnostics["minimum_runway_rejections"] += 1
+                diagnostics["stop_distance_failures"] += 1
                 continue
             available_runway = (
                 imp_high - entry if side == "LONG" else entry - imp_low
