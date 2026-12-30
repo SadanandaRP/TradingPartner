@@ -71,7 +71,7 @@ HISTORICAL_MAX_PEAK_DRAWDOWN_PCT = _CONFIGURED_POSITION_RISK_LIMITS["max_peak_dr
 HISTORICAL_MAX_DAILY_LOSSES = 3
 HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT = _CONFIGURED_POSITION_RISK_LIMITS["global_active_stop_risk_pct"]
 del _CONFIGURED_POSITION_RISK_LIMITS
-HISTORICAL_MINIMUM_STOP_DISTANCE_PCT = Decimal("0.45")
+HISTORICAL_MINIMUM_STOP_DISTANCE_PCT = Decimal("0.60")
 HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT = Decimal("1.50")
 HISTORICAL_MIS_MAX_LEVERAGE = Decimal("4.00")
 HISTORICAL_CASH_UTILIZATION_CAP = Decimal("0.98")
@@ -113,7 +113,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-position-scaled-risk-policy-v34"
+HISTORICAL_POLICY_VERSION = "historical-replay-structural-stop-0-85-atr-min-0-60-policy-v35"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -147,7 +147,7 @@ HISTORICAL_PULLBACK_BAR_COUNTS = (1, 2, 3, 4)
 HISTORICAL_MINIMUM_ADX_15M = Decimal("18")
 HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.25")
 HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT = Decimal("0.60")
-HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE = Decimal("0.50")
+HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE = Decimal("0.85")
 HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION = Decimal("0.50")
 HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
 HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM = Decimal("0.30")
