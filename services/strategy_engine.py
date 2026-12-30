@@ -10,9 +10,6 @@ from typing import Iterable
 from core.time_utils import IST, normalize_epoch_seconds, epoch_ist_date
 
 D=Decimal
-LIVE_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM=D(".80")
-LIVE_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM=D(".20")
-LIVE_CANDLE_CLOSE_SCORE_RANGE=D(".20")
 def dec(x):
     if isinstance(x,bool):raise ValueError("Boolean is not a valid numeric market value")
     try:value=D(str(x))
@@ -176,7 +173,7 @@ def trigger_diagnostic(side,c,previous,atr14,vwap_value):
         "vwap_available":vwap_value is not None,
         "previous_bar_break":cl>dec(previous["high"]) if side=="LONG" else cl<dec(previous["low"]),
         "body_at_least_50pct":body is not None and body>=D(".50"),
-        "close_location":location is not None and (location>=LIVE_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM if side=="LONG" else location<=LIVE_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
+        "close_location":location is not None and (location>=D(".70") if side=="LONG" else location<=D(".30")),
         "vwap_distance_within_2_2_atr":distance is not None and limit is not None and distance<=limit}
     return {"side":side,"latest_candle":{k:str(c[k]) for k in ("open","high","low","close")},
         "previous_candle":{k:str(previous[k]) for k in ("open","high","low","close")},
@@ -487,8 +484,8 @@ def candle_conviction_spread_score(side,candle,spread_pct):
     if h<=l or (spread is not None and spread<0):raise ValueError("invalid trigger candle or spread")
     body=min(D(100),abs(cl-o)/(h-l)/D(".75")*100)
     location=(cl-l)/(h-l)
-    close_score=((location-LIVE_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM)/LIVE_CANDLE_CLOSE_SCORE_RANGE*100 if side=="LONG"
-                 else (LIVE_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM-location)/LIVE_CANDLE_CLOSE_SCORE_RANGE*100)
+    close_score=((location-D(".70"))/D(".30")*100 if side=="LONG"
+                 else (D(".30")-location)/D(".30")*100)
     close_score=max(D(0),min(D(100),close_score))
     # Missing spread is unknown; use neutral scoring, not a fabricated quote.
     # Penalize observed spread smoothly with no arbitrary upper cutoff.
