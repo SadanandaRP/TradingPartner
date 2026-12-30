@@ -63,7 +63,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v33"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v32"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -262,11 +262,6 @@ RESIDUAL_STOP_RISK_FALLBACK_R = Decimal("0.35")
 # Historical-only hybrid trailing policy. These values are research parameters,
 # not validated profitability claims and do not affect paper/live execution.
 HISTORICAL_BREAKEVEN_TRIGGER_R = Decimal("0.85")
-# Base ATR protection starts at entry. Once breakeven is secured and the
-# lifetime net peak reaches +1R, widen the ATR distance by this increment.
-HISTORICAL_ATR_TRAIL_WIDE_ACTIVATION_R = Decimal("1.00")
-HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT = Decimal("0.50")
-# Retained for compatibility with older report readers; no longer an activation gate.
 HISTORICAL_ATR_TRAIL_ACTIVATION_R = Decimal("1.50")
 HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX = Decimal("20")
 HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN = Decimal("25")
@@ -316,23 +311,13 @@ def historical_policy_snapshot():
         "daily_regime_proxy_change_pct": str(DAILY_REGIME_PROXY_CHANGE_PCT),
         "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],
         "entry_window_counterfactual_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOW_COUNTERFACTUAL],
-        "trailing_stop_activation_policy": (
-            "ENTRY_ATR_PROTECTION_AND_BASE_ATR_TRAIL_FROM_FIRST_COMPLETED_5M_BAR;"
-            "COST_AWARE_BREAKEVEN_AT_NET_CLOSE_0.85R;"
-            "WIDER_ATR_AFTER_BREAKEVEN_AND_NET_PEAK_1R;"
-            "TIGHTEN_ONLY_EFFECTIVE_FROM_NEXT_5M_BAR"
-        ),
+        "trailing_stop_activation_policy": "COST_AWARE_BREAKEVEN_THEN_ENTRY_ADX_CLASSIFIED_ATR_CHANDELIER_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",
         "breakeven_trigger_close_net_r": str(HISTORICAL_BREAKEVEN_TRIGGER_R),
-        "atr_trail_activation": "ENTRY_PROTECTION_AND_EACH_COMPLETED_5M_BAR",
-        "atr_trail_activation_net_peak_r": str(HISTORICAL_ATR_TRAIL_WIDE_ACTIVATION_R),
-        "post_breakeven_wide_activation_net_peak_r": str(HISTORICAL_ATR_TRAIL_WIDE_ACTIVATION_R),
-        "post_1r_atr_multiplier_increment": str(HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT),
-        "legacy_atr_trail_activation_net_peak_r": str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
+        "atr_trail_activation_net_peak_r": str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
         "atr_trail_period": STRATEGY_ATR_PERIOD,
         "atr_trail_history_scope": "WARMUP_PLUS_EVALUATION_CANDLES_EVALUATION_ONLY_PORTFOLIO_TIMELINE",
         "atr_trail_multiplier_adx_source": "ENTRY_SIGNAL_15M_ADX",
-        "atr_trail_multiplier_lifecycle": "BASE_FIXED_AT_ENTRY;WIDE_INCREMENT_AFTER_BREAKEVEN_AND_1R",
-        "atr_trail_stop_ratchet": "TIGHTEN_ONLY_NEVER_LOOSEN",
+        "atr_trail_multiplier_lifecycle": "FIXED_AT_ENTRY_FOR_ENTIRE_TRADE",
         "atr_trail_weak_adx_max": str(HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX),
         "atr_trail_strong_adx_min": str(HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN),
         "atr_trail_weak_multiplier": str(HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER),
