@@ -35,23 +35,42 @@ def _scale_position_dependent_pct(baseline_pct, position_count):
 
 
 HISTORICAL_MAX_OPEN_POSITIONS = CONFIGURED_MAX_OPEN_POSITIONS
-HISTORICAL_POSITION_COUNT_SCALE = (
-    Decimal(HISTORICAL_MAX_OPEN_POSITIONS)
-    / Decimal(HISTORICAL_BASELINE_POSITION_COUNT)
-)
-HISTORICAL_WEEKLY_LOSS_WARNING_PCT = _scale_position_dependent_pct(
-    HISTORICAL_BASELINE_WEEKLY_LOSS_WARNING_PCT, HISTORICAL_MAX_OPEN_POSITIONS
-)
-HISTORICAL_WEEKLY_LOSS_LIMIT_PCT = _scale_position_dependent_pct(
-    HISTORICAL_BASELINE_WEEKLY_LOSS_LIMIT_PCT, HISTORICAL_MAX_OPEN_POSITIONS
-)
-HISTORICAL_MAX_PEAK_DRAWDOWN_PCT = _scale_position_dependent_pct(
-    HISTORICAL_BASELINE_MAX_PEAK_DRAWDOWN_PCT, HISTORICAL_MAX_OPEN_POSITIONS
-)
+
+
+def historical_position_scaled_risk_limits(position_count=None):
+    """Return internally consistent portfolio limits for the effective slot count."""
+    if position_count is None:
+        position_count = HISTORICAL_MAX_OPEN_POSITIONS
+    if (isinstance(position_count, bool) or not isinstance(position_count, int)
+            or position_count < 1):
+        raise ValueError("position_count must be a positive whole number")
+    scale = Decimal(position_count) / Decimal(HISTORICAL_BASELINE_POSITION_COUNT)
+    return {
+        "position_count": position_count,
+        "position_count_scale": scale,
+        "global_active_stop_risk_pct": (
+            HISTORICAL_RISK_PER_TRADE_PCT * Decimal(position_count)
+        ),
+        "weekly_loss_warning_pct": _scale_position_dependent_pct(
+            HISTORICAL_BASELINE_WEEKLY_LOSS_WARNING_PCT, position_count
+        ),
+        "weekly_loss_limit_pct": _scale_position_dependent_pct(
+            HISTORICAL_BASELINE_WEEKLY_LOSS_LIMIT_PCT, position_count
+        ),
+        "max_peak_drawdown_pct": _scale_position_dependent_pct(
+            HISTORICAL_BASELINE_MAX_PEAK_DRAWDOWN_PCT, position_count
+        ),
+    }
+
+
+_CONFIGURED_POSITION_RISK_LIMITS = historical_position_scaled_risk_limits()
+HISTORICAL_POSITION_COUNT_SCALE = _CONFIGURED_POSITION_RISK_LIMITS["position_count_scale"]
+HISTORICAL_WEEKLY_LOSS_WARNING_PCT = _CONFIGURED_POSITION_RISK_LIMITS["weekly_loss_warning_pct"]
+HISTORICAL_WEEKLY_LOSS_LIMIT_PCT = _CONFIGURED_POSITION_RISK_LIMITS["weekly_loss_limit_pct"]
+HISTORICAL_MAX_PEAK_DRAWDOWN_PCT = _CONFIGURED_POSITION_RISK_LIMITS["max_peak_drawdown_pct"]
 HISTORICAL_MAX_DAILY_LOSSES = 3
-HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT = (
-    HISTORICAL_RISK_PER_TRADE_PCT * Decimal(HISTORICAL_MAX_OPEN_POSITIONS)
-)
+HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT = _CONFIGURED_POSITION_RISK_LIMITS["global_active_stop_risk_pct"]
+del _CONFIGURED_POSITION_RISK_LIMITS
 HISTORICAL_MINIMUM_STOP_DISTANCE_PCT = Decimal("0.45")
 HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT = Decimal("1.50")
 HISTORICAL_MIS_MAX_LEVERAGE = Decimal("4.00")
@@ -94,7 +113,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-position-scaled-risk-policy-v33"
+HISTORICAL_POLICY_VERSION = "historical-replay-position-scaled-risk-policy-v34"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.

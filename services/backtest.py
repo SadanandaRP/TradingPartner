@@ -9,17 +9,15 @@ from services.historical_replay_policy import (
     get_historical_starting_capital as get_starting_capital,
     HISTORICAL_RISK_PER_TRADE_PCT as RISK_PER_TRADE_PCT,
     HISTORICAL_MAX_OPEN_POSITIONS as MAX_OPEN_POSITIONS,
+    HISTORICAL_BASELINE_POSITION_COUNT,
     HISTORICAL_MAX_DAILY_LOSSES as MAX_DAILY_LOSSES,
     HISTORICAL_DAILY_LOSS_LIMIT_PCT as DAILY_LOSS_LIMIT_PCT,
-    HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT as GLOBAL_ACTIVE_STOP_RISK_PCT,
+    historical_position_scaled_risk_limits,
     HISTORICAL_MIS_MAX_LEVERAGE as MIS_MAX_LEVERAGE,
     HISTORICAL_CASH_UTILIZATION_CAP as CASH_UTILIZATION_CAP,
     HISTORICAL_MAX_PARTICIPATION_PCT as MAX_PARTICIPATION_PCT,
     HISTORICAL_MINIMUM_STOP_DISTANCE_PCT as MINIMUM_STOP_DISTANCE_PCT,
     HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT as MAX_STOP_DISTANCE_PCT,
-    HISTORICAL_WEEKLY_LOSS_WARNING_PCT as WEEKLY_LOSS_WARNING_PCT,
-    HISTORICAL_WEEKLY_LOSS_LIMIT_PCT as WEEKLY_LOSS_LIMIT_PCT,
-    HISTORICAL_MAX_PEAK_DRAWDOWN_PCT as MAX_PEAK_DRAWDOWN_PCT,
 )
 from services.historical_replay_policy import (
     ENTRY_WINDOWS, EOD_CUTOFF, MAX_HISTORICAL_RISK_FRACTION,
@@ -353,8 +351,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         if configured_capital is None:
             raise RuntimeError("Paper capital is not configured. Set PAPER_STARTING_CAPITAL before running a replay.")
         starting_equity = str(configured_capital)
-    # Replay policy constants are resolved at import: the configured position
-    # count comes from PAPER_MAX_OPEN_POSITIONS; remaining limits are replay-owned.
+    # The configured slot ceiling is loaded from PAPER_MAX_OPEN_POSITIONS.
+    # Position-dependent risk limits are calculated below from the effective slot count.
     if not isinstance(enforce_slot_limit, bool) or not isinstance(enforce_daily_loss_count, bool):
         raise ValueError("slot and daily-loss-count enforcement flags must be boolean")
     if enforce_slot_limit and max_slots is None:
@@ -403,6 +401,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             isinstance(max_slots,bool) or not isinstance(max_slots,int)
             or not 1<=max_slots<=current_max_open_positions)):
         raise ValueError("slot limit must not exceed the configured paper policy")
+    effective_position_count = (
+        max_slots if enforce_slot_limit else current_max_open_positions
+    )
+    position_risk_limits = historical_position_scaled_risk_limits(
+        effective_position_count
+    )
+    global_active_stop_risk_pct = position_risk_limits["global_active_stop_risk_pct"]
+    weekly_loss_warning_pct = position_risk_limits["weekly_loss_warning_pct"]
+    weekly_loss_limit_pct = position_risk_limits["weekly_loss_limit_pct"]
+    max_peak_drawdown_pct = position_risk_limits["max_peak_drawdown_pct"]
     if (enforce_daily_loss_count and (
             isinstance(max_daily_losses,bool) or not isinstance(max_daily_losses,int)
             or not 1<=max_daily_losses<=current_max_daily_losses)):
@@ -588,7 +596,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if peak_equity > 0 else Decimal(0)
         )
         max_peak_drawdown_observed = max(max_peak_drawdown_observed, peak_drawdown_pct)
-        peak_drawdown_threshold_breached = peak_drawdown_pct >= MAX_PEAK_DRAWDOWN_PCT
+        peak_drawdown_threshold_breached = peak_drawdown_pct >= max_peak_drawdown_pct
         # A peak-drawdown breach pauses entries only for the ISO week in which
         # the threshold is first crossed. Keep the high-water mark intact, but
         # do not carry the prior week's entry halt into the next trading week.
@@ -607,9 +615,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             max(Decimal(0), -weekly_net)/week_start_equity*Decimal(100)
             if week_start_equity > 0 else Decimal(0)
         )
-        if weekly_loss_pct >= WEEKLY_LOSS_WARNING_PCT:
+        if weekly_loss_pct >= weekly_loss_warning_pct:
             weekly_warning_weeks.add(week_key)
-        if weekly_loss_pct >= WEEKLY_LOSS_LIMIT_PCT:
+        if weekly_loss_pct >= weekly_loss_limit_pct:
             weekly_halted.add(week_key)
         # Five-minute OHLC cannot establish the close order of trades
         # sharing one exit bar. Count all losses in a mixed same-bar group as
@@ -727,12 +735,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        peak_equity=str(governance["peak_equity"]),
                        current_equity=str(governance["account_marked_equity"]),
                        drawdown_pct=str(governance["peak_drawdown_pct"]),
-                       limit_pct=str(MAX_PEAK_DRAWDOWN_PCT))
+                       limit_pct=str(max_peak_drawdown_pct))
                 continue
             if governance["week_key"] in weekly_halted:
                 reject(signal,"WEEKLY_LOSS_LIMIT_REACHED",
                        weekly_loss_pct=str(governance["weekly_loss_pct"]),
-                       limit_pct=str(WEEKLY_LOSS_LIMIT_PCT))
+                       limit_pct=str(weekly_loss_limit_pct))
                 continue
             if governance["consecutive_loss_halt"]:
                 reject(signal,"THREE_CONSECUTIVE_LOSSES",
@@ -947,7 +955,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     dec(position["tick_size"]),fixed,slippage
                 )
                 existing_stop_risk += existing_position_risk
-            active_stop_risk_cap=account_equity*GLOBAL_ACTIVE_STOP_RISK_PCT/100
+            active_stop_risk_cap=account_equity*global_active_stop_risk_pct/100
             if existing_stop_risk+proposed_stop_risk>active_stop_risk_cap:
                 reject(signal,"GLOBAL_ACTIVE_STOP_RISK_LIMIT",execution_timestamp=ts,
                        existing_active_stop_risk=str(existing_stop_risk),
@@ -1852,13 +1860,19 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "daily_loss_control":"APPLIED_FROM_REPLAY_START_WITH_ZERO_PRIOR_DAILY_LOSS_COUNT_ASSUMPTION",
         "weekly_loss_baseline":"PRIOR_OBSERVED_MARK_BEFORE_FIRST_OPEN_OF_EACH_ISO_WEEK",
         "peak_drawdown_control":"WEEK_SCOPED_ENTRY_HALT_ON_THRESHOLD_CROSSING; REARMED_ONLY_AFTER_DRAWDOWN_RECOVERS_BELOW_LIMIT; PRIOR_WEEK_HALT_EXPIRES_AT_NEXT_ISO_WEEK",
-        "configured_max_open_positions":max_slots if enforce_slot_limit else None,
-        "global_active_stop_risk_pct":str(GLOBAL_ACTIVE_STOP_RISK_PCT),
-        "weekly_loss_warning_pct":str(WEEKLY_LOSS_WARNING_PCT),
-        "weekly_loss_limit_pct":str(WEEKLY_LOSS_LIMIT_PCT),
+        "configured_max_open_positions":MAX_OPEN_POSITIONS,
+        "effective_max_open_positions":max_slots if enforce_slot_limit else None,
+        "position_count_scaling_basis":{
+            "baseline_positions":HISTORICAL_BASELINE_POSITION_COUNT,
+            "effective_positions":effective_position_count,
+            "scale":str(position_risk_limits["position_count_scale"]),
+        },
+        "global_active_stop_risk_pct":str(global_active_stop_risk_pct),
+        "weekly_loss_warning_pct":str(weekly_loss_warning_pct),
+        "weekly_loss_limit_pct":str(weekly_loss_limit_pct),
         "weekly_warning_weeks":sorted(weekly_warning_weeks),
         "weekly_halted_weeks":sorted(weekly_halted),
-        "max_peak_drawdown_limit_pct":str(MAX_PEAK_DRAWDOWN_PCT),
+        "max_peak_drawdown_limit_pct":str(max_peak_drawdown_pct),
         "max_peak_drawdown_observed_pct":str(max_peak_drawdown_observed),
         "peak_drawdown_halt_timestamps":peak_drawdown_halt_timestamps,
         "peak_drawdown_halted_weeks":sorted(peak_drawdown_halted_weeks),
@@ -1871,6 +1885,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "position_capacity_diagnostics":{
         "enforcement_enabled":enforce_slot_limit,
         "configured_limit":max_slots if enforce_slot_limit else None,
+        "environment_configured_limit":MAX_OPEN_POSITIONS if enforce_slot_limit else None,
         "max_simultaneous_open_positions_observed":max_observed_open_positions,
         "max_open_positions_rejection_count":rejection_counts.get("MAX_OPEN_POSITIONS", 0),
         "rejection_snapshot_fields":[
