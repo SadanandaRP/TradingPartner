@@ -513,3 +513,129 @@ def test_entry_atr_protection_applies_on_entry_bar_for_short(monkeypatch):
     )
     assert result["closed_trades"] == 1
     assert result["atr_trailing_stop_exits"] == 1
+
+def test_historical_policy_snapshot_matches_entry_and_wide_trailing_phases():
+    from services.historical_replay_policy import historical_policy_snapshot
+
+    snapshot = historical_policy_snapshot()
+    assert snapshot["trailing_stop_activation_policy"] == (
+        "ENTRY_ATR_PROTECTION_AND_BASE_ATR_TRAIL_FROM_FIRST_COMPLETED_5M_BAR;"
+        "COST_AWARE_BREAKEVEN_AT_NET_CLOSE_0.85R;"
+        "WIDER_ATR_AFTER_BREAKEVEN_AND_NET_PEAK_1R;"
+        "TIGHTEN_ONLY_EFFECTIVE_FROM_NEXT_5M_BAR"
+    )
+    assert snapshot["breakeven_trigger_close_net_r"] == "0.85"
+    assert snapshot["atr_trail_activation"] == "ENTRY_PROTECTION_AND_EACH_COMPLETED_5M_BAR"
+    assert snapshot["atr_trail_activation_net_peak_r"] == "1.00"
+    assert snapshot["post_breakeven_wide_activation_net_peak_r"] == "1.00"
+    assert snapshot["post_1r_atr_multiplier_increment"] == "0.50"
+    assert snapshot["legacy_atr_trail_activation_net_peak_r"] == "1.50"
+    assert snapshot["atr_trail_multiplier_lifecycle"] == (
+        "BASE_FIXED_AT_ENTRY;WIDE_INCREMENT_AFTER_BREAKEVEN_AND_1R"
+    )
+    assert snapshot["atr_trail_stop_ratchet"] == "TIGHTEN_ONLY_NEVER_LOOSEN"
+
+
+def test_entry_adx_atr_trail_multiplier_boundaries_and_wide_values():
+    from services.backtest import _historical_atr_trail_multiplier
+    from services.historical_replay_policy import (
+        HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER,
+        HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER,
+        HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER,
+        HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT,
+    )
+
+    weak, weak_basis = _historical_atr_trail_multiplier("19.99")
+    normal_at_boundary, normal_basis = _historical_atr_trail_multiplier("20")
+    normal, _ = _historical_atr_trail_multiplier("24.99")
+    strong, strong_basis = _historical_atr_trail_multiplier("25")
+    unavailable, unavailable_basis = _historical_atr_trail_multiplier(None)
+
+    assert weak == HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER
+    assert weak_basis == "WEAK_ADX_AT_ENTRY"
+    assert normal_at_boundary == HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER
+    assert normal == HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER
+    assert normal_basis == "NORMAL_ADX_AT_ENTRY"
+    assert strong == HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER
+    assert strong_basis == "STRONG_ADX_AT_ENTRY"
+    assert unavailable == HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER
+    assert unavailable_basis == "ADX_UNAVAILABLE_DEFAULT_NORMAL"
+
+    assert weak + HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT == Decimal("2.00")
+    assert normal + HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT == Decimal("2.50")
+    assert strong + HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT == Decimal("3.00")
+
+def test_intrabar_one_r_peak_without_breakeven_does_not_activate_wide_atr_phase(monkeypatch):
+    from services import backtest
+
+    calendar(monkeypatch)
+    t0 = stamp(7, 9, 40)
+    t1, t2 = t0 + 300, t0 + 600
+    monkeypatch.setattr(
+        backtest,
+        "_historical_atr_series_with_context",
+        lambda *args, **kwargs: {
+            "AAA": {t1: Decimal("0.10"), t2: Decimal("0.10")}
+        },
+    )
+    entry_signal = {
+        **signal("AAA", t0),
+        "atr14": "0.30",
+        "adx14": "15",
+    }
+
+    result = simulate_trades(
+        {"AAA": [
+            bar(t0),
+            bar(t1, 100, 100.60, 99.90, 100.20),
+            bar(t2, 100.60, 100.65, 100.42, 100.50),
+        ]},
+        [entry_signal],
+        starting_equity="100000",
+        risk_pct="0.5",
+        slippage_per_share="0",
+    )
+
+    # The intrabar peak exceeds +1R, but the completed close is below +0.85R.
+    # The base 1.50x ATR stop is therefore effective on t2; the 2.00x wide
+    # stop must not be selected until cost-aware breakeven has been secured.
+    assert result["closed_trades"] == 1
+    assert result["atr_trailing_stop_exits"] == 1
+
+
+def test_wide_atr_phase_requires_breakeven_and_one_r_peak(monkeypatch):
+    from services import backtest
+
+    calendar(monkeypatch)
+    t0 = stamp(7, 9, 40)
+    t1, t2 = t0 + 300, t0 + 600
+    monkeypatch.setattr(
+        backtest,
+        "_historical_atr_series_with_context",
+        lambda *args, **kwargs: {
+            "AAA": {t1: Decimal("0.10"), t2: Decimal("0.10")}
+        },
+    )
+    entry_signal = {
+        **signal("AAA", t0),
+        "atr14": "0.30",
+        "adx14": "15",
+    }
+
+    result = simulate_trades(
+        {"AAA": [
+            bar(t0),
+            bar(t1, 100, 100.60, 99.90, 100.60),
+            bar(t2, 100.60, 100.65, 100.42, 100.50),
+        ]},
+        [entry_signal],
+        starting_equity="100000",
+        risk_pct="0.5",
+        slippage_per_share="0",
+    )
+
+    # The +0.85R completed close secures BE and the +1R lifetime peak
+    # selects the wider 2.00x ATR candidate. The t2 low is below the
+    # base-trail stop but remains above the wider stop, so the trade stays open.
+    assert result["closed_trades"] == 0
+    assert result["open_at_end"] == 1
