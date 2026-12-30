@@ -1933,20 +1933,29 @@ function renderHistoricalTradeChart(trade,index){
   const xx=x(i),up=p.cl>=p.o,bodyTop=y(Math.max(p.o,p.cl)),bodyBottom=y(Math.min(p.o,p.cl));
   const bodyHeight=Math.max(1,bodyBottom-bodyTop);
   const detail=fmtTime(p.ts)+' · O '+fmt(p.o)+' H '+fmt(p.h)+' L '+fmt(p.l)+' C '+fmt(p.cl);
-  return '<g><title>'+esc(detail)+'</title><line class="'+(up?'historical-chart-candle-up':'historical-chart-candle-down')+'" x1="'+xx+'" y1="'+y(p.h).toFixed(1)+'" x2="'+xx+'" y2="'+y(p.l).toFixed(1)+'" stroke-width="1.5"/><rect class="'+(up?'historical-chart-candle-up':'historical-chart-candle-down')+'" x="'+(xx-candleWidth/2)+'" y="'+bodyTop.toFixed(1)+'" width="'+candleWidth+'" height="'+bodyHeight.toFixed(1)+'" rx="1"/></g>';
+  const postExit=p.ts>=chartEpoch(trade.exit_timestamp);
+  return '<g'+(postExit?' opacity="0.58"':'')+'><title>'+esc(detail+(postExit?' · POST-EXIT':' · IN-TRADE'))+'</title><line class="'+(up?'historical-chart-candle-up':'historical-chart-candle-down')+'" x1="'+xx+'" y1="'+y(p.h).toFixed(1)+'" x2="'+xx+'" y2="'+y(p.l).toFixed(1)+'" stroke-width="1.5"/><rect class="'+(up?'historical-chart-candle-up':'historical-chart-candle-down')+'" x="'+(xx-candleWidth/2)+'" y="'+bodyTop.toFixed(1)+'" width="'+candleWidth+'" height="'+bodyHeight.toFixed(1)+'" rx="1"/></g>';
  }).join('');
  const entryX=entryReached?x(entryIndex):null,exitX=exitReached?x(exitIndex):null;
  let activeStop=Number(trade.initial_stop),stopSegments=[];
  shown.forEach((p,i)=>{
-  if(p.ts<entryTs||!entryReached)return;
+  // Stop history belongs to the trade itself; do not project it into the
+  // post-exit observation window.
+  if(p.ts<entryTs||p.ts>chartEpoch(trade.exit_timestamp)||!entryReached)return;
   visibleStops.forEach(item=>{if(stopActivationTimestamp(item)<=p.ts&&Number.isFinite(Number(item.price)))activeStop=Number(item.price);});
   stopSegments.push(stopSegments.length===0?('M'+x(i).toFixed(1)+' '+y(activeStop).toFixed(1)):('H'+x(i).toFixed(1)+'V'+y(activeStop).toFixed(1)));
  });
  const stopPath=stopSegments.length?'<path class="historical-chart-stop" d="'+stopSegments.join(' ')+'"/>':'';
  const entryPriceLine=entryReached&&Number.isFinite(entryPrice)?'<line class="historical-chart-entry" x1="'+left+'" y1="'+y(entryPrice).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(entryPrice).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(entryPrice)-5).toFixed(1)+'">ENTRY '+fmt(entryPrice)+'</text>':'';
  const exitPriceLine=exitReached&&Number.isFinite(exitPrice)?'<line class="historical-chart-exit" x1="'+left+'" y1="'+y(exitPrice).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(exitPrice).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(exitPrice)-5).toFixed(1)+'">EXIT '+fmt(exitPrice)+'</text>':'';
+ const postExitPoints=points.filter(p=>p.ts>=chartEpoch(trade.exit_timestamp)&&p.ts<chartEpoch(trade.exit_timestamp)+3600);
+ const firstPostExitIndex=shown.findIndex(p=>p.ts>=chartEpoch(trade.exit_timestamp));
+ const postExitMarker=firstPostExitIndex>0
+  ?'<line class="historical-chart-marker" stroke="#8da6bd" stroke-dasharray="4 4" x1="'+(left+firstPostExitIndex*step)+'" y1="'+top+'" x2="'+(left+firstPostExitIndex*step)+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+(left+firstPostExitIndex*step+4)+'" y="17" fill="#8da6bd">POST-EXIT</text>'
+  :'';
  const markers=(entryReached?'<line class="historical-chart-marker" stroke="#55c69a" x1="'+entryX+'" y1="'+top+'" x2="'+entryX+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+entryX+'" y="17" text-anchor="middle" fill="#55c69a">ENTRY</text>':'')
-  +(exitReached?'<line class="historical-chart-marker" stroke="#df7b85" x1="'+exitX+'" y1="'+top+'" x2="'+exitX+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+exitX+'" y="17" text-anchor="middle" fill="#df7b85">EXIT</text>':'');
+  +(exitReached?'<line class="historical-chart-marker" stroke="#df7b85" x1="'+exitX+'" y1="'+top+'" x2="'+exitX+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+exitX+'" y="17" text-anchor="middle" fill="#df7b85">EXIT</text>':'')
+  +postExitMarker;
  const labels=shown.map((p,i)=>i%Math.max(1,Math.ceil(shown.length/9))===0?'<text class="historical-chart-axis" x="'+x(i)+'" y="398" text-anchor="middle">'+fmtTime(p.ts)+'</text>':'').join('');
  host.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="'+(fullMode?'Full historical':'Historical playback')+' five-minute candlestick chart for '+esc(trade.symbol)+' '+esc(trade.side)+' replay trade" width="'+width+'" height="420" viewBox="0 0 '+width+' 420">'+grid+entryPriceLine+exitPriceLine+bars+stopPath+markers+labels+'</svg>';
  const playButton=$('historical-trade-chart-play-pause');
@@ -1958,7 +1967,10 @@ function renderHistoricalTradeChart(trade,index){
  const controls=$('historical-trade-playback-controls');if(controls)controls.hidden=fullMode;
  if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'')+' · '+String(trade.exit_reason||'CLOSED').replaceAll('_',' ');
  const progress=fullMode?'FULL CHART · '+points.length+' BARS':'PLAYBACK · '+visibleCount+'/'+timeline.length+' BARS';
- if(meta)meta.textContent='Entry '+fmtTime(entryTs)+' @ '+fmt(trade.entry)+' · Exit '+fmtTime(exitTs)+' @ '+fmt(trade.exit)+' · Qty '+trade.qty+' · Realised R '+(formatR(trade.realised_r))+' · Net P&L '+money(trade.net_pnl)+' · Exit '+String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')+' · '+progress+' · original historical 5-minute candles; recorded trade decisions are not recalculated.';
+ const postExitCoverage=postExitPoints.length
+  ?'POST-EXIT OBSERVATION · '+postExitPoints.length+' genuine 5M candle(s) · '+fmtTime(postExitPoints[0].ts)+'–'+fmtTime(postExitPoints[postExitPoints.length-1].ts+300)+' IST'+(postExitPoints[postExitPoints.length-1].ts+300>=chartEpoch(trade.exit_timestamp)+3600?' · 60M BOUNDARY REACHED; GAPS NOT FILLED':' · LESS THAN 60M AVAILABLE')
+  :'POST-EXIT OBSERVATION · NO SOURCE CANDLES IN THE NEXT 60 ELAPSED MINUTES';
+ if(meta)meta.textContent='Entry '+fmtTime(entryTs)+' @ '+fmt(trade.entry)+' · Exit '+fmtTime(exitTs)+' @ '+fmt(trade.exit)+' · Qty '+trade.qty+' · Realised R '+(formatR(trade.realised_r))+' · Net P&L '+money(trade.net_pnl)+' · Exit '+String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')+' · '+progress+' · '+postExitCoverage+' · post-exit candles are observational only; trade decisions and P&L are unchanged.';
  const evidenceNode=$('historical-trade-entry-evidence');
  if(evidenceNode){const evidence=asObject(trade.entry_decision_evidence);const parameters=asObject(trade.entry_parameter_snapshot);const combined={decision_evidence:evidence,all_entry_parameters:parameters};evidenceNode.textContent=Object.keys(evidence).length||Object.keys(parameters).length?JSON.stringify(combined,null,2):'Original entry indicator and validation evidence was not included in this report.';}
  const outcomeNode=$('historical-trade-outcome-details');
