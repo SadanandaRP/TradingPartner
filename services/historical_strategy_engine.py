@@ -21,9 +21,6 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
     HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
-    HISTORICAL_DIRECTIONAL_ER_LOOKBACK_BARS,
-    HISTORICAL_DIRECTIONAL_ER_LONG_MINIMUM,
-    HISTORICAL_DIRECTIONAL_ER_SHORT_MAXIMUM,
     HISTORICAL_SCORE_WEIGHTS, HISTORICAL_SCORE_COMPONENT_MINIMUM,
     HISTORICAL_SCORE_COMPONENT_MAXIMUM,
     HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE,
@@ -197,29 +194,6 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
     }
 
 
-def signed_directional_efficiency_ratio(session_rows, lookback=HISTORICAL_DIRECTIONAL_ER_LOOKBACK_BARS):
-    """Return signed Kaufman ER for contiguous completed same-session 5m candles."""
-    if lookback <= 0 or len(session_rows) < lookback + 1:
-        return None
-    window = session_rows[-(lookback + 1):]
-    try:
-        stamps = [normalize_epoch_seconds(row["timestamp"]) for row in window]
-        if any(right - left != FIVE_MINUTE_INTERVAL_SECONDS
-               for left, right in zip(stamps, stamps[1:])):
-            return None
-        closes = [dec(row["close"]) for row in window]
-    except (KeyError, TypeError, ValueError, ArithmeticError):
-        return None
-    if any(not value.is_finite() or value <= 0 for value in closes):
-        return None
-    path_length = sum(
-        (abs(right - left) for left, right in zip(closes, closes[1:])), D(0)
-    )
-    if path_length <= 0:
-        return None
-    return (closes[-1] - closes[0]) / path_length
-
-
 def disjoint_impulse_pullback_windows(session_rows):
     """Yield historical-policy impulse/pullback windows before the trigger bar."""
     count = len(session_rows)
@@ -270,9 +244,6 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
             "trigger_vwap_side_required": True,
             "trigger_vwap_slope_required": True,
             "trigger_vwap_slope_lookback_bars": HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
-            "directional_efficiency_ratio_lookback_bars": HISTORICAL_DIRECTIONAL_ER_LOOKBACK_BARS,
-            "directional_efficiency_ratio_long_minimum": str(HISTORICAL_DIRECTIONAL_ER_LONG_MINIMUM),
-            "directional_efficiency_ratio_short_maximum": str(HISTORICAL_DIRECTIONAL_ER_SHORT_MAXIMUM),
             "structural_stop_atr_buffer_multiple": str(HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE),
             "minimum_stop_distance_pct": str(HISTORICAL_MINIMUM_STOP_DISTANCE_PCT),
             "maximum_stop_distance_pct": str(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT),
@@ -303,50 +274,6 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
     if one_r <= 0: return None, "STOP_DISTANCE_INPUT_INVALID"
     if one_r > maximum: return None, "STOP_DISTANCE_EXCEEDS_MAXIMUM"
     return {"stop":stop,"one_r":one_r}, None
-
-
-def setup_no_signal_reason(diagnostics):
-    """Return the furthest reached rejection stage across all setup attempts.
-
-    Window attempts are overlapping alternatives. Prefer the most advanced
-    pipeline stage reached by any attempt so an early rejection from another
-    window cannot hide a later, more informative failure.
-    """
-    stage_priority = {
-        "SETUP_WINDOW": 0,
-        "IMPULSE": 1,
-        "PULLBACK_RETRACEMENT": 2,
-        "DIRECTION_CONFIRMATION": 3,
-        "REGIME_ALIGNMENT": 4,
-        "TRIGGER_CONFIRMATION": 5,
-        "DIRECTIONAL_EFFICIENCY_RATIO": 6,
-        "SCORE": 7,
-        "STRUCTURAL_STOP": 8,
-    }
-    candidates = []
-    for window in (diagnostics or {}).get("window_records") or []:
-        if not isinstance(window, dict):
-            continue
-        stage = window.get("rejection_stage")
-        reason = window.get("rejection_reason")
-        if stage and reason:
-            candidates.append((stage_priority.get(str(stage), -1), str(stage), str(reason)))
-        for attempt in window.get("attempts") or []:
-            if not isinstance(attempt, dict):
-                continue
-            stage = attempt.get("rejection_stage")
-            reason = attempt.get("rejection_reason")
-            if stage and reason:
-                candidates.append((stage_priority.get(str(stage), -1), str(stage), str(reason)))
-    if candidates:
-        _, stage, reason = max(candidates, key=lambda item: (item[0], item[1], item[2]))
-        diagnostics["failed_stage"] = stage
-        diagnostics["failure_reason"] = reason
-        return reason
-    reason = (diagnostics or {}).get("failure_reason")
-    if reason:
-        return str(reason)
-    return "NO_VALID_SETUP_CANDIDATE"
 
 
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
@@ -528,8 +455,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "windows_tested": 0, "directional_impulses": 0,
         "pullbacks_in_range": 0, "directional_trigger_bars": 0,
         "valid_triggers": 0, "score_passes": 0,
-        "directional_efficiency_ratio_passes": 0,
-        "directional_efficiency_ratio_rejections": 0,
         "stop_distance_failures": 0,
         "level_validation_failures": 0,
         "latest_5m_timestamp": c.get("timestamp"),
@@ -656,31 +581,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 if not trigger_eval["checks"].get("vwap_slope"):
                     diagnostics["vwap_slope_rejections"] += 1
                 continue
-            directional_er = signed_directional_efficiency_ratio(session_rows)
-            er_threshold = (
-                HISTORICAL_DIRECTIONAL_ER_LONG_MINIMUM
-                if side == "LONG" else HISTORICAL_DIRECTIONAL_ER_SHORT_MAXIMUM
-            )
-            er_passed = directional_er is not None and (
-                directional_er >= er_threshold if side == "LONG"
-                else directional_er <= er_threshold
-            )
-            attempt["directional_efficiency_ratio"] = (
-                str(directional_er) if directional_er is not None else None
-            )
-            attempt["directional_efficiency_ratio_lookback_bars"] = HISTORICAL_DIRECTIONAL_ER_LOOKBACK_BARS
-            attempt["directional_efficiency_ratio_threshold"] = str(er_threshold)
-            attempt["directional_efficiency_ratio_passed"] = er_passed
-            if not er_passed:
-                diagnostics["directional_efficiency_ratio_rejections"] += 1
-                attempt["rejection_stage"] = "DIRECTIONAL_EFFICIENCY_RATIO"
-                attempt["rejection_reason"] = (
-                    "DIRECTIONAL_EFFICIENCY_RATIO_UNAVAILABLE"
-                    if directional_er is None
-                    else "DIRECTIONAL_EFFICIENCY_RATIO_BELOW_DIRECTIONAL_MINIMUM"
-                )
-                continue
-            diagnostics["directional_efficiency_ratio_passes"] += 1
             attempt["trigger_valid"]=True
             diagnostics["valid_triggers"] += 1
             adx_score=adx_momentum_score(adx_value)
