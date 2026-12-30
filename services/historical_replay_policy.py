@@ -63,7 +63,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v32"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v33"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -103,6 +103,11 @@ HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
 HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM = Decimal("0.30")
 HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR = Decimal("2.20")
 HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS = 3
+
+# Historical-only signed Kaufman ER entry filter on completed same-session 5m bars.
+HISTORICAL_DIRECTIONAL_ER_LOOKBACK_BARS = 10
+HISTORICAL_DIRECTIONAL_ER_LONG_MINIMUM = Decimal("0.30")
+HISTORICAL_DIRECTIONAL_ER_SHORT_MAXIMUM = Decimal("-0.30")
 
 # Historical score rules are frozen separately from the live strategy engine.
 HISTORICAL_SCORE_WEIGHTS = (
@@ -352,6 +357,14 @@ def historical_policy_snapshot():
             "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
             "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "directional_efficiency_ratio": {
+                "indicator": "SIGNED_KAUFMAN_EFFICIENCY_RATIO",
+                "timeframe": "5m",
+                "lookback_bars": HISTORICAL_DIRECTIONAL_ER_LOOKBACK_BARS,
+                "long_minimum": str(HISTORICAL_DIRECTIONAL_ER_LONG_MINIMUM),
+                "short_maximum": str(HISTORICAL_DIRECTIONAL_ER_SHORT_MAXIMUM),
+                "source": "COMPLETED_SAME_SESSION_CANDLES_ONLY",
+            },
             "relative_strength_long_lookback_sessions": RELATIVE_STRENGTH_LONG_LOOKBACK,
             "relative_strength_short_lookback_sessions": RELATIVE_STRENGTH_SHORT_LOOKBACK,
             "relative_strength_score_base": str(HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE),
