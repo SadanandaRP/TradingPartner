@@ -15,7 +15,6 @@ from services.historical_replay_policy import (
     HISTORICAL_IMPULSE_BAR_COUNTS, HISTORICAL_PULLBACK_BAR_COUNTS,
     HISTORICAL_MINIMUM_ADX_15M,
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
-    HISTORICAL_MINIMUM_STRUCTURAL_RUNWAY_R,
     HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE,
     HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
@@ -238,7 +237,6 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
             "minimum_setup_score": str(kwargs.get("minimum_score")) if kwargs.get("minimum_score") is not None else None,
             "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
-            "minimum_structural_runway_r": str(HISTORICAL_MINIMUM_STRUCTURAL_RUNWAY_R),
             "minimum_trigger_body_fraction": str(HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION),
             "long_trigger_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
             "short_trigger_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
@@ -458,7 +456,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "pullbacks_in_range": 0, "directional_trigger_bars": 0,
         "valid_triggers": 0, "score_passes": 0,
         "stop_distance_failures": 0,
-        "minimum_runway_rejections": 0,
         "level_validation_failures": 0,
         "latest_5m_timestamp": c.get("timestamp"),
         "latest_5m_candle": {k:c.get(k) for k in ("timestamp","open","high","low","close","volume")},
@@ -624,27 +621,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 )
                 continue
             entry = dec(c["close"])
-            one_r = D(attempt["risk_result"]["one_r"])
-            if one_r <= 0:
-                attempt["rejection_stage"] = "STRUCTURAL_STOP"
-                attempt["rejection_reason"] = "INVALID_STRUCTURAL_RISK_DISTANCE"
-                diagnostics["stop_distance_failures"] += 1
-                continue
-            available_runway = (
-                imp_high - entry if side == "LONG" else entry - imp_low
-            )
-            available_runway_r = available_runway / one_r
-            attempt["structural_runway"] = {
-                "reference_price": str(imp_high if side == "LONG" else imp_low),
-                "available_price_distance": str(available_runway),
-                "available_runway_r": str(available_runway_r),
-                "minimum_runway_r": str(HISTORICAL_MINIMUM_STRUCTURAL_RUNWAY_R),
-            }
-            if available_runway_r < HISTORICAL_MINIMUM_STRUCTURAL_RUNWAY_R:
-                attempt["rejection_stage"] = "MINIMUM_RUNWAY"
-                attempt["rejection_reason"] = "INSUFFICIENT_REWARD_OPPORTUNITY"
-                diagnostics["minimum_runway_rejections"] += 1
-                continue
             levels = {
                 "stop": D(attempt["risk_result"]["stop"]),
                 "one_r": D(attempt["risk_result"]["one_r"]),
@@ -666,21 +642,13 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 "indicators":{"ema20":str(e20_value),"atr14":str(a14_value),"vwap":str(vw_value),
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
                     "adx15":str(adx_value)},
-                "risk_checks":{"minimum_score":str(dec(minimum_score)),"trigger_valid":True,
-                    "minimum_structural_runway_r":str(HISTORICAL_MINIMUM_STRUCTURAL_RUNWAY_R),
-                    "available_structural_runway_r":str(available_runway_r)}})
+                "risk_checks":{"minimum_score":str(dec(minimum_score)),"trigger_valid":True}})
         diagnostics["window_records"].append(window_record)
     results.sort(key=lambda x:(-D(x["score"]), x["setup_window"]["pullback_bars"],x["setup_window"]["impulse_bars"]))
 
     if results:
         results[0]["setup_diagnostics"] = diagnostics
         return results[0]
-    if diagnostics["minimum_runway_rejections"]:
-        diagnostics["failed_stage"] = "MINIMUM_RUNWAY"
-        diagnostics["failure_reason"] = "INSUFFICIENT_REWARD_OPPORTUNITY"
-        return {"symbol": symbol, "status": "NO_SIGNAL",
-                "reason": "INSUFFICIENT_REWARD_OPPORTUNITY",
-                "setup_diagnostics": diagnostics}
     if diagnostics["regime_alignment_rejections"]:
         diagnostics["failed_stage"] = "REGIME_ALIGNMENT"
         diagnostics["failure_reason"] = "DIRECTIONAL_REGIME_ALIGNMENT_BLOCKED"
