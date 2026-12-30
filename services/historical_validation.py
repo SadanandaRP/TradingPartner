@@ -319,7 +319,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                     counts["body_passes"] += 1
                     if checks.get("close_location") is True:
                         counts["close_location_passes"] += 1
-                        if checks.get("vwap_distance_within_limit") is True:
+                        if checks.get("vwap_distance_within_2_2_atr") is True:
                             counts["vwap_distance_passes"] += 1
             if trigger.get("passed") is True:
                 counts["trigger_confirmation_passes"] += 1
@@ -344,7 +344,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             state["break"] |= checks.get("previous_bar_break") is True
             state["body"] |= checks.get("body_at_least_50pct") is True
             state["close"] |= checks.get("close_location") is True
-            state["vwap"] |= checks.get("vwap_distance_within_limit") is True
+            state["vwap"] |= checks.get("vwap_distance_within_2_2_atr") is True
             state["trigger"] |= trigger.get("passed") is True
             if score_passed:
                 state["score"] = True
