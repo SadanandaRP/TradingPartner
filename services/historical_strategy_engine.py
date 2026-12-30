@@ -166,7 +166,7 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
                 else location <= HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM
             )
         ),
-        "vwap_distance_within_2_2_atr": distance is not None and limit is not None and distance <= limit,
+        "vwap_distance_within_limit": distance is not None and limit is not None and distance <= limit,
         "vwap_side": vwap_value is not None and (close > dec(vwap_value) if side == "LONG" else close < dec(vwap_value)),
         "vwap_slope_history_available": vwap_value is not None and vwap_slope_reference is not None,
         "vwap_slope": vwap_value is not None and vwap_slope_reference is not None and (
