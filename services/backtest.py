@@ -353,8 +353,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         if configured_capital is None:
             raise RuntimeError("Paper capital is not configured. Set PAPER_STARTING_CAPITAL before running a replay.")
         starting_equity = str(configured_capital)
-    # Historical risk limits are replay-owned and cannot change when paper
-    # account configuration is reloaded or edited.
+    # Replay policy constants are resolved at import: the configured position
+    # count comes from PAPER_MAX_OPEN_POSITIONS; remaining limits are replay-owned.
     if not isinstance(enforce_slot_limit, bool) or not isinstance(enforce_daily_loss_count, bool):
         raise ValueError("slot and daily-loss-count enforcement flags must be boolean")
     if enforce_slot_limit and max_slots is None:
@@ -1852,6 +1852,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "daily_loss_control":"APPLIED_FROM_REPLAY_START_WITH_ZERO_PRIOR_DAILY_LOSS_COUNT_ASSUMPTION",
         "weekly_loss_baseline":"PRIOR_OBSERVED_MARK_BEFORE_FIRST_OPEN_OF_EACH_ISO_WEEK",
         "peak_drawdown_control":"WEEK_SCOPED_ENTRY_HALT_ON_THRESHOLD_CROSSING; REARMED_ONLY_AFTER_DRAWDOWN_RECOVERS_BELOW_LIMIT; PRIOR_WEEK_HALT_EXPIRES_AT_NEXT_ISO_WEEK",
+        "configured_max_open_positions":max_slots if enforce_slot_limit else None,
+        "global_active_stop_risk_pct":str(GLOBAL_ACTIVE_STOP_RISK_PCT),
         "weekly_loss_warning_pct":str(WEEKLY_LOSS_WARNING_PCT),
         "weekly_loss_limit_pct":str(WEEKLY_LOSS_LIMIT_PCT),
         "weekly_warning_weeks":sorted(weekly_warning_weeks),

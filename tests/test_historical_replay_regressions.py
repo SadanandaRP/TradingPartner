@@ -5,6 +5,15 @@ from zoneinfo import ZoneInfo
 
 from services.backtest import simulate_trades, _historical_max_drawdown_event
 from services.historical_candle_continuity import is_next_historical_bar
+from services.historical_replay_policy import (
+    HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT,
+    HISTORICAL_MAX_OPEN_POSITIONS,
+    HISTORICAL_MAX_PEAK_DRAWDOWN_PCT,
+    HISTORICAL_POSITION_COUNT_SCALE,
+    HISTORICAL_WEEKLY_LOSS_LIMIT_PCT,
+    HISTORICAL_WEEKLY_LOSS_WARNING_PCT,
+    _scale_position_dependent_pct,
+)
 from services.historical_market_context import build_historical_regime_timeline
 from services.validation import validate_outcomes
 
@@ -469,3 +478,29 @@ def test_independent_session_vwap_series_uses_cumulative_typical_price():
     ) / sum(Decimal(row["volume"]) for row in rows)
     assert values[-1] == expected
     assert values[-1] > values[0]
+
+
+
+def test_historical_position_scaled_risk_policy_matches_configured_slots():
+    assert HISTORICAL_MAX_OPEN_POSITIONS >= 1
+    scale = Decimal(HISTORICAL_MAX_OPEN_POSITIONS) / Decimal(2)
+    assert HISTORICAL_POSITION_COUNT_SCALE == scale
+    assert HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT == Decimal(2) * HISTORICAL_MAX_OPEN_POSITIONS
+    assert HISTORICAL_WEEKLY_LOSS_WARNING_PCT == Decimal(5) * scale
+    assert HISTORICAL_WEEKLY_LOSS_LIMIT_PCT == Decimal(8) * scale
+    assert HISTORICAL_MAX_PEAK_DRAWDOWN_PCT == Decimal(10) * scale
+
+
+def test_historical_position_dependent_limits_scale_from_two_slot_baseline():
+    assert _scale_position_dependent_pct(Decimal("5"), 1) == Decimal("2.5")
+    assert _scale_position_dependent_pct(Decimal("5"), 2) == Decimal("5")
+    assert _scale_position_dependent_pct(Decimal("5"), 3) == Decimal("7.5")
+    assert _scale_position_dependent_pct(Decimal("8"), 3) == Decimal("12")
+    assert _scale_position_dependent_pct(Decimal("10"), 3) == Decimal("15")
+    for invalid in (0, -1, 2.0, True):
+        try:
+            _scale_position_dependent_pct(Decimal("5"), invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid position count was accepted")

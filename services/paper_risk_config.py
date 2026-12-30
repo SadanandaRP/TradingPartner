@@ -1,7 +1,8 @@
-"""Single source of truth for Phase 1 paper-account risk limits.
+"""Shared paper-account configuration.
 
-Historical replay owns a separately versioned risk policy in
-services.historical_replay_policy; changes here do not alter replay governance.
+Historical replay reads the configured position count from this module, while
+its per-trade, daily, weekly, and drawdown policy remains replay-owned in
+services.historical_replay_policy.
 """
 from decimal import Decimal, InvalidOperation
 import os
@@ -14,11 +15,16 @@ MAX_PEAK_DRAWDOWN_PCT = Decimal(os.getenv("PAPER_MAX_PEAK_DRAWDOWN_PCT", "10.00"
 if not MAX_PEAK_DRAWDOWN_PCT.is_finite() or not Decimal("1") <= MAX_PEAK_DRAWDOWN_PCT <= Decimal("50"):
     raise RuntimeError("PAPER_MAX_PEAK_DRAWDOWN_PCT must be between 1 and 50.")
 def _parse_max_open_positions(raw):
-    """Parse the environment-controlled paper slot limit within the Phase 1 ceiling."""
-    value = str(raw).strip()
-    if value not in {"1", "2"}:
-        raise RuntimeError("PAPER_MAX_OPEN_POSITIONS must be either 1 or 2.")
-    return int(value)
+    """Parse any positive whole-number paper position limit."""
+    try:
+        value = int(str(raw).strip(), 10)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(
+            "PAPER_MAX_OPEN_POSITIONS must be a positive whole number."
+        ) from exc
+    if value < 1:
+        raise RuntimeError("PAPER_MAX_OPEN_POSITIONS must be a positive whole number.")
+    return value
 
 
 MAX_OPEN_POSITIONS = _parse_max_open_positions(

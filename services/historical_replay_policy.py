@@ -2,25 +2,56 @@
 
 This module is intentionally consumed only by historical/research code.
 It does not change, override, or write to live scanner or execution policy.
-Risk and execution assumptions are owned by this module and are versioned
-independently from paper-account settings. Unobservable market inputs are
-named explicitly.
+Historical risk and execution assumptions are replay-owned; the configured
+paper position count is the sole shared sizing input. Unobservable market
+inputs are named explicitly.
 """
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import os
 
-# Historical-only risk policy. Values are explicitly versioned here rather than
-# dynamically inherited from paper-risk settings.
+from services.paper_risk_config import MAX_OPEN_POSITIONS as CONFIGURED_MAX_OPEN_POSITIONS
+
+# Historical-only risk policy. Position-dependent portfolio limits scale from
+# the original two-position baseline; per-trade and daily controls stay fixed.
 HISTORICAL_STARTING_CAPITAL_ENV = "PAPER_STARTING_CAPITAL"
 HISTORICAL_RISK_PER_TRADE_PCT = Decimal("2.00")
 HISTORICAL_DAILY_LOSS_LIMIT_PCT = Decimal("6.00")
-HISTORICAL_WEEKLY_LOSS_WARNING_PCT = Decimal("5.00")
-HISTORICAL_WEEKLY_LOSS_LIMIT_PCT = Decimal("8.00")
-HISTORICAL_MAX_PEAK_DRAWDOWN_PCT = Decimal("10.00")
-HISTORICAL_MAX_OPEN_POSITIONS = 2
+HISTORICAL_BASELINE_POSITION_COUNT = 2
+HISTORICAL_BASELINE_WEEKLY_LOSS_WARNING_PCT = Decimal("5.00")
+HISTORICAL_BASELINE_WEEKLY_LOSS_LIMIT_PCT = Decimal("8.00")
+HISTORICAL_BASELINE_MAX_PEAK_DRAWDOWN_PCT = Decimal("10.00")
+
+
+def _scale_position_dependent_pct(baseline_pct, position_count):
+    """Scale a portfolio limit from the two-position policy baseline."""
+    if (isinstance(position_count, bool) or not isinstance(position_count, int)
+            or position_count < 1):
+        raise ValueError("position_count must be a positive whole number")
+    return (
+        baseline_pct * Decimal(position_count)
+        / Decimal(HISTORICAL_BASELINE_POSITION_COUNT)
+    )
+
+
+HISTORICAL_MAX_OPEN_POSITIONS = CONFIGURED_MAX_OPEN_POSITIONS
+HISTORICAL_POSITION_COUNT_SCALE = (
+    Decimal(HISTORICAL_MAX_OPEN_POSITIONS)
+    / Decimal(HISTORICAL_BASELINE_POSITION_COUNT)
+)
+HISTORICAL_WEEKLY_LOSS_WARNING_PCT = _scale_position_dependent_pct(
+    HISTORICAL_BASELINE_WEEKLY_LOSS_WARNING_PCT, HISTORICAL_MAX_OPEN_POSITIONS
+)
+HISTORICAL_WEEKLY_LOSS_LIMIT_PCT = _scale_position_dependent_pct(
+    HISTORICAL_BASELINE_WEEKLY_LOSS_LIMIT_PCT, HISTORICAL_MAX_OPEN_POSITIONS
+)
+HISTORICAL_MAX_PEAK_DRAWDOWN_PCT = _scale_position_dependent_pct(
+    HISTORICAL_BASELINE_MAX_PEAK_DRAWDOWN_PCT, HISTORICAL_MAX_OPEN_POSITIONS
+)
 HISTORICAL_MAX_DAILY_LOSSES = 3
-HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT = Decimal("4.00")
+HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT = (
+    HISTORICAL_RISK_PER_TRADE_PCT * Decimal(HISTORICAL_MAX_OPEN_POSITIONS)
+)
 HISTORICAL_MINIMUM_STOP_DISTANCE_PCT = Decimal("0.45")
 HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT = Decimal("1.50")
 HISTORICAL_MIS_MAX_LEVERAGE = Decimal("4.00")
@@ -63,7 +94,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v32"
+HISTORICAL_POLICY_VERSION = "historical-replay-position-scaled-risk-policy-v33"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -287,7 +318,7 @@ EOD_CUTOFF = datetime.strptime("15:12", "%H:%M").time()
 
 
 def historical_simulation_kwargs():
-    """Return replay-owned risk settings; no paper-risk module dependency."""
+    """Return replay-owned limits using the configured paper position count."""
     return {
         "starting_equity": str(get_historical_starting_capital()),
         "risk_pct": str(HISTORICAL_RISK_PER_TRADE_PCT),
@@ -513,7 +544,13 @@ def historical_policy_snapshot():
             "development_fraction": str(DISCOVERY_DEVELOPMENT_FRACTION),
             "validation_end_fraction": str(DISCOVERY_VALIDATION_END_FRACTION),
         },
-        "simulator_risk_policy_source": "services.historical_replay_policy (historical-only independent constants)",
+        "simulator_risk_policy_source": "services.historical_replay_policy; PAPER_MAX_OPEN_POSITIONS is read from services.paper_risk_config",
+        "configured_max_open_positions": HISTORICAL_MAX_OPEN_POSITIONS,
+        "position_count_scaling_basis": {
+            "baseline_positions": HISTORICAL_BASELINE_POSITION_COUNT,
+            "configured_positions": HISTORICAL_MAX_OPEN_POSITIONS,
+            "scale": str(HISTORICAL_POSITION_COUNT_SCALE),
+        },
         "risk_sizing_basis": "CURRENT_MARKED_PORTFOLIO_EQUITY_AT_EACH_ENTRY",
         "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],
         "eod_cutoff_ist": EOD_CUTOFF.strftime("%H:%M"),
@@ -528,6 +565,8 @@ def historical_policy_snapshot():
         "max_peak_drawdown_pct": str(HISTORICAL_MAX_PEAK_DRAWDOWN_PCT),
         "peak_drawdown_halt_recovery": "ENTRY_HALT_FOR_BREACH_WEEK_ONLY; REENABLE_AT_NEXT_ISO_WEEK_FIRST_SESSION; PRESERVE_PEAK_EQUITY",
         "max_daily_losses": HISTORICAL_MAX_DAILY_LOSSES,
+        "risk_per_trade_pct": str(HISTORICAL_RISK_PER_TRADE_PCT),
+        "daily_loss_limit_pct": str(HISTORICAL_DAILY_LOSS_LIMIT_PCT),
         "minimum_stop_distance_pct": str(HISTORICAL_MINIMUM_STOP_DISTANCE_PCT),
         "maximum_stop_distance_pct": str(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT),
         "global_active_stop_risk_pct": str(HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT),
