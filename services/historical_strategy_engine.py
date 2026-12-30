@@ -675,6 +675,12 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
     if results:
         results[0]["setup_diagnostics"] = diagnostics
         return results[0]
+    if diagnostics["minimum_runway_rejections"]:
+        diagnostics["failed_stage"] = "MINIMUM_RUNWAY"
+        diagnostics["failure_reason"] = "INSUFFICIENT_REWARD_OPPORTUNITY"
+        return {"symbol": symbol, "status": "NO_SIGNAL",
+                "reason": "INSUFFICIENT_REWARD_OPPORTUNITY",
+                "setup_diagnostics": diagnostics}
     if diagnostics["regime_alignment_rejections"]:
         diagnostics["failed_stage"] = "REGIME_ALIGNMENT"
         diagnostics["failure_reason"] = "DIRECTIONAL_REGIME_ALIGNMENT_BLOCKED"
