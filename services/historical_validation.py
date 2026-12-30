@@ -28,6 +28,8 @@ from services.historical_scan_validation import validate_historical_setup_decisi
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, parse_utc_datetime
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD, WEAK_REGIME_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
+    HISTORICAL_REGIME_SCORE_THRESHOLDS, HISTORICAL_SCORE_POLICY_LABEL,
+    historical_score_threshold_for_regime,
     HISTORICAL_MINIMUM_ADX_15M,
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
@@ -711,8 +713,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "trigger_vwap_slope_lookback_bars": 3,
                 "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
                 "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
+                "strong_bearish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["STRONG_BEARISH"],
+                "weak_bearish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["WEAK_BEARISH"],
+                "regime_score_thresholds": dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
+                "score_policy_label": HISTORICAL_SCORE_POLICY_LABEL,
             },
-            "baseline_score_policy": f"{BASELINE_SCORE_THRESHOLD}_STRONG_REGIME_{WEAK_REGIME_SCORE_THRESHOLD}_WEAK_REGIME",
+            "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
             "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
@@ -748,7 +754,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown and receives neutral strategy scoring.",
                 "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
-                f"The baseline applies {BASELINE_SCORE_THRESHOLD} points in strong regimes and {WEAK_REGIME_SCORE_THRESHOLD} points in weak regimes after historical two-bar confirmation. Sensitivity thresholds remain score-only diagnostics.",
+                f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
                 "Directional alignment is enforced after the confirmed intraday regime is reconstructed: LONG candidates require STRONG_BULLISH or WEAK_BULLISH; SHORT candidates require STRONG_BEARISH or WEAK_BEARISH. The opposite direction is rejected before trigger scoring and independent decision validation.",
                 "Daily NIFTY proxy is retained as a separate diagnostic only; entry gating uses the reconstructed intraday regime.",
             ],
@@ -906,12 +912,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         diagnostics["market_regime_block_reasons"].get(key, 0) + 1
                     )
                 continue
-            live_score_threshold = (
-                WEAK_REGIME_SCORE_THRESHOLD
-                if market_state.get("regime") in {"WEAK_BULLISH", "WEAK_BEARISH"}
-                else BASELINE_SCORE_THRESHOLD
+            regime_score_threshold = historical_score_threshold_for_regime(
+                market_state.get("regime")
             )
-            minimum_score_required = max(int(minimum_score), int(live_score_threshold))
+            minimum_score_required = max(
+                int(minimum_score), int(regime_score_threshold)
+            )
             context = session_context[session_date]
             if context is None:
                 prior_daily = _daily_before(daily, session_date)
@@ -1213,9 +1219,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
             "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
             "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
+            "strong_bearish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["STRONG_BEARISH"],
+            "weak_bearish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["WEAK_BEARISH"],
+            "regime_score_thresholds": dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
+            "score_policy_label": HISTORICAL_SCORE_POLICY_LABEL,
         },
         "market_regime_block_reasons": dict(diagnostics["market_regime_block_reasons"]),
-        "baseline_score_policy": f"{BASELINE_SCORE_THRESHOLD}_STRONG_REGIME_{WEAK_REGIME_SCORE_THRESHOLD}_WEAK_REGIME",
+        "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
         "setup_status_counts": dict(diagnostics["setup_status_counts"]),
         "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
         "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
@@ -1425,8 +1435,8 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
             "Each threshold is still simulated independently through portfolio slot and risk constraints. Results include itemised brokerage "
             "and statutory charges plus configured adverse per-side slippage; historical bid/ask and depth are unavailable, and the fixed-cost "
             "adjustment is an additional per-round-trip-trade amount. "
-            f"The {SENSITIVITY_SCORE_THRESHOLDS[-1]}-point result does not isolate weak-regime trades or validate the adaptive "
-            f"{BASELINE_SCORE_THRESHOLD}/{WEAK_REGIME_SCORE_THRESHOLD} baseline rule. "
+            f"The {SENSITIVITY_SCORE_THRESHOLDS[-1]}-point result does not isolate weak-regime trades or validate the directional "
+            f"baseline score policy ({HISTORICAL_SCORE_POLICY_LABEL}). "
             "Do not select a threshold from the same sample used to report performance."
         ),
     }

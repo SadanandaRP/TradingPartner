@@ -19,7 +19,8 @@ from services.backtest import simulate_trades
 from services.historical_trade_discriminator import analyze_single_best_discriminator
 from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
-    BASELINE_SCORE_THRESHOLD, WEAK_REGIME_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
+    BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
+    HISTORICAL_SCORE_POLICY_LABEL, historical_score_threshold_for_regime,
     DEFAULT_HISTORICAL_REPLAY_PERIOD, HISTORICAL_REPLAY_PERIOD_MONTHS,
     DAILY_HISTORY_WARMUP_CALENDAR_DAYS, INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
     FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
@@ -1359,7 +1360,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         baseline_signals = [
             row for row in replay_at_70["signals"]
             if Decimal(str(row.get("score", 0))) >= Decimal(
-                str(row.get("minimum_score_required", BASELINE_SCORE_THRESHOLD))
+                str(
+                    row.get("minimum_score_required")
+                    if row.get("minimum_score_required") is not None
+                    else historical_score_threshold_for_regime(row.get("market_regime"))
+                )
             )
         ]
         replay = {
@@ -1561,6 +1566,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                     "parameter_sensitivity",
                     parameter_sensitivity={
                         "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
+                        "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
                         "thresholds": info["threshold_results"],
                         "replay_passes": 1,
                         "signal_generation_passes": 1,
@@ -1608,7 +1614,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 ),
                 "ending_equity": backtest.get("ending_equity"),
                 "max_drawdown_pct": backtest.get("max_drawdown_pct"),
-                "basis": f"ACTUAL_ADAPTIVE_{BASELINE_SCORE_THRESHOLD}_STRONG_{WEAK_REGIME_SCORE_THRESHOLD}_WEAK_BASELINE_SIMULATION",
+                "basis": f"ACTUAL_ADAPTIVE_{HISTORICAL_SCORE_POLICY_LABEL}_BASELINE_SIMULATION",
             }
             baseline_avg_r = baseline_threshold.get("average_net_r")
             baseline_win_rate = baseline_threshold.get("win_rate_pct")
@@ -1628,7 +1634,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             best_threshold, best_threshold_metrics = comparable[0] if comparable else (None, None)
             existing_strategy_enhancement = {
                 "status": "EXPLORATORY_ONLY" if best_threshold else "INSUFFICIENT_SAMPLE",
-                "baseline_threshold": f"ADAPTIVE_{BASELINE_SCORE_THRESHOLD}_STRONG_{WEAK_REGIME_SCORE_THRESHOLD}_WEAK",
+                "baseline_threshold": HISTORICAL_SCORE_POLICY_LABEL,
                 "baseline": baseline_threshold,
                 "candidate_threshold": best_threshold,
                 "candidate": best_threshold_metrics,
@@ -1658,6 +1664,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             optional_stage_errors["parameter_sensitivity"] = error
             sensitivity = {
                 "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
+                "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
                 "thresholds": {},
                 "replay_passes": 1,
                 "status": "ERROR",
@@ -1993,7 +2000,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             "parity_assessment": {
                 "strategy_decisions": "RECONSTRUCTED_WITH_HISTORICAL_CANDLE_INPUTS_AND_INDEPENDENT_SETUP_VALIDATION",
                 "market_regime": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_5M_VIX_AND_OHLC_BREADTH_PROXY",
-                "adaptive_score": f"{BASELINE_SCORE_THRESHOLD}_STRONG_REGIME_{WEAK_REGIME_SCORE_THRESHOLD}_WEAK_REGIME",
+                "adaptive_score": HISTORICAL_SCORE_POLICY_LABEL,
                 "candidate_order": "LIVE_60_40_LIQUIDITY_ADR_THEN_RVOL_THEN_SYMBOL_AMONG_SIMULTANEOUS_SIGNALS",
                 "spread_score_basis": "UNKNOWN_SPREAD_NEUTRAL_SCORE; LIVE_OBSERVED_SPREAD_NOT_ARCHIVED",
                 "entry_authority": "NOT_RECONSTRUCTED",

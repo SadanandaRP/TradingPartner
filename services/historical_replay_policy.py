@@ -113,13 +113,36 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-short-trigger-range-1-35-atr-policy-v36"
+HISTORICAL_POLICY_VERSION = "historical-replay-directional-bearish-score-thresholds-policy-v37"
 
-# Strategy decision thresholds. 70 is the sensitivity-replay floor; the
-# historical baseline uses 75 in strong regimes and 82 in weak regimes.
+# Strategy decision thresholds. The bullish (LONG) baseline is 75/82.
+# The bearish (SHORT) baseline has independent, stricter 80/92 floors.
 BASELINE_SCORE_THRESHOLD = 75
 WEAK_REGIME_SCORE_THRESHOLD = 82
+HISTORICAL_STRONG_BEARISH_SCORE_THRESHOLD = 80
+HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD = 92
+HISTORICAL_REGIME_SCORE_THRESHOLDS = {
+    "STRONG_BULLISH": BASELINE_SCORE_THRESHOLD,
+    "WEAK_BULLISH": WEAK_REGIME_SCORE_THRESHOLD,
+    "STRONG_BEARISH": HISTORICAL_STRONG_BEARISH_SCORE_THRESHOLD,
+    "WEAK_BEARISH": HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD,
+}
+HISTORICAL_SCORE_POLICY_LABEL = (
+    "LONG_STRONG_BULLISH_75_WEAK_BULLISH_82;"
+    "SHORT_STRONG_BEARISH_80_WEAK_BEARISH_92"
+)
 SENSITIVITY_SCORE_THRESHOLDS = (70, 75, 80, 82)
+
+
+def historical_score_threshold_for_regime(regime):
+    """Return the historical score floor for a confirmed directional regime."""
+    normalized = str(regime or "").strip().upper()
+    try:
+        return HISTORICAL_REGIME_SCORE_THRESHOLDS[normalized]
+    except KeyError as exc:
+        raise ValueError(
+            f"No historical score threshold is defined for regime {normalized!r}."
+        ) from exc
 DAILY_REGIME_PROXY_CHANGE_PCT = Decimal("1.5")
 
 # Replay data sufficiency and warm-up requirements.
@@ -358,6 +381,10 @@ def historical_policy_snapshot():
         "version": HISTORICAL_POLICY_VERSION,
         "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
         "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
+        "strong_bearish_score_threshold": HISTORICAL_STRONG_BEARISH_SCORE_THRESHOLD,
+        "weak_bearish_score_threshold": HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD,
+        "regime_score_thresholds": dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
+        "score_policy_label": HISTORICAL_SCORE_POLICY_LABEL,
         "sensitivity_score_thresholds": list(SENSITIVITY_SCORE_THRESHOLDS),
         "daily_regime_proxy_change_pct": str(DAILY_REGIME_PROXY_CHANGE_PCT),
         "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],

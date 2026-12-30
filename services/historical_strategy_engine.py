@@ -8,6 +8,8 @@ from services.strategy_engine import (
 )
 from services.historical_replay_policy import (
     BASELINE_SCORE_THRESHOLD,
+    HISTORICAL_REGIME_SCORE_THRESHOLDS,
+    HISTORICAL_SCORE_POLICY_LABEL,
     STRATEGY_EMA_PERIOD, STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD, STRATEGY_RVOL_PERIOD,
     FIVE_MINUTE_INTERVAL_SECONDS,
     HISTORICAL_MINIMUM_STOP_DISTANCE_PCT, HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
@@ -254,6 +256,9 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
         thresholds.update({
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
             "minimum_setup_score": str(kwargs.get("minimum_score")) if kwargs.get("minimum_score") is not None else None,
+            "candidate_generation_score_floor": str(kwargs.get("minimum_score")) if kwargs.get("minimum_score") is not None else None,
+            "regime_score_thresholds": dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
+            "score_policy_label": HISTORICAL_SCORE_POLICY_LABEL,
             "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
             "minimum_trigger_body_fraction": str(HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION),
@@ -669,7 +674,11 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 "indicators":{"ema20":str(e20_value),"atr14":str(a14_value),"vwap":str(vw_value),
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
                     "adx15":str(adx_value)},
-                "risk_checks":{"minimum_score":str(dec(minimum_score)),"trigger_valid":True}})
+                "risk_checks":{"minimum_score":str(dec(minimum_score)),
+                    "candidate_generation_score_floor":str(dec(minimum_score)),
+                    "regime_score_thresholds":dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
+                    "score_policy_label":HISTORICAL_SCORE_POLICY_LABEL,
+                    "trigger_valid":True}})
         diagnostics["window_records"].append(window_record)
     results.sort(key=lambda x:(-D(x["score"]), x["setup_window"]["pullback_bars"],x["setup_window"]["impulse_bars"]))
 
