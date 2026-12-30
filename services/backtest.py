@@ -27,6 +27,8 @@ from services.historical_replay_policy import (
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
     TRAILING_STOP_MINIMUM_IMPROVEMENT_R, TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
     HISTORICAL_BREAKEVEN_TRIGGER_R, HISTORICAL_ATR_TRAIL_ACTIVATION_R,
+    HISTORICAL_ATR_TRAIL_WIDE_ACTIVATION_R,
+    HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT,
     HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX, HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN,
     HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER, HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER,
     HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER, STRATEGY_ATR_PERIOD,
@@ -957,20 +959,51 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             atr_multiplier, atr_multiplier_basis = _historical_atr_trail_multiplier(
                 signal.get("adx14")
             )
+            # The signal candle is complete before this next-bar-open entry.
+            # Use its validated point-in-time ATR for entry protection; the
+            # execution candle's ATR is not available until that candle closes.
+            entry_atr_stop = stop
+            entry_atr_candidate = (
+                entry - atr14 * atr_multiplier
+                if side == "LONG" else entry + atr14 * atr_multiplier
+            )
+            entry_atr_candidate = _round_historical_protective_stop(
+                entry_atr_candidate, tick_size, side
+            )
+            entry_atr_distance = abs(entry - entry_atr_candidate)
+            entry_atr_candidate_valid = (
+                entry_atr_candidate.is_finite()
+                and entry_atr_candidate > 0
+                and (entry_atr_candidate < entry if side == "LONG"
+                     else entry_atr_candidate > entry)
+                and minimum_stop_distance <= entry_atr_distance <= maximum_stop_distance
+            )
+            entry_atr_candidate_tightens = (
+                entry_atr_candidate > stop if side == "LONG"
+                else entry_atr_candidate < stop
+            )
+            if entry_atr_candidate_valid and entry_atr_candidate_tightens:
+                entry_atr_stop = entry_atr_candidate
             position={
                 "symbol":symbol,"side":side,"entry":str(entry),
                 "entry_reference_price":str(raw_open),
                 "entry_execution_slippage_cost":str(abs(entry-raw_open)*Decimal(qty)),
-                "stop":str(stop),
+                "stop":str(entry_atr_stop),
+                # The structural stop remains the immutable 1R and sizing basis.
                 "initial_stop":str(stop),"one_r":str(abs(entry-stop)),
                 "tick_size":signal.get("tick_size"),
                 "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
                 "peak_favorable_price":str(entry),
-                "breakeven_stop":None,"trailing_stage":"STRUCTURAL",
+                "breakeven_stop":None,"trailing_stage":(
+                    "ATR_TRAIL" if entry_atr_stop != stop else "STRUCTURAL"
+                ),
+                "entry_atr14":str(atr14),
+                "entry_atr_protective_stop":str(entry_atr_stop),
                 "atr_trail_multiplier":str(atr_multiplier),
                 "atr_trail_multiplier_basis":atr_multiplier_basis,
                 "atr_trail_adx_at_entry":signal.get("adx14"),
-                "stop_history":[{"timestamp":ts,"price":str(stop),"kind":"INITIAL"}],
+                "stop_history":[{"timestamp":ts,"effective_from_timestamp":ts,
+                                 "price":str(stop),"kind":"INITIAL"}],
                 "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),
                 "market_regime":signal.get("market_regime",signal.get("regime_proxy","UNCLASSIFIED")),
@@ -1029,6 +1062,19 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "aggregate_active_stop_risk_cap":str(active_stop_risk_cap),
                 "estimated_stop_risk":str(proposed_stop_risk),
                 "modeled_adverse_stop_fill":str(modeled_stop_fill)}
+            if entry_atr_stop != stop:
+                position["stop_history"].append({
+                    "timestamp":ts,
+                    "effective_from_timestamp":ts,
+                    "price":str(entry_atr_stop),
+                    "kind":"ATR_TRAIL",
+                    "phase":"ENTRY_PROTECTION",
+                    "activation":"AT_ENTRY",
+                    "atr14":str(atr14),
+                    "atr_multiplier":str(atr_multiplier),
+                    "atr_multiplier_basis":atr_multiplier_basis,
+                    "adx14_at_entry":signal.get("adx14"),
+                })
             open_trades.append(position)
             max_observed_open_positions=max(
                 max_observed_open_positions, len(open_trades)
@@ -1102,10 +1148,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             )
             p["peak_favorable_price"]=str(favorable_peak)
 
-            # Stage 2: require a completed-bar CLOSE at net +0.85R before
-            # protecting the trade at cost-inclusive breakeven. The stop is
-            # modeled against charges, fixed adjustment and adverse exit
-            # slippage, then becomes active only on the next 5m bar.
+            # Stage 2: a completed-bar CLOSE at net +0.85R confirms the
+            # cost-aware breakeven floor. Record it even when entry ATR
+            # trailing has already moved the active stop further into profit.
             if (p.get("breakeven_stop") is None
                     and close_r >= HISTORICAL_BREAKEVEN_TRIGGER_R
                     and bar_end.time().replace(tzinfo=None)<effective_eod_cutoff):
@@ -1115,13 +1160,14 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 )
                 if breakeven is not None:
                     candidate=breakeven["stop_price"]
+                    p["breakeven_stop"]=str(candidate)
+                    p["breakeven_activation_timestamp"]=ts
                     old=dec(p["stop"])
                     candidate_tightens=(
                         candidate>old if p["side"]=="LONG" else candidate<old
                     )
                     if candidate_tightens:
                         p["stop"]=str(candidate)
-                        p["breakeven_stop"]=str(candidate)
                         p["trailing_stage"]="BREAKEVEN"
                         p.setdefault("stop_history", []).append({
                             "timestamp":ts,
@@ -1134,30 +1180,38 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                             "modeled_net_pnl":str(breakeven["modeled_net_pnl"]),
                         })
 
-            # Stage 3: after cost-aware breakeven is secured and lifetime net peak
-            # reaches +1.5R, apply Wilder ATR(14) using the multiplier fixed
-            # from the signal's entry-time 15m ADX. The multiplier never changes
-            # during the trade; only the protective stop ratchets tighter.
-            breakeven_stop=p.get("breakeven_stop")
+            # Stage 3: the base ATR chandelier is calculated after every
+            # completed 5m bar from entry onward. After cost-aware breakeven is
+            # secured and the lifetime net peak reaches +1R, widen the ATR
+            # distance by +0.50 while retaining a strict one-way stop ratchet.
             current_atr=atr_by_symbol.get(p["symbol"],{}).get(ts)
-            if (breakeven_stop is not None
-                    and dec(p["peak_r"]) >= HISTORICAL_ATR_TRAIL_ACTIVATION_R
-                    and current_atr is not None and current_atr.is_finite()
+            if (current_atr is not None and current_atr.is_finite()
                     and current_atr>0
                     and bar_end.time().replace(tzinfo=None)<effective_eod_cutoff):
-                multiplier=dec(p["atr_trail_multiplier"])
+                base_multiplier=dec(p["atr_trail_multiplier"])
+                wide_phase=(
+                    p.get("breakeven_stop") is not None
+                    and dec(p["peak_r"]) >= HISTORICAL_ATR_TRAIL_WIDE_ACTIVATION_R
+                )
+                multiplier=(
+                    base_multiplier+HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT
+                    if wide_phase else base_multiplier
+                )
                 raw_candidate=(
                     favorable_peak-current_atr*multiplier
                     if p["side"]=="LONG"
                     else favorable_peak+current_atr*multiplier
                 )
-                # Once cost-aware breakeven is reached, ATR trailing may
-                # never move the stop back into a modeled net-loss region.
-                floor=dec(breakeven_stop)
-                if p["side"]=="LONG":
-                    raw_candidate=max(raw_candidate,floor)
-                else:
-                    raw_candidate=min(raw_candidate,floor)
+                # Once BE is secured, ATR may not put the stop back into a
+                # modeled net-loss region. Wider-phase candidates can only
+                # tighten an existing stop; they can never loosen it.
+                breakeven_stop=p.get("breakeven_stop")
+                if breakeven_stop is not None:
+                    floor=dec(breakeven_stop)
+                    if p["side"]=="LONG":
+                        raw_candidate=max(raw_candidate,floor)
+                    else:
+                        raw_candidate=min(raw_candidate,floor)
                 candidate=_round_historical_protective_stop(
                     raw_candidate,p.get("tick_size"),p["side"]
                 )
@@ -1168,8 +1222,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
                 )
                 candidate_tightens=candidate>old if p["side"]=="LONG" else candidate<old
-                # A candidate from this completed bar is never tested against
-                # the same bar's earlier OHLC range.
                 if candidate_tightens and improvement>=minimum_step:
                     p["stop"]=str(candidate)
                     p["trailing_stage"]="ATR_TRAIL"
@@ -1178,6 +1230,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                         "effective_from_timestamp":ts+FIVE_MINUTE_INTERVAL_SECONDS,
                         "price":str(candidate),
                         "kind":"ATR_TRAIL",
+                        "phase":"POST_1R_WIDE" if wide_phase else "ENTRY_TO_1R",
                         "activation":"NEXT_5M_BAR",
                         "atr14":str(current_atr),
                         "atr_multiplier":str(multiplier),
@@ -1729,9 +1782,17 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     ))
     return {"mode":"HISTORICAL_RESEARCH_ONLY",
       "trailing_stop_policy":{
-          "model":"STRUCTURAL_TO_COST_AWARE_BREAKEVEN_TO_ADAPTIVE_ATR_CHANDELIER",
+          "model":"ENTRY_ATR_PROTECTION_AND_BASE_ATR_TRAIL_TO_COST_AWARE_BREAKEVEN_THEN_WIDER_ATR_AFTER_1R",
           "breakeven_trigger_close_net_r":str(HISTORICAL_BREAKEVEN_TRIGGER_R),
-          "atr_trail_activation_net_peak_r":str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
+          "atr_trail_activation":"ENTRY_PROTECTION_AND_FIRST_COMPLETED_5M_BAR",
+          "atr_trail_activation_net_peak_r":str(HISTORICAL_ATR_TRAIL_WIDE_ACTIVATION_R),
+          "post_breakeven_wide_activation_net_peak_r":str(HISTORICAL_ATR_TRAIL_WIDE_ACTIVATION_R),
+          "post_1r_atr_multiplier_increment":str(HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT),
+          "post_1r_atr_multiplier_by_entry_adx":{
+              "weak":str(HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER+HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT),
+              "normal":str(HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER+HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT),
+              "strong":str(HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER+HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT),
+          },
           "atr_period":STRATEGY_ATR_PERIOD,
           "atr_multiplier_by_entry_adx":{
               "weak_below":str(HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX),

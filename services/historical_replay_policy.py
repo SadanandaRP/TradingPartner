@@ -63,7 +63,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v32"
+HISTORICAL_POLICY_VERSION = "historical-replay-independent-risk-policy-v33"
 
 # Strategy decision thresholds. 70 is the sensitivity-replay floor; the
 # historical baseline uses 75 in strong regimes and 82 in weak regimes.
@@ -262,6 +262,11 @@ RESIDUAL_STOP_RISK_FALLBACK_R = Decimal("0.35")
 # Historical-only hybrid trailing policy. These values are research parameters,
 # not validated profitability claims and do not affect paper/live execution.
 HISTORICAL_BREAKEVEN_TRIGGER_R = Decimal("0.85")
+# Base ATR protection starts at entry. Once breakeven is secured and the
+# lifetime net peak reaches +1R, widen the ATR distance by this increment.
+HISTORICAL_ATR_TRAIL_WIDE_ACTIVATION_R = Decimal("1.00")
+HISTORICAL_ATR_TRAIL_WIDE_MULTIPLIER_INCREMENT = Decimal("0.50")
+# Retained for compatibility with older report readers; no longer an activation gate.
 HISTORICAL_ATR_TRAIL_ACTIVATION_R = Decimal("1.50")
 HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX = Decimal("20")
 HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN = Decimal("25")

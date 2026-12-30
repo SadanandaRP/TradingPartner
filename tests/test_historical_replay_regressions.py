@@ -469,3 +469,47 @@ def test_independent_session_vwap_series_uses_cumulative_typical_price():
     ) / sum(Decimal(row["volume"]) for row in rows)
     assert values[-1] == expected
     assert values[-1] > values[0]
+
+
+
+def test_entry_atr_protection_applies_on_entry_bar_for_long(monkeypatch):
+    calendar(monkeypatch)
+    t0 = stamp(7, 9, 40)
+    t1 = t0 + 300
+    entry_signal = {
+        **signal("AAA", t0),
+        "stop": "99.5",
+        "atr14": "0.30",
+        "adx14": "15",
+    }
+    result = simulate_trades(
+        {"AAA": [bar(t0), bar(t1, 100, 100.1, 99.50, 99.8)]},
+        [entry_signal],
+        starting_equity="100000",
+        risk_pct="0.5",
+        slippage_per_share="0",
+    )
+    assert result["closed_trades"] == 1
+    assert result["atr_trailing_stop_exits"] == 1
+
+
+def test_entry_atr_protection_applies_on_entry_bar_for_short(monkeypatch):
+    calendar(monkeypatch)
+    t0 = stamp(7, 9, 40)
+    t1 = t0 + 300
+    entry_signal = {
+        **signal("AAA", t0),
+        "side": "SHORT",
+        "stop": "100.5",
+        "atr14": "0.30",
+        "adx14": "15",
+    }
+    result = simulate_trades(
+        {"AAA": [bar(t0), bar(t1, 100, 100.50, 99.9, 100.2)]},
+        [entry_signal],
+        starting_equity="100000",
+        risk_pct="0.5",
+        slippage_per_share="0",
+    )
+    assert result["closed_trades"] == 1
+    assert result["atr_trailing_stop_exits"] == 1
