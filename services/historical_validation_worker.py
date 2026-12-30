@@ -143,10 +143,10 @@ def _dashboard_trade_rows(trades, candles_by_symbol=None):
                 raise ValueError("EXIT_CANDLE_PRECEDES_ENTRY_CANDLE")
             chart_start = max(0, entry_index - 8)
             # Include only genuine source candles whose starts fall within the
-            # elapsed 60-minute post-exit window. Using epoch time (rather than
+            # elapsed 120-minute post-exit window. Using epoch time (rather than
             # a fixed bar count) prevents the window from crossing overnight or
             # weekend gaps; missing bars remain missing and are never filled.
-            post_exit_window_end = exit_ts + 60 * 60
+            post_exit_window_end = exit_ts + 2 * 60 * 60
             post_exit_end = next(
                 (index for index, (stamp, _) in enumerate(normalized)
                  if stamp >= post_exit_window_end),

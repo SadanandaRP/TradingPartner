@@ -1948,7 +1948,7 @@ function renderHistoricalTradeChart(trade,index){
  const stopPath=stopSegments.length?'<path class="historical-chart-stop" d="'+stopSegments.join(' ')+'"/>':'';
  const entryPriceLine=entryReached&&Number.isFinite(entryPrice)?'<line class="historical-chart-entry" x1="'+left+'" y1="'+y(entryPrice).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(entryPrice).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(entryPrice)-5).toFixed(1)+'">ENTRY '+fmt(entryPrice)+'</text>':'';
  const exitPriceLine=exitReached&&Number.isFinite(exitPrice)?'<line class="historical-chart-exit" x1="'+left+'" y1="'+y(exitPrice).toFixed(1)+'" x2="'+plotRight+'" y2="'+y(exitPrice).toFixed(1)+'"/><text class="historical-chart-axis" x="'+(plotRight+8)+'" y="'+(y(exitPrice)-5).toFixed(1)+'">EXIT '+fmt(exitPrice)+'</text>':'';
- const postExitPoints=points.filter(p=>p.ts>=chartEpoch(trade.exit_timestamp)&&p.ts<chartEpoch(trade.exit_timestamp)+3600);
+ const postExitPoints=points.filter(p=>p.ts>=chartEpoch(trade.exit_timestamp)&&p.ts<chartEpoch(trade.exit_timestamp)+7200);
  const firstPostExitIndex=shown.findIndex(p=>p.ts>=chartEpoch(trade.exit_timestamp));
  const postExitMarker=firstPostExitIndex>0
   ?'<line class="historical-chart-marker" stroke="#8da6bd" stroke-dasharray="4 4" x1="'+(left+firstPostExitIndex*step)+'" y1="'+top+'" x2="'+(left+firstPostExitIndex*step)+'" y2="'+bottom+'"/><text class="historical-chart-axis" x="'+(left+firstPostExitIndex*step+4)+'" y="17" fill="#8da6bd">POST-EXIT</text>'
@@ -1968,8 +1968,8 @@ function renderHistoricalTradeChart(trade,index){
  if(title)title.textContent=String(trade.symbol||'TRADE')+' · '+String(trade.side||'')+' · '+String(trade.exit_reason||'CLOSED').replaceAll('_',' ');
  const progress=fullMode?'FULL CHART · '+points.length+' BARS':'PLAYBACK · '+visibleCount+'/'+timeline.length+' BARS';
  const postExitCoverage=postExitPoints.length
-  ?'POST-EXIT OBSERVATION · '+postExitPoints.length+' genuine 5M candle(s) · '+fmtTime(postExitPoints[0].ts)+'–'+fmtTime(postExitPoints[postExitPoints.length-1].ts+300)+' IST'+(postExitPoints[postExitPoints.length-1].ts+300>=chartEpoch(trade.exit_timestamp)+3600?' · 60M BOUNDARY REACHED; GAPS NOT FILLED':' · LESS THAN 60M AVAILABLE')
-  :'POST-EXIT OBSERVATION · NO SOURCE CANDLES IN THE NEXT 60 ELAPSED MINUTES';
+  ?'POST-EXIT OBSERVATION · '+postExitPoints.length+' genuine 5M candle(s) · '+fmtTime(postExitPoints[0].ts)+'–'+fmtTime(postExitPoints[postExitPoints.length-1].ts+300)+' IST'+(postExitPoints[postExitPoints.length-1].ts+300>=chartEpoch(trade.exit_timestamp)+7200?' · 120M BOUNDARY REACHED; GAPS NOT FILLED':' · LESS THAN 120M AVAILABLE')
+  :'POST-EXIT OBSERVATION · NO SOURCE CANDLES IN THE NEXT 120 ELAPSED MINUTES';
  if(meta)meta.textContent='Entry '+fmtTime(entryTs)+' @ '+fmt(trade.entry)+' · Exit '+fmtTime(exitTs)+' @ '+fmt(trade.exit)+' · Qty '+trade.qty+' · Realised R '+(formatR(trade.realised_r))+' · Net P&L '+money(trade.net_pnl)+' · Exit '+String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')+' · '+progress+' · '+postExitCoverage+' · post-exit candles are observational only; trade decisions and P&L are unchanged.';
  const evidenceNode=$('historical-trade-entry-evidence');
  if(evidenceNode){const evidence=asObject(trade.entry_decision_evidence);const parameters=asObject(trade.entry_parameter_snapshot);const combined={decision_evidence:evidence,all_entry_parameters:parameters};evidenceNode.textContent=Object.keys(evidence).length||Object.keys(parameters).length?JSON.stringify(combined,null,2):'Original entry indicator and validation evidence was not included in this report.';}
