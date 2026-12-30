@@ -97,6 +97,7 @@ HISTORICAL_PULLBACK_BAR_COUNTS = (1, 2, 3, 4)
 HISTORICAL_MINIMUM_ADX_15M = Decimal("18")
 HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.25")
 HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT = Decimal("0.60")
+HISTORICAL_MINIMUM_STRUCTURAL_RUNWAY_R = Decimal("1.00")
 HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE = Decimal("0.50")
 HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION = Decimal("0.50")
 HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
@@ -347,6 +348,7 @@ def historical_policy_snapshot():
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
             "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
+            "minimum_structural_runway_r": str(HISTORICAL_MINIMUM_STRUCTURAL_RUNWAY_R),
             "structural_stop_atr_buffer_multiple": str(HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE),
             "trigger_minimum_body_fraction": str(HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION),
             "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
