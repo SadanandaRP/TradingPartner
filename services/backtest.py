@@ -838,6 +838,31 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 continue
             stop_distance=abs(entry-stop)
             try:
+                half_stop_raw = (
+                    entry - stop_distance / Decimal("2")
+                    if side == "LONG"
+                    else entry + stop_distance / Decimal("2")
+                )
+                active_initial_stop = _round_historical_protective_stop(
+                    half_stop_raw, tick, side
+                )
+                if (
+                    active_initial_stop <= 0
+                    or (side == "LONG" and not stop < active_initial_stop < entry)
+                    or (side == "SHORT" and not entry < active_initial_stop < stop)
+                ):
+                    raise ValueError("HALF_DISTANCE_STOP_NOT_TICK_REPRESENTABLE")
+            except (ArithmeticError, TypeError, ValueError):
+                reject(
+                    signal,
+                    "HALF_DISTANCE_STOP_NOT_TICK_REPRESENTABLE",
+                    execution_timestamp=ts,
+                    entry_price=str(entry),
+                    structural_stop=str(stop),
+                    tick_size=str(tick),
+                )
+                continue
+            try:
                 atr14=dec(signal.get("atr14"))
                 minimum_stop_distance=max(
                     atr14,entry*MINIMUM_STOP_DISTANCE_PCT/Decimal("100")
@@ -947,11 +972,14 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     dec(position["tick_size"]),fixed,slippage
                 )
                 existing_stop_risk += existing_position_risk
+            proposed_active_stop_risk, active_modeled_stop_fill, _ = _historical_stop_risk(
+                entry,active_initial_stop,qty,side,tick,fixed,slippage
+            )
             active_stop_risk_cap=account_equity*GLOBAL_ACTIVE_STOP_RISK_PCT/100
-            if existing_stop_risk+proposed_stop_risk>active_stop_risk_cap:
+            if existing_stop_risk+proposed_active_stop_risk>active_stop_risk_cap:
                 reject(signal,"GLOBAL_ACTIVE_STOP_RISK_LIMIT",execution_timestamp=ts,
                        existing_active_stop_risk=str(existing_stop_risk),
-                       proposed_stop_risk=str(proposed_stop_risk),
+                       proposed_active_stop_risk=str(proposed_active_stop_risk),
                        active_stop_risk_cap=str(active_stop_risk_cap))
                 continue
             atr_multiplier, atr_multiplier_basis = _historical_atr_trail_multiplier(
@@ -961,16 +989,24 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "symbol":symbol,"side":side,"entry":str(entry),
                 "entry_reference_price":str(raw_open),
                 "entry_execution_slippage_cost":str(abs(entry-raw_open)*Decimal(qty)),
-                "stop":str(stop),
+                "stop":str(active_initial_stop),
                 "initial_stop":str(stop),"one_r":str(abs(entry-stop)),
                 "tick_size":signal.get("tick_size"),
                 "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
                 "peak_favorable_price":str(entry),
-                "breakeven_stop":None,"trailing_stage":"STRUCTURAL",
+                "breakeven_stop":None,"trailing_stage":"INITIAL_HALF",
                 "atr_trail_multiplier":str(atr_multiplier),
                 "atr_trail_multiplier_basis":atr_multiplier_basis,
                 "atr_trail_adx_at_entry":signal.get("adx14"),
-                "stop_history":[{"timestamp":ts,"price":str(stop),"kind":"INITIAL"}],
+                "stop_history":[{
+                    "timestamp":ts,
+                    "effective_from_timestamp":ts,
+                    "price":str(active_initial_stop),
+                    "kind":"INITIAL_HALF",
+                    "activation":"IMMEDIATE_AFTER_ENTRY",
+                    "structural_stop":str(stop),
+                    "original_risk_distance":str(stop_distance),
+                }],
                 "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),
                 "market_regime":signal.get("market_regime",signal.get("regime_proxy","UNCLASSIFIED")),
@@ -1025,9 +1061,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "total_margin_reserved_after_entry":str(total_margin_reserved_after_entry),
                 "margin_utilization_pct":str(margin_utilization_pct),
                 "existing_active_stop_risk":str(existing_stop_risk),
-                "aggregate_active_stop_risk_after_entry":str(existing_stop_risk+proposed_stop_risk),
+                "aggregate_active_stop_risk_after_entry":str(existing_stop_risk+proposed_active_stop_risk),
                 "aggregate_active_stop_risk_cap":str(active_stop_risk_cap),
                 "estimated_stop_risk":str(proposed_stop_risk),
+                "active_stop_risk_after_entry":str(proposed_active_stop_risk),
+                "active_modeled_adverse_stop_fill":str(active_modeled_stop_fill),
+                "active_initial_stop_distance_rupees":str(abs(entry-active_initial_stop)),
                 "modeled_adverse_stop_fill":str(modeled_stop_fill)}
             open_trades.append(position)
             max_observed_open_positions=max(
