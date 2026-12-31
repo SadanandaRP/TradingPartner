@@ -113,7 +113,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-directional-score-thresholds-policy-v38"
+HISTORICAL_POLICY_VERSION = "historical-replay-directional-score-thresholds-policy-v39"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -122,7 +122,7 @@ BASELINE_SCORE_THRESHOLD = 75
 WEAK_REGIME_SCORE_THRESHOLD = 82
 HISTORICAL_STRONG_BULLISH_SCORE_THRESHOLD = 80
 HISTORICAL_STRONG_BEARISH_SCORE_THRESHOLD = 80
-HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD = 92
+HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD = 95
 HISTORICAL_REGIME_SCORE_THRESHOLDS = {
     "STRONG_BULLISH": HISTORICAL_STRONG_BULLISH_SCORE_THRESHOLD,
     "WEAK_BULLISH": WEAK_REGIME_SCORE_THRESHOLD,
