@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-breakeven-0-85r-policy-v46"
+HISTORICAL_POLICY_VERSION = "historical-replay-adx-25-aligned-policy-v47"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -196,9 +196,11 @@ HISTORICAL_SCORE_WEIGHTS = (
 HISTORICAL_SCORE_COMPONENT_MINIMUM = Decimal("0")
 HISTORICAL_SCORE_COMPONENT_MAXIMUM = Decimal("100")
 HISTORICAL_SCORE_VALIDATION_TOLERANCE = Decimal("0.00000001")
-HISTORICAL_ADX_SCORE_BASE = Decimal("60")
-HISTORICAL_ADX_SCORE_ANCHOR = Decimal("18")
-HISTORICAL_ADX_SCORE_POINTS_PER_UNIT = Decimal("5")
+# Preserve the 95-point ADX component at the entry floor while spreading
+# differentiation across ADX 25..30 instead of saturating at ADX 26.
+HISTORICAL_ADX_SCORE_BASE = Decimal("95")
+HISTORICAL_ADX_SCORE_ANCHOR = Decimal("25")
+HISTORICAL_ADX_SCORE_POINTS_PER_UNIT = Decimal("1")
 HISTORICAL_RVOL_SCORE_NORMALIZER = Decimal("1.3")
 HISTORICAL_PULLBACK_SCORE_CENTER = Decimal("0.425")
 HISTORICAL_PULLBACK_SCORE_SCALE = Decimal("400")
@@ -344,11 +346,9 @@ RESIDUAL_STOP_RISK_FALLBACK_R = Decimal("0.35")
 # not validated profitability claims and do not affect paper/live execution.
 HISTORICAL_BREAKEVEN_TRIGGER_R = Decimal("0.85")
 HISTORICAL_ATR_TRAIL_ACTIVATION_R = Decimal("1.50")
-HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX = Decimal("20")
-HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN = Decimal("25")
-HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER = Decimal("1.50")
-HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER = Decimal("2.00")
-HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER = Decimal("2.50")
+# Every eligible historical entry has ADX14 >= 25, so one ATR multiplier
+# applies consistently to all new positions under this entry policy.
+HISTORICAL_ATR_TRAIL_MULTIPLIER = Decimal("2.50")
 
 # Historical-side ratchet granularity prevents tiny stop churn.
 TRAILING_STOP_MINIMUM_IMPROVEMENT_R = Decimal("0.25")
@@ -403,18 +403,16 @@ def historical_policy_snapshot():
         "risk_utilization_rejection_rule": "REJECT_BELOW_20_PERCENT; EXACTLY_20_PERCENT_PASSES; NEVER_INCREASE_QUANTITY_TO_MEET_FLOOR",
         "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],
         "entry_window_counterfactual_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOW_COUNTERFACTUAL],
-        "trailing_stop_activation_policy": "COST_AWARE_BREAKEVEN_THEN_ENTRY_ADX_CLASSIFIED_ATR_CHANDELIER_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",
+        "trailing_stop_activation_policy": "COST_AWARE_BREAKEVEN_THEN_SINGLE_2_50_ATR_CHANDELIER_FOR_ADX_25_PLUS_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",
         "breakeven_trigger_close_net_r": str(HISTORICAL_BREAKEVEN_TRIGGER_R),
         "atr_trail_activation_net_peak_r": str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
         "atr_trail_period": STRATEGY_ATR_PERIOD,
         "atr_trail_history_scope": "WARMUP_PLUS_EVALUATION_CANDLES_EVALUATION_ONLY_PORTFOLIO_TIMELINE",
         "atr_trail_multiplier_adx_source": "ENTRY_SIGNAL_15M_ADX",
         "atr_trail_multiplier_lifecycle": "FIXED_AT_ENTRY_FOR_ENTIRE_TRADE",
-        "atr_trail_weak_adx_max": str(HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX),
-        "atr_trail_strong_adx_min": str(HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN),
-        "atr_trail_weak_multiplier": str(HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER),
-        "atr_trail_normal_multiplier": str(HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER),
-        "atr_trail_strong_multiplier": str(HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER),
+        "atr_trail_entry_minimum_adx": str(HISTORICAL_MINIMUM_ADX_15M),
+        "atr_trail_multiplier": str(HISTORICAL_ATR_TRAIL_MULTIPLIER),
+        "atr_trail_policy": "ALL_ELIGIBLE_ENTRIES_ADX_GE_25_USE_2_50_ATR",
         "spread_assumption_pct": None,
         "spread_is_observed": False,
         "spread_handling": "UNKNOWN_NOT_MODELED_NEUTRAL_STRATEGY_SCORE",

@@ -26,9 +26,8 @@ from services.historical_replay_policy import (
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
     TRAILING_STOP_MINIMUM_IMPROVEMENT_R, TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
     HISTORICAL_BREAKEVEN_TRIGGER_R, HISTORICAL_ATR_TRAIL_ACTIVATION_R,
-    HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX, HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN,
-    HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER, HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER,
-    HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER, STRATEGY_ATR_PERIOD,
+    HISTORICAL_MINIMUM_ADX_15M, HISTORICAL_ATR_TRAIL_MULTIPLIER,
+    STRATEGY_ATR_PERIOD,
     MAX_CONSECUTIVE_LOSSES,
     RISK_ADJUSTED_ANNUAL_TRADING_SESSIONS,
     MINIMUM_RISK_ADJUSTED_DAILY_OBSERVATIONS,
@@ -207,18 +206,17 @@ def _historical_atr_series_with_context(portfolio_indexes, atr_candles_by_symbol
 
 
 def _historical_atr_trail_multiplier(adx_at_entry):
-    """Freeze the ATR multiplier from entry-time 15m ADX evidence."""
+    """Apply the single ATR multiplier consistent with the ADX entry floor."""
     try:
         adx_value = dec(adx_at_entry)
     except (ArithmeticError, TypeError, ValueError):
         adx_value = None
-    if adx_value is None or not adx_value.is_finite() or not Decimal(0) <= adx_value <= Decimal(100):
-        return HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER, "ADX_UNAVAILABLE_DEFAULT_NORMAL"
-    if adx_value >= HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN:
-        return HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER, "STRONG_ADX_AT_ENTRY"
-    if adx_value < HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX:
-        return HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER, "WEAK_ADX_AT_ENTRY"
-    return HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER, "NORMAL_ADX_AT_ENTRY"
+    if (adx_value is None or not adx_value.is_finite()
+            or not Decimal(0) <= adx_value <= Decimal(100)):
+        return HISTORICAL_ATR_TRAIL_MULTIPLIER, "ADX_UNAVAILABLE_SINGLE_MULTIPLIER_FALLBACK"
+    if adx_value < HISTORICAL_MINIMUM_ADX_15M:
+        return HISTORICAL_ATR_TRAIL_MULTIPLIER, "ADX_BELOW_ENTRY_FLOOR_DEFENSIVE_FALLBACK"
+    return HISTORICAL_ATR_TRAIL_MULTIPLIER, "ADX_AT_ENTRY_MEETS_MINIMUM"
 
 
 def _final_active_stop_kind(trade):
@@ -1757,18 +1755,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     ))
     return {"mode":"HISTORICAL_RESEARCH_ONLY",
       "trailing_stop_policy":{
-          "model":"STRUCTURAL_TO_COST_AWARE_BREAKEVEN_TO_ADAPTIVE_ATR_CHANDELIER",
+          "model":"STRUCTURAL_TO_COST_AWARE_BREAKEVEN_TO_SINGLE_ATR_CHANDELIER",
           "breakeven_trigger_close_net_r":str(HISTORICAL_BREAKEVEN_TRIGGER_R),
           "atr_trail_activation_net_peak_r":str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
           "atr_period":STRATEGY_ATR_PERIOD,
-          "atr_multiplier_by_entry_adx":{
-              "weak_below":str(HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX),
-              "weak_multiplier":str(HISTORICAL_ATR_TRAIL_WEAK_MULTIPLIER),
-              "normal_below_strong":str(HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN),
-              "normal_multiplier":str(HISTORICAL_ATR_TRAIL_NORMAL_MULTIPLIER),
-              "strong_at_or_above":str(HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN),
-              "strong_multiplier":str(HISTORICAL_ATR_TRAIL_STRONG_MULTIPLIER),
-          },
+          "entry_minimum_adx_15m":str(HISTORICAL_MINIMUM_ADX_15M),
+          "atr_multiplier":str(HISTORICAL_ATR_TRAIL_MULTIPLIER),
           "stop_activation":"NEXT_COMPLETED_5M_BAR",
           "breakeven_cost_basis":"ITEMISED_ROUND_TRIP_CHARGES_PLUS_FIXED_ADJUSTMENT_AND_ADVERSE_EXIT_SLIPPAGE",
           "atr_basis":"POINT_IN_TIME_WILDER_ATR_FROM_COMPLETED_5M_OHLC",
