@@ -386,6 +386,28 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
         if cache_is_acceptable(cached):
             from services.fyers_rest_telemetry import record_cache_hit
             record_cache_hit("history")
+            with _CACHE_LOCK:
+                cache_diagnostic = dict(_HISTORY_DIAGNOSTICS.get(key) or {})
+                cache_diagnostic.update({
+                    "source": "VALIDATED_CACHE",
+                    "cache_hit": True,
+                    "cache_validation": "PASSED",
+                    "requested_start_date": start.isoformat(),
+                    "requested_end_date": end.isoformat(),
+                    "returned_candles": len(cached),
+                })
+                _HISTORY_DIAGNOSTICS[key] = cache_diagnostic
+            with _CACHE_LOCK:
+                cache_diagnostic = dict(_HISTORY_DIAGNOSTICS.get(key) or {})
+                cache_diagnostic.update({
+                    "source": "VALIDATED_CACHE",
+                    "cache_hit": True,
+                    "cache_validation": "PASSED",
+                    "requested_start_date": start.isoformat(),
+                    "requested_end_date": end.isoformat(),
+                    "returned_candles": len(cached),
+                })
+                _HISTORY_DIAGNOSTICS[key] = cache_diagnostic
             _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE",
                                     requested_days=days, allow_socket_bootstrap=allow_socket_bootstrap)
             return cached
@@ -560,6 +582,10 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                         "conflicting_duplicate_samples": conflicting_duplicate_samples,
                         "ambiguous_timestamps_excluded": len(conflicting_timestamps),
                         "coverage_validated": False,
+                        "requested_start_date": start.isoformat(),
+                        "requested_end_date": end.isoformat(),
+                        "first_candle_timestamp": candles[0]["timestamp"],
+                        "last_candle_timestamp": candles[-1]["timestamp"],
                         "dispatch_cutoff_epoch": dispatch_epoch,
                     }
                 return [dict(x) for x in candles]
@@ -578,6 +604,10 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                 "conflicting_duplicate_timestamps": len(conflicting_timestamps),
                 "conflicting_duplicate_samples": conflicting_duplicate_samples,
                 "ambiguous_timestamps_excluded": len(conflicting_timestamps),
+                "requested_start_date": start.isoformat(),
+                "requested_end_date": end.isoformat(),
+                "first_candle_timestamp": candles[0]["timestamp"],
+                "last_candle_timestamp": candles[-1]["timestamp"],
                 "dispatch_cutoff_epoch": dispatch_epoch,
             }
         if cache_result:
