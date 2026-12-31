@@ -643,11 +643,23 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         )
 
     def fetch_with_coverage_retry(*, validator, **kwargs):
-        """Retry a successful but incomplete response once, with bounded attempts."""
+        """Retry incomplete responses and validate the merged observations."""
         errors = []
         attempts = []
-        last_result = None
         last_error = None
+        rows_by_timestamp = {}
+        values_by_timestamp = {}
+        conflicting_timestamps = set()
+        unkeyed_rows = []
+        successful_responses = 0
+
+        def merged_observations():
+            rows = list(rows_by_timestamp.values()) + list(unkeyed_rows)
+            return sorted(
+                rows,
+                key=lambda item: int(item["timestamp"]) if isinstance(item, dict) and item.get("timestamp") is not None else 0,
+            )
+
         for attempt in range(1, max_attempts + 1):
             result, request_errors, error = fetch_with_bounded_retry(**kwargs)
             errors.extend(request_errors)
@@ -656,23 +668,53 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 attempts.append({
                     "attempt": attempt, "status": "REQUEST_FAILED",
                     "request_attempts": len(request_errors),
+                    "merged_candles": len(rows_by_timestamp) + len(unkeyed_rows),
+                    "conflicting_timestamps": len(conflicting_timestamps),
                 })
                 break
-            last_result = result
+
+            successful_responses += 1
+            for row in result:
+                try:
+                    stamp = int(row["timestamp"])
+                    values = numeric_ohlcv(row)
+                except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
+                    # Keep malformed observations visible to downstream integrity
+                    # checks instead of silently dropping them during retry merging.
+                    unkeyed_rows.append(row)
+                    continue
+                if stamp in conflicting_timestamps:
+                    continue
+                previous = values_by_timestamp.get(stamp)
+                if previous is None:
+                    rows_by_timestamp[stamp] = dict(row)
+                    values_by_timestamp[stamp] = values
+                elif previous != values:
+                    rows_by_timestamp.pop(stamp, None)
+                    values_by_timestamp.pop(stamp, None)
+                    conflicting_timestamps.add(stamp)
+
+            accumulated = merged_observations()
             rejection = {}
             try:
-                complete = bool(validator(result))
+                complete = bool(validator(accumulated))
             except Exception as exc:
                 complete = False
                 rejection = {"status": "COVERAGE_CHECK_ERROR", "error_type": type(exc).__name__}
             attempts.append({
-                "attempt": attempt, "status": "COMPLETE" if complete else "INCOMPLETE",
+                "attempt": attempt,
+                "status": "COMPLETE" if complete else "INCOMPLETE",
                 "request_attempts": len(request_errors) + 1,
+                "response_candles": len(result),
+                "merged_candles": len(accumulated),
+                "conflicting_timestamps": len(conflicting_timestamps),
                 "rejection": rejection,
             })
             if complete:
-                return result, errors, None, attempts
-        return last_result, errors, last_error, attempts
+                return accumulated, errors, None, attempts
+
+        final_result = merged_observations() if successful_responses else None
+        return final_result, errors, last_error, attempts
 
     def inspect_five_minute_rows(source_rows, range_start, range_end):
         """Apply completion, NSE-session filtering and coverage rules consistently."""
