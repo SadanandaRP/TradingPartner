@@ -301,84 +301,107 @@ def persist_history_cache(symbol, resolution, days, end_date, candles):
         ) from exc
 
 
-def persist_recovered_replay_history(
-    symbol, resolution, days, end_date, candles, *, cache_validator
-):
-    """Cache recovered 5m replay history only after the caller proves full coverage.
+def _ensure_replay_recovery_cache_table(db):
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS historical_replay_recovery_cache ("
+        "symbol TEXT NOT NULL, resolution TEXT NOT NULL, days INTEGER NOT NULL, "
+        "end_date TEXT NOT NULL, candles_json TEXT NOT NULL, saved_at_epoch REAL NOT NULL, "
+        "PRIMARY KEY(symbol,resolution,days,end_date))"
+    )
 
-    The replay validator is authoritative for NSE session completeness. The
-    adapter independently validates timestamps and OHLCV before updating the
-    in-memory, disk and SQLite history caches.
-    """
-    if str(resolution) != "5":
-        raise ValueError("RECOVERED_REPLAY_CACHE_SUPPORTS_5M_ONLY")
+
+def read_replay_recovery_cache(symbol, days, end_date, *, cache_validator):
+    """Read replay-only recovered candles; never consult shared scanner caches."""
     if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 365:
         raise ValueError("days must be a whole number between 1 and 365")
     if isinstance(end_date, datetime) or not isinstance(end_date, date):
         raise ValueError("end_date must be a date without a time component")
     if not callable(cache_validator):
         raise ValueError("A complete-history validator is required.")
+    key = (canonical_symbol(symbol), "5", days, end_date.isoformat())
+    from core.database import connect
+    try:
+        with connect() as db:
+            _ensure_replay_recovery_cache_table(db)
+            row = db.execute(
+                "SELECT candles_json FROM historical_replay_recovery_cache "
+                "WHERE symbol=? AND resolution=? AND days=? AND end_date=?", key
+            ).fetchone()
+        if not row:
+            return None, {"status": "MISS"}
+        try:
+            payload = json.loads(row["candles_json"])
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return None, {"status": "INVALID_JSON"}
+        request_start = end_date - timedelta(days=days * 2)
+        clean = _normalize_database_history_rows(payload, "5", request_start, end_date)
+        if clean is None or not cache_validator(clean):
+            return None, {"status": "REJECTED_VALIDATION"}
+        return clean, {
+            "status": "HIT", "source": "HISTORICAL_REPLAY_RECOVERY_CACHE",
+            "candles": len(clean), "start_date": request_start.isoformat(),
+            "end_date": end_date.isoformat(),
+        }
+    except Exception as exc:
+        return None, {
+            "status": "READ_ERROR",
+            "error": f"{type(exc).__name__}: {str(exc)[:160]}",
+        }
 
+
+def persist_replay_recovery_cache(symbol, days, end_date, candles, *, cache_validator):
+    """Persist validated replay history in an isolated SQLite table."""
+    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 365:
+        raise ValueError("days must be a whole number between 1 and 365")
+    if isinstance(end_date, datetime) or not isinstance(end_date, date):
+        raise ValueError("end_date must be a date without a time component")
+    if not callable(cache_validator):
+        raise ValueError("A complete-history validator is required.")
     key = (canonical_symbol(symbol), "5", days, end_date.isoformat())
     request_start = end_date - timedelta(days=days * 2)
     clean = _normalize_database_history_rows(
         list(candles or []), "5", request_start, end_date
     )
     if clean is None:
-        raise MarketDataUnavailable(
-            "RECOVERED_REPLAY_HISTORY_FAILED_OHLCV_OR_TIMESTAMP_VALIDATION"
-        )
+        raise MarketDataUnavailable("REPLAY_RECOVERY_CACHE_FAILED_OHLCV_VALIDATION")
     try:
-        coverage_valid = bool(cache_validator(clean))
+        complete = bool(cache_validator(clean))
     except Exception as exc:
         raise MarketDataUnavailable(
-            "RECOVERED_REPLAY_HISTORY_COVERAGE_VALIDATION_ERROR: "
+            "REPLAY_RECOVERY_CACHE_COVERAGE_VALIDATION_ERROR: "
             f"{type(exc).__name__}: {str(exc)[:160]}"
         ) from exc
-    if not coverage_valid:
-        raise MarketDataUnavailable(
-            "RECOVERED_REPLAY_HISTORY_NOT_COMPLETE; CACHE_WRITE_REFUSED"
-        )
-
-    with _CACHE_LOCK:
-        _CACHE[key] = (time.monotonic(), [dict(row) for row in clean])
-        _HISTORY_DIAGNOSTICS[key] = {
-            "source": "FYERS_REST_RECOVERED",
-            "cache_hit": False,
-            "cache_validation": "PASSED",
-            "coverage_validated": True,
-            "recovered_history_cached": True,
-            "requested_start_date": request_start.isoformat(),
-            "requested_end_date": end_date.isoformat(),
-            "provider_rows": len(candles or []),
-            "unique_candles": len(clean),
-            "duplicate_rows_collapsed": max(0, len(candles or []) - len(clean)),
-            "first_candle_timestamp": clean[0]["timestamp"],
-            "last_candle_timestamp": clean[-1]["timestamp"],
-        }
-
-    disk_persisted = _write_daily_disk_cache(key, clean)
-    sqlite_persisted = False
-    sqlite_error = None
+    if not complete:
+        raise MarketDataUnavailable("REPLAY_RECOVERY_CACHE_INCOMPLETE; CACHE_WRITE_REFUSED")
+    payload = json.dumps(clean, separators=(",", ":"))
+    from core.database import connect
     try:
-        persist_history_cache(key[0], "5", days, end_date, clean)
-        sqlite_persisted = True
-    except MarketDataUnavailable as exc:
-        sqlite_error = str(exc)[:240]
-
-    result = {
-        "status": "CACHED",
-        "memory": True,
-        "disk": disk_persisted,
-        "sqlite": sqlite_persisted,
-        "sqlite_error": sqlite_error,
-        "candles": len(clean),
+        with connect() as db:
+            _ensure_replay_recovery_cache_table(db)
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                db.execute(
+                    "INSERT INTO historical_replay_recovery_cache "
+                    "(symbol,resolution,days,end_date,candles_json,saved_at_epoch) "
+                    "VALUES(?,?,?,?,?,?) ON CONFLICT(symbol,resolution,days,end_date) "
+                    "DO UPDATE SET candles_json=excluded.candles_json, "
+                    "saved_at_epoch=excluded.saved_at_epoch",
+                    (*key, payload, time.time()),
+                )
+                db.commit()
+            except Exception:
+                db.rollback()
+                raise
+    except Exception as exc:
+        raise MarketDataUnavailable(
+            "REPLAY_RECOVERY_CACHE_DATABASE_WRITE_FAILED: "
+            f"{type(exc).__name__}: {str(exc)[:180]}"
+        ) from exc
+    return {
+        "status": "CACHED", "sqlite": True, "candles": len(clean),
+        "cache_table": "historical_replay_recovery_cache",
+        "start_date": request_start.isoformat(), "end_date": end_date.isoformat(),
     }
-    with _CACHE_LOCK:
-        current = dict(_HISTORY_DIAGNOSTICS.get(key) or {})
-        current["recovered_cache_persistence"] = result
-        _HISTORY_DIAGNOSTICS[key] = current
-    return result
 
 
 def prune_history_cache(keep_from_date, *, candles_keep_from_date=None):
