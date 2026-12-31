@@ -312,6 +312,10 @@ def _ensure_replay_recovery_cache_table(db):
 
 def read_replay_recovery_cache(symbol, days, end_date, *, cache_validator):
     """Read replay-only recovered candles; never consult shared scanner caches."""
+    # Recovered candles are refreshable provider observations, not immutable
+    # source-of-truth data. Refresh at least daily so provider corrections can
+    # flow into subsequent historical replay runs.
+    cache_max_age_seconds = 24 * 60 * 60
     if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 365:
         raise ValueError("days must be a whole number between 1 and 365")
     if isinstance(end_date, datetime) or not isinstance(end_date, date):
@@ -324,11 +328,27 @@ def read_replay_recovery_cache(symbol, days, end_date, *, cache_validator):
         with connect() as db:
             _ensure_replay_recovery_cache_table(db)
             row = db.execute(
-                "SELECT candles_json FROM historical_replay_recovery_cache "
+                "SELECT candles_json, saved_at_epoch FROM historical_replay_recovery_cache "
                 "WHERE symbol=? AND resolution=? AND days=? AND end_date=?", key
             ).fetchone()
         if not row:
             return None, {"status": "MISS"}
+        saved_at = float(row["saved_at_epoch"] or 0)
+        cache_age = time.time() - saved_at
+        if saved_at <= 0 or cache_age < 0 or cache_age > cache_max_age_seconds:
+            try:
+                with connect() as db:
+                    db.execute(
+                        "DELETE FROM historical_replay_recovery_cache "
+                        "WHERE symbol=? AND resolution=? AND days=? AND end_date=?", key
+                    )
+            except Exception:
+                pass
+            return None, {
+                "status": "EXPIRED",
+                "age_seconds": max(0, int(cache_age)) if cache_age >= 0 else None,
+                "max_age_seconds": cache_max_age_seconds,
+            }
         try:
             payload = json.loads(row["candles_json"])
         except (TypeError, ValueError, json.JSONDecodeError):
@@ -341,6 +361,8 @@ def read_replay_recovery_cache(symbol, days, end_date, *, cache_validator):
             "status": "HIT", "source": "HISTORICAL_REPLAY_RECOVERY_CACHE",
             "candles": len(clean), "start_date": request_start.isoformat(),
             "end_date": end_date.isoformat(),
+            "age_seconds": int(cache_age),
+            "max_age_seconds": cache_max_age_seconds,
         }
     except Exception as exc:
         return None, {
