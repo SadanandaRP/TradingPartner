@@ -1628,3 +1628,19 @@ td{color:#b8c4ce}
  #historical-trade-chart-panel .historical-chart-controls .mini-badge{margin-left:0}
 }
 
+/* Compact historical Signal Flow: dense counts, readable wrapped rule text. */
+.historical-signal-funnel-table{width:100%;min-width:900px;table-layout:fixed}
+.historical-signal-funnel-table th,.historical-signal-funnel-table td{padding:6px 7px;font-size:8px;line-height:1.35}
+.historical-signal-funnel-table th{font-size:7px;letter-spacing:.06em}
+.historical-signal-funnel-table th:nth-child(1),.historical-signal-funnel-table td:nth-child(1){width:15%}
+.historical-signal-funnel-table th:nth-child(2),.historical-signal-funnel-table td:nth-child(2),
+.historical-signal-funnel-table th:nth-child(6),.historical-signal-funnel-table td:nth-child(6){width:20%}
+.historical-signal-funnel-table th:nth-child(3),.historical-signal-funnel-table td:nth-child(3),
+.historical-signal-funnel-table th:nth-child(4),.historical-signal-funnel-table td:nth-child(4),
+.historical-signal-funnel-table th:nth-child(5),.historical-signal-funnel-table td:nth-child(5),
+.historical-signal-funnel-table th:nth-child(7),.historical-signal-funnel-table td:nth-child(7),
+.historical-signal-funnel-table th:nth-child(8),.historical-signal-funnel-table td:nth-child(8),
+.historical-signal-funnel-table th:nth-child(9),.historical-signal-funnel-table td:nth-child(9){width:5.83%;text-align:right;font-variant-numeric:tabular-nums}
+.historical-signal-funnel-table td:nth-child(2),.historical-signal-funnel-table td:nth-child(6){white-space:normal;overflow-wrap:anywhere;color:#aebdcc;font-weight:400}
+.historical-signal-funnel-table .funnel-section-row th{padding:5px 7px;text-align:left;font-size:7px}
+.historical-signal-funnel-table .funnel-rejection-details{margin-top:3px;font-size:7px}
