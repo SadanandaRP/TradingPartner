@@ -662,6 +662,12 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             window_record["short_impulse_quality"] = impulse_quality
             if not impulse_quality["passed"]:
                 diagnostics["short_impulse_quality_rejections"] += 1
+                window_record["attempts"].append({
+                    "side": "SHORT",
+                    "impulse_quality": impulse_quality,
+                    "rejection_stage": "SHORT_IMPULSE_QUALITY",
+                    "rejection_reason": ",".join(impulse_quality["failed_checks"]),
+                })
                 window_record["rejection_stage"] = "SHORT_IMPULSE_QUALITY"
                 window_record["rejection_reason"] = ",".join(
                     impulse_quality["failed_checks"]
