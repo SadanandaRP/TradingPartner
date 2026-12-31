@@ -634,9 +634,19 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         )
 
     def inspect_five_minute_rows(source_rows, range_start, range_end):
-        """Apply the same NSE-session filtering and coverage rules everywhere."""
+        """Apply completion, NSE-session filtering and coverage rules consistently."""
+        completed_rows = []
+        for item in source_rows or []:
+            try:
+                if candle_is_complete(
+                    item["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now
+                ):
+                    completed_rows.append(item)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                # Preserve malformed rows for the integrity filter to diagnose.
+                completed_rows.append(item)
         filtered, filter_info = filter_nse_session_candles(
-            {symbol: list(source_rows or [])}, holidays, special_sessions
+            {symbol: completed_rows}, holidays, special_sessions
         )
         invalid = (
             int((filter_info.get("invalid_by_symbol") or {}).get(symbol, 0) or 0)
@@ -991,8 +1001,14 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             cache_persistence = {"status": "NOT_REQUIRED"}
             if initial_incomplete and recovery_details and final_status == "COMPLETE":
                 try:
+                    cacheable_rows = [
+                        item for item in chunk_rows
+                        if candle_is_complete(
+                            item["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now
+                        )
+                    ]
                     persisted = persist_recovered_replay_history(
-                        symbol, "5", request_days, cursor_end, chunk_rows,
+                        symbol, "5", request_days, cursor_end, cacheable_rows,
                         cache_validator=cache_validator,
                     )
                     cache_persistence = {
