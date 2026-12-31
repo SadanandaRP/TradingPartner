@@ -2304,15 +2304,6 @@ function renderHistorical(payload){
    '<td>'+ (stage?countCell('SHORT',stage,'rejected'):'—') +'</td>'+
    '<td>'+ (stage?countCell('SHORT',stage,'passed'):'—') +'</td></tr>'
   );
-  const minimumAdx=value('minimum_adx_15m',candidateFunnel.minimum_adx_15m??25);
-  const pullbackMin=pct(setupPolicy.pullback_retracement_minimum,0.25);
-  const pullbackMax=pct(setupPolicy.pullback_retracement_maximum,0.60);
-  const bodyMin=pct(setupPolicy.trigger_minimum_body_fraction,0.50);
-  const longClose=pct(setupPolicy.trigger_long_close_location_minimum,0.70);
-  const shortClose=pct(setupPolicy.trigger_short_close_location_maximum,0.30);
-  const vwapDistance=value('trigger_maximum_vwap_distance_atr','2.20');
-  const shortRange=value('short_trigger_maximum_range_atr','1.35');
-  const score=(key,fallback)=>String(setupPolicy[key]??fallback);
   section('1 · MARKET CONTEXT & DIRECTION · SHARED PREFILTERS');
   add('Confirmed market regime','STRONG_BULLISH or WEAK_BULLISH','STRONG_BEARISH or WEAK_BEARISH');
   add('Regime confirmation','Same eligible regime on 2 completed 15m bars','Same eligible regime on 2 completed 15m bars');
