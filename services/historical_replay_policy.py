@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-breakeven-1-50r-policy-v45"
+HISTORICAL_POLICY_VERSION = "historical-replay-breakeven-0-85r-policy-v46"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -342,7 +342,7 @@ RESIDUAL_STOP_RISK_FALLBACK_R = Decimal("0.35")
 
 # Historical-only hybrid trailing policy. These values are research parameters,
 # not validated profitability claims and do not affect paper/live execution.
-HISTORICAL_BREAKEVEN_TRIGGER_R = Decimal("1.50")
+HISTORICAL_BREAKEVEN_TRIGGER_R = Decimal("0.85")
 HISTORICAL_ATR_TRAIL_ACTIVATION_R = Decimal("1.50")
 HISTORICAL_ATR_TRAIL_WEAK_ADX_MAX = Decimal("20")
 HISTORICAL_ATR_TRAIL_STRONG_ADX_MIN = Decimal("25")
