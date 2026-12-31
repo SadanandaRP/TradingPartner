@@ -362,7 +362,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                     and (side != "SHORT" or rejection_stage != "SHORT_PULLBACK_REJECTION")
                 ),
                 "regime_alignment": direction_passed,
-                "trigger_confirmation": bool(trigger),
+                "trigger_confirmation": bool(stage_trigger),
                 "composite_score": trigger_passed,
                 "structural_stop": score_passed_for_stage,
             }
