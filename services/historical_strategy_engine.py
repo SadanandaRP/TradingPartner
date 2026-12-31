@@ -23,6 +23,8 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
     HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
+    HISTORICAL_SHORT_MINIMUM_BREAKOUT_DISPLACEMENT_ATR,
+    HISTORICAL_SHORT_MINIMUM_DIRECTIONAL_RELATIVE_STRENGTH_SCORE,
     HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES,
     HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO,
     HISTORICAL_SHORT_IMPULSE_CLOSE_LOCATION_MAXIMUM,
@@ -164,6 +166,11 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
         HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR * dec(atr14)
         if atr14 is not None and dec(atr14) > 0 else None
     )
+    short_breakout_displacement = dec(previous["low"]) - close if side == "SHORT" else None
+    short_breakout_displacement_atr = (
+        short_breakout_displacement / dec(atr14)
+        if side == "SHORT" and atr14 is not None and dec(atr14) > 0 else None
+    )
     checks = {
         "candle_range_valid": valid,
         "atr_available": atr14 is not None and dec(atr14) > 0,
@@ -194,6 +201,10 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
             and short_trigger_range_limit is not None
             and trigger_range <= short_trigger_range_limit
         )
+        checks["short_breakout_displacement_at_least_minimum"] = (
+            short_breakout_displacement_atr is not None
+            and short_breakout_displacement_atr >= HISTORICAL_SHORT_MINIMUM_BREAKOUT_DISPLACEMENT_ATR
+        )
     return {
         "side": side,
         "latest_candle": {key: str(candle[key]) for key in ("open", "high", "low", "close")},
@@ -210,6 +221,9 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
         "vwap_slope_lookback_bars": HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
         **({
             "trigger_range": str(trigger_range) if trigger_range is not None else None,
+            "short_breakout_displacement": str(short_breakout_displacement) if short_breakout_displacement is not None else None,
+            "short_breakout_displacement_atr": str(short_breakout_displacement_atr) if short_breakout_displacement_atr is not None else None,
+            "short_breakout_displacement_minimum_atr": str(HISTORICAL_SHORT_MINIMUM_BREAKOUT_DISPLACEMENT_ATR),
             "short_trigger_range_limit": (
                 str(short_trigger_range_limit)
                 if short_trigger_range_limit is not None else None
@@ -602,6 +616,10 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "valid_triggers": 0, "score_passes": 0,
         "short_trigger_range_passes": 0,
         "short_trigger_range_rejections": 0,
+        "short_breakout_displacement_passes": 0,
+        "short_breakout_displacement_rejections": 0,
+        "short_relative_strength_passes": 0,
+        "short_relative_strength_rejections": 0,
         "short_impulse_quality_passes": 0,
         "short_impulse_quality_rejections": 0,
         "short_pullback_rejection_passes": 0,
@@ -757,9 +775,17 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                     diagnostics["short_trigger_range_passes"] += 1
                 else:
                     diagnostics["short_trigger_range_rejections"] += 1
+                if trigger_eval["checks"].get("short_breakout_displacement_at_least_minimum") is True:
+                    diagnostics["short_breakout_displacement_passes"] += 1
+                else:
+                    diagnostics["short_breakout_displacement_rejections"] += 1
             if not trigger_eval["passed"]:
-                attempt["rejection_stage"]="TRIGGER_CONFIRMATION"
-                attempt["rejection_reason"]=",".join(trigger_eval["failed_checks"])
+                if "short_breakout_displacement_at_least_minimum" in trigger_eval["failed_checks"]:
+                    attempt["rejection_stage"]="SHORT_BREAKOUT_DISPLACEMENT"
+                    attempt["rejection_reason"]="SHORT_BREAKOUT_DISPLACEMENT_BELOW_0_10_ATR"
+                else:
+                    attempt["rejection_stage"]="TRIGGER_CONFIRMATION"
+                    attempt["rejection_reason"]=",".join(trigger_eval["failed_checks"])
                 if not trigger_eval["checks"].get("vwap_side"):
                     diagnostics["vwap_side_rejections"] += 1
                 if not trigger_eval["checks"].get("vwap_slope"):
@@ -771,6 +797,19 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             # Relative strength is directional: reward outperformance for longs
             # and underperformance versus NIFTY for shorts on the same 0..100 scale.
             dual_rs_score=directional_relative_strength_score(relative_strength,side)
+            if side == "SHORT":
+                short_rs_passed = dual_rs_score >= HISTORICAL_SHORT_MINIMUM_DIRECTIONAL_RELATIVE_STRENGTH_SCORE
+                attempt["short_relative_strength_evaluation"] = {
+                    "directional_score": str(dual_rs_score),
+                    "minimum_score": str(HISTORICAL_SHORT_MINIMUM_DIRECTIONAL_RELATIVE_STRENGTH_SCORE),
+                    "passed": short_rs_passed,
+                }
+                if not short_rs_passed:
+                    diagnostics["short_relative_strength_rejections"] += 1
+                    attempt["rejection_stage"] = "SHORT_STOCK_RELATIVE_WEAKNESS"
+                    attempt["rejection_reason"] = "SHORT_STOCK_RELATIVE_WEAKNESS_BELOW_60"
+                    continue
+                diagnostics["short_relative_strength_passes"] += 1
             rvol_score=min(HISTORICAL_SCORE_COMPONENT_MAXIMUM,tod_rvol/HISTORICAL_RVOL_SCORE_NORMALIZER*HISTORICAL_SCORE_COMPONENT_MAXIMUM)
             pull_score=max(HISTORICAL_SCORE_COMPONENT_MINIMUM,HISTORICAL_SCORE_COMPONENT_MAXIMUM-abs(retrace-HISTORICAL_PULLBACK_SCORE_CENTER)*HISTORICAL_PULLBACK_SCORE_SCALE)
             candle_score=candle_conviction_spread_score(side,c,spread_pct)
@@ -826,6 +865,13 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 "indicators":{"ema20":str(e20_value),"atr14":str(a14_value),"vwap":str(vw_value),
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
                     "adx15":str(adx_value)},
+                "short_entry_filters": ({
+                    "breakout_displacement": trigger_eval.get("short_breakout_displacement"),
+                    "breakout_displacement_atr": trigger_eval.get("short_breakout_displacement_atr"),
+                    "minimum_breakout_displacement_atr": str(HISTORICAL_SHORT_MINIMUM_BREAKOUT_DISPLACEMENT_ATR),
+                    "directional_relative_strength_score": str(dual_rs_score),
+                    "minimum_directional_relative_strength_score": str(HISTORICAL_SHORT_MINIMUM_DIRECTIONAL_RELATIVE_STRENGTH_SCORE),
+                } if side == "SHORT" else None),
                 "risk_checks":{"minimum_score":str(dec(minimum_score)),
                     "candidate_generation_score_floor":str(dec(minimum_score)),
                     "regime_score_thresholds":dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
