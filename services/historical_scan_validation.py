@@ -169,7 +169,7 @@ def _independent_session_vwap_series(session_rows):
     return values
 
 
-def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tick_size, candles_15m=None,
+def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tick_size, baseline_minimum_score=None, candles_15m=None,
                             reference_indicators=None, relative_strength=None,
                             time_of_day_rvol=None, spread_pct=None, stock_daily=None, index_daily=None, rvol_candles=None, expected_rvol_sessions=None, holidays=None, special_sessions=None):
     """Independently verify the arithmetic and trigger conditions of a SIGNAL.
@@ -179,6 +179,7 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
     if str((result or {}).get("status", "")).upper() != "SIGNAL":
         return {"status": "NOT_APPLICABLE", "valid": True, "checks": {}}
     checks = {}
+    baseline_eligibility = None
     try:
         side = str(result.get("side", "")).upper()
         if side not in {"LONG", "SHORT"}:
@@ -221,8 +222,21 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         if set(modules) != set(weights):
             raise ValueError("INCOMPLETE_SCORE_COMPONENTS")
         score = _number(result["score"], "SCORE")
-        if score < _number(minimum_score, "MINIMUM_SCORE"):
-            raise ValueError("SCORE_BELOW_REQUIRED_MINIMUM")
+        generation_floor = _number(minimum_score, "MINIMUM_SCORE")
+        if score < generation_floor:
+            raise ValueError("SCORE_BELOW_CANDIDATE_GENERATION_FLOOR")
+        checks["candidate_generation_score_floor"] = "PASS"
+        if baseline_minimum_score is not None:
+            baseline_floor = _number(
+                baseline_minimum_score, "REGIME_BASELINE_MINIMUM_SCORE"
+            )
+            baseline_passed = score >= baseline_floor
+            baseline_eligibility = {
+                "eligible": baseline_passed,
+                "status": "PASS" if baseline_passed else "REJECTED_BELOW_REGIME_SCORE_THRESHOLD",
+                "score": str(score),
+                "minimum_score_required": str(baseline_floor),
+            }
 
         # The production path below independently reconstructs every score
         # component from raw point-in-time inputs and verifies the composite.
@@ -548,10 +562,24 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             )
         checks["structural_stop"] = "PASS"
 
-        return {"status": "PASS", "valid": True, "checks": checks,
-                "method": "INDEPENDENT_TRIGGER_SCORE_AND_RISK_ARITHMETIC"}
+        return {
+            "status": (
+                "PASS_CANDIDATE_ONLY"
+                if baseline_eligibility is not None and not baseline_eligibility["eligible"]
+                else "PASS"
+            ),
+            "valid": True,
+            "checks": checks,
+            "baseline_eligibility": baseline_eligibility,
+            "method": "INDEPENDENT_TRIGGER_SCORE_AND_RISK_ARITHMETIC",
+        }
     except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
-        return {"status": "FAIL", "valid": False, "checks": checks,
-                "failure_reason": str(exc) or "DECISION_VALIDATION_FAILED",
-                "method": "INDEPENDENT_TRIGGER_SCORE_AND_RISK_ARITHMETIC"}
+        return {
+            "status": "FAIL",
+            "valid": False,
+            "checks": checks,
+            "baseline_eligibility": baseline_eligibility,
+            "failure_reason": str(exc) or "DECISION_VALIDATION_FAILED",
+            "method": "INDEPENDENT_TRIGGER_SCORE_AND_RISK_ARITHMETIC",
+        }
 
