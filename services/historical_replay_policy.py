@@ -76,6 +76,7 @@ HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT = Decimal("1.50")
 HISTORICAL_MIS_MAX_LEVERAGE = Decimal("4.00")
 HISTORICAL_CASH_UTILIZATION_CAP = Decimal("0.98")
 HISTORICAL_MAX_PARTICIPATION_PCT = Decimal("2.00")
+HISTORICAL_MINIMUM_RISK_UTILIZATION_PCT = Decimal("50.00")
 
 # Explicit research assumption, not an observed historical market-data measure.
 HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT = Decimal("0.05")
@@ -113,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-weak-bullish-daily-gate-policy-v40"
+HISTORICAL_POLICY_VERSION = "historical-replay-minimum-risk-utilization-50pct-policy-v41"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -397,6 +398,9 @@ def historical_policy_snapshot():
         "daily_regime_proxy_method": "20_COMPLETED_NSE_SESSION_CLOSE_TO_CLOSE_RETURN",
         "weak_bullish_daily_regime_gate": HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY,
         "weak_bullish_allowed_daily_regimes": list(HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES),
+        "minimum_risk_utilization_pct": str(HISTORICAL_MINIMUM_RISK_UTILIZATION_PCT),
+        "risk_utilization_basis": "FINAL_COST_INCLUSIVE_STOP_RISK_AFTER_RISK_MARGIN_AND_PARTICIPATION_QUANTITY_CAPS_DIVIDED_BY_PER_TRADE_RISK_BUDGET",
+        "risk_utilization_rejection_rule": "REJECT_BELOW_50_PERCENT; EXACTLY_50_PERCENT_PASSES; NEVER_INCREASE_QUANTITY_TO_MEET_FLOOR",
         "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],
         "entry_window_counterfactual_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOW_COUNTERFACTUAL],
         "trailing_stop_activation_policy": "COST_AWARE_BREAKEVEN_THEN_ENTRY_ADX_CLASSIFIED_ATR_CHANDELIER_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",
