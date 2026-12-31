@@ -14,6 +14,7 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
+    HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
     HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
     HISTORICAL_SCORE_WEIGHTS, HISTORICAL_SCORE_COMPONENT_MINIMUM,
     HISTORICAL_SCORE_COMPONENT_MAXIMUM, HISTORICAL_SCORE_VALIDATION_TOLERANCE,
@@ -250,6 +251,12 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             raise ValueError("TRIGGER_INDICATORS_UNAVAILABLE")
         body = abs(close - o) / (high - low)
         location = (close - low) / (high - low)
+        if side == "SHORT":
+            short_trigger_range = high - low
+            short_trigger_range_limit = HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR * atr_value
+            if short_trigger_range > short_trigger_range_limit:
+                raise ValueError("SHORT_TRIGGER_RANGE_EXCEEDS_1_35_ATR")
+            checks["short_trigger_range_within_1_35_atr"] = "PASS"
         if abs(close - vwap_value) > HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR * atr_value:
             raise ValueError("TRIGGER_TOO_FAR_FROM_VWAP")
         if len(session_rows) < HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS + 1:
