@@ -16,6 +16,7 @@ from services.historical_replay_policy import (
     HISTORICAL_MIS_MAX_LEVERAGE as MIS_MAX_LEVERAGE,
     HISTORICAL_CASH_UTILIZATION_CAP as CASH_UTILIZATION_CAP,
     HISTORICAL_MAX_PARTICIPATION_PCT as MAX_PARTICIPATION_PCT,
+    HISTORICAL_MINIMUM_RISK_UTILIZATION_PCT as MINIMUM_RISK_UTILIZATION_PCT,
     HISTORICAL_MINIMUM_STOP_DISTANCE_PCT as MINIMUM_STOP_DISTANCE_PCT,
     HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT as MAX_STOP_DISTANCE_PCT,
 )
@@ -933,6 +934,25 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             risk_budget_utilization_pct = (
                 proposed_stop_risk / risk_budget * Decimal(100) if risk_budget > 0 else Decimal(0)
             )
+            # Apply the floor only to the final quantity after every sizing cap.
+            # Never enlarge a position to satisfy the floor; reject undersized
+            # positions while preserving the configured per-trade risk ceiling.
+            if risk_budget_utilization_pct < MINIMUM_RISK_UTILIZATION_PCT:
+                reject(
+                    signal,
+                    "MINIMUM_RISK_UTILIZATION_FLOOR_NOT_MET",
+                    execution_timestamp=ts,
+                    minimum_risk_utilization_pct=str(MINIMUM_RISK_UTILIZATION_PCT),
+                    actual_risk_utilization_pct=str(risk_budget_utilization_pct),
+                    proposed_stop_risk=str(proposed_stop_risk),
+                    risk_budget=str(risk_budget),
+                    final_quantity=qty,
+                    risk_limited_quantity=risk_limited_qty,
+                    margin_limited_quantity=margin_limited_qty,
+                    participation_limited_quantity=participation_limited_qty,
+                    quantity_limiting_constraint=quantity_limiting_constraint,
+                )
+                continue
             cash_margin_capacity = account_equity * cash_cap
             margin_reserved = entry * Decimal(qty) / leverage
             total_margin_reserved_after_entry = committed_margin + margin_reserved
@@ -1868,6 +1888,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "scale":str(position_risk_limits["position_count_scale"]),
         },
         "global_active_stop_risk_pct":str(global_active_stop_risk_pct),
+        "minimum_risk_utilization_pct":str(MINIMUM_RISK_UTILIZATION_PCT),
+        "risk_utilization_basis":"FINAL_COST_INCLUSIVE_STOP_RISK_DIVIDED_BY_PER_TRADE_RISK_BUDGET_AFTER_RISK_MARGIN_AND_PARTICIPATION_CAPS",
         "weekly_loss_warning_pct":str(weekly_loss_warning_pct),
         "weekly_loss_limit_pct":str(weekly_loss_limit_pct),
         "weekly_warning_weeks":sorted(weekly_warning_weeks),
