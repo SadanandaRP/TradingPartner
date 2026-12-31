@@ -2145,52 +2145,30 @@ function renderHistorical(payload){
  set('historical-journal',result.journal_persisted?'JOURNAL PERSISTED':(result.is_partial?'PENDING':'JOURNAL NOT CONFIRMED'));
  const outcome=$('historical-outcomes');
  if(outcome&&!haveBacktest){const terminal=runStatus==='ERROR';const message=terminal?('Trade simulation did not complete. Failed during '+String(failedStage).replaceAll('_',' ').toLowerCase()+': '+(payload?.last_error||'No exception detail was recorded.')):'Trade simulation is still running; metrics will appear when this section is published.';outcome.innerHTML='<tr><td colspan="2" class="empty-cell">'+esc(message)+'</td></tr>';}
- if(outcome&&haveBacktest){const excursion=bt.excursion_summary||{},bucketLabels={'BELOW_MINUS_1R':'< -1R','MINUS_1_TO_0R':'-1 to 0R','0_TO_1R':'0 to 1R','1_TO_2R':'1 to 2R','2_TO_3R':'2 to 3R','3_TO_5R':'3 to 5R','5R_PLUS':'5R+'};
- const bucketText=Object.entries(excursion.time_in_r_buckets_seconds||{}).map(([k,v])=>(bucketLabels[k]||k)+' '+Math.round(Number(v)/60)+'m').join(' · ')||'—';
- const accounting=bt.accounting_reconciliation_summary||{};
- const drawdownEvent=bt.max_drawdown_event||{};
- const drawdownInterval=drawdownEvent.trough_bar_end_timestamp==null
-  ?'No drawdown event recorded'
-  :(drawdownEvent.peak_bar_end_timestamp==null?'Starting equity':time(drawdownEvent.peak_bar_end_timestamp))
-   +' → '+time(drawdownEvent.trough_bar_end_timestamp);
- const rows=[
-  ['Starting equity',money(bt.starting_equity)],['Ending realised equity',money(bt.ending_equity)],['Ending equity (mark-to-market)',money(bt.ending_equity_mark_to_market)],['Ending unrealised net P&L',money(bt.ending_unrealized_net_pnl)],
-  ['Closed-trade estimated costs',money(bt.total_estimated_costs)],['Entry slippage (embedded in fill)',money(bt.total_entry_execution_slippage_cost)],['Closed-trade exit slippage',money(bt.total_exit_execution_slippage_cost)],['Total execution slippage impact',money(bt.total_execution_slippage_cost)],['Itemised charges (included in closed-trade costs)',money(bt.total_itemised_charges)],
-  ['Average MFE / MAE (OHLC-extreme estimate)',String(excursion.average_mfe_r??'—')+'R / '+String(excursion.average_mae_r??'—')+'R'],
-  ['Average realised R / giveback',String(excursion.average_realised_r??'—')+'R / '+String(excursion.average_profit_given_back_r??'—')+'R'],
-  ['Time in R ranges',bucketText],
-  ['Closed wins / losses / breakeven',String(bt.wins??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)>0).length:0))+' / '+String(bt.losses??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)<0).length:0))+' / '+String(bt.breakeven_trades??(Array.isArray(bt.trades)?bt.trades.filter(x=>num(x.net_pnl)===0).length:0))],
-  ['Mean realised R (complete closed-trade sample)',bt.mean_realised_r===null||bt.mean_realised_r===undefined?'—':Number(bt.mean_realised_r).toFixed(3)+'R'],
-  ['Realised R coverage',String(bt.realised_r_coverage_count??'—')+' / '+String(bt.closed_trades??(Array.isArray(bt.trades)?bt.trades.length:0))],
-  ['Average winning / losing R',(bt.average_winning_realised_r==null?'—':Number(bt.average_winning_realised_r).toFixed(3)+'R')+' / '+(bt.average_losing_realised_r==null?'—':Number(bt.average_losing_realised_r).toFixed(3)+'R')],
-  ['Payoff ratio (average winning R / absolute losing R)',bt.payoff_ratio_r==null?'—':Number(bt.payoff_ratio_r).toFixed(3)],
-  ['Win rate',pct(bt.win_rate_pct)],['Profit factor',formatProfitFactor(bt.profit_factor)],
-  ['Net expectancy per closed trade',money(bt.expectancy_net_per_trade)],
-  ['Cost-inclusive R coverage',String(bt.cost_inclusive_r_coverage_count??'—')+' / '+String(bt.closed_trades??(Array.isArray(bt.trades)?bt.trades.length:0))],
-  ['Cost-inclusive expectancy (planned stop-risk R)',bt.expectancy_on_estimated_stop_risk==null?'—':Number(bt.expectancy_on_estimated_stop_risk).toFixed(3)+'R'],
-  ['Average win / loss',money(bt.average_win_net)+' / '+money(bt.average_loss_net)],
-  ['Return on starting capital (realised)',bt.realised_return_on_starting_capital_pct==null?'—':pct(bt.realised_return_on_starting_capital_pct)],
-  ['Return on starting capital (mark-to-market)',bt.mark_to_market_return_on_starting_capital_pct==null?'—':pct(bt.mark_to_market_return_on_starting_capital_pct)],
-  ['Maximum drawdown (5m close marks; amount / %)',money(bt.max_drawdown_amount)+' / '+pct(bt.max_drawdown_pct)],
-  ['Maximum drawdown peak → trough',drawdownInterval+' · '+money(drawdownEvent.drawdown_amount??bt.max_drawdown_amount)],
-  ['Trade accounting reconciliation',String(accounting.passed??'—')+' PASS · '+String(accounting.failed??'—')+' FAIL · '+String(accounting.incomplete??'—')+' INCOMPLETE'],
-  ['Recovery factor (MTM net profit / 5m close max drawdown)',bt.recovery_factor==null?'—':Number(bt.recovery_factor).toFixed(3)],
-  ['Maximum consecutive wins / losses (same-bar upper bound)',String(bt.max_consecutive_wins??'—')+' / '+String(bt.max_consecutive_losses??'—')],
-  ['Average / median holding time (bar-end upper bound)',bt.average_holding_minutes==null?'—':Number(bt.average_holding_minutes).toFixed(1)+' / '+(bt.median_holding_minutes==null?'—':Number(bt.median_holding_minutes).toFixed(1))+' min · up to '+String(bt.holding_duration_uncertainty_minutes??5)+' min intrabar uncertainty'],
-  ['Estimated costs / gross profitable trade P&L',bt.estimated_cost_consumption_pct_of_gross_profit==null?'—':pct(bt.estimated_cost_consumption_pct_of_gross_profit)],
-  ['Annualised Sharpe / Sortino (zero risk-free / target return)',String(bt.risk_adjusted_metrics?.sharpe_ratio??'—')+' / '+String(bt.risk_adjusted_metrics?.sortino_ratio??'—')+' · '+String(bt.risk_adjusted_metrics?.daily_observations??0)+' sessions'],
-  ['Risk-adjusted metric status',String(bt.risk_adjusted_metrics?.status??'NOT AVAILABLE')+' · minimum '+String(bt.risk_adjusted_metrics?.minimum_daily_observations??'—')+' daily observations'],
-  ['Stop exits (all, trailing included) / trailing subset / EOD exits',String(bt.stop_exits??0)+' / '+String(bt.trailing_stop_exits??0)+' / '+String(bt.eod_exits??((bt.exit_reason_breakdown||{}).EOD_SQUARE_OFF??0))],
-  ['Unresolved at end',String(bt.open_at_end??0)],['Rejected signals',String((bt.rejected_signals||[]).length)],
-  ['Outcome bootstrap',String(result.outcome_validation?.status||'NOT RUN')+' · '+String(result.outcome_validation?.trades??0)+' trades'],
-  ['Bootstrap expectancy 95% CI',Array.isArray(result.outcome_validation?.bootstrap_expectancy_95pct)?result.outcome_validation.bootstrap_expectancy_95pct.join(' to ')+' R':'—'],
-  ['Historical 97.5% VaR',String(result.outcome_validation?.historical_var_97_5_r??'—')+' R'],
-  ['Historical 97.5% expected shortfall',String(result.outcome_validation?.historical_expected_shortfall_97_5_r??'—')+' R'],
-  ['Ruin scenario assumptions',result.outcome_validation?.ruin_scenario
-    ?String(result.outcome_validation.ruin_scenario.trades)+' trades · '+String(result.outcome_validation.ruin_scenario.risk_fraction_per_trade)+' risk/trade · '+String(result.outcome_validation.ruin_scenario.capital_floor)+' capital floor · fixed-fraction IID scenario'
-    :'—'],
-  ['Simulated 250-trade ruin probability',pct(result.outcome_validation?.simulated_250_trade_ruin_probability_pct)]
- ];outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');}
+ if(outcome&&haveBacktest){
+  const robustness=result.outcome_validation||{};
+  const riskAdjusted=bt.risk_adjusted_metrics||{};
+  const ci=Array.isArray(robustness.bootstrap_expectancy_95pct)&&robustness.bootstrap_expectancy_95pct.length===2
+   ?Number(robustness.bootstrap_expectancy_95pct[0]).toFixed(3)+'R to '+Number(robustness.bootstrap_expectancy_95pct[1]).toFixed(3)+'R'
+   :'Not available';
+  const rows=[
+   ['Closed trades',String(bt.closed_trades??(Array.isArray(bt.trades)?bt.trades.length:0))],
+   ['Net P&L after estimated costs',money(net)],
+   ['Return on starting capital',pct(bt.realised_return_on_starting_capital_pct)],
+   ['Net expectancy per trade',money(bt.expectancy_net_per_trade)+' · '+(bt.expectancy_on_estimated_stop_risk==null?'—':Number(bt.expectancy_on_estimated_stop_risk).toFixed(3)+'R')],
+   ['Win rate',pct(bt.win_rate_pct)],
+   ['Profit factor',formatProfitFactor(bt.profit_factor)],
+   ['Maximum drawdown',money(bt.max_drawdown_amount)+' · '+pct(bt.max_drawdown_pct)],
+   ['Recovery factor',bt.recovery_factor==null?'—':Number(bt.recovery_factor).toFixed(3)],
+   ['Sharpe / Sortino',riskAdjusted.status&&riskAdjusted.status!=='AVAILABLE'
+    ?String(riskAdjusted.status)+' · '+String(riskAdjusted.daily_observations??0)+' sessions'
+    :String(riskAdjusted.sharpe_ratio??'—')+' / '+String(riskAdjusted.sortino_ratio??'—')+' · '+String(riskAdjusted.daily_observations??0)+' sessions'],
+   ['Bootstrap expectancy 95% CI',ci+' · '+String(robustness.trades??0)+' trades · '+String(robustness.status||'NOT RUN')],
+   ['Historical 97.5% VaR / expected shortfall',String(robustness.historical_var_97_5_r??'—')+'R / '+String(robustness.historical_expected_shortfall_97_5_r??'—')+'R'],
+   ['Trade accounting reconciliation',String(bt.accounting_reconciliation_summary?.passed??'—')+' PASS · '+String(bt.accounting_reconciliation_summary?.failed??'—')+' FAIL · '+String(bt.accounting_reconciliation_summary?.incomplete??'—')+' INCOMPLETE']
+  ];
+  outcome.innerHTML=rows.map(x=>'<tr><td>'+esc(x[0])+'</td><td>'+esc(x[1])+'</td></tr>').join('');
+ }
  const tradeRows=(Array.isArray(bt.trades)?bt.trades:[]).slice().sort((a,b)=>{
   const entryTime=row=>{
    const value=row?.entry_timestamp;
