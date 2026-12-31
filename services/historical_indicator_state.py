@@ -5,7 +5,7 @@ from decimal import Decimal
 from core.time_utils import epoch_ist_date, normalize_epoch_seconds
 from services.strategy_engine import dec
 from services.historical_replay_policy import (
-    STRATEGY_FAST_EMA_PERIOD, STRATEGY_EMA_PERIOD, STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD, STRATEGY_RVOL_PERIOD,
+    STRATEGY_EMA_PERIOD, STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD, STRATEGY_RVOL_PERIOD,
 )
 
 D = Decimal
@@ -56,16 +56,15 @@ class _WilderADX:
 
 class HistoricalIndicatorState:
     """Match the batch EMA, ATR, session VWAP, RVOL and 15m ADX seeds."""
-    def __init__(self, *, ema_period=STRATEGY_EMA_PERIOD, fast_ema_period=STRATEGY_FAST_EMA_PERIOD,
-                 atr_period=STRATEGY_ATR_PERIOD, adx_period=STRATEGY_ADX_PERIOD):
-        self.ema_period, self.fast_ema_period = ema_period, fast_ema_period
-        self.atr_period = atr_period
+    def __init__(self, *, ema_period=STRATEGY_EMA_PERIOD, atr_period=STRATEGY_ATR_PERIOD,
+                 adx_period=STRATEGY_ADX_PERIOD):
+        self.ema_period, self.atr_period = ema_period, atr_period
         self.count = 0
-        self.ema_seed, self.fast_ema_seed, self.atr_seed = [], [], []
+        self.ema_seed, self.atr_seed = [], []
         self.volumes = deque(maxlen=STRATEGY_RVOL_PERIOD)
-        self.previous_ema = self.previous_fast_ema = None
+        self.previous_ema = None
         self.atr_sample = deque(maxlen=100)
-        self.ema = self.fast_ema = self.atr = self.rvol = self.vwap = None
+        self.ema = self.atr = self.rvol = self.vwap = None
         self.previous_close = self.session = None
         self.pv = self.volume = D(0)
         self.adx = _WilderADX(adx_period)
@@ -79,14 +78,6 @@ class HistoricalIndicatorState:
         self.last_5m = stamp
         self.count += 1
         self.previous_ema = self.ema
-        self.previous_fast_ema = self.fast_ema
-        if self.fast_ema is None:
-            self.fast_ema_seed.append(close)
-            if len(self.fast_ema_seed) == self.fast_ema_period:
-                self.fast_ema = sum(self.fast_ema_seed, D(0))/self.fast_ema_period
-        else:
-            fast_alpha = D(2)/(self.fast_ema_period+1)
-            self.fast_ema = close*fast_alpha+self.fast_ema*(1-fast_alpha)
         if self.ema is None:
             self.ema_seed.append(close)
             if len(self.ema_seed) == self.ema_period:
@@ -132,7 +123,5 @@ class HistoricalIndicatorState:
 
     def snapshot(self):
         return {"timestamp_5m": self.last_5m, "timestamp_15m": self.last_15m,
-                "ema9": self.fast_ema, "ema9_previous": self.previous_fast_ema,
-                "ema20": self.ema, "ema20_previous": self.previous_ema,
-                "atr14": self.atr, "vwap": self.vwap,
+                "ema20": self.ema, "atr14": self.atr, "vwap": self.vwap,
                 "relative_volume20": self.rvol, "adx14": self.adx.value}

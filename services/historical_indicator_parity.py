@@ -14,7 +14,7 @@ from services.scan_validation import (
     _reference_adx,
 )
 from services.historical_replay_policy import (
-    STRATEGY_FAST_EMA_PERIOD, STRATEGY_EMA_PERIOD, STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD,
+    STRATEGY_EMA_PERIOD, STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD,
     STRATEGY_RVOL_PERIOD, INDICATOR_PARITY_ABSOLUTE_TOLERANCE,
     INDICATOR_PARITY_RELATIVE_TOLERANCE,
 )
@@ -25,7 +25,6 @@ def verify_historical_indicators(candles_5m, candles_15m, strategy_indicators):
     snapshot = strategy_indicators if isinstance(strategy_indicators, dict) else {}
     try:
         reference = {
-            "ema9": _reference_ema(candles_5m, STRATEGY_FAST_EMA_PERIOD),
             "ema20": _reference_ema(candles_5m, STRATEGY_EMA_PERIOD),
             "atr14": _reference_atr(candles_5m, STRATEGY_ATR_PERIOD),
             "vwap": _reference_vwap(candles_5m),
@@ -33,7 +32,6 @@ def verify_historical_indicators(candles_5m, candles_15m, strategy_indicators):
             "adx14_15m": _reference_adx(candles_15m, STRATEGY_ADX_PERIOD),
         }
         actual_fields = {
-            "ema9": "ema9",
             "ema20": "ema20",
             "atr14": "atr14",
             "vwap": "vwap",

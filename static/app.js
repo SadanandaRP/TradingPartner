@@ -2274,21 +2274,8 @@ function renderHistorical(payload){
   const shortClose=pct(setupPolicy.trigger_short_close_location_maximum,0.30);
   const vwapDistance=value('trigger_maximum_vwap_distance_atr','2.20');
   const shortRange=value('short_trigger_maximum_range_atr','1.35');
-  const impulseDisplacement=value('minimum_impulse_displacement_atr','0.10');
-  const emaFast=value('ema_fast_period',9);
-  const emaSlow=value('ema_slow_period',20);
-  const chopPeriod=value('nifty_chop_period_15m',14);
-  const chopDirectional=value('nifty_chop_directional_below','50');
-  const chopChoppy=value('nifty_chop_choppy_above','61.8');
-  const scoreWeights=setupPolicy.score_weights||{price_structure_trend:25,relative_strength:20,vwap_ema_alignment:15,adx_momentum:15,time_of_day_rvol:15,pullback_trigger_quality:10};
-  const scoreComposition=Object.entries(scoreWeights).map(([key,weight])=>({
-   price_structure_trend:'Structure '+weight+'%',
-   relative_strength:'RS '+weight+'%',
-   vwap_ema_alignment:'VWAP/EMA '+weight+'%',
-   adx_momentum:'ADX '+weight+'%',
-   time_of_day_rvol:'TOD RVOL '+weight+'%',
-   pullback_trigger_quality:'Pullback/trigger '+weight+'%'
-  }[key]||key+' '+weight+'%')).join(' · ');
+  const shortDisplacement=value('short_minimum_breakout_displacement_atr','0.10');
+  const shortWeakness=value('short_minimum_directional_relative_strength_score','60');
   const minimumTodRvol=value('minimum_time_of_day_rvol','0.80');
   const score=(key,fallback)=>String(setupPolicy[key]??fallback);
   const rows=[];
@@ -2315,7 +2302,7 @@ function renderHistorical(payload){
     .map(([key,count])=>key.slice(stage.length+1)+' × '+count);
   };
   const countCell=(side,stage,metric)=>{
-   if(stage==='short_trigger_range'&&side==='LONG')return 'N/A';
+   if(['short_pullback_rejection','short_breakout_displacement','short_stock_relative_weakness'].includes(stage)&&side==='LONG')return 'N/A';
    const value=number(side,stage,metric);
    if(metric!=='rejected'||value==='—'||Number(value)===0)return esc(value);
    const detail=reasons(side,stage);
@@ -2337,41 +2324,41 @@ function renderHistorical(payload){
   add('Regime confirmation','Same eligible regime on 2 completed 15m bars','Same eligible regime on 2 completed 15m bars');
   add('Market context / volatility','Valid NIFTY, VIX and breadth; entry VIX <20','Valid NIFTY, VIX and breadth; entry VIX <20');
   add('Market breadth','At least 20 valid breadth observations','At least 20 valid breadth observations');
-  add('NIFTY CHOP · 15m','CHOP'+chopPeriod+' < '+chopDirectional+': directional; '+chopDirectional+'–'+chopChoppy+': transitional; > '+chopChoppy+': choppy',
-   'Context only; choppy NIFTY does not automatically block a stock with a valid trend');
   add('Daily regime proxy','WEAK_BULLISH only: BULLISH or SIDEWAYS; otherwise no daily gate','No separate weak-bearish daily confirmation gate');
   section('2 · STOCK DATA & INDICATOR READINESS · SHARED PREFILTERS');
   add('Historical data readiness','40 prior 5m warm-up bars; valid session history','40 prior 5m warm-up bars; valid session history');
   add('Stock ADX14 · 15m','≥ '+minimumAdx,'≥ '+minimumAdx);
-  add('EMA'+emaFast+' / EMA'+emaSlow+' · 5m','EMA'+emaFast+' > EMA'+emaSlow+'; both rising; close above both and VWAP','EMA'+emaFast+' < EMA'+emaSlow+'; both falling; close below both and VWAP');
+  add('EMA20 · 5m','Must be available; no above-EMA entry rule','Must be available; no below-EMA entry rule');
   add('ATR14 · 5m','Must be available for distance and stop','Must be available for distance and stop');
   add('VWAP / RVOL / relative strength','Required data available; directional VWAP checks occur at trigger','Required data available; directional VWAP checks occur at trigger');
-  add('Time-of-day RVOL20','≥ '+minimumTodRvol+'; valid and contributes to score','≥ '+minimumTodRvol+'; valid and contributes to score');
+  add('Time-of-day RVOL20','Valid and >0; contributes to score','Valid and >0; contributes to score');
   section('3 · IMPULSE & PULLBACK');
   add('Impulse window','3–5 completed 5m candles; positive net bullish move','3–5 completed 5m candles; negative net bearish move');
-  add('Impulse quality stage','Higher highs and higher lows; displacement ≥ '+impulseDisplacement+' × ATR14','Lower highs and lower lows; displacement ≥ '+impulseDisplacement+' × ATR14','impulse_quality');
-  add('Pullback retracement + structure',pullbackMin+'–'+pullbackMax+'; higher low',pullbackMin+'–'+pullbackMax+'; lower high','pullback_retracement');
-  add('Pullback structure','Higher low versus impulse low','Lower high versus impulse high');
+  add('Impulse quality stage','Directional impulse quality','SHORT structure, bearish candle count, counter-body and close-location rules','impulse_quality');
+  add('Pullback retracement',pullbackMin+'–'+pullbackMax,pullbackMin+'–'+pullbackMax,'pullback_retracement');
+  add('Final pullback rejection','No separate final-candle rejection rule','Bearish final candle; close in lower 50%; upper wick ≥50% of body','short_pullback_rejection');
   section('4 · TRIGGER CONFIRMATION');
   add('Trigger candle direction','Bullish','Bearish','direction_confirmation');
   add('Regime-side alignment','LONG only in bullish regimes','SHORT only in bearish regimes','regime_alignment');
-  add('Trigger confirmation stage','Previous high break, body, close location, VWAP side/distance','Previous low break, body, close location, VWAP side/distance and range ≤ '+shortRange+' × ATR14','trigger_confirmation');
+  add('Trigger confirmation stage','Break, body, close location, VWAP side/slope/distance','Break, body, close location, VWAP side/slope/distance and range ≤ '+shortRange+' × ATR14','trigger_confirmation');
   add('Trigger candle body','≥ '+bodyMin+' of candle range','≥ '+bodyMin+' of candle range');
   const longCloseUpper=pct(1-Number(setupPolicy.trigger_long_close_location_minimum??0.70),0.30);
    add('Trigger close location','Close in upper '+longCloseUpper+' (≥ '+longClose+' from low)','Close in lower '+shortClose+' (≤ '+shortClose+' from low)');
-  add('VWAP position','Close above VWAP','Close below VWAP');
+  add('VWAP position / slope','Above VWAP; rising over 3 completed 5m bars','Below VWAP; falling over 3 completed 5m bars');
   add('Maximum VWAP distance','≤ '+vwapDistance+' × ATR14','≤ '+vwapDistance+' × ATR14');
   add('Maximum trigger candle range','No separate maximum-range gate','≤ '+shortRange+' × ATR14');
+  add('Minimum breakout displacement','No separate minimum-distance gate','Close ≥ '+shortDisplacement+' × ATR14 below previous 5m low','short_breakout_displacement');
   section('5 · SCORE & STRUCTURAL STOP');
-  add('Composite score stage','Strong bullish ≥ '+score('strong_bullish_score_threshold',75)+'; weak bullish ≥ '+score('weak_regime_score_threshold',82),'Strong bearish ≥ '+score('strong_bearish_score_threshold',75)+'; weak bearish ≥ '+score('weak_bearish_score_threshold',82),'composite_score');
+  add('Composite score stage','Strong bullish ≥ '+score('strong_bullish_score_threshold',75)+'; weak bullish ≥ '+score('weak_regime_score_threshold',82),'Strong bearish ≥ '+score('strong_bearish_score_threshold',75)+'; weak bearish ≥ '+score('weak_bearish_score_threshold',95),'composite_score');
   add('Minimum time-of-day RVOL','≥ '+minimumTodRvol,'≥ '+minimumTodRvol);
-  add('Score composition',scoreComposition,'Same six weighted components; relative strength is directional');
+  add('Score composition','ADX 25%; relative strength 25%; time-of-day RVOL 20%; pullback 15%; candle conviction/spread 15%','Same weighted score components');
+  add('Stock-relative weakness','No separate minimum directional RS gate','Directional relative-strength score ≥ '+shortWeakness,'short_stock_relative_weakness');
   add('Structural stop stage','Pullback low − 0.85 × ATR14','Pullback high + 0.85 × ATR14','structural_stop');
   add('Stop-distance limits','Minimum max(ATR14, 0.60%); maximum 1.50%','Minimum max(ATR14, 0.60%); maximum 1.50%');
   add('Stop validation','Correct side and valid tick-size alignment','Correct side and valid tick-size alignment');
   section('6 · INDEPENDENT VALIDATION & EXECUTION');
   add('Independent indicator validation','Reconstructed indicators must match','Reconstructed indicators must match','indicator_validation');
-  add('Independent setup decision validation','Independent reconstruction of EMA, structure, trigger, score and stop','Same independent checks; only the 1.35 × ATR trigger-range limit is SHORT-specific','decision_validation');
+  add('Independent setup decision validation','Independent LONG checks and stop reconstruction','Independent SHORT checks, including breakout displacement, relative weakness, range and trend rules','decision_validation');
   add('Entry timing','09:45–14:45 IST; next completed 5m bar open','09:45–14:45 IST; next completed 5m bar open');
   add('Execution / sizing limits','2% risk/trade; 20% minimum risk-budget utilisation; 3.5% trigger-bar participation','Same limits');
   add('Portfolio capacity','Configured position slots; aggregate active stop-risk cap','Same limits');

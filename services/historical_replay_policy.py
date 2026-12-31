@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-ema9-ema20-six-factor-score-chop14-v52"
+HISTORICAL_POLICY_VERSION = "historical-replay-tod-rvol-minimum-0-80-v51"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -123,7 +123,7 @@ BASELINE_SCORE_THRESHOLD = 75
 WEAK_REGIME_SCORE_THRESHOLD = 82
 HISTORICAL_STRONG_BULLISH_SCORE_THRESHOLD = 75
 HISTORICAL_STRONG_BEARISH_SCORE_THRESHOLD = 75
-HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD = 82
+HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD = 95
 HISTORICAL_REGIME_SCORE_THRESHOLDS = {
     "STRONG_BULLISH": HISTORICAL_STRONG_BULLISH_SCORE_THRESHOLD,
     "WEAK_BULLISH": WEAK_REGIME_SCORE_THRESHOLD,
@@ -166,7 +166,6 @@ TURNOVER_LOOKBACK_SESSIONS = 20
 TIME_OF_DAY_RVOL_SESSIONS = 20
 HISTORICAL_MINIMUM_TIME_OF_DAY_RVOL = Decimal("0.80")
 INDICATOR_WARMUP_5M_BARS = 40
-STRATEGY_FAST_EMA_PERIOD = 9
 STRATEGY_EMA_PERIOD = 20
 STRATEGY_ATR_PERIOD = 14
 STRATEGY_ADX_PERIOD = 14
@@ -177,15 +176,6 @@ STRATEGY_RVOL_PERIOD = 20
 HISTORICAL_IMPULSE_BAR_COUNTS = (3, 4, 5)
 HISTORICAL_PULLBACK_BAR_COUNTS = (1, 2, 3, 4)
 HISTORICAL_MINIMUM_ADX_15M = Decimal("25")
-HISTORICAL_MINIMUM_IMPULSE_DISPLACEMENT_ATR = Decimal("0.10")
-HISTORICAL_MINIMUM_STRUCTURE_TRANSITION_FRACTION = Decimal("0.50")
-HISTORICAL_CHOP_PERIOD = 14
-HISTORICAL_CHOP_DIRECTIONAL_THRESHOLD = Decimal("50")
-HISTORICAL_CHOPPY_THRESHOLD = Decimal("61.8")
-HISTORICAL_IMPULSE_DISPLACEMENT_SCORE_SCALE_ATR = Decimal("0.10")
-HISTORICAL_EMA_ALIGNMENT_SPREAD_SCORE_SCALE_ATR = Decimal("0.25")
-HISTORICAL_TRIGGER_BODY_SCORE_FULL_SCALE_FRACTION = Decimal("0.75")
-HISTORICAL_TRIGGER_CLOSE_SCORE_FULL_SCALE_FRACTION = Decimal("0.90")
 HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.25")
 HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT = Decimal("0.60")
 HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE = Decimal("0.85")
@@ -207,12 +197,11 @@ HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS = 3
 
 # Historical score rules are frozen separately from the live strategy engine.
 HISTORICAL_SCORE_WEIGHTS = (
-    ("price_structure_trend", 25),
-    ("relative_strength", 20),
-    ("vwap_ema_alignment", 15),
-    ("adx_momentum", 15),
-    ("time_of_day_rvol", 15),
-    ("pullback_trigger_quality", 10),
+    ("adx_momentum", 25),
+    ("dual_relative_strength", 25),
+    ("time_of_day_rvol", 20),
+    ("golden_retracement", 15),
+    ("candle_conviction_spread", 15),
 )
 HISTORICAL_SCORE_COMPONENT_MINIMUM = Decimal("0")
 HISTORICAL_SCORE_COMPONENT_MAXIMUM = Decimal("100")
@@ -436,7 +425,7 @@ def historical_policy_snapshot():
         "atr_trail_policy": "ALL_ELIGIBLE_ENTRIES_ADX_GE_25_USE_1_50_ATR",
         "spread_assumption_pct": None,
         "spread_is_observed": False,
-        "spread_handling": "HISTORICAL_SPREAD_UNAVAILABLE_AND_NOT_USED_IN_ENTRY_SCORE",
+        "spread_handling": "UNKNOWN_NOT_MODELED_NEUTRAL_STRATEGY_SCORE",
         "slippage_per_share_rupees": str(get_historical_slippage_per_share()),
         "slippage_per_share_default_rupees": str(HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT),
         "slippage_per_share_environment_variable": HISTORICAL_SLIPPAGE_PER_SHARE_ENV,
@@ -445,7 +434,6 @@ def historical_policy_snapshot():
         "turnover_lookback_sessions": TURNOVER_LOOKBACK_SESSIONS,
         "time_of_day_rvol_sessions": TIME_OF_DAY_RVOL_SESSIONS,
         "indicator_warmup_5m_bars": INDICATOR_WARMUP_5M_BARS,
-        "strategy_fast_ema_period": STRATEGY_FAST_EMA_PERIOD,
         "strategy_ema_period": STRATEGY_EMA_PERIOD,
         "strategy_atr_period": STRATEGY_ATR_PERIOD,
         "strategy_adx_period": STRATEGY_ADX_PERIOD,
@@ -457,16 +445,6 @@ def historical_policy_snapshot():
             "impulse_bar_counts": list(HISTORICAL_IMPULSE_BAR_COUNTS),
             "pullback_bar_counts": list(HISTORICAL_PULLBACK_BAR_COUNTS),
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
-            "ema_fast_period": STRATEGY_FAST_EMA_PERIOD,
-            "ema_slow_period": STRATEGY_EMA_PERIOD,
-            "ema_alignment_long": "EMA9_ABOVE_EMA20_BOTH_RISING_CLOSE_ABOVE_BOTH_AND_VWAP",
-            "ema_alignment_short": "EMA9_BELOW_EMA20_BOTH_FALLING_CLOSE_BELOW_BOTH_AND_VWAP",
-            "minimum_impulse_displacement_atr": str(HISTORICAL_MINIMUM_IMPULSE_DISPLACEMENT_ATR),
-            "minimum_structure_transition_fraction": str(HISTORICAL_MINIMUM_STRUCTURE_TRANSITION_FRACTION),
-            "nifty_chop_period_15m": HISTORICAL_CHOP_PERIOD,
-            "nifty_chop_directional_below": str(HISTORICAL_CHOP_DIRECTIONAL_THRESHOLD),
-            "nifty_chop_choppy_above": str(HISTORICAL_CHOPPY_THRESHOLD),
-            "nifty_chop_policy": "CONTEXT_ONLY; CHOPPY_MARKET_REQUIRES_STOCK_LEVEL_EMA_STRUCTURE_AND_TRIGGER_CONFIRMATION; NEVER_MARKET_WIDE_BLOCKS_STOCK_TRENDS",
             "minimum_time_of_day_rvol": str(HISTORICAL_MINIMUM_TIME_OF_DAY_RVOL),
             "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
@@ -476,9 +454,19 @@ def historical_policy_snapshot():
             "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
             "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
-            "relative_strength_is_directional_score_component": True,
-            "impulse_structure_applies_symmetrically_to_long_and_short": True,
-            "pullback_requires_directional_structure_not_final_candle_pattern": True,
+            "short_minimum_breakout_displacement_atr": str(HISTORICAL_SHORT_MINIMUM_BREAKOUT_DISPLACEMENT_ATR),
+            "short_minimum_directional_relative_strength_score": str(HISTORICAL_SHORT_MINIMUM_DIRECTIONAL_RELATIVE_STRENGTH_SCORE),
+            "short_impulse_quality": {
+                "minimum_bearish_candles": HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES,
+                "maximum_counter_body_ratio": str(HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO),
+                "maximum_final_close_location": str(HISTORICAL_SHORT_IMPULSE_CLOSE_LOCATION_MAXIMUM),
+                "minimum_lower_high_lower_low_transition_fraction": str(HISTORICAL_SHORT_STRUCTURE_MINIMUM_LOWER_TRANSITION_FRACTION),
+            },
+            "short_pullback_rejection": {
+                "final_candle_must_be_bearish": True,
+                "maximum_close_location": str(HISTORICAL_SHORT_PULLBACK_REJECTION_CLOSE_LOCATION_MAXIMUM),
+                "minimum_upper_wick_to_body_ratio": str(HISTORICAL_SHORT_PULLBACK_REJECTION_UPPER_WICK_BODY_MINIMUM),
+            },
             "relative_strength_long_lookback_sessions": RELATIVE_STRENGTH_LONG_LOOKBACK,
             "relative_strength_short_lookback_sessions": RELATIVE_STRENGTH_SHORT_LOOKBACK,
             "relative_strength_score_base": str(HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE),
@@ -493,10 +481,15 @@ def historical_policy_snapshot():
             "rvol_score_normalizer": str(HISTORICAL_RVOL_SCORE_NORMALIZER),
             "pullback_score_center": str(HISTORICAL_PULLBACK_SCORE_CENTER),
             "pullback_score_scale": str(HISTORICAL_PULLBACK_SCORE_SCALE),
-            "impulse_displacement_score_scale_atr": str(HISTORICAL_IMPULSE_DISPLACEMENT_SCORE_SCALE_ATR),
-            "ema_alignment_spread_score_scale_atr": str(HISTORICAL_EMA_ALIGNMENT_SPREAD_SCORE_SCALE_ATR),
-            "trigger_body_score_full_scale_fraction": str(HISTORICAL_TRIGGER_BODY_SCORE_FULL_SCALE_FRACTION),
-            "trigger_close_score_full_scale_fraction": str(HISTORICAL_TRIGGER_CLOSE_SCORE_FULL_SCALE_FRACTION),
+            "candle_body_score_full_scale_fraction": str(HISTORICAL_CANDLE_BODY_SCORE_FULL_SCALE_FRACTION),
+            "candle_long_close_score_anchor": str(HISTORICAL_CANDLE_LONG_CLOSE_SCORE_ANCHOR),
+            "candle_short_close_score_anchor": str(HISTORICAL_CANDLE_SHORT_CLOSE_SCORE_ANCHOR),
+            "candle_close_score_range": str(HISTORICAL_CANDLE_CLOSE_SCORE_RANGE),
+            "candle_body_score_weight": str(HISTORICAL_CANDLE_BODY_SCORE_WEIGHT),
+            "candle_close_score_weight": str(HISTORICAL_CANDLE_CLOSE_SCORE_WEIGHT),
+            "candle_spread_score_weight": str(HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT),
+            "unknown_spread_neutral_score": str(HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE),
+            "spread_score_base": str(HISTORICAL_SPREAD_SCORE_BASE),
         },
         "indicator_parity_absolute_tolerance": str(INDICATOR_PARITY_ABSOLUTE_TOLERANCE),
         "indicator_parity_relative_tolerance": str(INDICATOR_PARITY_RELATIVE_TOLERANCE),

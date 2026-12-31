@@ -5,7 +5,6 @@ function but never reads or writes live quote stores, database state, locks,
 scanner state, or the persisted live regime guard.
 """
 from decimal import Decimal
-from math import log10
 from datetime import datetime
 
 from core.time_utils import IST, normalize_epoch_seconds, epoch_ist_date
@@ -18,8 +17,6 @@ from services.strategy_engine import aggregate_15m
 from services.historical_replay_policy import (
     MINIMUM_BREADTH_OBSERVATIONS, FIFTEEN_MINUTE_INTERVAL_SECONDS,
     FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS, REGIME_CONFIRMATION_BARS,
-    HISTORICAL_CHOP_PERIOD, HISTORICAL_CHOP_DIRECTIONAL_THRESHOLD,
-    HISTORICAL_CHOPPY_THRESHOLD,
 )
 
 _ALLOWED_ENTRY_REGIMES = {
@@ -42,42 +39,6 @@ def _assert_unique_timestamps(rows, label):
             f"DUPLICATE_HISTORICAL_{label}_TIMESTAMPS: "
             f"{len(duplicates)} duplicated timestamps; sample={sample}"
         )
-
-
-def _historical_choppiness_index_15m(rows, period=HISTORICAL_CHOP_PERIOD):
-    """Calculate CHOP from contiguous completed 15m bars, never a forming bar."""
-    if len(rows or []) < period + 1:
-        return None
-    window = list(rows[-(period + 1):])
-    stamps = [normalize_epoch_seconds(row["timestamp"]) for row in window]
-    if any(right - left != FIFTEEN_MINUTE_INTERVAL_SECONDS for left, right in zip(stamps, stamps[1:])):
-        return None
-    true_ranges = []
-    for previous, current in zip(window[:-1], window[1:]):
-        high, low = Decimal(str(current["high"])), Decimal(str(current["low"]))
-        previous_close = Decimal(str(previous["close"]))
-        true_ranges.append(max(high - low, abs(high - previous_close), abs(low - previous_close)))
-    total_tr = sum(true_ranges, Decimal(0))
-    highest = max(Decimal(str(row["high"])) for row in window[1:])
-    lowest = min(Decimal(str(row["low"])) for row in window[1:])
-    price_range = highest - lowest
-    if total_tr <= 0 or price_range <= 0:
-        return None
-    ratio = float(total_tr / price_range)
-    if ratio <= 0:
-        return None
-    value = Decimal(str(100.0 * log10(ratio) / log10(float(period))))
-    return max(Decimal(0), min(Decimal(100), value))
-
-
-def _historical_chop_band(value):
-    if value is None:
-        return "UNAVAILABLE"
-    if value > HISTORICAL_CHOPPY_THRESHOLD:
-        return "CHOPPY"
-    if value >= HISTORICAL_CHOP_DIRECTIONAL_THRESHOLD:
-        return "TRANSITIONAL"
-    return "DIRECTIONAL"
 
 
 def build_historical_regime_timeline(
@@ -261,8 +222,6 @@ def build_historical_regime_timeline(
         "quote_data_available": False,
         "hysteresis_required_distinct_15m_bars": REGIME_CONFIRMATION_BARS,
         "unsupported_special_session_timestamps": 0,
-        "nifty_chop_band_counts": {"DIRECTIONAL": 0, "TRANSITIONAL": 0, "CHOPPY": 0, "UNAVAILABLE": 0},
-        "nifty_chop_unavailable_timestamps": 0,
     }
     candidate_regime = None
     confirmations = 0
@@ -370,9 +329,6 @@ def build_historical_regime_timeline(
             normalize_epoch_seconds(index_15m_prefix[-1]["timestamp"])
             if index_15m_prefix else None
         )
-        # This prefix is advanced only after the third 5m constituent closes.
-        nifty_chop = _historical_choppiness_index_15m(index_15m_prefix)
-        nifty_chop_band = _historical_chop_band(nifty_chop)
         if raw is None:
             raw = {
                 "regime": "ABNORMAL_MARKET",
@@ -429,9 +385,6 @@ def build_historical_regime_timeline(
         row = {
             **raw,
             "timestamp": timestamp,
-            "nifty_chop14_15m": str(nifty_chop) if nifty_chop is not None else None,
-            "nifty_chop_band": nifty_chop_band,
-            "nifty_chop_source": "COMPLETED_NIFTY_15M_OHLC",
             "raw_regime": raw_regime,
             "confirmation_candidate_regime": candidate_regime,
             "confirmation_status": confirmation_status,
@@ -448,9 +401,6 @@ def build_historical_regime_timeline(
         }
         timeline[timestamp] = row
         diagnostics["timestamps_evaluated"] += 1
-        diagnostics["nifty_chop_band_counts"][nifty_chop_band] += 1
-        if nifty_chop is None:
-            diagnostics["nifty_chop_unavailable_timestamps"] += 1
         regime = str(row.get("regime") or "UNKNOWN")
         diagnostics["regime_counts"][regime] = diagnostics["regime_counts"].get(regime, 0) + 1
         if entry_allowed:
