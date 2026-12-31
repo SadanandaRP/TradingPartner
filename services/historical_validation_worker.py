@@ -655,10 +655,12 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
 
         def merged_observations():
             rows = list(rows_by_timestamp.values()) + list(unkeyed_rows)
-            return sorted(
-                rows,
-                key=lambda item: int(item["timestamp"]) if isinstance(item, dict) and item.get("timestamp") is not None else 0,
-            )
+            def sort_timestamp(item):
+                try:
+                    return int(item["timestamp"])
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    return 0
+            return sorted(rows, key=sort_timestamp)
 
         for attempt in range(1, max_attempts + 1):
             result, request_errors, error = fetch_with_bounded_retry(**kwargs)
