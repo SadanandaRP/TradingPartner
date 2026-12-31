@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-adx-25-aligned-policy-v47"
+HISTORICAL_POLICY_VERSION = "historical-replay-short-trend-quality-policy-v48"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -183,6 +183,13 @@ HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
 HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM = Decimal("0.30")
 HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR = Decimal("2.20")
 HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR = Decimal("1.35")
+# SHORT-only trend-quality confirmation, used by historical replay only.
+HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES = 2
+HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO = Decimal("0.50")
+HISTORICAL_SHORT_IMPULSE_CLOSE_LOCATION_MAXIMUM = Decimal("0.40")
+HISTORICAL_SHORT_STRUCTURE_MINIMUM_LOWER_TRANSITION_FRACTION = Decimal("0.50")
+HISTORICAL_SHORT_PULLBACK_REJECTION_CLOSE_LOCATION_MAXIMUM = Decimal("0.50")
+HISTORICAL_SHORT_PULLBACK_REJECTION_UPPER_WICK_BODY_MINIMUM = Decimal("0.50")
 HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS = 3
 
 # Historical score rules are frozen separately from the live strategy engine.
@@ -443,6 +450,17 @@ def historical_policy_snapshot():
             "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
             "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
+            "short_impulse_quality": {
+                "minimum_bearish_candles": HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES,
+                "maximum_counter_body_ratio": str(HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO),
+                "maximum_final_close_location": str(HISTORICAL_SHORT_IMPULSE_CLOSE_LOCATION_MAXIMUM),
+                "minimum_lower_high_lower_low_transition_fraction": str(HISTORICAL_SHORT_STRUCTURE_MINIMUM_LOWER_TRANSITION_FRACTION),
+            },
+            "short_pullback_rejection": {
+                "final_candle_must_be_bearish": True,
+                "maximum_close_location": str(HISTORICAL_SHORT_PULLBACK_REJECTION_CLOSE_LOCATION_MAXIMUM),
+                "minimum_upper_wick_to_body_ratio": str(HISTORICAL_SHORT_PULLBACK_REJECTION_UPPER_WICK_BODY_MINIMUM),
+            },
             "relative_strength_long_lookback_sessions": RELATIVE_STRENGTH_LONG_LOOKBACK,
             "relative_strength_short_lookback_sessions": RELATIVE_STRENGTH_SHORT_LOOKBACK,
             "relative_strength_score_base": str(HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE),
