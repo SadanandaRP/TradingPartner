@@ -355,7 +355,7 @@ HISTORICAL_BREAKEVEN_TRIGGER_R = Decimal("0.85")
 HISTORICAL_ATR_TRAIL_ACTIVATION_R = Decimal("1.50")
 # Every eligible historical entry has ADX14 >= 25, so one ATR multiplier
 # applies consistently to all new positions under this entry policy.
-HISTORICAL_ATR_TRAIL_MULTIPLIER = Decimal("2.50")
+HISTORICAL_ATR_TRAIL_MULTIPLIER = Decimal("1.50")
 
 # Historical-side ratchet granularity prevents tiny stop churn.
 TRAILING_STOP_MINIMUM_IMPROVEMENT_R = Decimal("0.25")
@@ -410,7 +410,7 @@ def historical_policy_snapshot():
         "risk_utilization_rejection_rule": "REJECT_BELOW_20_PERCENT; EXACTLY_20_PERCENT_PASSES; NEVER_INCREASE_QUANTITY_TO_MEET_FLOOR",
         "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],
         "entry_window_counterfactual_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOW_COUNTERFACTUAL],
-        "trailing_stop_activation_policy": "COST_AWARE_BREAKEVEN_THEN_SINGLE_2_50_ATR_CHANDELIER_FOR_ADX_25_PLUS_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",
+        "trailing_stop_activation_policy": "COST_AWARE_BREAKEVEN_THEN_SINGLE_1_50_ATR_CHANDELIER_FOR_ADX_25_PLUS_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",
         "breakeven_trigger_close_net_r": str(HISTORICAL_BREAKEVEN_TRIGGER_R),
         "atr_trail_activation_net_peak_r": str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
         "atr_trail_period": STRATEGY_ATR_PERIOD,
@@ -419,7 +419,7 @@ def historical_policy_snapshot():
         "atr_trail_multiplier_lifecycle": "FIXED_AT_ENTRY_FOR_ENTIRE_TRADE",
         "atr_trail_entry_minimum_adx": str(HISTORICAL_MINIMUM_ADX_15M),
         "atr_trail_multiplier": str(HISTORICAL_ATR_TRAIL_MULTIPLIER),
-        "atr_trail_policy": "ALL_ELIGIBLE_ENTRIES_ADX_GE_25_USE_2_50_ATR",
+        "atr_trail_policy": "ALL_ELIGIBLE_ENTRIES_ADX_GE_25_USE_1_50_ATR",
         "spread_assumption_pct": None,
         "spread_is_observed": False,
         "spread_handling": "UNKNOWN_NOT_MODELED_NEUTRAL_STRATEGY_SCORE",
