@@ -15,6 +15,12 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
     HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
+    HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES,
+    HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO,
+    HISTORICAL_SHORT_IMPULSE_CLOSE_LOCATION_MAXIMUM,
+    HISTORICAL_SHORT_STRUCTURE_MINIMUM_LOWER_TRANSITION_FRACTION,
+    HISTORICAL_SHORT_PULLBACK_REJECTION_CLOSE_LOCATION_MAXIMUM,
+    HISTORICAL_SHORT_PULLBACK_REJECTION_UPPER_WICK_BODY_MINIMUM,
     HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
     HISTORICAL_SCORE_WEIGHTS, HISTORICAL_SCORE_COMPONENT_MINIMUM,
     HISTORICAL_SCORE_COMPONENT_MAXIMUM, HISTORICAL_SCORE_VALIDATION_TOLERANCE,
@@ -324,6 +330,58 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 raise ValueError("IMPULSE_DIRECTION_DOES_NOT_MATCH_SIGNAL_SIDE")
             if impulse_high <= impulse_low:
                 raise ValueError("IMPULSE_RANGE_INVALID")
+            if side == "SHORT":
+                impulse_opens = [_number(row["open"], "SHORT_IMPULSE_OPEN") for row in impulse]
+                impulse_highs = [_number(row["high"], "SHORT_IMPULSE_HIGH") for row in impulse]
+                impulse_lows = [_number(row["low"], "SHORT_IMPULSE_LOW") for row in impulse]
+                impulse_closes = [_number(row["close"], "SHORT_IMPULSE_CLOSE") for row in impulse]
+                bearish_candle_count = sum(
+                    1 for opening, closing in zip(impulse_opens, impulse_closes)
+                    if closing < opening
+                )
+                bearish_body_total = sum((
+                    opening - closing
+                    for opening, closing in zip(impulse_opens, impulse_closes)
+                    if closing < opening
+                ), D(0))
+                bullish_counter_body_total = sum((
+                    closing - opening
+                    for opening, closing in zip(impulse_opens, impulse_closes)
+                    if closing > opening
+                ), D(0))
+                counter_body_ratio = (
+                    bullish_counter_body_total / bearish_body_total
+                    if bearish_body_total > 0 else None
+                )
+                impulse_close_location = (
+                    (impulse_closes[-1] - impulse_low) / (impulse_high - impulse_low)
+                )
+                lower_structure_transitions = sum(
+                    1 for index in range(1, len(impulse))
+                    if impulse_highs[index] < impulse_highs[index - 1]
+                    and impulse_lows[index] < impulse_lows[index - 1]
+                )
+                minimum_lower_transitions = int((
+                    D(len(impulse) - 1)
+                    * HISTORICAL_SHORT_STRUCTURE_MINIMUM_LOWER_TRANSITION_FRACTION
+                ).to_integral_value(rounding=ROUND_CEILING))
+                if not (
+                    impulse_highs[-1] < impulse_highs[0]
+                    and impulse_lows[-1] < impulse_lows[0]
+                    and lower_structure_transitions >= minimum_lower_transitions
+                ):
+                    raise ValueError("SHORT_IMPULSE_STRUCTURE_NOT_LOWER_HIGH_LOWER_LOW")
+                if bearish_candle_count < HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES:
+                    raise ValueError("SHORT_IMPULSE_HAS_TOO_FEW_BEARISH_CANDLES")
+                if (
+                    counter_body_ratio is None
+                    or counter_body_ratio > HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO
+                ):
+                    raise ValueError("SHORT_IMPULSE_COUNTER_MOVEMENT_EXCESSIVE")
+                if impulse_close_location > HISTORICAL_SHORT_IMPULSE_CLOSE_LOCATION_MAXIMUM:
+                    raise ValueError("SHORT_IMPULSE_CLOSE_NOT_NEAR_LOW")
+                checks["short_impulse_structure"] = "PASS"
+                checks["short_impulse_directional_quality"] = "PASS"
             reconstructed_pullback_low = min(_number(row["low"], "PULLBACK_LOW") for row in pullback)
             reconstructed_pullback_high = max(_number(row["high"], "PULLBACK_HIGH") for row in pullback)
             if side == "LONG":
@@ -336,6 +394,33 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                     f"{_historical_policy_reason_token(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, percentage=True)}_"
                     f"{_historical_policy_reason_token(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT, percentage=True)}_PERCENT"
                 )
+            if side == "SHORT":
+                final_pullback = pullback[-1]
+                rejection_open = _number(final_pullback["open"], "SHORT_PULLBACK_OPEN")
+                rejection_high = _number(final_pullback["high"], "SHORT_PULLBACK_HIGH")
+                rejection_low = _number(final_pullback["low"], "SHORT_PULLBACK_LOW")
+                rejection_close = _number(final_pullback["close"], "SHORT_PULLBACK_CLOSE")
+                rejection_range = rejection_high - rejection_low
+                rejection_body = rejection_open - rejection_close
+                rejection_close_location = (
+                    (rejection_close - rejection_low) / rejection_range
+                    if rejection_range > 0 else None
+                )
+                rejection_upper_wick = rejection_high - max(rejection_open, rejection_close)
+                if rejection_close >= rejection_open:
+                    raise ValueError("SHORT_PULLBACK_FINAL_CANDLE_NOT_BEARISH")
+                if (
+                    rejection_close_location is None
+                    or rejection_close_location > HISTORICAL_SHORT_PULLBACK_REJECTION_CLOSE_LOCATION_MAXIMUM
+                ):
+                    raise ValueError("SHORT_PULLBACK_CLOSE_NOT_IN_LOWER_HALF")
+                if (
+                    rejection_body <= 0
+                    or rejection_upper_wick
+                    < rejection_body * HISTORICAL_SHORT_PULLBACK_REJECTION_UPPER_WICK_BODY_MINIMUM
+                ):
+                    raise ValueError("SHORT_PULLBACK_UPPER_REJECTION_WICK_TOO_SMALL")
+                checks["short_pullback_rejection"] = "PASS"
             if candles_15m is None or len(candles_15m) < MINIMUM_15M_CONTEXT_BARS:
                 raise ValueError("INDEPENDENT_15M_ADX_INPUT_UNAVAILABLE")
             adx_value = (
