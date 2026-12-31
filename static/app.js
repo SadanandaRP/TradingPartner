@@ -2390,11 +2390,10 @@ function renderHistorical(payload){
    const entryEvidence=asObject(row.entry_decision_evidence);
    const entryParameters=asObject(row.entry_parameter_snapshot);
    const setupScore=num(entryEvidence.score??entryParameters.signal?.score??row.score);
-   const regimeValue=row.market_regime??entryEvidence.market_regime??entryParameters.point_in_time_context?.market_regime??row.regime_proxy;
-   const entryRegime=regimeValue==null||String(regimeValue).trim()===''?'NOT RECORDED':String(regimeValue).toUpperCase();
+   const netTradeResult=num(row.net_pnl);
+   const tradeResult=netTradeResult===null?'—':netTradeResult>0?'WIN':netTradeResult<0?'LOSS':'BREAKEVEN';
    const realisedR=num(row.realised_r);
    const plannedStopRisk=num(row.estimated_stop_risk);
-   const netTradeResult=num(row.net_pnl);
    const canonicalCostInclusiveR=num(row.cost_inclusive_r);
    const fallbackCostInclusiveRatio=plannedStopRisk!==null&&plannedStopRisk>0&&netTradeResult!==null
     ?netTradeResult/plannedStopRisk:null;
@@ -2476,7 +2475,7 @@ function renderHistorical(payload){
     ?'<details class="historical-risk-sizing"><summary>'+esc(row.risk_budget==null?'View sizing':money(row.risk_budget)+' risk budget')+'</summary><div class="historical-risk-sizing-grid">'+riskSizingRows.map(([label,value])=>'<div class="detail-row"><span>'+esc(label)+'</span><b>'+esc(value)+'</b></div>').join('')+'</div></details>'
     :'—';
    return '<tr data-historical-trade-row="'+rowIndex+'"><td><button type="button" class="historical-trade-select" data-historical-trade-index="'+rowIndex+'" aria-label="Open '+esc(row.symbol)+' historical trade chart">'+esc(row.symbol)+'</button></td>'
-    +'<td>'+esc(row.side)+'</td><td>'+esc(entryRegime)+'</td><td class="mono">'+(setupScore===null?'—':setupScore.toFixed(2))+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
+    +'<td>'+esc(row.side)+'</td><td class="mono historical-trade-result '+(tradeResult==='WIN'?'result-win':tradeResult==='LOSS'?'result-loss':'')+'">'+esc(tradeResult)+'</td><td class="mono">'+(setupScore===null?'—':setupScore.toFixed(2))+'</td><td class="mono">'+esc(time(row.entry_timestamp))+'</td>'
     +'<td class="mono">'+esc(row.entry_reference??'—')+'</td>'
     +'<td class="mono">'+esc(row.entry_reference_price??'—')+'</td>'
     +'<td class="mono">'+esc(row.entry)+'</td><td class="mono">'+esc(
