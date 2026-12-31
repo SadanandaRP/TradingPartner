@@ -589,6 +589,11 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
 
     def retryable_history_error(exc):
         message = str(exc).lower()
+        cooldown = re.search(
+            r"cooldown remains active for (\d+)\s+seconds", message
+        )
+        if cooldown and int(cooldown.group(1)) > 300:
+            return False
         if any(token in message for token in (
             "requests/day", "requests per day", "per-day limit",
             "daily api quota", "daily quota", "daily limit",
@@ -1012,8 +1017,12 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                         cache_validator=cache_validator,
                     )
                     cache_persistence = {
-                        "status": "PERSISTED",
                         **persisted,
+                        "status": (
+                            "PERSISTED"
+                            if persisted.get("disk") or persisted.get("sqlite")
+                            else "MEMORY_ONLY"
+                        ),
                     }
                 except (MarketDataUnavailable, TypeError, ValueError) as exc:
                     cache_persistence = {
