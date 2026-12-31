@@ -223,7 +223,22 @@ def _empty_directional_setup_funnel():
         "unique_vwap_distance_passes", "unique_trigger_confirmation_passes",
         "unique_score_passes", "unique_stop_valid_passes",
     )
-    return {side: {field: 0 for field in fields} for side in ("LONG", "SHORT")}
+    stages = (
+        "impulse_quality", "pullback_retracement", "short_pullback_rejection",
+        "direction_confirmation", "regime_alignment", "trigger_confirmation",
+        "composite_score", "structural_stop",
+    )
+    return {
+        side: {
+            **{field: 0 for field in fields},
+            "stage_counts": {
+                stage: {"incoming": 0, "passed": 0, "rejected": 0}
+                for stage in stages
+            },
+            "rejection_reasons": {},
+        }
+        for side in ("LONG", "SHORT")
+    }
 
 
 def _merge_directional_setup_funnels(target, source):
@@ -244,6 +259,18 @@ def _merge_directional_setup_funnels(target, source):
             raise TypeError(f"Invalid directional setup funnel counters for {side}")
 
         for field in target_counts:
+            if field == "stage_counts":
+                for stage, stage_counts in (source_counts.get(field) or {}).items():
+                    target_stage = target_counts[field].setdefault(
+                        stage, {"incoming": 0, "passed": 0, "rejected": 0}
+                    )
+                    for metric in ("incoming", "passed", "rejected"):
+                        target_stage[metric] += int(stage_counts.get(metric, 0) or 0)
+                continue
+            if field == "rejection_reasons":
+                for reason, count in (source_counts.get(field) or {}).items():
+                    target_counts[field][reason] = target_counts[field].get(reason, 0) + int(count or 0)
+                continue
             current = target_counts.get(field, 0)
             increment = source_counts.get(field, 0)
             if current is None:
@@ -312,6 +339,66 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             if side not in funnel:
                 continue
             counts = funnel[side]
+            rejection_stage = str(attempt.get("rejection_stage") or "").upper()
+            pullback_passed = attempt.get("pullback_in_25_60_band") is True
+            direction_passed = attempt.get("trigger_candle_direction_match") is True
+            trigger = attempt.get("trigger_evaluation") or {}
+            trigger_passed = trigger.get("passed") is True
+            try:
+                score_value = Decimal(str(attempt.get("score")))
+                score_minimum = Decimal(str(minimum_score_required))
+                score_passed_for_stage = score_value >= score_minimum
+            except Exception:
+                score_passed_for_stage = False
+            stage_reached = {
+                "impulse_quality": True,
+                "pullback_retracement": rejection_stage != "SHORT_IMPULSE_QUALITY",
+                "short_pullback_rejection": (
+                    side == "SHORT" and pullback_passed
+                    and rejection_stage != "SHORT_IMPULSE_QUALITY"
+                ),
+                "direction_confirmation": (
+                    pullback_passed
+                    and (side != "SHORT" or rejection_stage != "SHORT_PULLBACK_REJECTION")
+                ),
+                "regime_alignment": direction_passed,
+                "trigger_confirmation": bool(trigger),
+                "composite_score": trigger_passed,
+                "structural_stop": score_passed_for_stage,
+            }
+            stage_passed = {
+                "impulse_quality": rejection_stage != "SHORT_IMPULSE_QUALITY",
+                "pullback_retracement": pullback_passed,
+                "short_pullback_rejection": rejection_stage != "SHORT_PULLBACK_REJECTION",
+                "direction_confirmation": direction_passed,
+                "regime_alignment": rejection_stage != "REGIME_ALIGNMENT",
+                "trigger_confirmation": trigger_passed,
+                "composite_score": score_passed_for_stage,
+                "structural_stop": bool(attempt.get("risk_result")),
+            }
+            for stage, reached in stage_reached.items():
+                if not reached:
+                    continue
+                stage_counts = counts["stage_counts"][stage]
+                stage_counts["incoming"] += 1
+                if rejection_stage == {
+                    "impulse_quality": "SHORT_IMPULSE_QUALITY",
+                    "pullback_retracement": "PULLBACK_RETRACEMENT",
+                    "short_pullback_rejection": "SHORT_PULLBACK_REJECTION",
+                    "direction_confirmation": "DIRECTION_CONFIRMATION",
+                    "regime_alignment": "REGIME_ALIGNMENT",
+                    "trigger_confirmation": "TRIGGER_CONFIRMATION",
+                    "composite_score": "SCORE",
+                    "structural_stop": "STRUCTURAL_STOP",
+                }[stage]:
+                    stage_counts["rejected"] += 1
+                    reason = str(attempt.get("rejection_reason") or rejection_stage)
+                    reason_key = stage + ":" + reason
+                    counts["rejection_reasons"][reason_key] = (
+                        counts["rejection_reasons"].get(reason_key, 0) + 1
+                    )
+                elif stage_passed[stage]:
+                    stage_counts["passed"] += 1
             counts["attempts"] += 1
             counts["impulse_windows"] += 1
             if attempt.get("pullback_in_25_60_band") is True:
