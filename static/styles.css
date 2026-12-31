@@ -766,7 +766,7 @@ td{color:#b8c4ce}
 .page-view .metric-label{font-size:9px;letter-spacing:.075em}
 .page-view .metric-value{font-variant-numeric:tabular-nums;letter-spacing:-.035em}
 .page-view .wide-table th{font-size:8px;letter-spacing:.09em;color:#8fa5b7}
-.page-view .wide-table td{font-size:10px}
+.page-view .wide-table td{font-size:10px}.page-view #historical-signal-funnel td:first-child{width:24%;color:#dce7f0;font-weight:650}.page-view #historical-signal-funnel .funnel-section-row th{text-align:left;padding-top:13px;padding-bottom:8px;color:#82b5ed;background:#142231;border-top:1px solid #30465a;font-size:9px;letter-spacing:.07em}.page-view #historical-signal-funnel td{vertical-align:top;line-height:1.55}
 .page-view .panel-foot,.page-view .scanner-panel-copy,.page-view .regime-diagnostic-foot{color:#8ea0af}
 .sidebar .nav-item{min-height:40px}
 .diagnostic-details{margin:0 0 14px;border:1px solid #304355;border-radius:9px;background:#101b27;overflow:hidden}
