@@ -113,22 +113,24 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-directional-bearish-score-thresholds-policy-v37"
+HISTORICAL_POLICY_VERSION = "historical-replay-directional-score-thresholds-policy-v38"
 
-# Strategy decision thresholds. The bullish (LONG) baseline is 75/82.
-# The bearish (SHORT) baseline has independent, stricter 80/92 floors.
+# Strategy decision thresholds are directional and regime-specific.
+# BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
+# score-only diagnostic reference; regime-specific baseline selection uses this map.
 BASELINE_SCORE_THRESHOLD = 75
 WEAK_REGIME_SCORE_THRESHOLD = 82
+HISTORICAL_STRONG_BULLISH_SCORE_THRESHOLD = 80
 HISTORICAL_STRONG_BEARISH_SCORE_THRESHOLD = 80
 HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD = 92
 HISTORICAL_REGIME_SCORE_THRESHOLDS = {
-    "STRONG_BULLISH": BASELINE_SCORE_THRESHOLD,
+    "STRONG_BULLISH": HISTORICAL_STRONG_BULLISH_SCORE_THRESHOLD,
     "WEAK_BULLISH": WEAK_REGIME_SCORE_THRESHOLD,
     "STRONG_BEARISH": HISTORICAL_STRONG_BEARISH_SCORE_THRESHOLD,
     "WEAK_BEARISH": HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD,
 }
 HISTORICAL_SCORE_POLICY_LABEL = (
-    f"LONG_STRONG_BULLISH_{BASELINE_SCORE_THRESHOLD}_"
+    f"LONG_STRONG_BULLISH_{HISTORICAL_STRONG_BULLISH_SCORE_THRESHOLD}_"
     f"WEAK_BULLISH_{WEAK_REGIME_SCORE_THRESHOLD};"
     f"SHORT_STRONG_BEARISH_{HISTORICAL_STRONG_BEARISH_SCORE_THRESHOLD}_"
     f"WEAK_BEARISH_{HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD}"
@@ -382,6 +384,7 @@ def historical_policy_snapshot():
     return {
         "version": HISTORICAL_POLICY_VERSION,
         "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
+        "strong_bullish_score_threshold": HISTORICAL_STRONG_BULLISH_SCORE_THRESHOLD,
         "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
         "strong_bearish_score_threshold": HISTORICAL_STRONG_BEARISH_SCORE_THRESHOLD,
         "weak_bearish_score_threshold": HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD,
