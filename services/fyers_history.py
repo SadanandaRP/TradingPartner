@@ -395,6 +395,8 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                     "requested_start_date": start.isoformat(),
                     "requested_end_date": end.isoformat(),
                     "returned_candles": len(cached),
+                    "first_candle_timestamp": cached[0]["timestamp"] if cached else None,
+                    "last_candle_timestamp": cached[-1]["timestamp"] if cached else None,
                 })
                 _HISTORY_DIAGNOSTICS[key] = cache_diagnostic
             _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE",
@@ -432,6 +434,8 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
                         "requested_start_date": start.isoformat(),
                         "requested_end_date": end.isoformat(),
                         "returned_candles": len(cached),
+                    "first_candle_timestamp": cached[0]["timestamp"] if cached else None,
+                    "last_candle_timestamp": cached[-1]["timestamp"] if cached else None,
                     })
                     _HISTORY_DIAGNOSTICS[key] = cache_diagnostic
                 _capture_history_sample(
