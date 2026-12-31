@@ -376,29 +376,41 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 "composite_score": score_passed_for_stage,
                 "structural_stop": bool(attempt.get("risk_result")),
             }
+            stage_rejection_labels = {
+                "impulse_quality": "SHORT_IMPULSE_QUALITY",
+                "pullback_retracement": "PULLBACK_RETRACEMENT",
+                "short_pullback_rejection": "SHORT_PULLBACK_REJECTION",
+                "direction_confirmation": "DIRECTION_CONFIRMATION",
+                "regime_alignment": "REGIME_ALIGNMENT",
+                "trigger_confirmation": "TRIGGER_CONFIRMATION",
+                "composite_score": "SCORE",
+                "structural_stop": "STRUCTURAL_STOP",
+            }
             for stage, reached in stage_reached.items():
                 if not reached:
                     continue
                 stage_counts = counts["stage_counts"][stage]
                 stage_counts["incoming"] += 1
-                if rejection_stage == {
-                    "impulse_quality": "SHORT_IMPULSE_QUALITY",
-                    "pullback_retracement": "PULLBACK_RETRACEMENT",
-                    "short_pullback_rejection": "SHORT_PULLBACK_REJECTION",
-                    "direction_confirmation": "DIRECTION_CONFIRMATION",
-                    "regime_alignment": "REGIME_ALIGNMENT",
-                    "trigger_confirmation": "TRIGGER_CONFIRMATION",
-                    "composite_score": "SCORE",
-                    "structural_stop": "STRUCTURAL_STOP",
-                }[stage]:
-                    stage_counts["rejected"] += 1
-                    reason = str(attempt.get("rejection_reason") or rejection_stage)
-                    reason_key = stage + ":" + reason
-                    counts["rejection_reasons"][reason_key] = (
-                        counts["rejection_reasons"].get(reason_key, 0) + 1
-                    )
-                elif stage_passed[stage]:
+                if stage_passed[stage]:
                     stage_counts["passed"] += 1
+                    continue
+
+                # Every reached stage must reconcile: a failed stage is a
+                # rejection even when an earlier candidate-generation gate
+                # allowed the attempt to continue. In particular, the engine's
+                # score-70 discovery floor is lower than this funnel's
+                # regime-specific baseline score threshold.
+                stage_counts["rejected"] += 1
+                if stage == "composite_score":
+                    reason = "BELOW_REGIME_SCORE_THRESHOLD"
+                elif rejection_stage == stage_rejection_labels[stage]:
+                    reason = str(attempt.get("rejection_reason") or rejection_stage)
+                else:
+                    reason = "STAGE_CHECK_FAILED"
+                reason_key = stage + ":" + reason
+                counts["rejection_reasons"][reason_key] = (
+                    counts["rejection_reasons"].get(reason_key, 0) + 1
+                )
             counts["attempts"] += 1
             counts["impulse_windows"] += 1
             if attempt.get("pullback_in_25_60_band") is True:
