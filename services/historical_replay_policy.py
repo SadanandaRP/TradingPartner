@@ -113,7 +113,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-directional-score-thresholds-policy-v39"
+HISTORICAL_POLICY_VERSION = "historical-replay-weak-bullish-daily-gate-policy-v40"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -148,6 +148,8 @@ def historical_score_threshold_for_regime(regime):
             f"No historical score threshold is defined for regime {normalized!r}."
         ) from exc
 DAILY_REGIME_PROXY_CHANGE_PCT = Decimal("1.5")
+HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES = ("BULLISH_DAILY_PROXY", "SIDEWAYS_DAILY_PROXY")
+HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY = "WEAK_BULLISH_ONLY_ALLOW_BULLISH_OR_SIDEWAYS_REJECT_BEARISH_FAIL_CLOSED_UNAVAILABLE"
 
 # Replay data sufficiency and warm-up requirements.
 REQUIRED_PRIOR_DAILY_SESSIONS = 21
@@ -392,6 +394,9 @@ def historical_policy_snapshot():
         "score_policy_label": HISTORICAL_SCORE_POLICY_LABEL,
         "sensitivity_score_thresholds": list(SENSITIVITY_SCORE_THRESHOLDS),
         "daily_regime_proxy_change_pct": str(DAILY_REGIME_PROXY_CHANGE_PCT),
+        "daily_regime_proxy_method": "20_COMPLETED_NSE_SESSION_CLOSE_TO_CLOSE_RETURN",
+        "weak_bullish_daily_regime_gate": HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY,
+        "weak_bullish_allowed_daily_regimes": list(HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES),
         "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],
         "entry_window_counterfactual_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOW_COUNTERFACTUAL],
         "trailing_stop_activation_policy": "COST_AWARE_BREAKEVEN_THEN_ENTRY_ADX_CLASSIFIED_ATR_CHANDELIER_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",

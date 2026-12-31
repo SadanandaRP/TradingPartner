@@ -38,6 +38,8 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
     HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
     DAILY_REGIME_PROXY_CHANGE_PCT,
+    HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES,
+    HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY,
     REQUIRED_PRIOR_DAILY_SESSIONS,
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
     INDICATOR_WARMUP_5M_BARS, SESSION_WARMUP_5M_BARS,
@@ -279,6 +281,7 @@ def _failed_symbol_replay_result(symbol, exc):
         "setup_stage_totals": {},
         "directional_setup_funnel": _empty_directional_setup_funnel(),
         "adx_gate_counts": {"passes": 0, "failures": 0},
+        "daily_regime_gate": {"weak_bullish_bars_checked": 0, "allowed_bullish_daily": 0, "allowed_sideways_daily": 0, "rejected_bearish_daily": 0, "rejected_unavailable": 0},
         "signals": 0,
         "symbols_skipped": {symbol: "UNEXPECTED_SYMBOL_REPLAY_ERROR"},
         "symbol_errors": {symbol: error},
@@ -494,6 +497,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "historical_continuity_resets": 0,
                    "symbol_errors": {},
                    "adx_gate_counts": {"passes": 0, "failures": 0},
+                   "daily_regime_gate": {"weak_bullish_bars_checked": 0, "allowed_bullish_daily": 0, "allowed_sideways_daily": 0, "rejected_bearish_daily": 0, "rejected_unavailable": 0},
                    "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "HISTORICAL_INTRADAY_MARKET_REGIME",
                    "regime_proxy_method": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_OHLC_BREADTH_AND_TWO_BAR_CONFIRMATION",
@@ -644,6 +648,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["adx_gate_counts"][gate] = (
                     diagnostics["adx_gate_counts"].get(gate, 0) + int(count or 0)
                 )
+            for gate, count in (diag.get("daily_regime_gate") or {}).items():
+                diagnostics["daily_regime_gate"][gate] = diagnostics["daily_regime_gate"].get(gate, 0) + int(count or 0)
             remaining_samples = max(
                 0, 10 - len(diagnostics["independent_validation_failure_samples"])
             )
@@ -737,6 +743,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
             "directional_setup_funnel": diagnostics["directional_setup_funnel"],
             "adx_gate_counts": diagnostics["adx_gate_counts"],
+            "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY},
         }
         if progress_callback:
             progress_callback({
@@ -757,7 +764,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
                 "Directional alignment is enforced after the confirmed intraday regime is reconstructed: LONG candidates require STRONG_BULLISH or WEAK_BULLISH; SHORT candidates require STRONG_BEARISH or WEAK_BEARISH. The opposite direction is rejected before trigger scoring and independent decision validation.",
-                "Daily NIFTY proxy is retained as a separate diagnostic only; entry gating uses the reconstructed intraday regime.",
+                "The daily NIFTY proxy gates WEAK_BULLISH entries: bullish/sideways pass; bearish or unavailable fail closed; other intraday regimes are unaffected.",
             ],
             "entry_authorized": False,
             "live_orders_enabled": False,
@@ -959,6 +966,21 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if context is False:
                 reject_evaluation_bar("DAILY_SESSION_CONTEXT_REJECTED")
                 continue
+            # Apply only to WEAK_BULLISH; use the existing completed-daily proxy.
+            # Missing or unrecognized proxy states fail closed.
+            if str(market_state.get("regime") or "").upper() == "WEAK_BULLISH":
+                daily_proxy = str(context.get("regime_proxy") or "").upper()
+                if is_evaluation_bar:
+                    diagnostics["daily_regime_gate"]["weak_bullish_bars_checked"] += 1
+                if daily_proxy not in HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES:
+                    if is_evaluation_bar:
+                        key = "rejected_bearish_daily" if daily_proxy == "BEARISH_DAILY_PROXY" else "rejected_unavailable"
+                        diagnostics["daily_regime_gate"][key] += 1
+                    reject_evaluation_bar("WEAK_BULLISH_DAILY_REGIME_BEARISH" if daily_proxy == "BEARISH_DAILY_PROXY" else "WEAK_BULLISH_DAILY_REGIME_UNAVAILABLE")
+                    continue
+                if is_evaluation_bar:
+                    key = "allowed_bullish_daily" if daily_proxy == "BULLISH_DAILY_PROXY" else "allowed_sideways_daily"
+                    diagnostics["daily_regime_gate"][key] += 1
             if len(prefix15) < MINIMUM_15M_CONTEXT_BARS:
                 reject_evaluation_bar("15M_CONTEXT_WARMUP")
                 continue
@@ -1157,6 +1179,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "candidate_composite_score": str(candidate_composite_score),
                     "time_of_day_rvol": str(tod_rvol),
                     "market_regime": market_state.get("regime"),
+                    "daily_regime_proxy": context.get("regime_proxy"),
+                    "daily_regime_gate": "PASS_BULLISH_OR_SIDEWAYS" if str(market_state.get("regime") or "").upper() == "WEAK_BULLISH" else "NOT_APPLICABLE",
                     "raw_market_regime": market_state.get("raw_regime"),
                     "regime_confirmations": market_state.get("confirmations"),
                     "required_regime_confirmations": market_state.get("required_confirmations"),
@@ -1242,6 +1266,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
         "directional_setup_funnel": diagnostics["directional_setup_funnel"],
             "adx_gate_counts": diagnostics["adx_gate_counts"],
+            "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY},
     }
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
@@ -1250,7 +1275,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
-                "Daily NIFTY proxy is retained as a separate diagnostic only; entry gating uses the reconstructed intraday regime.",
+                "The daily NIFTY proxy gates WEAK_BULLISH entries: bullish/sideways pass; bearish or unavailable fail closed; other intraday regimes are unaffected.",
             ],
             "entry_authorized": False, "live_orders_enabled": False}
 
