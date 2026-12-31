@@ -2276,6 +2276,7 @@ function renderHistorical(payload){
   const shortRange=value('short_trigger_maximum_range_atr','1.35');
   const shortDisplacement=value('short_minimum_breakout_displacement_atr','0.10');
   const shortWeakness=value('short_minimum_directional_relative_strength_score','60');
+  const minimumTodRvol=value('minimum_time_of_day_rvol','0.80');
   const score=(key,fallback)=>String(setupPolicy[key]??fallback);
   const rows=[];
   const sideFunnel=candidateFunnel.directional_setup_funnel||{};
@@ -2349,6 +2350,7 @@ function renderHistorical(payload){
   add('Minimum breakout displacement','No separate minimum-distance gate','Close ≥ '+shortDisplacement+' × ATR14 below previous 5m low','short_breakout_displacement');
   section('5 · SCORE & STRUCTURAL STOP');
   add('Composite score stage','Strong bullish ≥ '+score('strong_bullish_score_threshold',75)+'; weak bullish ≥ '+score('weak_regime_score_threshold',82),'Strong bearish ≥ '+score('strong_bearish_score_threshold',75)+'; weak bearish ≥ '+score('weak_bearish_score_threshold',95),'composite_score');
+  add('Minimum time-of-day RVOL','≥ '+minimumTodRvol,'≥ '+minimumTodRvol);
   add('Score composition','ADX 25%; relative strength 25%; time-of-day RVOL 20%; pullback 15%; candle conviction/spread 15%','Same weighted score components');
   add('Stock-relative weakness','No separate minimum directional RS gate','Directional relative-strength score ≥ '+shortWeakness,'short_stock_relative_weakness');
   add('Structural stop stage','Pullback low − 0.85 × ATR14','Pullback high + 0.85 × ATR14','structural_stop');
