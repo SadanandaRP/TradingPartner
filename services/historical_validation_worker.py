@@ -1016,7 +1016,11 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     for item in combined_coverage.get("sessions", [])
                     if item.get("missing_candles", 0) > 0
                 )
-                for gap_day in remaining_gap_days:
+                allow_split_recovery = not (
+                    recovery_error is not None
+                    and not retryable_history_error(recovery_error)
+                )
+                for gap_day in (remaining_gap_days if allow_split_recovery else []):
                         _check_research_window()
                         day_rejection = {}
                         day_validator = make_five_minute_validator(gap_day, gap_day, day_rejection)
@@ -1037,7 +1041,10 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                         day_coverage, _ = inspect_five_minute_rows(day_rows, gap_day, gap_day)
                         split_recovery_details.append({
                             "session_date": gap_day.isoformat(),
-                            "status": day_coverage["status"] if day_result else "REQUEST_FAILED",
+                            "status": (
+                                "PARTIAL_REQUEST_FAILED" if day_result is not None and day_error is not None
+                                else day_coverage["status"] if day_result else "REQUEST_FAILED"
+                            ),
                             "missing_candles": day_coverage.get("missing_candles"),
                             "request_attempts": sum(
                                 int(item.get("request_attempts", 0))
@@ -1046,8 +1053,15 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                             "request_errors": day_errors,
                             "coverage_attempts": day_attempts,
                             "error": str(day_error)[:200] if day_error else None,
+                            "error_type": type(day_error).__name__ if day_error else None,
+                            "request_failure_retryable": (
+                                retryable_history_error(day_error) if day_error else None
+                            ),
                             "coverage_rejection": dict(day_rejection),
                         })
+                        if day_error is not None and not retryable_history_error(day_error):
+                            allow_split_recovery = False
+                            break
                 if recovery_result is None:
                     recovery_details.append({
                         "start_date": block_start.isoformat(),
@@ -1078,9 +1092,17 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     "start_date": block_start.isoformat(),
                     "end_date": block_end.isoformat(),
                     "request_days_argument": block_request_days,
-                    "status": block_coverage["status"],
+                    "status": (
+                        "PARTIAL_REQUEST_FAILED" if recovery_error is not None
+                        else block_coverage["status"]
+                    ),
                     "missing_candles": block_coverage["missing_candles"],
                     "observed_candles": block_coverage["observed_candles"],
+                    "error": str(recovery_error)[:240] if recovery_error else None,
+                    "error_type": type(recovery_error).__name__ if recovery_error else None,
+                    "request_failure_retryable": (
+                        retryable_history_error(recovery_error) if recovery_error else None
+                    ),
                     "invalid_timestamps": block_coverage.get("invalid_timestamps", 0),
                     "gap_sessions": [
                         item["session_date"] for item in block_coverage.get("sessions", [])
