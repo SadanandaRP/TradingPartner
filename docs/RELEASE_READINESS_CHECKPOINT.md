@@ -1,3 +1,31 @@
+# Current documentation reconciliation — 2026-12-31
+
+> This addendum is the current status snapshot and supersedes older "current" values in the historical checkpoint below where they conflict. The earlier dated entries are retained as audit history, not as today's code status.
+
+- Current branch: main.
+- Current code HEAD: 52c397c7fedfcc694f7cfdcd5bb80e248cc12067.
+- Current historical policy version: historical-replay-minimum-risk-utilization-20pct-policy-v43.
+- Latest implementation commit: 52c397c, lowering historical replay minimum risk utilization from 50% to 20%.
+- Current historical baseline score floors: STRONG_BULLISH 78; WEAK_BULLISH 82; STRONG_BEARISH 80; WEAK_BEARISH 95. Candidate generation remains at 70; score-only sensitivity remains 70/75/80/82.
+- Current historical stop: 0.85×ATR14 structural buffer; minimum max(ATR14, 0.60% of entry); maximum 1.50%.
+- Current historical SHORT-only trigger range ceiling: 1.35×ATR14; equality passes; LONG is unchanged.
+- Current historical WEAK_BULLISH daily proxy gate: completed prior-session NIFTY proxy BULLISH or SIDEWAYS passes; BEARISH/unavailable fails closed; other intraday regimes are unaffected.
+- Current historical risk utilization floor: 20% of final cost-inclusive stop risk divided by the individual 2% risk budget after quantity constraints. Below 20% rejects; exactly 20% passes; no forced quantity increase.
+- Historical replay continues to use no more than three per-symbol workers with centralized portfolio aggregation. Historical risk limits tied to position count scale using effective replay slots; per-trade risk remains 2%, daily loss 6%, and max daily losing trades 3.
+- PAPER_MAX_OPEN_POSITIONS defaults to 2. Current parser accepts any positive whole number. Do not change the operational configured value above 2 without explicit user authorization. Historical replay consumes this shared configured slot count but its scaled portfolio limits remain replay-only.
+- The live scanner, FYERS WebSocket/socket locks, tick processing, live bucket-based candle construction, Candle Store, Quote Snapshot Store, live paper broker and guardian are outside the recent historical-only strategy changes. No such live-path changes are part of the latest historical policy commits.
+- Documentation-only reconciliation scope: README, architecture, strategy-engine guide, historical replay correctness/runbook, release-readiness checkpoint and a new module-by-module codebase reference.
+- No tests, syntax checks, app startup, live market session, or historical replay were run as part of this documentation update. CI #4511 is historical evidence for code HEAD 456a0240f7ba33cf4c0d0d9eab51daa2d9c19d8a; it must not be presented as CI verification for current HEAD 52c397c.
+
+## Documentation authority
+
+- docs/HISTORICAL_REPLAY_CORRECTNESS.md: exact current replay policy, execution sequence, data assumptions, accounting limitations, and next-run evidence checklist.
+- docs/CODEBASE_REFERENCE.md: production source module ownership and detailed subsystem map.
+- docs/ARCHITECTURE.md, docs/STRATEGY_ENGINE.md, README.md: top-level current architecture and explicit live-vs-historical boundary.
+- Older dated checkpoint entries below remain chronological history. When an older statement conflicts with this addendum or the current source, use the current source and this addendum.
+
+---
+
 # TradingPartner Release Readiness Checkpoint
 
 Last updated: 2026-12-25 (IST)

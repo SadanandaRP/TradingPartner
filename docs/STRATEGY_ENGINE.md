@@ -128,3 +128,18 @@ The weekly and peak-drawdown circuit breakers block new entries without liquidat
 ## Research and validation boundaries
 
 Backtest/replay, outcome analysis, walk-forward and portfolio-stress utilities are research tools with input/data limitations. A passing software test suite, a signal count, a paper result or a release checklist does not establish profitability or production readiness. Preserve the current strategy/risk baseline while collecting evidence; parameter changes require a separately versioned and reviewed experiment.
+
+
+## Historical replay is not the live paper strategy
+
+The live scanner and paper broker continue to use the live paper settings documented above. Historical replay is a separate research pipeline with its own policy version, setup filters, score thresholds, stop model, risk governance, trailing-stop lifecycle and portfolio simulator. Do not copy historical-only values into live scanner or paper execution.
+
+Current historical replay policy v43:
+- Directional baseline score floors: STRONG_BULLISH 78; WEAK_BULLISH 82; STRONG_BEARISH 80; WEAK_BEARISH 95. The generator retains a score-70 candidate superset; baseline selection applies the directional floor. Sensitivity thresholds remain score-only 70/75/80/82.
+- Historical WEAK_BULLISH candidates pass only when the completed prior-session daily NIFTY proxy is BULLISH or SIDEWAYS. BEARISH, unavailable or unrecognized daily context fails closed. Other intraday regimes are not subject to this daily gate.
+- Historical initial stop: pullback extreme ±0.85×ATR14, adverse tick rounding, minimum max(ATR14, 0.60% of entry), maximum 1.50%. This differs intentionally from the live paper stop buffer/minimum.
+- SHORT-only trigger range: high minus low must be <=1.35×ATR14; equality passes. LONG trigger logic is unchanged.
+- Historical minimum risk utilization: **20%**, measured as final cost-inclusive stop risk after risk, margin and participation quantity caps divided by the individual trade risk budget. Below 20% rejects; exactly 20% passes; no quantity uplift is permitted.
+- Historical risk: 2% per trade; maximum three daily losing trades; daily loss 6%; position-scaled aggregate active stop-risk, weekly warning/lock and peak-drawdown thresholds; at most three symbol workers and centralized portfolio simulation.
+
+See [Historical replay correctness](HISTORICAL_REPLAY_CORRECTNESS.md) for the detailed executable flow and [Codebase implementation reference](CODEBASE_REFERENCE.md) for source ownership. The historical policy does not authorize live changes.
