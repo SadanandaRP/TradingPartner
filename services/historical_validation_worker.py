@@ -831,8 +831,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 **initial_kwargs
             )
 
-        initial_request_failed = fetched is None
-        if initial_request_failed:
+        if fetched is None:
             chunk_errors.append({
                 "start_date": chunk_start.isoformat(),
                 "end_date": cursor_end.isoformat(),
@@ -845,13 +844,8 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     if coverage_rejection else {}
                 ),
             })
-            if resolution != "5":
-                cursor_end = chunk_start - timedelta(days=1)
-                continue
-            # Keep the failed 5m chunk in the normal coverage/recovery path.
-            # Empty initial observations make every eligible session explicit
-            # as a gap; bounded session recovery can still recover it.
-            fetched = []
+            cursor_end = chunk_start - timedelta(days=1)
+            continue
 
         diagnostic = history_diagnostics(
             symbol, resolution, request_days, end_date=cursor_end
@@ -860,8 +854,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         diagnostic["end_date"] = cursor_end.isoformat()
         diagnostic["request_days_argument"] = request_days
         diagnostic["request_attempts"] = (
-            0 if replay_cached is not None else
-            (len(request_attempt_errors) if initial_request_failed else len(request_attempt_errors) + 1)
+            0 if replay_cached is not None else len(request_attempt_errors) + 1
         )
         diagnostic["replay_recovery_cache"] = replay_cache_diagnostic
         if replay_cached is not None:
@@ -927,21 +920,15 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     fetch_with_coverage_retry(validator=block_validator, **recovery_kwargs)
                 )
                 split_recovery_details = []
-                # Seed from the original missing sessions, not only the
-                # response from the larger recovery request. This guarantees
-                # fallback attempts still occur when that request fails.
-                remaining_gap_days = sorted(
-                    day for day in gap_days if block_start <= day <= block_end
-                )
                 if recovery_result is not None:
                     first_rows = rows_in_range(recovery_result, block_start, block_end)
                     first_coverage, _ = inspect_five_minute_rows(first_rows, block_start, block_end)
-                    remaining_gap_days = sorted(set(remaining_gap_days) | {
+                    remaining_gap_days = [
                         date.fromisoformat(item["session_date"])
                         for item in first_coverage.get("sessions", [])
                         if item.get("missing_candles", 0) > 0
-                    })
-                for gap_day in remaining_gap_days:
+                    ]
+                    for gap_day in remaining_gap_days:
                         _check_research_window()
                         day_rejection = {}
                         day_validator = make_five_minute_validator(gap_day, gap_day, day_rejection)
@@ -964,7 +951,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                             "session_date": gap_day.isoformat(),
                             "status": day_coverage["status"] if day_result else "REQUEST_FAILED",
                             "missing_candles": day_coverage.get("missing_candles"),
-                            "request_attempts": len(day_attempts) + len(day_errors),
                             "request_errors": day_errors,
                             "coverage_attempts": day_attempts,
                             "error": str(day_error)[:200] if day_error else None,
@@ -978,7 +964,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                         "status": "REQUEST_FAILED",
                         "error": str(recovery_error)[:240],
                         "error_type": type(recovery_error).__name__,
-                        "request_attempts": len(coverage_attempts) + len(recovery_attempt_errors),
+                        "request_attempts": len(recovery_attempt_errors),
                         "attempt_errors": recovery_attempt_errors,
                         "coverage_rejection": dict(block_rejection),
                         "coverage_attempts": coverage_attempts,
@@ -1005,7 +991,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                         item["session_date"] for item in block_coverage.get("sessions", [])
                         if item.get("missing_candles", 0) > 0
                     ],
-                    "request_attempts": len(coverage_attempts) + len(recovery_attempt_errors),
+                    "request_attempts": len(recovery_attempt_errors) + 1,
                     "attempt_errors": recovery_attempt_errors,
                     "coverage_attempts": coverage_attempts,
                     "split_recovery": split_recovery_details,
