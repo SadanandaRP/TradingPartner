@@ -2279,19 +2279,8 @@ function renderHistorical(payload){
   const sideFunnel=candidateFunnel.directional_setup_funnel||{};
   const hasStageCounts=!!(sideFunnel.LONG?.stage_counts||sideFunnel.SHORT?.stage_counts);
   const number=(side,stage,metric)=>{
-   let n;
-   if(stage==='indicator_validation'){
-    const passed=Number(sideFunnel[side]?.indicator_validation_passes||0);
-    const rejected=Number(sideFunnel[side]?.indicator_validation_failures||0);
-    n=metric==='incoming'?passed+rejected:metric==='passed'?passed:rejected;
-   }else if(stage==='decision_validation'){
-    const passed=Number(sideFunnel[side]?.decision_validation_passes||0);
-    const rejected=Number(sideFunnel[side]?.decision_validation_failures||0);
-    n=metric==='incoming'?passed+rejected:metric==='passed'?passed:rejected;
-   }else n=sideFunnel[side]?.stage_counts?.[stage]?.[metric];
-   const available=stage==='indicator_validation'||stage==='decision_validation'
-    ?!!sideFunnel[side]:hasStageCounts;
-   return available&&Number.isFinite(Number(n))?Number(n).toLocaleString('en-IN'):'—';
+   const n=sideFunnel[side]?.stage_counts?.[stage]?.[metric];
+   return hasStageCounts&&Number.isFinite(Number(n))?Number(n).toLocaleString('en-IN'):'—';
   };
   const reasons=(side,stage)=>{
    const all=sideFunnel[side]?.rejection_reasons||{};
@@ -2349,8 +2338,7 @@ function renderHistorical(payload){
   add('Stop-distance limits','Minimum max(ATR14, 0.60%); maximum 1.50%','Minimum max(ATR14, 0.60%); maximum 1.50%');
   add('Stop validation','Correct side and valid tick-size alignment','Correct side and valid tick-size alignment');
   section('6 · INDEPENDENT VALIDATION & EXECUTION');
-  add('Independent indicator validation','Reconstructed indicators must match','Reconstructed indicators must match','indicator_validation');
-  add('Independent setup decision validation','Independent LONG checks and stop reconstruction','Independent SHORT checks, including range and trend rules','decision_validation');
+  add('Independent signal validation','Indicator and setup/stop checks reconstructed','Indicator and setup/stop checks reconstructed, including SHORT-specific range and trend checks');
   add('Entry timing','09:45–14:45 IST; next completed 5m bar open','09:45–14:45 IST; next completed 5m bar open');
   add('Execution / sizing limits','2% risk/trade; 20% minimum risk-budget utilisation; 2% trigger-bar participation','Same limits');
   add('Portfolio capacity','Configured position slots; aggregate active stop-risk cap','Same limits');
