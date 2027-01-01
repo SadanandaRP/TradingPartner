@@ -18,7 +18,8 @@ from services.fyers_history import (
     persist_replay_recovery_cache,
 )
 from services.historical_replay_archive import (
-    read_archive_range, persist_archive_rows,
+    read_archive_range, persist_archive_rows, archive_inventory,
+    read_metadata_snapshot, persist_metadata_snapshot,
 )
 from services.scanner import load_instrument_tick_sizes
 from services.historical_validation import (
@@ -1781,9 +1782,27 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         # The selected calendar window is anchored to the last completed
         # session, not the current date when the market is still trading.
         _check_research_window()
-        master = load_instrument_tick_sizes()
-        if not master.get("valid"):
-            raise RuntimeError("VERIFIED_FYERS_INSTRUMENT_MASTER_UNAVAILABLE")
+        archived_master = read_metadata_snapshot(
+            "fyers_tick_sizes", local_date.isoformat()
+        )
+        if (archived_master and isinstance(archived_master.get("payload"), dict)
+                and archived_master["payload"]):
+            master = {
+                "valid": True,
+                "tick_sizes": archived_master["payload"],
+                "source": "LOCAL_REPLAY_ARCHIVE_METADATA",
+                "session_date": local_date.isoformat(),
+                "archive_payload_hash": archived_master.get("payload_hash"),
+            }
+        else:
+            master = load_instrument_tick_sizes()
+            if not master.get("valid"):
+                raise RuntimeError("VERIFIED_FYERS_INSTRUMENT_MASTER_UNAVAILABLE")
+            persist_metadata_snapshot(
+                "fyers_tick_sizes", local_date.isoformat(),
+                master.get("tick_sizes") or {},
+                source=master.get("source") or "FYERS_OFFICIAL_DAILY_NSE_CM_JSON",
+            )
         # Refresh the current CM calendar from NSE at most once per 24 hours.
         # If NSE is temporarily unavailable, a locally verified snapshot remains
         # usable; a missing current/replay year still fails closed below.
@@ -1856,6 +1875,21 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             )
         nse_holidays = calendar["holidays"]
         nse_special_sessions = calendar.get("special_sessions") or {}
+        calendar_snapshot_key = ",".join(
+            str(year) for year in sorted(calendar.get("calendar_years") or [])
+        )
+        persist_metadata_snapshot(
+            "nse_exchange_calendar", calendar_snapshot_key,
+            {
+                "calendar_years": calendar.get("calendar_years") or [],
+                "holidays": sorted(
+                    value.isoformat() if hasattr(value, "isoformat") else str(value)
+                    for value in nse_holidays
+                ),
+                "special_sessions": nse_special_sessions,
+            },
+            source="VALIDATED_LOCAL_NSE_EXCHANGE_CALENDAR",
+        )
         # Build the exact evaluation-session set once. Non-consecutive selected
         # months must not inherit coverage requirements from unselected months.
         evaluation_sessions = [
@@ -2680,6 +2714,19 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             regime_breakdown=regime,
         )
         replay_skipped_symbols = replay.get("diagnostics", {}).get("symbols_skipped", {})
+        expected_archive_series = (
+            [(symbol, "D") for symbol in symbols]
+            + [(symbol, "5") for symbol in symbols]
+            + [("NSE:NIFTY50-INDEX", "D"), ("NSE:NIFTY50-INDEX", "5")]
+            + [(symbol, "5") for symbol in SECTOR_INDEX_SYMBOLS]
+        )
+        try:
+            archive_summary = archive_inventory(expected_archive_series)
+        except Exception as exc:
+            archive_summary = {
+                "status": "INVENTORY_UNAVAILABLE",
+                "error": f"{type(exc).__name__}: {str(exc)[:180]}",
+            }
         _check_research_window()
         _update(symbols_loaded=replay.get("diagnostics", {}).get("symbols_valid", 0),
                 symbols_expected=len(symbols))
@@ -2687,6 +2734,33 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             "created_at": datetime.now(timezone.utc).isoformat(),
             "started_at": run_started_at,
             "code_provenance": code_provenance,
+            "historical_data_archive": {
+                "bootstrap_start_date": archive_start_date.isoformat(),
+                "bootstrap_end_date": evaluation_end_date.isoformat(),
+                "required_series": {
+                    "stock_5m": len(symbols),
+                    "stock_daily": len(symbols),
+                    "nifty_5m": 1,
+                    "nifty_daily": 1,
+                    "sector_5m": len(SECTOR_INDEX_SYMBOLS),
+                    "total": len(expected_archive_series),
+                },
+                "derived_data": {
+                    "nifty_15m": "DERIVED_FROM_ARCHIVED_NIFTY_5M",
+                },
+                "loading_policy": "LOCAL_ARCHIVE_FIRST_TARGETED_MISSING_RANGE_RECOVERY",
+                "revision_policy": "APPEND_ONLY_PRESERVE_AND_QUARANTINE_CONFLICTS",
+                "instrument_tick_size_snapshot": {
+                    "session_date": master.get("session_date"),
+                    "source": master.get("source"),
+                    "archive_payload_hash": master.get("archive_payload_hash"),
+                },
+                "exchange_calendar_snapshot": {
+                    "years": calendar.get("calendar_years") or [],
+                    "stored_in_archive": True,
+                },
+                "inventory": archive_summary,
+            },
             "exchange_calendar": {
                 "exchange": "NSE",
                 "segment": "CM",
