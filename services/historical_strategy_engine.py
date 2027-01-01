@@ -592,6 +592,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         e20=ema(closes,STRATEGY_EMA_PERIOD);a14=atr(candles_5m,STRATEGY_ATR_PERIOD);vw=vwap(candles_5m);rv=relative_volume(candles_5m,STRATEGY_RVOL_PERIOD)
         e20_value=e20[i];a14_value=a14[i];vw_value=vw[i];rv_value=rv[i]
         adx_value=adx15_history[-1] if adx15_history else None
+    session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
     indicator_values = {
         "ema20_5m": str(e20_value) if e20_value is not None else None,
         "atr14_5m": str(a14_value) if a14_value is not None else None,
@@ -601,7 +602,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "adx14_15m_previous": str(previous_adx_value) if previous_adx_value is not None else None,
         "time_of_day_rvol": str(time_of_day_rvol) if time_of_day_rvol is not None else None,
     }
-    session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
     # EMA20 and per-bar RVOL are readiness prerequisites, not directional
     # entry filters. Every scanner candidate must have all five published values.
     if None in (e20_value,a14_value,vw_value,rv_value,adx_value):
@@ -622,7 +622,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 "setup_diagnostics":diagnostic}
     if previous_adx_value is None:
         diagnostic = _historical_setup_input_diagnostics(
-            candles_5m, candles_15m, session_rows if "session_rows" in locals() else (session_candles or candles_5m),
+            candles_5m, candles_15m, session_rows,
             indicators=indicator_values, failed_stage="TREND_STRENGTH",
             reason="ADX_PERSISTENCE_HISTORY_UNAVAILABLE", minimum_score=minimum_score,
         )
@@ -630,7 +630,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 "setup_diagnostics":diagnostic}
     if previous_adx_value < HISTORICAL_MINIMUM_ADX_15M:
         diagnostic = _historical_setup_input_diagnostics(
-            candles_5m, candles_15m, session_candles if session_candles is not None else candles_5m,
+            candles_5m, candles_15m, session_rows,
             indicators=indicator_values, failed_stage="TREND_STRENGTH",
             reason="ADX_PERSISTENCE_NOT_CONFIRMED", minimum_score=minimum_score,
         )
