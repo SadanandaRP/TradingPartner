@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-tod-rvol-minimum-0-80-v51"
+HISTORICAL_POLICY_VERSION = "historical-replay-short-displacement-relative-weakness-v50"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -164,7 +164,6 @@ MISSED_AUDIT_SHUTDOWN_POLL_ATTEMPTS = 51
 MISSED_AUDIT_SHUTDOWN_POLL_INTERVAL_SECONDS = 0.1
 TURNOVER_LOOKBACK_SESSIONS = 20
 TIME_OF_DAY_RVOL_SESSIONS = 20
-HISTORICAL_MINIMUM_TIME_OF_DAY_RVOL = Decimal("0.80")
 INDICATOR_WARMUP_5M_BARS = 40
 STRATEGY_EMA_PERIOD = 20
 STRATEGY_ATR_PERIOD = 14
@@ -445,7 +444,6 @@ def historical_policy_snapshot():
             "impulse_bar_counts": list(HISTORICAL_IMPULSE_BAR_COUNTS),
             "pullback_bar_counts": list(HISTORICAL_PULLBACK_BAR_COUNTS),
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
-            "minimum_time_of_day_rvol": str(HISTORICAL_MINIMUM_TIME_OF_DAY_RVOL),
             "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
             "structural_stop_atr_buffer_multiple": str(HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE),
