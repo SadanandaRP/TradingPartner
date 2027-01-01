@@ -24,6 +24,10 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
     HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
+    HISTORICAL_LONG_IMPULSE_MIN_BULLISH_CANDLES,
+    HISTORICAL_LONG_IMPULSE_MAX_COUNTER_BODY_RATIO,
+    HISTORICAL_LONG_IMPULSE_CLOSE_LOCATION_MINIMUM,
+    HISTORICAL_LONG_STRUCTURE_MINIMUM_HIGHER_TRANSITION_FRACTION,
     HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES,
     HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO,
     HISTORICAL_SHORT_IMPULSE_CLOSE_LOCATION_MAXIMUM,
@@ -319,6 +323,78 @@ def historical_short_impulse_quality(impulse):
     }
 
 
+def historical_long_impulse_quality(impulse):
+    """Measure bullish structure and directional quality using completed bars only."""
+    if not impulse:
+        return {"passed": False, "failed_checks": ["LONG_IMPULSE_EMPTY"]}
+    opens = [dec(row["open"]) for row in impulse]
+    highs = [dec(row["high"]) for row in impulse]
+    lows = [dec(row["low"]) for row in impulse]
+    closes = [dec(row["close"]) for row in impulse]
+    impulse_high = max(highs)
+    impulse_low = min(lows)
+    impulse_range = impulse_high - impulse_low
+    bullish_body = sum(
+        (close - opening for opening, close in zip(opens, closes) if close > opening),
+        D(0),
+    )
+    bearish_body = sum(
+        (opening - close for opening, close in zip(opens, closes) if close < opening),
+        D(0),
+    )
+    counter_body_ratio = bearish_body / bullish_body if bullish_body > 0 else None
+    close_location = (
+        (closes[-1] - impulse_low) / impulse_range if impulse_range > 0 else None
+    )
+    higher_transitions = sum(
+        1 for index in range(1, len(impulse))
+        if highs[index] > highs[index - 1] and lows[index] > lows[index - 1]
+    )
+    minimum_transitions = int((
+        D(max(0, len(impulse) - 1))
+        * HISTORICAL_LONG_STRUCTURE_MINIMUM_HIGHER_TRANSITION_FRACTION
+    ).to_integral_value(rounding=ROUND_CEILING))
+    bullish_candle_count = sum(
+        1 for opening, close in zip(opens, closes) if close > opening
+    )
+    checks = {
+        "positive_net_impulse": len(impulse) >= 1 and closes[-1] > opens[0],
+        "higher_high_higher_low_structure": (
+            len(impulse) >= 2
+            and highs[-1] > highs[0]
+            and lows[-1] > lows[0]
+            and higher_transitions >= minimum_transitions
+        ),
+        "minimum_bullish_impulse_candles": (
+            bullish_candle_count >= HISTORICAL_LONG_IMPULSE_MIN_BULLISH_CANDLES
+        ),
+        "counter_movement_within_limit": (
+            counter_body_ratio is not None
+            and counter_body_ratio <= HISTORICAL_LONG_IMPULSE_MAX_COUNTER_BODY_RATIO
+        ),
+        "impulse_close_near_high": (
+            close_location is not None
+            and close_location >= HISTORICAL_LONG_IMPULSE_CLOSE_LOCATION_MINIMUM
+        ),
+    }
+    return {
+        "passed": all(checks.values()),
+        "checks": checks,
+        "failed_checks": [name for name, passed in checks.items() if not passed],
+        "bullish_candle_count": bullish_candle_count,
+        "bullish_body_total": str(bullish_body),
+        "bearish_counter_body_total": str(bearish_body),
+        "counter_body_ratio": (
+            str(counter_body_ratio) if counter_body_ratio is not None else None
+        ),
+        "impulse_close_location": (
+            str(close_location) if close_location is not None else None
+        ),
+        "higher_high_higher_low_transitions": higher_transitions,
+        "minimum_required_transitions": minimum_transitions,
+    }
+
+
 def historical_short_pullback_rejection(pullback):
     """Require the final pullback bar to reject higher prices."""
     if not pullback:
@@ -382,6 +458,10 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
             "short_trigger_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
             "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
+            "long_impulse_min_bullish_candles": HISTORICAL_LONG_IMPULSE_MIN_BULLISH_CANDLES,
+            "long_impulse_max_counter_body_ratio": str(HISTORICAL_LONG_IMPULSE_MAX_COUNTER_BODY_RATIO),
+            "long_impulse_close_location_minimum": str(HISTORICAL_LONG_IMPULSE_CLOSE_LOCATION_MINIMUM),
+            "long_structure_minimum_higher_transition_fraction": str(HISTORICAL_LONG_STRUCTURE_MINIMUM_HIGHER_TRANSITION_FRACTION),
             "short_impulse_min_bearish_candles": HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES,
             "short_impulse_max_counter_body_ratio": str(HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO),
             "short_impulse_close_location_maximum": str(HISTORICAL_SHORT_IMPULSE_CLOSE_LOCATION_MAXIMUM),
@@ -604,6 +684,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "valid_triggers": 0, "score_passes": 0,
         "short_trigger_range_passes": 0,
         "short_trigger_range_rejections": 0,
+        "long_impulse_quality_passes": 0,
+        "long_impulse_quality_rejections": 0,
         "short_impulse_quality_passes": 0,
         "short_impulse_quality_rejections": 0,
         "short_pullback_rejection_passes": 0,
@@ -672,6 +754,17 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 continue
             diagnostics["short_impulse_quality_passes"] += 1
         if bullish:
+            impulse_quality = historical_long_impulse_quality(impulse)
+            window_record["long_impulse_quality"] = impulse_quality
+            if not impulse_quality["passed"]:
+                diagnostics["long_impulse_quality_rejections"] += 1
+                window_record["rejection_stage"] = "LONG_IMPULSE_QUALITY"
+                window_record["rejection_reason"] = ",".join(
+                    impulse_quality["failed_checks"]
+                )
+                diagnostics["window_records"].append(window_record)
+                continue
+            diagnostics["long_impulse_quality_passes"] += 1
             retrace=pullback_retracement("LONG",imp_high,imp_low,pull)
             in_band=retrace is not None and HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
             long_attempt={"side":"LONG","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
