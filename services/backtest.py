@@ -577,6 +577,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     max_observed_open_positions=0
     daily_losses=defaultdict(int);daily_net=defaultdict(lambda:Decimal(0))
     closed_by_session = defaultdict(lambda: defaultdict(list))
+    daily_exit_governance_cache = {}
     daily_start_equity={};traded_symbols=defaultdict(set);equity_curve=[]
     sector_entries_per_15m = set()
     last_observed_mark_by_symbol = {}
@@ -662,30 +663,41 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         consecutive_losses = 0
         daily_realized_r = Decimal(0)
         if gold_master_v2:
-            # Gold Master kill-switch is based on realized R, not INR-loss counts.
-            for exit_bar in sorted(
-                exits_by_bar,
-                key=lambda value: -1 if value is None else int(value),
-                reverse=True,
-            ):
-                bar_trades = exits_by_bar[exit_bar]
-                bar_realized = []
-                for trade in bar_trades:
-                    realized_value = trade.get("realised_r")
-                    if realized_value is None:
-                        denominator = dec(trade.get("one_r", 0)) * Decimal(int(trade.get("qty", 0)))
-                        realized_value = (
-                            dec(trade.get("net_pnl", 0)) / denominator
-                            if denominator > 0 else Decimal(0)
-                        )
-                    bar_realized.append(dec(realized_value))
-                    daily_realized_r += dec(realized_value)
-                # Same-bar order is unknowable. Count same-bar losses as the
-                # conservative upper bound, then stop tracing the streak
-                # behind any genuine win. A 0..+0.10R scratch is neutral.
-                consecutive_losses += sum(1 for value in bar_realized if value < 0)
-                if any(value > Decimal("0.10") for value in bar_realized):
-                    break
+            # Entries can trigger several governance refreshes on the same bar.
+            # Exits are fully processed before the first Gold Master refresh, so
+            # reuse the immutable same-bar realized-exit summary for later candidates.
+            cache_key = (session_date.isoformat(), timestamp)
+            cached_exit_summary = daily_exit_governance_cache.get(cache_key)
+            if cached_exit_summary is None:
+                # Gold Master kill-switch is based on realized R, not INR-loss counts.
+                for exit_bar in sorted(
+                    exits_by_bar,
+                    key=lambda value: -1 if value is None else int(value),
+                    reverse=True,
+                ):
+                    bar_trades = exits_by_bar[exit_bar]
+                    bar_realized = []
+                    for trade in bar_trades:
+                        realized_value = trade.get("realised_r")
+                        if realized_value is None:
+                            denominator = dec(trade.get("one_r", 0)) * Decimal(int(trade.get("qty", 0)))
+                            realized_value = (
+                                dec(trade.get("net_pnl", 0)) / denominator
+                                if denominator > 0 else Decimal(0)
+                            )
+                        bar_realized.append(dec(realized_value))
+                        daily_realized_r += dec(realized_value)
+                    # Same-bar order is unknowable. Count same-bar losses as the
+                    # conservative upper bound, then stop tracing the streak
+                    # behind any genuine win. A 0..+0.10R scratch is neutral.
+                    consecutive_losses += sum(1 for value in bar_realized if value < 0)
+                    if any(value > Decimal("0.10") for value in bar_realized):
+                        break
+                daily_exit_governance_cache[cache_key] = (
+                    consecutive_losses, daily_realized_r
+                )
+            else:
+                consecutive_losses, daily_realized_r = cached_exit_summary
         else:
             for exit_bar in sorted(exits_by_bar, key=lambda value: -1 if value is None else int(value), reverse=True):
                 bar_trades = exits_by_bar[exit_bar]
