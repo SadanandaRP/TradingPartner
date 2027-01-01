@@ -2238,12 +2238,29 @@ function renderHistorical(payload){
   const market=asObject(policy.market_regime),stock=asObject(policy.stock_regime);
   const alignment=asObject(policy.alignment_and_priority),setup=asObject(policy.impulse_pullback_trigger);const fibRange=values=>Array.isArray(values)?values.map(value=>(Number(value)*100).toFixed(1)+'%').join('–'):'—';
   const circuit=asObject(policy.circuit_guard),stop=asObject(policy.initial_stop),sizing=asObject(policy.sizing),portfolio=asObject(policy.portfolio_governance),earlyExits=asObject(policy.early_exits),trailing=asObject(policy.trailing_stop);
-  const perSymbolDiagnostics=Object.values(asObject(diag.per_symbol));
-  const firstFailures={};let evaluatedBars=0;
+  const firstFailureDiagnostics=asObject(diag.first_failure_diagnostics);
+  const backendFirstFailures=asObject(firstFailureDiagnostics.by_reason);
+  const perSymbolSource=Object.keys(asObject(diag.per_symbol)).length
+   ?asObject(diag.per_symbol):asObject(diag.per_symbol_evaluation);
+  const perSymbolDiagnostics=Object.values(perSymbolSource);
+  const firstFailures={};
+  let evaluatedBars=0;
   perSymbolDiagnostics.forEach(item=>{
    evaluatedBars+=Number(item?.bars_evaluated||0);
-   Object.entries(asObject(item?.failure_reasons)).forEach(([reason,count])=>{firstFailures[reason]=(firstFailures[reason]||0)+Number(count||0);});
+   Object.entries(asObject(item?.failure_reasons)).forEach(([reason,count])=>{
+    firstFailures[reason]=(firstFailures[reason]||0)+Number(count||0);
+   });
   });
+  // Prefer the backend's authoritative aggregate. Per-symbol aggregation is
+  // retained only for older reports that predate first_failure_diagnostics.
+  if(Object.keys(backendFirstFailures).length){
+   Object.keys(firstFailures).forEach(reason=>delete firstFailures[reason]);
+   Object.entries(backendFirstFailures).forEach(([reason,count])=>{
+    firstFailures[reason]=Number(count||0);
+   });
+  }
+  const backendEvaluated=Number(diag.bars_evaluated??diag.candidate_funnel?.setup_evaluations);
+  if(Number.isFinite(backendEvaluated)&&backendEvaluated>=0)evaluatedBars=backendEvaluated;
   const failureGroups=[
    {stage:'NIFTY market regime',keys:['NIFTY_MARKET_TIMELINE_TIMESTAMP_MISSING','INVALID_NIFTY_CLOSE','NIFTY_SESSION_VWAP_UNAVAILABLE','NIFTY_ATR14_5M_UNAVAILABLE','NIFTY_ADX14_5M_UNAVAILABLE','NIFTY_ATR14_SMA50_UNAVAILABLE','NIFTY_ER10_UNAVAILABLE','NIFTY_EMA20_15M_UNAVAILABLE','NIFTY_EMA50_15M_UNAVAILABLE','NIFTY_PREVIOUS_SESSION_CLOSE_UNAVAILABLE','NIFTY_VWAP_CROSSES_ABOVE_3','NIFTY_ADX14_BELOW_20','NIFTY_ATR14_BELOW_DYNAMIC_FLOOR','NIFTY_ER10_BELOW_0_35','NIFTY_V2_MACRO_DIRECTION_NOT_ALIGNED','NIFTY_MARKET_REGIME_NOT_ELIGIBLE','NIFTY_MARKET_REGIME_UNCLASSIFIED'],rule:market.long&&market.short?'LONG '+market.long+'; SHORT '+market.short+'; 5m ADX14 ≥'+(market.adx14_5m_minimum??'—')+'; ATR14 ≥'+(market.atr14_5m_minimum??'—')+'; ER10 ≥'+(market.er10_5m_minimum??'—')+'; VWAP crosses since 09:45 ≤'+(market.vwap_crosses_since_0945_maximum??'—')+'. 15m EMA20/EMA50 alignment.':'NIFTY regime policy metadata not published.'},
    {stage:'Stock qualification',keys:['STOCK_ATR_OR_CLOSE_UNAVAILABLE','STOCK_ADX14_BELOW_22','STOCK_ER10_BELOW_0_35','STOCK_20D_MEDIAN_NATR_UNAVAILABLE','STOCK_NATR_BELOW_DYNAMIC_FLOOR','STOCK_RVOL20_BELOW_1_25','STOCK_PREVIOUS_CLOSE_UNAVAILABLE','NIFTY_INTRADAY_CHANGE_UNAVAILABLE','STOCK_RELATIVE_STRENGTH_BELOW_PLUS_0_15','STOCK_RELATIVE_STRENGTH_ABOVE_MINUS_0_15','HISTORICAL_SECTOR_INDEX_OR_VWAP_UNAVAILABLE','SECTOR_INDEX_NOT_ALIGNED_WITH_DIRECTION','STOCK_ORB_0915_0930_UNAVAILABLE','STOCK_ORB_BREAKOUT_NOT_CONFIRMED','STOCK_SESSION_VWAP_UNAVAILABLE','STOCK_VWAP_PULLBACK_ALIGNMENT_FAILED'],rule:'5m ADX14 ≥'+(stock.adx14_5m_minimum??'—')+'; ER10 ≥'+(stock.er10_5m_minimum??'—')+'; NATR '+(stock.natr_pct_minimum??'—')+'; RVOL20 ≥'+(stock.rvol20_minimum??'—')+'; ORB '+(stock.orb??'—')+'; VWAP '+(stock.vwap??'—')+'; relative strength '+(alignment.long_relative_strength_minimum??'—')+' / '+(alignment.short_relative_strength_maximum??'—')+'; sector '+(alignment.sector_alignment??'—')+'.'},
@@ -2252,10 +2269,27 @@ function renderHistorical(payload){
    {stage:'Next-bar, circuit & stop guard',keys:['NEXT_BAR_ENTRY_UNAVAILABLE','VERIFIED_TICK_SIZE_MISSING','STRUCTURAL_STOP_DIRECTION_INVALID','CIRCUIT_GUARD_REFERENCE_PRICE_UNAVAILABLE','CIRCUIT_GUARD_INVALID_INPUT','CIRCUIT_GUARD_DYNAMIC_UPPER_RANGE_FLEX_UNOBSERVED','CIRCUIT_GUARD_DYNAMIC_LOWER_RANGE_FLEX_UNOBSERVED','CIRCUIT_GUARD_WITHIN_1_5PCT_OF_INITIAL_DYNAMIC_BOUNDARY'],rule:'Entry '+(setup.entry_execution??'—')+'; stop '+(stop.long??'—')+' / '+(stop.short??'—')+'; actual stop distance '+(stop.minimum_distance??'—')+' to '+(stop.maximum_distance??'—')+'; circuit band '+(circuit.initial_dynamic_band_pct??'—')+'%, distance ≥'+(circuit.minimum_distance_pct_from_both_boundaries??'—')+'%; checks '+(Array.isArray(circuit.check_points)?circuit.check_points.join(' + '):'—')+'.'},
   ];
   const known=new Set(failureGroups.flatMap(group=>group.keys));
-  const otherReasons=Object.keys(firstFailures).filter(reason=>!known.has(reason));
-  if(otherReasons.length)failureGroups.push({stage:'Other engine guards',keys:otherReasons,rule:'Additional fail-closed engine or invariant checks; inspect the exact reason codes.'});
+  const stageForReason=reason=>{
+   if(reason.startsWith('NIFTY_')&&reason!=='NIFTY_INTRADAY_CHANGE_UNAVAILABLE')return 'NIFTY market regime';
+   if(reason.startsWith('STOCK_')||reason.startsWith('SECTOR_')||reason.startsWith('HISTORICAL_SECTOR_')||reason==='NIFTY_INTRADAY_CHANGE_UNAVAILABLE')return 'Stock qualification';
+   if(reason.startsWith('IMPULSE_'))return 'Impulse & pullback';
+   if(reason.startsWith('TRIGGER_'))return 'Trigger confirmation';
+   if(reason.startsWith('NEXT_BAR_')||reason.startsWith('CIRCUIT_')||reason.includes('STOP_')||reason.includes('TICK_SIZE'))return 'Next-bar, circuit & stop guard';
+   return 'Other engine guards';
+  };
+  Object.keys(firstFailures).forEach(reason=>{
+   if(known.has(reason))return;
+   const stage=stageForReason(reason);
+   let group=failureGroups.find(item=>item.stage===stage);
+   if(!group){
+    group={stage,keys:[],rule:stage==='Other engine guards'?'Additional fail-closed engine or invariant checks; inspect the exact reason codes.':'Additional '+stage.toLowerCase()+' rejection reasons reported by the replay engine.'};
+    failureGroups.push(group);
+   }
+   group.keys.push(reason);
+   known.add(reason);
+  });
   const candidateCount=Number(diag.signals??replay.signal_count??0);
-  const firstFailureCount=Object.values(firstFailures).reduce((sum,count)=>sum+count,0);
+  const firstFailureCount=Number(firstFailureDiagnostics.total??diag.candidate_funnel?.first_failure_total??Object.values(firstFailures).reduce((sum,count)=>sum+count,0));
   const dispositionDelta=evaluatedBars-firstFailureCount-candidateCount;const unclassified=Math.max(0,dispositionDelta);
   funnel.innerHTML=failureGroups.map(group=>{
    const count=group.keys.reduce((sum,key)=>sum+(firstFailures[key]||0),0);
@@ -2263,7 +2297,7 @@ function renderHistorical(payload){
    return '<tr><td><b>'+esc(group.stage)+'</b></td><td>'+esc(group.rule)+'</td><td class="mono">'+esc(count)+'</td><td>'+(details?'<details><summary>Reason counts</summary>'+esc(details)+'</details>':'—')+'</td></tr>';
   }).join('')||'<tr><td colspan="4" class="empty-cell">No per-filter rejection diagnostics were published for this replay.</td></tr>';
   const summaryNode=$('historical-signal-funnel-summary');
-  if(summaryNode)summaryNode.textContent='Gold Master v2.0 · '+evaluatedBars+' completed 5m evaluation bars · '+candidateCount+' candidates generated · '+firstFailureCount+' first-failure rejections'+(unclassified?' · '+unclassified+' evaluations without a published disposition':dispositionDelta<0?' · reconciliation over-count '+Math.abs(dispositionDelta):'')+'. Counts are first-failure reason counts, not cumulative funnel counts. Portfolio/execution rejections ('+rejectedRows.length+') are listed separately below.';
+  if(summaryNode)summaryNode.textContent='Gold Master v2.0 · '+evaluatedBars+' completed 5m evaluation bars · '+candidateCount+' candidates generated · '+firstFailureCount+' first-failure rejections'+(unclassified?' · '+unclassified+' evaluations without a published disposition':dispositionDelta<0?' · reconciliation over-count '+Math.abs(dispositionDelta):'')+'. Counts are first-failure reason counts, not cumulative funnel counts. '+(Object.keys(backendFirstFailures).length?'Using backend first_failure_diagnostics.by_reason.':'Using per-symbol diagnostic aggregation (legacy report).')+' Portfolio/execution rejections ('+rejectedRows.length+') are listed separately below.';
   const executionNode=$('historical-execution-policy-summary');
   if(executionNode)executionNode.textContent='Entry window '+(Array.isArray(policy.entry_windows_ist)?policy.entry_windows_ist.map(window=>window.join('–')).join(', '):'—')+' IST; EOD '+(policy.eod_square_off_time_ist??'—')+'; risk '+(sizing.dynamic_risk_pct??'—')+'%; active stop-risk cap '+(sizing.global_active_stop_risk_pct??'—')+'%; slots '+(sizing.max_open_positions_from_config??'—')+'; MIS '+(sizing.mis_leverage??'—')+'× / margin '+(sizing.margin_fraction??'—')+'; min '+(sizing.minimum_shares??'—')+' shares and ₹'+(sizing.minimum_gross_notional_inr??'—')+' gross; max new entries/bar '+(portfolio.max_new_entries_per_5m_bar??'—')+'; one entry/sector/15m '+(portfolio.max_one_entry_per_sector_per_15m?'YES':'—')+'; daily kill switch '+(portfolio.daily_kill_switch_realized_r??'—')+'R or '+(portfolio.daily_kill_switch_consecutive_true_losses??'—')+' true losses. Early exit: '+(earlyExits.activation??'—')+'; trailing-stop tiers '+(Array.isArray(trailing.tiers)?trailing.tiers.length:'—')+'.';
  }
