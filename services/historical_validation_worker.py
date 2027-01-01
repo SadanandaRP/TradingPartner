@@ -990,7 +990,10 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             "cache_validator": None if resolution == "D" else cache_validator,
             "cancel_check": _check_research_window,
         }
-        if archive_complete:
+        if archive_complete or archive_rows:
+            # Partial local coverage is still valuable: use it as the initial
+            # observation set and let the existing targeted gap-recovery logic
+            # request only missing 7-day 5m blocks / individual daily sessions.
             fetched, request_attempt_errors, final_request_error = archive_rows, [], None
         elif replay_cached is not None:
             fetched, request_attempt_errors, final_request_error = replay_cached, [], None
@@ -999,13 +1002,12 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 **initial_kwargs
             )
 
-        provider_request_failed = fetched is None and not archive_complete and replay_cached is None
+        provider_request_failed = (
+            fetched is None and not archive_complete and not archive_rows
+            and replay_cached is None
+        )
         if fetched is None and archive_rows:
-            # Preserve usable local observations when FYERS is unavailable;
-            # the ordinary coverage/recovery path still decides what is usable.
             fetched = list(archive_rows)
-        elif fetched is not None and not archive_complete and archive_rows:
-            fetched = list(archive_rows) + list(fetched)
         if archive_conflicts and fetched is not None:
             fetched = [item for item in fetched if not_archive_conflict(item)]
         initial_request_failed = provider_request_failed
@@ -1055,7 +1057,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         if archive_complete:
             diagnostic["source"] = "LOCAL_REPLAY_ARCHIVE"
         elif archive_rows:
-            diagnostic["source"] = "LOCAL_ARCHIVE_PLUS_PROVIDER"
+            diagnostic["source"] = "LOCAL_ARCHIVE_WITH_TARGETED_GAP_RECOVERY"
         elif replay_cached is not None:
             diagnostic["source"] = "VALIDATED_REPLAY_RECOVERY_CACHE"
         diagnostic["local_archive"] = {
@@ -1097,7 +1099,15 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 if item.get("missing_candles", 0) > 0
             )
             recovery_windows = {}
+            archive_conflict_days = {
+                datetime.fromtimestamp(stamp, IST).date()
+                for stamp in archive_conflicts
+            }
             for gap_day in gap_days:
+                if gap_day in archive_conflict_days:
+                    # A recorded revision conflict is quarantined, not silently
+                    # "fixed" by accepting a fresh provider response.
+                    continue
                 offset = (gap_day - chunk_start).days
                 block_start = chunk_start + timedelta(days=(offset // 7) * 7)
                 block_end = min(cursor_end, block_start + timedelta(days=6))
@@ -1449,6 +1459,10 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             missing_days = [
                 date.fromisoformat(value)
                 for value in initial_coverage.get("missing_date_samples", [])
+                if date.fromisoformat(value) not in {
+                    datetime.fromtimestamp(stamp, IST).date()
+                    for stamp in archive_conflicts
+                }
             ]
             if initial_request_failed and not retryable_history_error(final_request_error):
                 missing_days = []
@@ -1806,16 +1820,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         # full 1Y replay, the earliest warm-up prefix may be unavailable and
         # remains explicitly incomplete rather than being fabricated.
         archive_start_date = evaluation_end_date - timedelta(days=365)
-        daily_history_start_date = max(
-            history_start_date - timedelta(days=DAILY_HISTORY_WARMUP_CALENDAR_DAYS),
-            archive_start_date,
-        )
-        # Intraday warm-up supplies prior regular sessions for same-time RVOL
-        # and NIFTY 5m/15m context, within the same one-year provider boundary.
-        intraday_history_start_date = max(
-            history_start_date - timedelta(days=INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS),
-            archive_start_date,
-        )
+        # The first replay load bootstraps the full available one-year window,
+        # even when the operator selects a shorter evaluation period. Every
+        # subsequent replay checks this archive before requesting provider data.
+        daily_history_start_date = archive_start_date
+        intraday_history_start_date = archive_start_date
         indicator_warmup_start_date = max(
             history_start_date - timedelta(days=INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS),
             archive_start_date,
