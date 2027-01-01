@@ -37,6 +37,8 @@ from services.historical_replay_policy import (
     HISTORICAL_STOCK_MINIMUM_NATR_PCT, HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS,
     HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE, HISTORICAL_STOCK_MINIMUM_RVOL20,
     HISTORICAL_STOCK_MINIMUM_ADX_5M, HISTORICAL_STOCK_MINIMUM_ER10,
+    HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES, HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES,
+    HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS,
     HISTORICAL_STOCK_ORB_BARS, HISTORICAL_CIRCUIT_PROTECTION_STATUS,
     HISTORICAL_CIRCUIT_PROTECTION_REASON,
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
@@ -817,6 +819,16 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "rvol20_minimum": str(HISTORICAL_STOCK_MINIMUM_RVOL20),
                     "adx14_5m_minimum": str(HISTORICAL_STOCK_MINIMUM_ADX_5M),
                     "er10_5m_minimum": str(HISTORICAL_STOCK_MINIMUM_ER10),
+                    "vwap_close_crosses_since": "09:30",
+                    "vwap_close_crosses_maximum": HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES,
+                    "ema20_slope_lookback_completed_5m_bars": HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS,
+                    "ema20_slope_must_be_strictly_directional": True,
+                    "choppy_stock_rejection_scope": "ALL_REMAINING_SIGNALS_FOR_SYMBOL_AND_NSE_SESSION",
+                    "choppy_stock_rejection_reason_codes": [
+                        "STOCK_5M_ADX14_BELOW_22", "STOCK_5M_ER10_BELOW_0_35",
+                        "STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3",
+                        "STOCK_5M_EMA20_SLOPE_FLAT_OR_OPPOSING",
+                    ],
                     "opening_range_bars": HISTORICAL_STOCK_ORB_BARS,
                     "opening_range_window": "09:15-09:30",
                     "directional_orb_breakout_required": True,
@@ -941,6 +953,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         prefix15 = []
         session_rows = []
         active_session = None
+        session_chop_rejection = None
+        session_chop_rejection_date = None
         previous_timestamp = None
         def reject_evaluation_bar(reason):
             if is_evaluation_bar:
@@ -973,6 +987,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             indicator_state.push_5m(candle)
             prefix_stamps.append(stamp)
             session_date = epoch_ist_date(candle["timestamp"])
+            if session_date != session_chop_rejection_date:
+                session_chop_rejection = None
+                session_chop_rejection_date = session_date
             diagnostics["bars_seen"] += 1
             is_evaluation_bar = (evaluation_dates is None or
                                  session_date.isoformat() in evaluation_dates)
@@ -1147,6 +1164,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             candidate_composite_score = composite_score(
                 liquidity_score=str(liquidity), adr_score=str(adr_score)
             )
+            if session_chop_rejection is not None:
+                reject_evaluation_bar("STOCK_CHOP_REJECTED_FOR_SESSION")
+                continue
             if is_evaluation_bar:
                 diagnostics["evaluation_setup_evaluations"] += 1
                 diagnostics["evaluation_dispositions"]["SETUP_EVALUATED"] = (
@@ -1165,6 +1185,22 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
+                stock_regime_evidence = stage_diagnostics.get("adaptive_stock_regime_filter") or {}
+                chop_failure_codes = {
+                    "STOCK_5M_ADX14_BELOW_22",
+                    "STOCK_5M_ER10_BELOW_0_35",
+                    "STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3",
+                    "STOCK_5M_EMA20_SLOPE_FLAT_OR_OPPOSING",
+                }
+                triggered_chop_failures = sorted(chop_failure_codes.intersection(
+                    stock_regime_evidence.get("failures") or []
+                ))
+                if triggered_chop_failures:
+                    session_chop_rejection = {
+                        "session_date": session_date.isoformat(),
+                        "first_rejection_timestamp": signal_timestamp,
+                        "reason_codes": triggered_chop_failures,
+                    }
                 for filter_reason in (
                     (stage_diagnostics.get("adaptive_stock_regime_filter") or {}).get("failures") or []
                 ):
