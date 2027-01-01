@@ -196,7 +196,7 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
             close > dec(previous["high"]) if side == "LONG"
             else close < dec(previous["low"])
         ),
-        "body_at_least_50pct": body is not None and body >= HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
+        "body_at_least_65pct": body is not None and body >= HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
         "close_location": (
             location is not None and (
                 location >= HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM
@@ -1128,7 +1128,12 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             diagnostics["long_impulse_quality_passes"] += 1
             retrace=pullback_retracement("LONG",imp_high,imp_low,pull)
             in_band=retrace is not None and HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
-            long_attempt={"side":"LONG","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
+            long_attempt={
+                "side": "LONG", "retracement": str(retrace) if retrace is not None else None,
+                "pullback_retracement_minimum": str(HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT),
+                "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
+                "pullback_in_directional_band": in_band,
+            }
             window_record["attempts"].append(long_attempt)
             if not in_band:
                 long_attempt["rejection_stage"]="PULLBACK_RETRACEMENT"
@@ -1176,7 +1181,12 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         if bearish:
             retrace=pullback_retracement("SHORT",imp_high,imp_low,pull)
             in_band=retrace is not None and HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
-            short_attempt={"side":"SHORT","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
+            short_attempt={
+                "side": "SHORT", "retracement": str(retrace) if retrace is not None else None,
+                "pullback_retracement_minimum": str(HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT),
+                "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
+                "pullback_in_directional_band": in_band,
+            }
             window_record["attempts"].append(short_attempt)
             if not in_band:
                 short_attempt["rejection_stage"]="PULLBACK_RETRACEMENT"
