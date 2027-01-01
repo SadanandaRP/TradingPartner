@@ -951,6 +951,13 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         )
         archive_rows = archive_read.get("rows") or []
         archive_conflicts = set(archive_read.get("conflicting_timestamps") or [])
+
+        def not_archive_conflict(item):
+            try:
+                return int(item["timestamp"]) not in archive_conflicts
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return True
+
         archive_complete = False
         if not archive_conflicts and callable(cache_validator):
             try:
@@ -1000,10 +1007,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         elif fetched is not None and not archive_complete and archive_rows:
             fetched = list(archive_rows) + list(fetched)
         if archive_conflicts and fetched is not None:
-            fetched = [
-                item for item in fetched
-                if not isinstance(item, dict) or int(item.get("timestamp", -1)) not in archive_conflicts
-            ]
+            fetched = [item for item in fetched if not_archive_conflict(item)]
         initial_request_failed = provider_request_failed
         initial_request_failure = None
         if initial_request_failed:
@@ -1066,10 +1070,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
 
         chunk_rows = rows_in_range(fetched, chunk_start, cursor_end)
         if archive_conflicts:
-            chunk_rows = [
-                item for item in chunk_rows
-                if not isinstance(item, dict) or int(item.get("timestamp", -1)) not in archive_conflicts
-            ]
+            chunk_rows = [item for item in chunk_rows if not_archive_conflict(item)]
 
         if resolution == "5":
             initial_rejection = dict(coverage_rejection)
@@ -1088,6 +1089,8 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 date.fromisoformat(value)
                 for value in (initial_rejection.get("gap_sessions") or [])
             }
+            if initial_request_failed and not retryable_history_error(final_request_error):
+                gap_days.clear()
             gap_days.update(
                 date.fromisoformat(item["session_date"])
                 for item in initial_coverage.get("sessions", [])
@@ -1447,6 +1450,8 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 date.fromisoformat(value)
                 for value in initial_coverage.get("missing_date_samples", [])
             ]
+            if initial_request_failed and not retryable_history_error(final_request_error):
+                missing_days = []
             # The public coverage payload is intentionally sample-bounded. Derive
             # the complete missing-session set from the verified exchange calendar.
             if initial_coverage.get("missing_sessions", 0) > len(missing_days):
@@ -1793,6 +1798,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             history_start_date - timedelta(days=INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS),
             archive_start_date,
         )
+        indicator_warmup_start_date = max(
+            history_start_date - timedelta(days=INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS),
+            archive_start_date,
+        )
         required_calendar_start_date = min(
             daily_history_start_date, intraday_history_start_date
         )
@@ -2127,7 +2136,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         intraday_5m_warmup_coverage = {
             symbol: _five_minute_coverage(
                 candles_by_symbol.get(symbol, []),
-                start_date=intraday_history_start_date,
+                start_date=indicator_warmup_start_date,
                 end_date=history_start_date - timedelta(days=1),
                 holidays=nse_holidays, now=now,
                 special_sessions=nse_special_sessions,
@@ -2377,7 +2386,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         # indicator prefix when an earlier session contains missing candles.
         index_intraday_warmup_coverage = _five_minute_coverage(
             index_intraday_5m,
-            start_date=intraday_history_start_date,
+            start_date=indicator_warmup_start_date,
             end_date=history_start_date - timedelta(days=1),
             holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
         )
