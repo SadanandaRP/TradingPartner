@@ -818,8 +818,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     ).items()
                 },
                 "interpretation": (
-                    "Measurement only. VWAP crossing counts and ADX deterioration do not reject "
-                    "candidates, change scores, or alter execution."
+                    "VWAP chop and consecutive ADX decline are active historical entry gates. "
+                    "Crossing and ADX trend measurements are retained for attribution; scores, "
+                    "stops, sizing, and exits are unchanged."
                 ),
             },
             "directional_setup_funnel": diagnostics["directional_setup_funnel"],
