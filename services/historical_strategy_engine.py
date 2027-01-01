@@ -19,10 +19,12 @@ from services.historical_replay_policy import (
     HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE,
+    HISTORICAL_MINIMUM_STOP_DISTANCE_ATR_MULTIPLE,
     HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
+    HISTORICAL_LONG_TRIGGER_MAXIMUM_RANGE_ATR,
     HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
     HISTORICAL_LONG_IMPULSE_MIN_BULLISH_CANDLES,
     HISTORICAL_LONG_IMPULSE_MAX_COUNTER_BODY_RATIO,
@@ -165,6 +167,10 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
         if atr14 is not None and dec(atr14) > 0 else None
     )
     trigger_range = high - low if valid else None
+    long_trigger_range_limit = (
+        HISTORICAL_LONG_TRIGGER_MAXIMUM_RANGE_ATR * dec(atr14)
+        if atr14 is not None and dec(atr14) > 0 else None
+    )
     short_trigger_range_limit = (
         HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR * dec(atr14)
         if atr14 is not None and dec(atr14) > 0 else None
@@ -193,7 +199,13 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
             else dec(vwap_value) < dec(vwap_slope_reference)
         ),
     }
-    if side == "SHORT":
+    if side == "LONG":
+        checks["long_trigger_range_within_limit"] = (
+            trigger_range is not None
+            and long_trigger_range_limit is not None
+            and trigger_range <= long_trigger_range_limit
+        )
+    else:
         checks["short_trigger_range_within_limit"] = (
             trigger_range is not None
             and short_trigger_range_limit is not None
@@ -213,13 +225,14 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
         "vwap_side_value": str(vwap_value) if vwap_value is not None else None,
         "vwap_slope_reference": str(vwap_slope_reference) if vwap_slope_reference is not None else None,
         "vwap_slope_lookback_bars": HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
-        **({
-            "trigger_range": str(trigger_range) if trigger_range is not None else None,
-            "short_trigger_range_limit": (
-                str(short_trigger_range_limit)
-                if short_trigger_range_limit is not None else None
-            ),
-        } if side == "SHORT" else {}),
+        "trigger_range": str(trigger_range) if trigger_range is not None else None,
+        "trigger_range_limit": str(
+            long_trigger_range_limit if side == "LONG" else short_trigger_range_limit
+        ) if (long_trigger_range_limit if side == "LONG" else short_trigger_range_limit) is not None else None,
+        "trigger_range_limit_atr": str(
+            HISTORICAL_LONG_TRIGGER_MAXIMUM_RANGE_ATR if side == "LONG"
+            else HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR
+        ),
         "checks": checks,
         "passed": all(checks.values()),
         "failed_checks": [key for key, value in checks.items() if not value],
@@ -457,6 +470,7 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
             "long_trigger_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
             "short_trigger_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "long_trigger_maximum_range_atr": str(HISTORICAL_LONG_TRIGGER_MAXIMUM_RANGE_ATR),
             "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
             "long_impulse_min_bullish_candles": HISTORICAL_LONG_IMPULSE_MIN_BULLISH_CANDLES,
             "long_impulse_max_counter_body_ratio": str(HISTORICAL_LONG_IMPULSE_MAX_COUNTER_BODY_RATIO),
@@ -473,6 +487,7 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
             "trigger_vwap_slope_lookback_bars": HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
             "structural_stop_atr_buffer_multiple": str(HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE),
             "minimum_stop_distance_pct": str(HISTORICAL_MINIMUM_STOP_DISTANCE_PCT),
+            "minimum_stop_distance_atr_multiple": str(HISTORICAL_MINIMUM_STOP_DISTANCE_ATR_MULTIPLE),
             "maximum_stop_distance_pct": str(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT),
             "impulse_bar_counts": list(HISTORICAL_IMPULSE_BAR_COUNTS),
             "pullback_bar_counts": list(HISTORICAL_PULLBACK_BAR_COUNTS),
@@ -491,13 +506,14 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
     mode = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
     stop = (raw / ts).to_integral_value(rounding=mode) * ts
     if (side == "LONG" and stop >= e) or (side == "SHORT" and stop <= e) or stop <= 0: return None, "STOP_NOT_BEYOND_SETUP_INVALIDATION"
-    minimum = max(a, e * HISTORICAL_MINIMUM_STOP_DISTANCE_PCT / D(100))
+    minimum = max(
+        HISTORICAL_MINIMUM_STOP_DISTANCE_ATR_MULTIPLE * a,
+        e * HISTORICAL_MINIMUM_STOP_DISTANCE_PCT / D(100),
+    )
     maximum = e * HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT / D(100)
     if minimum > maximum: return None, "STOP_DISTANCE_MINIMUM_EXCEEDS_MAXIMUM"
-    if abs(e-stop) < minimum:
-        adjusted = e-minimum if side == "LONG" else e+minimum
-        stop = (adjusted / ts).to_integral_value(rounding=mode) * ts
     one_r = abs(e-stop)
+    if one_r < minimum: return None, "STOP_DISTANCE_BELOW_MINIMUM"
     if one_r <= 0: return None, "STOP_DISTANCE_INPUT_INVALID"
     if one_r > maximum: return None, "STOP_DISTANCE_EXCEEDS_MAXIMUM"
     return {"stop":stop,"one_r":one_r}, None
@@ -682,6 +698,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "windows_tested": 0, "directional_impulses": 0,
         "pullbacks_in_range": 0, "directional_trigger_bars": 0,
         "valid_triggers": 0, "score_passes": 0,
+        "long_trigger_range_passes": 0,
+        "long_trigger_range_rejections": 0,
         "short_trigger_range_passes": 0,
         "short_trigger_range_rejections": 0,
         "long_impulse_quality_passes": 0,
@@ -841,7 +859,12 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 vwap_slope_reference if vwap_slope_history_valid else None,
             )
             attempt["trigger_evaluation"]=trigger_eval
-            if side == "SHORT":
+            if side == "LONG":
+                if trigger_eval["checks"].get("long_trigger_range_within_limit") is True:
+                    diagnostics["long_trigger_range_passes"] += 1
+                else:
+                    diagnostics["long_trigger_range_rejections"] += 1
+            else:
                 if trigger_eval["checks"].get("short_trigger_range_within_limit") is True:
                     diagnostics["short_trigger_range_passes"] += 1
                 else:
