@@ -13,7 +13,6 @@ from services.exchange_calendar import ensure_nse_calendar_years, nse_session_sc
 from services.historical_candle_continuity import is_next_historical_bar
 from services.historical_indicator_state import HistoricalIndicatorState
 from services.market_context import market_regime
-from services.scan_validation import validate_candles
 from services.strategy_engine import aggregate_15m, ema, vwap
 from services.historical_replay_policy import (
     MINIMUM_BREADTH_OBSERVATIONS, HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT,
@@ -46,6 +45,29 @@ def _assert_unique_timestamps(rows, label):
             f"{len(duplicates)} duplicated timestamps; sample={sample}"
         )
 
+
+
+def _valid_historical_ohlcv_row(row):
+    """Validate one historical OHLCV row without allocating a validator report."""
+    try:
+        values = {
+            key: Decimal(str(row[key]))
+            for key in ("open", "high", "low", "close", "volume")
+        }
+        if not all(value.is_finite() for value in values.values()):
+            return False
+        open_price = values["open"]
+        high = values["high"]
+        low = values["low"]
+        close = values["close"]
+        volume = values["volume"]
+        if min(open_price, high, low, close) <= 0 or volume < 0:
+            return False
+        if high < max(open_price, low, close) or low > min(open_price, high, close):
+            return False
+        return True
+    except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
+        return False
 
 
 def _efficiency_ratio(rows, period=10):
@@ -302,11 +324,6 @@ def build_historical_regime_timeline(
     documented OHLC proxy for live quote breadth, not a historical quote feed.
     """
     input_calendar_years = set()
-    input_collections = [
-        *(candles_by_symbol or {}).values(),
-        *(daily_by_symbol or {}).values(),
-        index_5m or [], vix_5m or [],
-    ]
 
     def emit_progress(phase, processed, total):
         if progress_callback and (processed == 1 or processed == total or processed % 500 == 0):
@@ -316,18 +333,27 @@ def build_historical_regime_timeline(
                 "progress_total": total,
             })
 
-    input_total = sum(len(rows or []) for rows in input_collections)
-    input_processed = 0
-    for rows in input_collections:
-        for row in rows or []:
-            input_processed += 1
-            try:
-                input_calendar_years.add(epoch_ist_date(row["timestamp"]).year)
-            except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
-                pass
-            emit_progress("TIMELINE_INPUT_SCAN", input_processed, input_total)
-    if progress_callback and input_total == 0:
-        emit_progress("TIMELINE_INPUT_SCAN", 0, 0)
+    # The normal replay caller has already scanned these inputs to establish
+    # verified calendar coverage. Avoid a second full pass over all 50-symbol
+    # collections. Keep the scan for standalone calls that must discover years.
+    if holidays is None and special_sessions is None and calendar_years is None:
+        input_collections = [
+            *(candles_by_symbol or {}).values(),
+            *(daily_by_symbol or {}).values(),
+            index_5m or [], vix_5m or [],
+        ]
+        input_total = sum(len(rows or []) for rows in input_collections)
+        input_processed = 0
+        for rows in input_collections:
+            for row in rows or []:
+                input_processed += 1
+                try:
+                    input_calendar_years.add(epoch_ist_date(row["timestamp"]).year)
+                except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
+                    pass
+                emit_progress("TIMELINE_INPUT_SCAN", input_processed, input_total)
+        if progress_callback and input_total == 0:
+            emit_progress("TIMELINE_INPUT_SCAN", 0, 0)
 
     validation_total = (
         len(index_5m or []) + len(vix_5m or [])
@@ -391,7 +417,7 @@ def build_historical_regime_timeline(
                 schedules[day] = nse_session_schedule(day, holidays, special_sessions)
             schedule = schedules[day]
             if (stamp % 300 or schedule is None
-                    or not validate_candles([row])["valid"]):
+                    or not _valid_historical_ohlcv_row(row)):
                 rejected += 1
                 continue
             if not schedule["open_time"] <= local.time() < schedule["close_time"]:
@@ -450,10 +476,12 @@ def build_historical_regime_timeline(
                 continue
             seen_days.add(day)
             observed_calendar_years.add(day.year)
-            if not nse_session_schedule(day, holidays, special_sessions):
+            if day not in schedules:
+                schedules[day] = nse_session_schedule(day, holidays, special_sessions)
+            if schedules[day] is None:
                 daily_rejections["non_session_rows"] += 1
                 continue
-            if not validate_candles([row])["valid"]:
+            if not _valid_historical_ohlcv_row(row):
                 daily_rejections["invalid_rows"] += 1
                 continue
             by_day[day] = row
