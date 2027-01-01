@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-chop-and-pullback-protection-policy-v54"
+HISTORICAL_POLICY_VERSION = "historical-replay-regime-quality-chop-and-pullback-policy-v55"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -149,8 +149,11 @@ def historical_score_threshold_for_regime(regime):
             f"No historical score threshold is defined for regime {normalized!r}."
         ) from exc
 DAILY_REGIME_PROXY_CHANGE_PCT = Decimal("1.5")
-HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES = ("BULLISH_DAILY_PROXY", "SIDEWAYS_DAILY_PROXY")
-HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY = "WEAK_BULLISH_ONLY_ALLOW_BULLISH_OR_SIDEWAYS_REJECT_BEARISH_FAIL_CLOSED_UNAVAILABLE"
+HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES = ("BULLISH_DAILY_PROXY", "SIDEWAYS_DAILY_PROXY")
+HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY = "ALL_BULLISH_REGIMES_ALLOW_BULLISH_OR_SIDEWAYS_REJECT_BEARISH_FAIL_CLOSED_UNAVAILABLE"
+# Backward-compatible aliases for older saved reports and consumers.
+HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES = HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES
+HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY = HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY
 
 # Replay data sufficiency and warm-up requirements.
 REQUIRED_PRIOR_DAILY_SESSIONS = 21
@@ -242,6 +245,10 @@ INDICATOR_PARITY_RELATIVE_TOLERANCE = Decimal("0.0000000001")
 SESSION_WARMUP_5M_BARS = 5
 MINIMUM_15M_CONTEXT_BARS = 30
 MINIMUM_BREADTH_OBSERVATIONS = 20
+# Historical breadth must represent most of the configured constituent universe.
+HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT = Decimal("80.00")
+# Avoid accepting near-ties as directional control in the historical market regime.
+HISTORICAL_MINIMUM_DI_DOMINANCE_PCT = Decimal("5.00")
 # Operator-selectable replay windows. Intraday requests stay below FYERS' 100-day
 # minute-resolution request cap; daily requests stay below its 366-day cap.
 DEFAULT_HISTORICAL_REPLAY_PERIOD = "12M"
@@ -420,8 +427,20 @@ def historical_policy_snapshot():
         "sensitivity_score_thresholds": list(SENSITIVITY_SCORE_THRESHOLDS),
         "daily_regime_proxy_change_pct": str(DAILY_REGIME_PROXY_CHANGE_PCT),
         "daily_regime_proxy_method": "20_COMPLETED_NSE_SESSION_CLOSE_TO_CLOSE_RETURN",
-        "weak_bullish_daily_regime_gate": HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY,
-        "weak_bullish_allowed_daily_regimes": list(HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES),
+        "bullish_daily_regime_gate": HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY,
+        "bullish_allowed_daily_regimes": list(HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES),
+        "weak_bullish_daily_regime_gate": HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY,
+        "weak_bullish_allowed_daily_regimes": list(HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES),
+        "market_regime_quality": {
+            "minimum_breadth_observations": MINIMUM_BREADTH_OBSERVATIONS,
+            "minimum_breadth_coverage_pct": str(HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT),
+            "breadth_requires_prior_close_and_session_open_alignment": True,
+            "minimum_di_dominance_pct_of_plus_di_minus_di_sum": str(HISTORICAL_MINIMUM_DI_DOMINANCE_PCT),
+            "bullish_requires_nifty_close_above_15m_ema20": True,
+            "bearish_requires_nifty_close_below_15m_ema20": True,
+            "ema20_slope_must_be_strictly_directional": True,
+            "reject_index_adx_consecutive_declines_over_latest_three_completed_15m_bars": True,
+        },
         "minimum_risk_utilization_pct": str(HISTORICAL_MINIMUM_RISK_UTILIZATION_PCT),
         "risk_utilization_basis": "FINAL_COST_INCLUSIVE_STOP_RISK_AFTER_RISK_MARGIN_AND_PARTICIPATION_QUANTITY_CAPS_DIVIDED_BY_PER_TRADE_RISK_BUDGET",
         "risk_utilization_rejection_rule": "REJECT_BELOW_20_PERCENT; EXACTLY_20_PERCENT_PASSES; NEVER_INCREASE_QUANTITY_TO_MEET_FLOOR",
