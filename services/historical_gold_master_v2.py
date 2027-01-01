@@ -557,7 +557,7 @@ def _find_impulse_pullback(session_rows, side, atr_value):
     for peak_index in range(last - 1, earliest_peak - 1, -1):
         if last - peak_index > 8 or last - peak_index > 15:
             continue
-        for start in range(max(0, peak_index - 9), peak_index - 1):
+        for start in range(0, peak_index - 1):
             impulse = session_rows[start:peak_index + 1]
             if len(impulse) < 3 or _expanding_trend_candles(impulse, side) < 2:
                 continue
@@ -736,11 +736,14 @@ def evaluate_gold_master_setup(
     # Master v2.0 specifies ₹0.05 stop increments independently of the source tick.
     rounding = ROUND_FLOOR if side == "LONG" else ROUND_CEILING
     stop = (raw_stop / TICK).to_integral_value(rounding=rounding) * TICK
-    one_r = abs(close - stop)
+    signal_close_to_stop = abs(close - stop)
     if (side == "LONG" and stop >= close) or (side == "SHORT" and stop <= close):
         return None, "STRUCTURAL_STOP_DIRECTION_INVALID"
-    if one_r < atr_value or one_r > D("1.80") * atr_value:
-        return None, "STOP_DISTANCE_OUTSIDE_1_0_TO_1_8_ATR"
+    # The 1.0-1.8 ATR R_points rule is checked by the portfolio simulator
+    # against the actual next-bar open and its tick-aligned executable fill.
+    # Checking it against this trigger close would reject/accept on the wrong
+    # reference price whenever the next bar gaps.
+    one_r = signal_close_to_stop
 
     priority = abs(alpha) * rvol_value
     return {
@@ -754,6 +757,8 @@ def evaluate_gold_master_setup(
         "stop": str(stop),
         "stop_loss": str(stop),
         "one_r": str(one_r),
+        "signal_close_to_stop_points": str(signal_close_to_stop),
+        "executable_stop_distance_validation": "DEFERRED_TO_NEXT_BAR_OPEN_IN_PORTFOLIO_SIMULATOR",
         "tick_size": str(tick),
         "atr14": str(atr_value),
         "adx14": str(adx_value),
@@ -824,6 +829,7 @@ def evaluate_gold_master_setup(
             "stop": {
                 "buffer_atr": "0.40", "tick_rupees": "0.05",
                 "minimum_r_atr": "1.0", "maximum_r_atr": "1.8",
+                "validation_reference": "ACTUAL_NEXT_BAR_OPEN_AFTER_TICK_ALIGNMENT",
             },
         },
     }, None

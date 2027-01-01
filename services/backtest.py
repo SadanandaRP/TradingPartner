@@ -237,7 +237,7 @@ def _historical_atr_trail_multiplier(adx_at_entry):
 
 def _final_active_stop_kind(trade):
     """Return the last stop stage active at the start of the exit bar."""
-    if trade.get("exit_reason") != "STOP":
+    if trade.get("exit_reason") not in {"STOP", "STOP_GAP_AT_OPEN"}:
         return None
     exit_bar = int(trade.get("exit_bar_start_timestamp", 0))
     active = [
@@ -1698,14 +1698,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "unrealized_net_pnl":str(open_unrealized),
             "daily_net_pnl":str(daily_session_pnl),
             "daily_loss_pct":str(daily_loss_pct),
-            "daily_loss_halted":daily_loss_halted,
-            "daily_loss_count_halted":(enforce_daily_loss_count and daily_losses[day] >= max_daily_losses),
+            "daily_loss_halted":None if gold_master_v2 else daily_loss_halted,
+            "daily_loss_count_halted":None if gold_master_v2 else (enforce_daily_loss_count and daily_losses[day] >= max_daily_losses),
+            "daily_realized_r":str(closing_governance["daily_realized_r"]) if gold_master_v2 else None,
+            "daily_realized_r_halted":closing_governance["daily_realized_r_halt"] if gold_master_v2 else None,
             "open_positions":len(open_trades),
             "peak_drawdown_pct":str(closing_governance["peak_drawdown_pct"]),
-            "peak_drawdown_active":closing_governance["peak_drawdown_active"],
+            "peak_drawdown_active":None if gold_master_v2 else closing_governance["peak_drawdown_active"],
             "peak_drawdown_threshold_breached":closing_governance["peak_drawdown_threshold_breached"],
             "weekly_loss_pct":str(closing_governance["weekly_loss_pct"]),
-            "weekly_loss_halted":closing_governance["week_key"] in weekly_halted,
+            "weekly_loss_halted":None if gold_master_v2 else (closing_governance["week_key"] in weekly_halted),
             "consecutive_losses":closing_governance["consecutive_losses"],
             "consecutive_loss_halt":closing_governance["consecutive_loss_halt"]})
     # A replay can end before a verified EOD square-off candle exists. Preserve
@@ -1735,7 +1737,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     avg_win=gross_profit/Decimal(wins) if wins else Decimal(0)
     avg_loss=gross_loss/Decimal(losses) if losses else Decimal(0)
     expectancy=sum((dec(x["net_pnl"]) for x in closed),Decimal(0))/Decimal(len(closed)) if closed else Decimal(0)
-    stop_exits=sum(1 for x in closed if x.get("exit_reason") in {"STOP","TRAILING_STOP_SAME_BAR","ENTRY_BAR_STOP"})
+    stop_exits=sum(1 for x in closed if x.get("exit_reason") in {"STOP","STOP_GAP_AT_OPEN","TRAILING_STOP_SAME_BAR","ENTRY_BAR_STOP"})
     breakeven_stop_exits=sum(
         1 for trade in closed if _final_active_stop_kind(trade)=="BREAKEVEN"
     )
@@ -1745,7 +1747,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     trailing_stop_exits=sum(
         1 for trade in closed
         if trade.get("exit_reason")=="TRAILING_STOP_SAME_BAR"
-        or _final_active_stop_kind(trade) in {"BREAKEVEN","ATR_TRAIL"}
+        or _final_active_stop_kind(trade) in {"BREAKEVEN","ATR_TRAIL","PEAK_R_LADDER"}
     )
     eod_exits=sum(1 for x in closed if x.get("exit_reason")=="EOD_SQUARE_OFF")
     # R is consistently measured against the original entry-to-initial-stop
@@ -2236,7 +2238,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
           "passed":accounting_reconciliation_counts["PASS"],
           "failed":accounting_reconciliation_counts["FAIL"],
           "incomplete":accounting_reconciliation_counts["INCOMPLETE"],
-          "policy":"GROSS_USES_ACTUAL_ENTRY_FILL_AND_EXIT_REFERENCE; COSTS_INCLUDE_ITEMISED_CHARGES_FIXED_ADJUSTMENT_AND_EXIT_SLIPPAGE; ENTRY_SLIPPAGE_IS_EMBEDDED_IN_ENTRY_FILL",
+          "policy":("GROSS_USES_ACTUAL_ENTRY_FILL_AND_EXIT_REFERENCE; COSTS_USE_GOLD_MASTER_V2_FORMULA_MIN_40_0_0006_TURNOVER_PLUS_0_00033_TURNOVER_PLUS_0_10_PER_SHARE; TICK_FILL_ADJUSTMENT_RECONCILED_SEPARATELY" if gold_master_v2 else "GROSS_USES_ACTUAL_ENTRY_FILL_AND_EXIT_REFERENCE; COSTS_INCLUDE_ITEMISED_CHARGES_FIXED_ADJUSTMENT_AND_EXIT_SLIPPAGE; ENTRY_SLIPPAGE_IS_EMBEDDED_IN_ENTRY_FILL"),
       },
       "gross_pnl_total":str(gross_pnl_total),
       "total_estimated_costs":str(total_estimated_costs),
@@ -2315,9 +2317,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
       "drawdown_basis":"MARK_TO_MARKET_NET_OF_ESTIMATED_EXIT_CHARGES",
       "drawdown_sampling_basis":"COMPLETED_5M_BAR_CLOSE_MARKS; INTRABAR_EQUITY_DRAWDOWN_NOT_RECONSTRUCTED",
       "risk_governance":{
-        "daily_loss_control":"APPLIED_FROM_REPLAY_START_WITH_ZERO_PRIOR_DAILY_LOSS_COUNT_ASSUMPTION",
-        "weekly_loss_baseline":"PRIOR_OBSERVED_MARK_BEFORE_FIRST_OPEN_OF_EACH_ISO_WEEK",
-        "peak_drawdown_control":"WEEK_SCOPED_ENTRY_HALT_ON_THRESHOLD_CROSSING; REARMED_ONLY_AFTER_DRAWDOWN_RECOVERS_BELOW_LIMIT; PRIOR_WEEK_HALT_EXPIRES_AT_NEXT_ISO_WEEK",
+        "daily_loss_control":("GOLD_MASTER_V2_REALIZED_PNL_R_LESS_OR_EQUAL_MINUS_3_OR_THREE_CONSECUTIVE_TRUE_LOSSES" if gold_master_v2 else "APPLIED_FROM_REPLAY_START_WITH_ZERO_PRIOR_DAILY_LOSS_COUNT_ASSUMPTION"),
+        "weekly_loss_baseline":("DIAGNOSTIC_ONLY_NOT_USED_FOR_GOLD_MASTER_V2_ENTRY_GATES" if gold_master_v2 else "PRIOR_OBSERVED_MARK_BEFORE_FIRST_OPEN_OF_EACH_ISO_WEEK"),
+        "peak_drawdown_control":("DIAGNOSTIC_ONLY_NOT_USED_FOR_GOLD_MASTER_V2_ENTRY_GATES" if gold_master_v2 else "WEEK_SCOPED_ENTRY_HALT_ON_THRESHOLD_CROSSING; REARMED_ONLY_AFTER_DRAWDOWN_RECOVERS_BELOW_LIMIT; PRIOR_WEEK_HALT_EXPIRES_AT_NEXT_ISO_WEEK"),
         "configured_max_open_positions":MAX_OPEN_POSITIONS,
         "effective_max_open_positions":max_slots if enforce_slot_limit else None,
         "position_count_scaling_basis":{
@@ -2335,18 +2337,18 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if gold_master_v2 else
             "FINAL_COST_INCLUSIVE_STOP_RISK_DIVIDED_BY_PER_TRADE_RISK_BUDGET_AFTER_RISK_MARGIN_AND_PARTICIPATION_CAPS"
         ),
-        "weekly_loss_warning_pct":str(weekly_loss_warning_pct),
-        "weekly_loss_limit_pct":str(weekly_loss_limit_pct),
-        "weekly_warning_weeks":sorted(weekly_warning_weeks),
-        "weekly_halted_weeks":sorted(weekly_halted),
-        "max_peak_drawdown_limit_pct":str(max_peak_drawdown_pct),
+        "weekly_loss_warning_pct":None if gold_master_v2 else str(weekly_loss_warning_pct),
+        "weekly_loss_limit_pct":None if gold_master_v2 else str(weekly_loss_limit_pct),
+        "weekly_warning_weeks":[] if gold_master_v2 else sorted(weekly_warning_weeks),
+        "weekly_halted_weeks":[] if gold_master_v2 else sorted(weekly_halted),
+        "max_peak_drawdown_limit_pct":None if gold_master_v2 else str(max_peak_drawdown_pct),
         "max_peak_drawdown_observed_pct":str(max_peak_drawdown_observed),
-        "peak_drawdown_halt_timestamps":peak_drawdown_halt_timestamps,
-        "peak_drawdown_halted_weeks":sorted(peak_drawdown_halted_weeks),
-        "consecutive_loss_control": "SESSION_SCOPED_FROM_REPLAY_START_WITH_ZERO_PRIOR_SESSION_STREAK_ASSUMPTION",
+        "peak_drawdown_halt_timestamps":[] if gold_master_v2 else peak_drawdown_halt_timestamps,
+        "peak_drawdown_halted_weeks":[] if gold_master_v2 else sorted(peak_drawdown_halted_weeks),
+        "consecutive_loss_control":("GOLD_MASTER_V2_SESSION_SCOPED_TRUE_LOSSES_SCRATCH_0_TO_PLUS_0_10R_NEUTRAL" if gold_master_v2 else "SESSION_SCOPED_FROM_REPLAY_START_WITH_ZERO_PRIOR_SESSION_STREAK_ASSUMPTION"),
         "consecutive_loss_scope": "NSE_SESSION_FOR_ENTRY_HALT; OVERALL_REPLAY_STREAK_REPORTED_SEPARATELY",
         "consecutive_loss_ordering": "CONSERVATIVE_WITHIN_BAR_LOSSES_ASSUMED_LAST",
-        "consecutive_loss_halt_threshold": MAX_CONSECUTIVE_LOSSES,
+        "consecutive_loss_halt_threshold": 3 if gold_master_v2 else MAX_CONSECUTIVE_LOSSES,
       },
       "trades":closed,"equity_curve":equity_curve,
       "position_capacity_diagnostics":{
@@ -2372,13 +2374,35 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "closed":len(closed),"open_at_end":len(open_trades)+len(unresolved_overnight),
         "rejections_by_reason":dict(sorted(rejection_counts.items())),
       },
-      "cost_assumptions":{"model":"FYERS_NSE_EQUITY_INTRADAY_ITEMISED",
-        "brokerage":"0.03% per executed order capped at ₹20",
-        "includes":["brokerage","NSE transaction charges","STT sell side","GST","SEBI turnover fee","stamp duty buy side","NSE IPFT"],
-        "fixed_round_trip_adjustment":str(fixed),"slippage_per_share_per_side":str(slippage),
-        "slippage_source":"HISTORICAL_SLIPPAGE_PER_SHARE environment variable (default ₹0.05); scenario assumption, not measured historical spread",
-        "fixed_cost_adjustment_unit":"RUPEES_PER_ROUND_TRIP_TRADE",
-        "entry_slippage_accounting":"EMBEDDED_IN_ADVERSE_TICK_ALIGNED_ENTRY_FILL; NOT_ADDED_AGAIN_TO_TOTAL_ESTIMATED_COSTS",
-        "exit_slippage_accounting":"ADVERSE_EXIT_FILL_ADJUSTMENT; INCLUDED_IN_TOTAL_ESTIMATED_COSTS",
-        "note":"Estimated from FYERS published NSE equity intraday rates plus the explicitly configured adverse slippage assumption. Entry and exit fills are penalized; paise rounding and contract-note clearing adjustments may differ. Reconcile actual broker charges against FYERS contract notes."},
-      "warning":"Replay uses supplied timestamped signals. Weekly loss is measured as the change in marked equity from the mark preceding the first observed opening of each ISO week; daily loss is measured from the first observed session equity. Peak drawdown and weekly halt state are refreshed after each completed bar, including the final bar, while entry authority uses the pre-bar snapshot. Entries execute at the next 5-minute bar open with adverse slippage, before that bar's subsequent OHLC exits are evaluated. Existing positions retain their slots and risk capacity through the opening decision; exits later in the same bar cannot retroactively free capacity for another entry at that bar's open. Entry governance uses the current bar's opening prices and the latest available marks for other positions; missing current bars block new entries. The entry candle high/low is then evaluated for initial and newly activated trailing stops. Entry-window eligibility uses the trigger candle close. 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop ambiguity is resolved conservatively using the stop fill first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit. Excursion MFE/MAE use bar extremes; time-in-R buckets count only complete 5-minute observations through bar close, while intrabar exit bars are excluded because their exact holding duration is unknowable from OHLC."}
+      "cost_assumptions": (
+          {
+              "model": "GOLD_MASTER_V2_EXPLICIT_ROUND_TRIP_COST",
+              "formula": "MIN(40,0.0006*TURNOVER)+(0.00033*TURNOVER)+(0.10*QTY)",
+              "brokerage_cap_inr": "40",
+              "brokerage_rate": "0.0006",
+              "exchange_cost_rate": "0.00033",
+              "execution_buffer_per_share_inr": "0.10",
+              "turnover": "(ACTUAL_ENTRY_FILL+ACTUAL_EXIT_FILL)*QTY",
+              "additional_fixed_adjustment_inr": "0",
+              "additional_slippage_per_share": "0",
+              "note": "Gold Master v2.0 explicit cost formula. Historical spread and broker-specific additional fees are not separately reconstructed."
+          }
+          if gold_master_v2 else
+          {
+              "model":"FYERS_NSE_EQUITY_INTRADAY_ITEMISED",
+              "brokerage":"0.03% per executed order capped at ₹20",
+              "includes":["brokerage","NSE transaction charges","STT sell side","GST","SEBI turnover fee","stamp duty buy side","NSE IPFT"],
+              "fixed_round_trip_adjustment":str(fixed),"slippage_per_share_per_side":str(slippage),
+              "slippage_source":"HISTORICAL_SLIPPAGE_PER_SHARE environment variable (default ₹0.05); scenario assumption, not measured historical spread",
+              "fixed_cost_adjustment_unit":"RUPEES_PER_ROUND_TRIP_TRADE",
+              "entry_slippage_accounting":"EMBEDDED_IN_ADVERSE_TICK_ALIGNED_ENTRY_FILL; NOT_ADDED_AGAIN_TO_TOTAL_ESTIMATED_COSTS",
+              "exit_slippage_accounting":"ADVERSE_EXIT_FILL_ADJUSTMENT; INCLUDED_IN_TOTAL_ESTIMATED_COSTS",
+              "note":"Estimated from FYERS published NSE equity intraday rates plus the explicitly configured adverse slippage assumption. Entry and exit fills are penalized; paise rounding and contract-note clearing adjustments may differ. Reconcile actual broker charges against FYERS contract notes."
+          }
+      ),
+      "warning": (
+          "Gold Master v2.0 historical-only replay. Entries use completed 5-minute triggers and the actual next-bar open; the entry window is 09:30-15:00 IST and regular-session square-off is 15:15 IST. The portfolio applies the v2.0 realized-R kill-switch, four-times slot sizing, anti-dust, cost-to-R, active stop-risk, per-bar and per-sector limits, and the peak-R stop ladder. OHLC cannot reveal intrabar event ordering, so protective stops are evaluated before favourable excursions. A stop or early-exit update detected at a completed close is effective from the next 5-minute bar. Positions without a verified square-off candle remain unresolved. Exact broker 09:00 margin-sync outcomes and timestamped intraday exchange circuit-band flex events are not reconstructed."
+          if gold_master_v2 else
+          "Replay uses supplied timestamped signals. Weekly loss is measured as the change in marked equity from the mark preceding the first observed opening of each ISO week; daily loss is measured from the first observed session equity. Peak drawdown and weekly halt state are refreshed after each completed bar, including the final bar, while entry authority uses the pre-bar snapshot. Entries execute at the next 5-minute bar open with adverse slippage, before that bar's subsequent OHLC exits are evaluated. Existing positions retain their slots and risk capacity through the opening decision; exits later in the same bar cannot retroactively free capacity for another entry at that bar's open. Entry governance uses the current bar's opening prices and the latest available marks for other positions; missing current bars block new entries. The entry candle high/low is then evaluated for initial and newly activated trailing stops. Entry-window eligibility uses the trigger candle close. 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop ambiguity is resolved conservatively using the stop fill first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit. Excursion MFE/MAE use bar extremes; time-in-R buckets count only complete 5-minute observations through bar close, while intrabar exit bars are excluded because their exact holding duration is unknowable from OHLC."
+      )
+}
