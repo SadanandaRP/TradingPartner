@@ -342,8 +342,8 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             rejection_stage = str(attempt.get("rejection_stage") or "").upper()
             pullback_passed = attempt.get("pullback_in_25_60_band") is True
             direction_passed = attempt.get("trigger_candle_direction_match") is True
-            stage_trigger = attempt.get("trigger_evaluation") or {}
-            trigger_passed = stage_trigger.get("passed") is True
+            trigger = attempt.get("trigger_evaluation") or {}
+            trigger_passed = trigger.get("passed") is True
             try:
                 score_value = Decimal(str(attempt.get("score")))
                 score_minimum = Decimal(str(minimum_score_required))
