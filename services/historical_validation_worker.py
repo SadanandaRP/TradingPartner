@@ -1797,9 +1797,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 symbol in archived_tick_sizes
                 and Decimal(str(archived_tick_sizes[symbol])).is_finite()
                 and Decimal(str(archived_tick_sizes[symbol])) > 0
-                for symbol in WATCHLIST
+                for symbol in symbols
             )
-        )
+        ) if "symbols" in locals() else False
         if archived_tick_sizes_valid:
             master = {
                 "valid": True,
