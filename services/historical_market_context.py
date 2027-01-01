@@ -439,13 +439,20 @@ def build_historical_regime_timeline(
         "index_vwap_cross_start_minutes": HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES,
         "source_fingerprint": _historical_regime_source_fingerprint(),
     }
-    regime_cache_key = build_regime_cache_key(
-        candles_by_symbol, daily_by_symbol, index_5m, vix_5m,
-        holidays=holidays, special_sessions=special_sessions,
-        calendar_years=verified_years,
-        policy_signature=regime_policy_signature,
+    try:
+        regime_cache_key = build_regime_cache_key(
+            candles_by_symbol, daily_by_symbol, index_5m, vix_5m,
+            holidays=holidays, special_sessions=special_sessions,
+            calendar_years=verified_years,
+            policy_signature=regime_policy_signature,
+        )
+    except Exception:
+        # Fingerprinting is an optimization; malformed inputs must still reach
+        # the normal historical validation path rather than failing the replay.
+        regime_cache_key = None
+    cached_regime = (
+        load_regime_timeline(regime_cache_key) if regime_cache_key else None
     )
-    cached_regime = load_regime_timeline(regime_cache_key)
     if cached_regime is not None:
         cached_diagnostics = cached_regime["diagnostics"]
         cached_diagnostics["cache"] = {
@@ -905,11 +912,15 @@ def build_historical_regime_timeline(
     else:
         diagnostics["status"] = "BUILT_COVERAGE_VALIDATION_RECORDED_SEPARATELY"
 
-    cache_saved = save_regime_timeline(regime_cache_key, timeline, diagnostics)
+    cache_saved = (
+        save_regime_timeline(regime_cache_key, timeline, diagnostics)
+        if regime_cache_key else False
+    )
     diagnostics["cache"] = {
         "status": "MISS_STORED" if cache_saved else "MISS_NOT_STORED",
-        "key_prefix": regime_cache_key[:12],
+        "key_prefix": regime_cache_key[:12] if regime_cache_key else None,
         "timeline_rows": len(timeline),
         "algorithm_version": "historical-market-regime-timeline-v1",
+        "reason": None if regime_cache_key else "CACHE_FINGERPRINT_UNAVAILABLE",
     }
     return timeline, diagnostics
