@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-short-displacement-relative-weakness-v50"
+HISTORICAL_POLICY_VERSION = "historical-replay-strong-regime-score-75-policy-v49"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -183,8 +183,6 @@ HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
 HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM = Decimal("0.30")
 HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR = Decimal("2.20")
 HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR = Decimal("1.35")
-HISTORICAL_SHORT_MINIMUM_BREAKOUT_DISPLACEMENT_ATR = Decimal("0.10")
-HISTORICAL_SHORT_MINIMUM_DIRECTIONAL_RELATIVE_STRENGTH_SCORE = Decimal("60")
 # SHORT-only trend-quality confirmation, used by historical replay only.
 HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES = 2
 HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO = Decimal("0.50")
@@ -452,8 +450,6 @@ def historical_policy_snapshot():
             "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
             "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
-            "short_minimum_breakout_displacement_atr": str(HISTORICAL_SHORT_MINIMUM_BREAKOUT_DISPLACEMENT_ATR),
-            "short_minimum_directional_relative_strength_score": str(HISTORICAL_SHORT_MINIMUM_DIRECTIONAL_RELATIVE_STRENGTH_SCORE),
             "short_impulse_quality": {
                 "minimum_bearish_candles": HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES,
                 "maximum_counter_body_ratio": str(HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO),

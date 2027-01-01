@@ -210,8 +210,6 @@ def _empty_directional_setup_funnel():
         "trigger_direction_passes", "previous_bar_break_passes",
         "body_passes", "close_location_passes", "vwap_distance_passes",
         "short_trigger_range_passes", "short_trigger_range_rejections",
-        "short_breakout_displacement_passes", "short_breakout_displacement_rejections",
-        "short_relative_strength_passes", "short_relative_strength_rejections",
         "trigger_confirmation_passes", "score_passes",
         "stop_valid_passes",
         "indicator_validation_passes", "decision_validation_passes",
@@ -228,7 +226,6 @@ def _empty_directional_setup_funnel():
     stages = (
         "impulse_quality", "pullback_retracement", "short_pullback_rejection",
         "direction_confirmation", "regime_alignment", "trigger_confirmation",
-        "short_breakout_displacement", "short_stock_relative_weakness",
         "composite_score", "structural_stop",
     )
     return {
@@ -366,12 +363,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 ),
                 "regime_alignment": direction_passed,
                 "trigger_confirmation": bool(stage_trigger),
-                "short_breakout_displacement": side == "SHORT" and bool(stage_trigger),
-                "short_stock_relative_weakness": side == "SHORT" and isinstance(attempt.get("short_relative_strength_evaluation"), dict),
-                "composite_score": trigger_passed and (
-                    side != "SHORT"
-                    or (attempt.get("short_relative_strength_evaluation") or {}).get("passed") is True
-                ),
+                "composite_score": trigger_passed,
                 "structural_stop": score_passed_for_stage,
             }
             stage_passed = {
@@ -381,8 +373,6 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 "direction_confirmation": direction_passed,
                 "regime_alignment": rejection_stage != "REGIME_ALIGNMENT",
                 "trigger_confirmation": trigger_passed,
-                "short_breakout_displacement": (stage_trigger.get("checks") or {}).get("short_breakout_displacement_at_least_minimum") is True,
-                "short_stock_relative_weakness": (attempt.get("short_relative_strength_evaluation") or {}).get("passed") is True,
                 "composite_score": score_passed_for_stage,
                 "structural_stop": bool(attempt.get("risk_result")),
             }
@@ -393,8 +383,6 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 "direction_confirmation": "DIRECTION_CONFIRMATION",
                 "regime_alignment": "REGIME_ALIGNMENT",
                 "trigger_confirmation": "TRIGGER_CONFIRMATION",
-                "short_breakout_displacement": "SHORT_BREAKOUT_DISPLACEMENT",
-                "short_stock_relative_weakness": "SHORT_STOCK_RELATIVE_WEAKNESS",
                 "composite_score": "SCORE",
                 "structural_stop": "STRUCTURAL_STOP",
             }
@@ -413,11 +401,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 # score-70 discovery floor is lower than this funnel's
                 # regime-specific baseline score threshold.
                 stage_counts["rejected"] += 1
-                if stage == "short_breakout_displacement":
-                    reason = "SHORT_BREAKOUT_DISPLACEMENT_BELOW_0_10_ATR"
-                elif stage == "short_stock_relative_weakness":
-                    reason = "SHORT_STOCK_RELATIVE_WEAKNESS_BELOW_60"
-                elif stage == "composite_score":
+                if stage == "composite_score":
                     reason = "BELOW_REGIME_SCORE_THRESHOLD"
                 elif rejection_stage == stage_rejection_labels[stage]:
                     reason = str(attempt.get("rejection_reason") or rejection_stage)
@@ -1167,8 +1151,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                               "directional_trigger_bars", "regime_alignment_rejections",
                               "valid_triggers", "score_passes",
                               "short_trigger_range_passes", "short_trigger_range_rejections",
-                              "short_breakout_displacement_passes", "short_breakout_displacement_rejections",
-                              "short_relative_strength_passes", "short_relative_strength_rejections",
                               "vwap_side_rejections", "vwap_slope_rejections"):
                     value = int(stage_diagnostics.get(stage, 0) or 0)
                     diagnostics["setup_stage_totals"][stage] = diagnostics["setup_stage_totals"].get(stage, 0) + value
@@ -1270,7 +1252,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "setup_window": dict(result.get("setup_window") or {}),
                 "context_scores": dict(result.get("context_scores") or {}),
                 "risk_checks": dict(result.get("risk_checks") or {}),
-                "short_entry_filters": dict(result.get("short_entry_filters") or {}),
                 "setup_window_evidence": [
                     {
                         key: value for key, value in window.items()

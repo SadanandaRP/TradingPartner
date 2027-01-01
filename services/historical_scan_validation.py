@@ -15,8 +15,6 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
     HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
-    HISTORICAL_SHORT_MINIMUM_BREAKOUT_DISPLACEMENT_ATR,
-    HISTORICAL_SHORT_MINIMUM_DIRECTIONAL_RELATIVE_STRENGTH_SCORE,
     HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES,
     HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO,
     HISTORICAL_SHORT_IMPULSE_CLOSE_LOCATION_MAXIMUM,
@@ -265,10 +263,6 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             if short_trigger_range > short_trigger_range_limit:
                 raise ValueError("SHORT_TRIGGER_RANGE_EXCEEDS_1_35_ATR")
             checks["short_trigger_range_within_1_35_atr"] = "PASS"
-            breakout_displacement_atr = (previous_low - close) / atr_value
-            if breakout_displacement_atr < HISTORICAL_SHORT_MINIMUM_BREAKOUT_DISPLACEMENT_ATR:
-                raise ValueError("SHORT_BREAKOUT_DISPLACEMENT_BELOW_0_10_ATR")
-            checks["short_breakout_displacement_minimum_0_10_atr"] = "PASS"
         if abs(close - vwap_value) > HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR * atr_value:
             raise ValueError("TRIGGER_TOO_FAR_FROM_VWAP")
         if len(session_rows) < HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS + 1:
@@ -456,11 +450,6 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 holidays, special_sessions)
             if abs(rs_input - supplied_rs) > HISTORICAL_SCORE_VALIDATION_TOLERANCE:
                 raise ValueError("INDEPENDENT_RELATIVE_STRENGTH_INPUT_MISMATCH")
-            directional_rs_score = rs_input if side == "LONG" else HISTORICAL_SCORE_COMPONENT_MAXIMUM - rs_input
-            if side == "SHORT":
-                if directional_rs_score < HISTORICAL_SHORT_MINIMUM_DIRECTIONAL_RELATIVE_STRENGTH_SCORE:
-                    raise ValueError("SHORT_STOCK_RELATIVE_WEAKNESS_BELOW_60")
-                checks["short_stock_relative_weakness_minimum_60"] = "PASS"
             if abs(rvol_input - supplied_rvol) > HISTORICAL_SCORE_VALIDATION_TOLERANCE:
                 raise ValueError("INDEPENDENT_TIME_OF_DAY_RVOL_INPUT_MISMATCH")
             checks["independent_raw_relative_strength"] = "PASS"
