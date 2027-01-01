@@ -1,5 +1,6 @@
 """Quota-paced, research-only historical strategy validation worker."""
 import json
+from bisect import bisect_left
 import os
 import re
 import subprocess
@@ -155,6 +156,26 @@ def _dashboard_trade_rows(
     )
     result = []
     candle_map = candles_by_symbol or {}
+    # Normalize and sort each symbol's chart source once. The previous implementation
+    # repeated timestamp parsing, sorting and linear scans for every closed trade.
+    chart_source_by_symbol = {}
+    for symbol, source_rows in candle_map.items():
+        normalized = []
+        invalid_count = 0
+        for candle in source_rows or []:
+            if not isinstance(candle, dict):
+                invalid_count += 1
+                continue
+            try:
+                stamp = normalize_epoch_seconds(candle.get("timestamp"))
+            except (TypeError, ValueError, OverflowError):
+                invalid_count += 1
+                continue
+            normalized.append((stamp, candle))
+        normalized.sort(key=lambda item: item[0])
+        chart_source_by_symbol[symbol] = (
+            [item[0] for item in normalized], normalized, invalid_count
+        )
     for trade in trades or []:
         if (not isinstance(trade, dict) or trade.get("exit_timestamp") is None
                 or trade.get("exit") is None):
@@ -173,31 +194,20 @@ def _dashboard_trade_rows(
         try:
             entry_ts = normalize_epoch_seconds(trade.get("entry_timestamp"))
             exit_ts = normalize_epoch_seconds(trade.get("exit_timestamp"))
-            normalized = []
-            invalid_candle_timestamps = 0
-            for candle in candle_map.get(trade.get("symbol"), []) or []:
-                if not isinstance(candle, dict):
-                    invalid_candle_timestamps += 1
-                    continue
-                try:
-                    stamp = normalize_epoch_seconds(candle.get("timestamp"))
-                except (TypeError, ValueError, OverflowError):
-                    invalid_candle_timestamps += 1
-                    continue
-                normalized.append((stamp, candle))
-            normalized.sort(key=lambda item: item[0])
+            stamps, normalized, invalid_candle_timestamps = chart_source_by_symbol.get(
+                trade.get("symbol"), ([], [], 0)
+            )
             if not normalized:
                 raise ValueError("NO_VALID_SOURCE_CANDLES_FOR_SYMBOL")
-            entry_index = next(
-                (index for index, (stamp, _) in enumerate(normalized)
-                 if stamp >= entry_ts), None
-            )
+            entry_index = bisect_left(stamps, entry_ts)
             # Trade exit timestamps are completed-bar ends; chart timestamps are bar starts.
-            exit_index = next(
-                (index for index, (stamp, _) in enumerate(normalized)
-                 if stamp + FIVE_MINUTE_INTERVAL_SECONDS >= exit_ts),
-                None,
+            exit_index = bisect_left(
+                stamps, exit_ts - FIVE_MINUTE_INTERVAL_SECONDS
             )
+            if entry_index >= len(normalized):
+                entry_index = None
+            if exit_index >= len(normalized):
+                exit_index = None
             if entry_index is None:
                 raise ValueError("ENTRY_TIMESTAMP_OUTSIDE_SOURCE_CANDLE_RANGE")
             if exit_index is None:
@@ -238,11 +248,7 @@ def _dashboard_trade_rows(
                 "expected_post_exit_candles": expected_post_exit_candles,
                 "session_kind": session.get("kind") if session else None,
             }
-            post_exit_end = next(
-                (index for index, (stamp, _) in enumerate(normalized)
-                 if stamp >= effective_observation_end),
-                len(normalized),
-            )
+            post_exit_end = bisect_left(stamps, effective_observation_end)
             chart_end = min(len(normalized), max(exit_index + 1, post_exit_end))
             row["chart_candles"] = [
                 {
