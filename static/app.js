@@ -2847,7 +2847,7 @@ function updateHistoricalMonthSummary(){
 function renderHistoricalMonthOptions(){
  const host=$('historical-month-options');if(!host)return;
  if(!historicalMonthOptions.length){host.innerHTML='<span class="historical-month-loading">No month options available.</span>';return;}
- host.innerHTML=historicalMonthOptions.map(item=>'<label class="historical-month-option"><input type="checkbox" value="'+esc(item.value)+'" checked><span>'+esc(item.label)+'</span></label>').join('');
+ host.innerHTML=historicalMonthOptions.map(item=>'<label class="historical-month-option"><input type="checkbox" value="'+esc(item.value)+'"><span>'+esc(item.label)+'</span></label>').join('');
 }
 async function loadHistoricalMonthOptions(){
  const host=$('historical-month-options');if(!host)return;
