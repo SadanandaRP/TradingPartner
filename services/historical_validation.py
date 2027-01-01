@@ -9,6 +9,8 @@ from bisect import bisect_left
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from multiprocessing import Manager
+from queue import Empty
 from zoneinfo import ZoneInfo
 
 from services.strategy_engine import (
@@ -420,11 +422,16 @@ def _historical_symbol_worker(task):
         raise RuntimeError("HISTORICAL_SYMBOL_WORKER_CONTEXT_NOT_INITIALIZED")
     symbol, candles, daily, tick_size = task
     try:
+        def worker_progress(info):
+            progress_queue = context.get("progress_queue")
+            if progress_queue is not None and info.get("symbol_evaluation_bars_processed") is not None:
+                progress_queue.put(info)
+
         return generate_point_in_time_signals(
             {symbol: candles}, {symbol: daily}, {symbol: tick_size},
             context["index_daily"],
             minimum_score=context["minimum_score"],
-            progress_callback=None,
+            progress_callback=worker_progress,
             evaluation_session_dates=context["evaluation_dates"],
             holidays=context["holidays"],
             special_sessions=context["special_sessions"],
@@ -550,8 +557,17 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         # Start the heaviest symbols first to reduce the final straggler tail.
         # The original 'items' order is retained for deterministic aggregation.
         tasks.sort(key=lambda task: -(len(task[1]) + len(task[2])))
+        evaluation_bar_totals = {
+            symbol: sum(
+                1 for row in raw5
+                if evaluation_dates is None
+                or epoch_ist_date(row["timestamp"]).isoformat() in evaluation_dates
+            )
+            for symbol, raw5 in items
+        }
         worker_context = {
             "index_daily": index_daily,
+            "evaluation_bar_totals": evaluation_bar_totals,
             "minimum_score": minimum_score,
             "evaluation_dates": evaluation_dates,
             "holidays": set(holidays or []),
@@ -580,10 +596,44 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         completed_bars_evaluated = 0
         process_pool_fallback = None
         progress_callback_error = None
+        progress_by_symbol = {symbol: 0 for symbol, _ in items}
+        total_evaluation_bars = sum(evaluation_bar_totals.values())
+        manager = Manager()
+        progress_queue = manager.Queue()
+        worker_context["progress_queue"] = progress_queue
+
+        def publish_bar_progress(info):
+            symbol = info.get("symbol")
+            if symbol not in progress_by_symbol:
+                return
+            expected = evaluation_bar_totals.get(symbol, 0)
+            progress_by_symbol[symbol] = min(
+                expected, max(progress_by_symbol[symbol], int(info.get("symbol_evaluation_bars_processed", 0) or 0))
+            )
+            if progress_callback:
+                progress_callback({
+                    "stage": "POINT_IN_TIME_REPLAY",
+                    "symbol": symbol,
+                    "symbols_completed": completed,
+                    "symbols_total": total_symbols,
+                    "evaluation_bars_processed": sum(progress_by_symbol.values()),
+                    "evaluation_bars_total": total_evaluation_bars,
+                    "symbol_evaluation_bars_processed": progress_by_symbol[symbol],
+                    "symbol_evaluation_bars_total": expected,
+                    "detail": info.get("detail") or f"Replaying {symbol}",
+                })
+
+        def drain_progress_queue():
+            while True:
+                try:
+                    publish_bar_progress(progress_queue.get_nowait())
+                except Empty:
+                    break
 
         def report_completion(symbol, part, *, fallback=False):
             nonlocal completed, completed_bars_evaluated
             completed += 1
+            progress_by_symbol[symbol] = evaluation_bar_totals.get(symbol, progress_by_symbol.get(symbol, 0))
             part_diag = (part or {}).get("diagnostics") or {}
             completed_bars_evaluated += int(part_diag.get("bars_evaluated", 0) or 0)
             if progress_callback:
@@ -592,6 +642,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "symbol": symbol,
                     "symbols_completed": completed,
                     "symbols_total": total_symbols,
+                    "evaluation_bars_processed": sum(progress_by_symbol.values()),
+                    "evaluation_bars_total": total_evaluation_bars,
                     "bars_evaluated": completed_bars_evaluated,
                     "symbol_bars_evaluated": part_diag.get("bars_evaluated", 0),
                     "detail": (
@@ -617,12 +669,14 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     next_task_index += 1
 
                 while futures:
-                    finished, _ = wait(futures, return_when=FIRST_COMPLETED)
+                    finished, _ = wait(futures, timeout=0.5, return_when=FIRST_COMPLETED)
+                    drain_progress_queue()
                     # Stable handling when several workers finish in the same wait.
                     for future in sorted(finished, key=lambda item: futures[item]):
                         symbol = futures.pop(future)
                         part = future.result()
                         completed_results[symbol] = part
+                        drain_progress_queue()
                         try:
                             report_completion(symbol, part)
                         except Exception as callback_exc:
@@ -650,8 +704,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             for task in tasks:
                 symbol = task[0]
                 part = _historical_symbol_worker(task)
+                drain_progress_queue()
                 completed_results[symbol] = part
                 report_completion(symbol, part, fallback=True)
+        manager.shutdown()
 
         # Merge in source-universe order so output is deterministic even when
         # worker completion order differs between runs.
@@ -947,6 +1003,11 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             continue
         diagnostics["symbols_valid"] += 1
         symbol_bars_evaluated = 0
+        symbol_evaluation_bars_total = sum(
+            1 for row in rows
+            if evaluation_dates is None or epoch_ist_date(row["timestamp"]).isoformat() in evaluation_dates
+        )
+        symbol_evaluation_bars_processed = 0
         symbol_eval = diagnostics["per_symbol_evaluation"].setdefault(symbol, {
             "evaluation_bars_seen": 0, "accounted": 0, "setup_evaluations": 0,
             "prefilter_rejections": {}, "rvol_unavailable_reasons": {},
@@ -1008,6 +1069,22 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                                  session_date.isoformat() in evaluation_dates)
             if is_evaluation_bar:
                 diagnostics["evaluation_bars_seen"] += 1
+                symbol_evaluation_bars_processed += 1
+                if progress_callback and (
+                    symbol_evaluation_bars_processed == 1
+                    or symbol_evaluation_bars_processed % PROGRESS_BAR_REPORT_INTERVAL == 0
+                    or symbol_evaluation_bars_processed == symbol_evaluation_bars_total
+                ):
+                    progress_callback({
+                        "stage": "POINT_IN_TIME_REPLAY",
+                        "symbol": symbol,
+                        "symbol_evaluation_bars_processed": symbol_evaluation_bars_processed,
+                        "symbol_evaluation_bars_total": symbol_evaluation_bars_total,
+                        "detail": (
+                            f"Replaying {symbol} ({symbol_index}/{total_symbols}) · "
+                            f"{symbol_evaluation_bars_processed}/{symbol_evaluation_bars_total} evaluation candles"
+                        ),
+                    })
                 symbol_eval["evaluation_bars_seen"] += 1
             if session_date != active_session:
                 active_session = session_date
