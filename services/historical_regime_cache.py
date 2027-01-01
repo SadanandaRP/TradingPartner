@@ -136,9 +136,12 @@ def load_regime_timeline(cache_key):
                 payload = json.loads(row["payload_json"])
                 timeline_payload = payload["timeline"]
                 diagnostics = payload["diagnostics"]
-                timeline = {int(timestamp): value for timestamp, value in timeline_payload.items()}
-                if not isinstance(diagnostics, dict) or not isinstance(timeline, dict):
+                if not isinstance(timeline_payload, dict) or not isinstance(diagnostics, dict):
                     raise ValueError("INVALID_CACHE_PAYLOAD_SHAPE")
+                timeline = {int(timestamp): value for timestamp, value in timeline_payload.items()}
+                if (len(timeline) != int(row["timeline_rows"])
+                        or any(not isinstance(value, dict) for value in timeline.values())):
+                    raise ValueError("INVALID_CACHE_TIMELINE_SHAPE")
             except (KeyError, TypeError, ValueError, json.JSONDecodeError):
                 db.execute(
                     "DELETE FROM historical_regime_timeline_cache WHERE cache_key = ?",
