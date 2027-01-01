@@ -921,6 +921,10 @@ def build_historical_regime_timeline(
         "key_prefix": regime_cache_key[:12] if regime_cache_key else None,
         "timeline_rows": len(timeline),
         "algorithm_version": "historical-market-regime-timeline-v1",
-        "reason": None if regime_cache_key else "CACHE_FINGERPRINT_UNAVAILABLE",
+        "reason": (
+            None if cache_saved else
+            "CACHE_FINGERPRINT_UNAVAILABLE" if not regime_cache_key else
+            "CACHE_PERSISTENCE_UNAVAILABLE"
+        ),
     }
     return timeline, diagnostics
