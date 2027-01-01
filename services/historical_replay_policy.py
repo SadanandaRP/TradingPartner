@@ -71,7 +71,7 @@ HISTORICAL_MAX_PEAK_DRAWDOWN_PCT = _CONFIGURED_POSITION_RISK_LIMITS["max_peak_dr
 HISTORICAL_MAX_DAILY_LOSSES = 3
 HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT = _CONFIGURED_POSITION_RISK_LIMITS["global_active_stop_risk_pct"]
 del _CONFIGURED_POSITION_RISK_LIMITS
-HISTORICAL_MINIMUM_STOP_DISTANCE_PCT = Decimal("0.60")
+HISTORICAL_MINIMUM_STOP_DISTANCE_PCT = Decimal("0.30")
 HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT = Decimal("1.50")
 HISTORICAL_MIS_MAX_LEVERAGE = Decimal("4.00")
 HISTORICAL_CASH_UTILIZATION_CAP = Decimal("0.98")
@@ -181,10 +181,12 @@ HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT = Decimal("0.50")
 # Backward-compatible alias for the LONG minimum used by older diagnostics.
 HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT = HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT
 HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE = Decimal("0.85")
+HISTORICAL_MINIMUM_STOP_DISTANCE_ATR_MULTIPLE = Decimal("1.50")
 HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION = Decimal("0.65")
 HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
 HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM = Decimal("0.30")
 HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR = Decimal("2.20")
+HISTORICAL_LONG_TRIGGER_MAXIMUM_RANGE_ATR = Decimal("1.35")
 HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR = Decimal("1.35")
 # Direction-specific impulse-quality confirmation, used by historical replay only.
 HISTORICAL_LONG_IMPULSE_MIN_BULLISH_CANDLES = 2
@@ -457,6 +459,7 @@ def historical_policy_snapshot():
             "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
             "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "long_trigger_maximum_range_atr": str(HISTORICAL_LONG_TRIGGER_MAXIMUM_RANGE_ATR),
             "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
             "long_impulse_quality": {
                 "minimum_bullish_candles": HISTORICAL_LONG_IMPULSE_MIN_BULLISH_CANDLES,
@@ -660,6 +663,7 @@ def historical_policy_snapshot():
         "risk_per_trade_pct": str(HISTORICAL_RISK_PER_TRADE_PCT),
         "daily_loss_limit_pct": str(HISTORICAL_DAILY_LOSS_LIMIT_PCT),
         "minimum_stop_distance_pct": str(HISTORICAL_MINIMUM_STOP_DISTANCE_PCT),
+        "minimum_stop_distance_atr_multiple": str(HISTORICAL_MINIMUM_STOP_DISTANCE_ATR_MULTIPLE),
         "maximum_stop_distance_pct": str(HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT),
         "global_active_stop_risk_pct": str(HISTORICAL_GLOBAL_ACTIVE_STOP_RISK_PCT),
     }
