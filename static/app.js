@@ -2288,7 +2288,7 @@ function renderHistorical(payload){
    +'Legacy directional funnel rules and score thresholds do not apply to this replay. '
    +'Market regime: NIFTY VWAP + 15m EMA20/EMA50 alignment, 5m ADX14 ≥20, ATR expansion, ER10 ≥0.35 and VWAP-cross limit. '
    +'Stock qualification: NATR expansion, RVOL ≥1.25, ORB close, stock VWAP, ADX14 ≥22, ER10 ≥0.35, circuit distance and sector/relative-strength alignment. '
-   +'Setup: impulse ≥2 ATR, expanding trend candles, V2.0 side-specific retracement zones, trigger range/body/close-location checks. '
+   +'Setup: impulse ≥2 ATR with at least 2 expanding trend candles; LONG retracement 38.2–50%, SHORT 23.6–50%, invalidation beyond 61.8%; trigger range ≥0.75 ATR, body ≥50%, LONG close-location ≥0.70 and SHORT ≤0.30. '
    +'Execution: next-bar open, structural stop with 0.40 ATR buffer, 1.0–1.8 ATR actual stop distance, dynamic risk and 4× MIS margin controls. '
    +'Entry window 09:30–15:00 IST. Priority is |Intraday Alpha| × RVOL; it is not a threshold-based setup score. '
    +'Per-stage V2.0 counts are not emitted by the engine, so no counts are inferred.</td></tr>';
