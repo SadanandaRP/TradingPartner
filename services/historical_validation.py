@@ -465,13 +465,30 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         {"index_5m": index_5m or [], "vix_5m": vix_5m or []},
     ]
     observed_calendar_years = set()
+    calendar_scan_total = sum(
+        len(rows or [])
+        for collection in calendar_collections
+        for rows in (collection or {}).values()
+    )
+    calendar_scan_processed = 0
     for collection in calendar_collections:
         for rows in (collection or {}).values():
             for row in rows or []:
+                calendar_scan_processed += 1
                 try:
                     observed_calendar_years.add(epoch_ist_date(row["timestamp"]).year)
                 except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
-                    continue
+                    pass
+                if progress_callback and (
+                    calendar_scan_processed == 1
+                    or calendar_scan_processed % 500 == 0
+                    or calendar_scan_processed == calendar_scan_total
+                ):
+                    progress_callback({
+                        "progress_phase": "REPLAY_CALENDAR_SCAN",
+                        "progress_processed": calendar_scan_processed,
+                        "progress_total": calendar_scan_total,
+                    })
 
     if holidays is None and special_sessions is None and calendar_years is None:
         calendar = ensure_nse_calendar_years(observed_calendar_years)
