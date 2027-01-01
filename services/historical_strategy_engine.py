@@ -265,6 +265,89 @@ def pullback_retracement(side, impulse_high, impulse_low, pullback):
     return (deepest - low) / impulse_range
 
 
+def _adx_trend_diagnostic(adx_values):
+    """Describe the latest three completed 15m ADX readings without gating entries."""
+    values = list(adx_values[-3:]) if adx_values else []
+    if len(values) < 3 or any(value is None for value in values):
+        return {
+            "status": "INSUFFICIENT_HISTORY",
+            "required_completed_15m_bars": 3,
+            "observed_values": [str(value) if value is not None else None for value in values],
+            "direction": None,
+            "falling_steps": None,
+            "consecutive_falling": None,
+        }
+    first, second, latest = [dec(value) for value in values]
+    deltas = (second - first, latest - second)
+    falling_steps = sum(1 for delta in deltas if delta < 0)
+    direction = (
+        "FALLING" if falling_steps == 2
+        else "RISING" if all(delta > 0 for delta in deltas)
+        else "FLAT" if all(delta == 0 for delta in deltas)
+        else "MIXED"
+    )
+    return {
+        "status": "AVAILABLE",
+        "required_completed_15m_bars": 3,
+        "observed_values": [str(value) for value in (first, second, latest)],
+        "direction": direction,
+        "falling_steps": falling_steps,
+        "consecutive_falling": falling_steps == 2,
+        "latest_change": str(deltas[-1]),
+    }
+
+
+def _vwap_crossing_diagnostic(session_rows, session_vwap_values, lookback_bars=12):
+    """Count close/VWAP side changes in a contiguous completed 5m window."""
+    rows = list(session_rows[-lookback_bars:])
+    values = list(session_vwap_values[-lookback_bars:])
+    if len(rows) < lookback_bars or len(values) != lookback_bars:
+        return {
+            "status": "INSUFFICIENT_HISTORY",
+            "lookback_completed_5m_bars": lookback_bars,
+            "observed_bars": len(rows),
+            "crossings": None,
+            "side_sequence": [],
+        }
+    stamps = [normalize_epoch_seconds(row["timestamp"]) for row in rows]
+    if any(right - left != FIVE_MINUTE_INTERVAL_SECONDS for left, right in zip(stamps, stamps[1:])):
+        return {
+            "status": "GAP_IN_WINDOW",
+            "lookback_completed_5m_bars": lookback_bars,
+            "observed_bars": len(rows),
+            "crossings": None,
+            "side_sequence": [],
+        }
+    if any(value is None for value in values):
+        return {
+            "status": "VWAP_UNAVAILABLE",
+            "lookback_completed_5m_bars": lookback_bars,
+            "observed_bars": len(rows),
+            "crossings": None,
+            "side_sequence": [],
+        }
+    sides = []
+    for row, value in zip(rows, values):
+        close = dec(row["close"])
+        reference = dec(value)
+        sides.append("ABOVE" if close > reference else "BELOW" if close < reference else "AT")
+    non_neutral_sides = [side for side in sides if side != "AT"]
+    crossings = sum(
+        1 for left, right in zip(non_neutral_sides, non_neutral_sides[1:])
+        if left != right
+    )
+    return {
+        "status": "AVAILABLE",
+        "lookback_completed_5m_bars": lookback_bars,
+        "observed_bars": len(rows),
+        "crossings": crossings,
+        "side_sequence": sides,
+        "first_timestamp": stamps[0],
+        "latest_timestamp": stamps[-1],
+        "neutral_bars_skipped": sides.count("AT"),
+    }
+
+
 def historical_short_impulse_quality(impulse):
     """Measure bearish structure and directional quality using completed bars only."""
     if not impulse:
@@ -572,6 +655,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         if len(adx15_history) >= HISTORICAL_ADX_CONFIRMATION_BARS
         else None
     )
+    adx_trend_diagnostic = _adx_trend_diagnostic(adx15_history)
     if historical_indicators is not None:
         if (historical_indicators.get("timestamp_5m") != normalize_epoch_seconds(candles_5m[-1]["timestamp"])
                 or historical_indicators.get("timestamp_15m") != normalize_epoch_seconds(candles_15m[-1]["timestamp"])):
@@ -600,6 +684,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "relative_volume20_5m": str(rv_value) if rv_value is not None else None,
         "adx14_15m": str(adx_value) if adx_value is not None else None,
         "adx14_15m_previous": str(previous_adx_value) if previous_adx_value is not None else None,
+        "adx14_15m_trend": adx_trend_diagnostic,
         "time_of_day_rvol": str(time_of_day_rvol) if time_of_day_rvol is not None else None,
     }
     # EMA20 and per-bar RVOL are readiness prerequisites, not directional
@@ -704,6 +789,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         if vwap_slope_history_valid:
             vwap_slope_reference = session_vwap_values[-(HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS + 1)]
     current_session_vwap = session_vwap_values[-1] if session_vwap_values else None
+    vwap_crossing_diagnostic = _vwap_crossing_diagnostic(session_rows, session_vwap_values)
     vwap_session_consistent = current_session_vwap is not None and current_session_vwap == vw_value
     if not vwap_session_consistent:
         vwap_slope_history_valid = False
@@ -739,6 +825,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "vwap_side_rejections": 0, "vwap_slope_rejections": 0,
         "vwap_slope_lookback_bars": HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
         "vwap_slope_reference_timestamp": slope_window[0].get("timestamp") if vwap_slope_history_valid else None,
+        "vwap_crossing_diagnostic": vwap_crossing_diagnostic,
+        "adx_trend_diagnostic": adx_trend_diagnostic,
     }
     results=[]
     normalized_regime = str(market_regime or "").upper()
