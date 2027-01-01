@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-long-impulse-quality-policy-v51"
+HISTORICAL_POLICY_VERSION = "historical-replay-long-impulse-quality-policy-v52"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -175,6 +175,7 @@ STRATEGY_RVOL_PERIOD = 20
 HISTORICAL_IMPULSE_BAR_COUNTS = (3, 4, 5)
 HISTORICAL_PULLBACK_BAR_COUNTS = (1, 2, 3, 4)
 HISTORICAL_MINIMUM_ADX_15M = Decimal("25")
+HISTORICAL_ADX_CONFIRMATION_BARS = 2
 HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.37")
 HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.23")
 HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT = Decimal("0.50")
@@ -451,6 +452,7 @@ def historical_policy_snapshot():
             "impulse_bar_counts": list(HISTORICAL_IMPULSE_BAR_COUNTS),
             "pullback_bar_counts": list(HISTORICAL_PULLBACK_BAR_COUNTS),
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
+            "minimum_adx_confirmation_bars": HISTORICAL_ADX_CONFIRMATION_BARS,
             "pullback_retracement_long_minimum": str(HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_short_minimum": str(HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
