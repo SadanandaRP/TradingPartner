@@ -4,6 +4,7 @@ This module is historical-only. It reuses the live regime's pure calculation
 function but never reads or writes live quote stores, database state, locks,
 scanner state, or the persisted live regime guard.
 """
+from collections import deque
 from decimal import Decimal
 from datetime import datetime
 
@@ -15,7 +16,8 @@ from services.market_context import market_regime
 from services.scan_validation import validate_candles
 from services.strategy_engine import aggregate_15m
 from services.historical_replay_policy import (
-    MINIMUM_BREADTH_OBSERVATIONS, FIFTEEN_MINUTE_INTERVAL_SECONDS,
+    MINIMUM_BREADTH_OBSERVATIONS, HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT,
+    HISTORICAL_MINIMUM_DI_DOMINANCE_PCT, FIFTEEN_MINUTE_INTERVAL_SECONDS,
     FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS, REGIME_CONFIRMATION_BARS,
 )
 
@@ -39,6 +41,111 @@ def _assert_unique_timestamps(rows, label):
             f"DUPLICATE_HISTORICAL_{label}_TIMESTAMPS: "
             f"{len(duplicates)} duplicated timestamps; sample={sample}"
         )
+
+
+def _apply_historical_regime_quality_gates(
+    raw, *, index_evidence, index_adx_history, session_breadth_pct,
+    breadth_coverage_pct, breadth_expected_symbols, breadth_minimum_observations,
+):
+    """Apply replay-only market quality checks without changing the shared live classifier."""
+    result = dict(raw or {})
+    base_regime = str(result.get("regime") or "UNKNOWN").upper()
+    result["base_classifier_regime"] = base_regime
+    ema_previous = index_evidence.get("ema20_previous")
+    ema_current = index_evidence.get("ema20")
+    adx_values = list(index_adx_history or [])[-3:]
+    result["index_ema20_previous_15m"] = str(ema_previous) if ema_previous is not None else None
+    result["index_ema20_current_15m"] = str(ema_current) if ema_current is not None else None
+    result["index_adx14_last_three_15m"] = [str(value) for value in adx_values]
+    result["index_adx14_consecutive_decline"] = (
+        len(adx_values) == 3 and adx_values[0] > adx_values[1] > adx_values[2]
+    )
+    result["session_breadth_pct"] = (
+        str(session_breadth_pct) if session_breadth_pct is not None else None
+    )
+    result["breadth_coverage_pct"] = str(breadth_coverage_pct)
+    result["breadth_expected_symbols"] = int(breadth_expected_symbols)
+    result["breadth_minimum_observations"] = int(breadth_minimum_observations)
+
+    bullish = base_regime in {"STRONG_BULLISH", "WEAK_BULLISH"}
+    bearish = base_regime in {"STRONG_BEARISH", "WEAK_BEARISH"}
+    failures = []
+    if bullish or bearish:
+        try:
+            price = Decimal(str(result["last_completed_close"]))
+            ema_value = Decimal(str(result["index_ema20_15m"]))
+            previous_ema = Decimal(str(ema_previous))
+            current_ema = Decimal(str(ema_current))
+            plus_di = Decimal(str(result["plus_di14"]))
+            minus_di = Decimal(str(result["minus_di14"]))
+            total_di = plus_di + minus_di
+            di_dominance = (
+                abs(plus_di - minus_di) / total_di * Decimal(100)
+                if total_di > 0 else None
+            )
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            price = ema_value = previous_ema = current_ema = None
+            plus_di = minus_di = total_di = di_dominance = None
+
+        result["index_price_vs_ema20_15m"] = (
+            "ABOVE" if price is not None and ema_value is not None and price > ema_value
+            else "BELOW_OR_AT" if price is not None and ema_value is not None else "UNAVAILABLE"
+        )
+        result["directional_di_dominance_pct"] = (
+            str(di_dominance) if di_dominance is not None else None
+        )
+        if price is None or ema_value is None:
+            failures.append("NIFTY_EMA20_PRICE_POSITION_UNAVAILABLE")
+        elif bullish and price <= ema_value:
+            failures.append("NIFTY_NOT_ABOVE_15M_EMA20")
+        elif bearish and price >= ema_value:
+            failures.append("NIFTY_NOT_BELOW_15M_EMA20")
+
+        if previous_ema is None or current_ema is None:
+            failures.append("NIFTY_EMA20_SLOPE_EVIDENCE_UNAVAILABLE")
+        elif bullish and current_ema <= previous_ema:
+            failures.append("NIFTY_15M_EMA20_NOT_STRICTLY_RISING")
+        elif bearish and current_ema >= previous_ema:
+            failures.append("NIFTY_15M_EMA20_NOT_STRICTLY_FALLING")
+
+        if di_dominance is None:
+            failures.append("NIFTY_DI_DOMINANCE_UNAVAILABLE")
+        elif di_dominance < HISTORICAL_MINIMUM_DI_DOMINANCE_PCT:
+            failures.append("NIFTY_DI_DIRECTIONAL_SEPARATION_BELOW_MINIMUM")
+        elif bullish and plus_di <= minus_di:
+            failures.append("NIFTY_PLUS_DI_NOT_ABOVE_MINUS_DI")
+        elif bearish and minus_di <= plus_di:
+            failures.append("NIFTY_MINUS_DI_NOT_ABOVE_PLUS_DI")
+
+        if len(adx_values) < 3:
+            failures.append("INDEX_ADX_TREND_HISTORY_UNAVAILABLE")
+        elif adx_values[0] > adx_values[1] > adx_values[2]:
+            failures.append("INDEX_ADX_CONSECUTIVE_DECLINE")
+
+        if session_breadth_pct is None:
+            failures.append("SESSION_OPEN_BREADTH_UNAVAILABLE")
+        elif base_regime == "STRONG_BULLISH" and session_breadth_pct < Decimal("53"):
+            failures.append("SESSION_OPEN_BREADTH_BELOW_STRONG_BULLISH_THRESHOLD")
+        elif base_regime == "WEAK_BULLISH" and session_breadth_pct < Decimal("50"):
+            failures.append("SESSION_OPEN_BREADTH_BELOW_WEAK_BULLISH_THRESHOLD")
+        elif base_regime == "STRONG_BEARISH" and session_breadth_pct > Decimal("47"):
+            failures.append("SESSION_OPEN_BREADTH_ABOVE_STRONG_BEARISH_THRESHOLD")
+        elif base_regime == "WEAK_BEARISH" and session_breadth_pct >= Decimal("50"):
+            failures.append("SESSION_OPEN_BREADTH_ABOVE_WEAK_BEARISH_THRESHOLD")
+
+    result["market_regime_quality_failures"] = failures
+    result["market_regime_quality_gate"] = "BLOCKED" if failures else (
+        "PASS" if bullish or bearish else "NOT_APPLICABLE"
+    )
+    if failures:
+        existing = list(result.get("classification_reasons") or [])
+        existing.extend(reason for reason in failures if reason not in existing)
+        result["regime"] = "SIDEWAYS"
+        result["entries_allowed"] = False
+        result["reason"] = "HISTORICAL_MARKET_REGIME_QUALITY_GATE"
+        result["classification_reasons"] = existing
+        result["block_reasons"] = list(existing)
+    return result
 
 
 def build_historical_regime_timeline(
@@ -131,6 +238,7 @@ def build_historical_regime_timeline(
     }
     symbol_rows_by_timestamp = {}
     breadth_rows_by_timestamp = {}
+    session_open_by_symbol_date = {}
     breadth_rejected = {}
     for symbol, rows in (candles_by_symbol or {}).items():
         valid, rejected = validated_rows(rows, f"{symbol}_5M")
@@ -138,8 +246,16 @@ def build_historical_regime_timeline(
             normalize_epoch_seconds(row["timestamp"]): row for row in valid
         }
         symbol_rows_by_timestamp[symbol] = indexed_rows
+        symbol_session_opens = {}
         for stamp, row in indexed_rows.items():
             breadth_rows_by_timestamp.setdefault(stamp, []).append((symbol, row))
+            day = epoch_ist_date(stamp)
+            prior_open = symbol_session_opens.get(day)
+            if prior_open is None or stamp < prior_open[0]:
+                symbol_session_opens[day] = (stamp, Decimal(str(row["open"])))
+        session_open_by_symbol_date[symbol] = {
+            day: value for day, (_stamp, value) in symbol_session_opens.items()
+        }
         if rejected:
             breadth_rejected[symbol] = rejected
     # Validate each daily observation before it can contribute to breadth.
@@ -212,6 +328,11 @@ def build_historical_regime_timeline(
         "breadth_observations_max": 0,
         "breadth_below_minimum_timestamps": 0,
         "breadth_expected_symbols": len(symbol_rows_by_timestamp),
+        "breadth_minimum_coverage_pct": str(HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT),
+        "breadth_minimum_di_dominance_pct": str(HISTORICAL_MINIMUM_DI_DOMINANCE_PCT),
+        "breadth_coverage_min_pct": None,
+        "breadth_coverage_below_minimum_timestamps": 0,
+        "market_regime_quality_gate_rejections": {},
         "daily_breadth_input_rejections": daily_rejections,
         "intraday_input_rejections": {"index": index_rejected, "vix": vix_rejected,
                                       "symbols": breadth_rejected},
@@ -221,6 +342,15 @@ def build_historical_regime_timeline(
         "regime_calculation_source": "services.market_context.market_regime_READ_ONLY",
         "quote_data_available": False,
         "hysteresis_required_distinct_15m_bars": REGIME_CONFIRMATION_BARS,
+        "regime_quality_policy": {
+            "minimum_breadth_observations": MINIMUM_BREADTH_OBSERVATIONS,
+            "minimum_breadth_coverage_pct": str(HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT),
+            "minimum_di_dominance_pct": str(HISTORICAL_MINIMUM_DI_DOMINANCE_PCT),
+            "session_open_breadth_alignment_required": True,
+            "nifty_price_vs_ema20_required": True,
+            "strict_ema20_slope_required": True,
+            "index_adx_consecutive_decline_rejected": True,
+        },
         "unsupported_special_session_timestamps": 0,
     }
     candidate_regime = None
@@ -231,6 +361,7 @@ def build_historical_regime_timeline(
     segment_start = None
     index_5m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
     index_15m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
+    index_adx_history = deque(maxlen=3)
 
     for index_bar in index_rows:
         timestamp = normalize_epoch_seconds(index_bar["timestamp"])
@@ -247,6 +378,7 @@ def build_historical_regime_timeline(
             index_15m_prefix = []
             index_5m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
             index_15m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
+            index_adx_history.clear()
             candidate_regime = None
             confirmations = 0
             last_confirmation_bar = None
@@ -264,17 +396,22 @@ def build_historical_regime_timeline(
                 index_15m_prefix.append(completed)
                 index_15m_state.push_5m(completed)
                 index_15m_state.push_15m(completed)
+                if index_15m_state.adx.value is not None:
+                    index_adx_history.append(index_15m_state.adx.value)
             index_15m_cursor += 1
 
         breadth_up = 0
         breadth_down = 0
         breadth_observations = 0
-        # Visit only symbols that actually have a completed bar at this
-        # timestamp. The previous implementation scanned the full universe
-        # for every index timestamp, including symbols with no matching bar.
+        session_breadth_up = 0
+        session_breadth_down = 0
+        session_breadth_observations = 0
+        # Both breadth references use the same valid constituent sample:
+        # previous completed daily close and the first current-session 5m open.
         for symbol, stock_bar in breadth_rows_by_timestamp.get(timestamp, ()):
             previous = prior_close(symbol, session_date)
-            if previous is None or previous <= 0:
+            session_open = (session_open_by_symbol_date.get(symbol) or {}).get(session_date)
+            if previous is None or previous <= 0 or session_open is None or session_open <= 0:
                 continue
             try:
                 close = Decimal(str(stock_bar["close"]))
@@ -283,13 +420,39 @@ def build_historical_regime_timeline(
             except (TypeError, ValueError, ArithmeticError):
                 continue
             breadth_observations += 1
+            session_breadth_observations += 1
             if close > previous:
                 breadth_up += 1
             elif close < previous:
                 breadth_down += 1
+            if close > session_open:
+                session_breadth_up += 1
+            elif close < session_open:
+                session_breadth_down += 1
 
-        if breadth_observations < MINIMUM_BREADTH_OBSERVATIONS:
+        breadth_expected_symbols = len(symbol_rows_by_timestamp)
+        breadth_minimum_observations = max(
+            MINIMUM_BREADTH_OBSERVATIONS,
+            (breadth_expected_symbols * int(HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT) + 99) // 100,
+        )
+        breadth_coverage_pct = (
+            Decimal(breadth_observations) * Decimal(100) / Decimal(breadth_expected_symbols)
+            if breadth_expected_symbols else Decimal(0)
+        )
+        session_breadth_pct = (
+            Decimal(session_breadth_up) * Decimal(100) / Decimal(session_breadth_observations)
+            if session_breadth_observations else None
+        )
+        if breadth_coverage_pct < HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT:
+            diagnostics["breadth_coverage_below_minimum_timestamps"] += 1
+        diagnostics["breadth_coverage_min_pct"] = (
+            str(breadth_coverage_pct)
+            if diagnostics["breadth_coverage_min_pct"] is None
+            else str(min(Decimal(str(diagnostics["breadth_coverage_min_pct"])), breadth_coverage_pct))
+        )
+        if breadth_observations < breadth_minimum_observations:
             diagnostics["breadth_below_minimum_timestamps"] += 1
+
         vix_bar = vix_by_timestamp.get(timestamp)
         raw = None
         # The index rows have already been calendar-validated, so reuse the
@@ -309,10 +472,17 @@ def build_historical_regime_timeline(
                 ],
             }
             diagnostics["unsupported_special_session_timestamps"] += 1
-        elif (breadth_observations >= MINIMUM_BREADTH_OBSERVATIONS
-              and index_15m_prefix
+        elif breadth_observations < breadth_minimum_observations:
+            raw = {
+                "regime": "ABNORMAL_MARKET",
+                "entries_allowed": False,
+                "reason": "BREADTH_COVERAGE_BELOW_HISTORICAL_MINIMUM",
+                "classification_reasons": ["BREADTH_COVERAGE_BELOW_HISTORICAL_MINIMUM"],
+            }
+        elif (index_15m_prefix
               and epoch_ist_date(index_15m_prefix[-1]["timestamp"]) == session_date):
             try:
+                index_evidence = index_5m_state.market_evidence(index_15m_state)
                 raw = market_regime(
                     index_5m_prefix[-100:],
                     index_15m_prefix[-55:],
@@ -320,7 +490,7 @@ def build_historical_regime_timeline(
                     breadth_up,
                     breadth_down,
                     breadth_observations,
-                    historical_indicator_evidence=index_5m_state.market_evidence(index_15m_state),
+                    historical_indicator_evidence=index_evidence,
                 )
             except (TypeError, ValueError, ArithmeticError, KeyError, IndexError):
                 raw = None
@@ -345,6 +515,16 @@ def build_historical_regime_timeline(
                 )],
             }
 
+        index_evidence = index_5m_state.market_evidence(index_15m_state)
+        raw = _apply_historical_regime_quality_gates(
+            raw,
+            index_evidence=index_evidence,
+            index_adx_history=index_adx_history,
+            session_breadth_pct=session_breadth_pct,
+            breadth_coverage_pct=breadth_coverage_pct,
+            breadth_expected_symbols=breadth_expected_symbols,
+            breadth_minimum_observations=breadth_minimum_observations,
+        )
         raw_regime = raw.get("regime")
         eligible = raw_regime in _ALLOWED_ENTRY_REGIMES and raw.get("entries_allowed") is True
         if not eligible:
@@ -395,6 +575,16 @@ def build_historical_regime_timeline(
             "breadth_advancers": breadth_up,
             "breadth_decliners": breadth_down,
             "breadth_observations": breadth_observations,
+            "breadth_expected_symbols": breadth_expected_symbols,
+            "breadth_minimum_observations": breadth_minimum_observations,
+            "breadth_coverage_pct": str(breadth_coverage_pct),
+            "session_breadth_advancers": session_breadth_up,
+            "session_breadth_decliners": session_breadth_down,
+            "session_breadth_observations": session_breadth_observations,
+            "session_breadth_pct": str(session_breadth_pct) if session_breadth_pct is not None else None,
+            "base_classifier_regime": raw.get("base_classifier_regime"),
+            "market_regime_quality_gate": raw.get("market_regime_quality_gate"),
+            "market_regime_quality_failures": list(raw.get("market_regime_quality_failures") or []),
             "vix_observed": vix_bar is not None,
             "regime_confirmation_bar_timestamp": current_15m_timestamp,
             "source": "HISTORICAL_COMPLETED_CANDLES",
@@ -411,6 +601,10 @@ def build_historical_regime_timeline(
                 diagnostics["blocked_reasons"][str(reason)] = (
                     diagnostics["blocked_reasons"].get(str(reason), 0) + 1
                 )
+        for quality_reason in row.get("market_regime_quality_failures") or []:
+            diagnostics["market_regime_quality_gate_rejections"][quality_reason] = (
+                diagnostics["market_regime_quality_gate_rejections"].get(quality_reason, 0) + 1
+            )
         diagnostics["breadth_observations_min"] = (
             breadth_observations if diagnostics["breadth_observations_min"] is None
             else min(diagnostics["breadth_observations_min"], breadth_observations)
