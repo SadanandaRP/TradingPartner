@@ -1447,6 +1447,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                         symbol=symbol, resolution="D", days=1,
                         end_date=gap_day, use_cache=False,
                         single_flight=False, cache_result=False,
+                        return_incomplete_for_replay=True,
                         budget_wait_seconds=65,
                         cache_validator=daily_day_validator,
                         cancel_check=_check_research_window,
@@ -1523,10 +1524,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             }
             if daily_conflicts or daily_invalid_rows:
                 final_coverage["status"] = "INVALID_ROWS"
-            final_daily_status = final_coverage["status"]
-            diagnostic["request_failed"] = bool(
-                initial_request_failed and final_daily_status != "COMPLETE"
-            )
             diagnostic["coverage_validation"] = {
                 "status": (
                     "RECOVERED" if final_coverage["status"] == "COMPLETE"
