@@ -25,9 +25,7 @@ from services.scanner import load_instrument_tick_sizes
 from services.historical_validation import (
     generate_point_in_time_signals, regime_breakdown, filter_nse_session_candles,
 )
-from services.historical_gold_master_v2 import (
-    SECTOR_INDEX_SYMBOLS, SECTOR_INDEX_BY_SYMBOL, SECTOR_INDEX_SOURCE,
-)
+from services.historical_gold_master_v2 import SECTOR_INDEX_SYMBOLS
 from services.historical_replay_simulator import simulate_trades
 from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
@@ -1787,23 +1785,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         archived_master = read_metadata_snapshot(
             "fyers_tick_sizes", local_date.isoformat()
         )
-        archived_tick_sizes = (
-            archived_master.get("payload")
-            if isinstance(archived_master, dict) else None
-        )
-        archived_tick_sizes_valid = (
-            isinstance(archived_tick_sizes, dict)
-            and all(
-                symbol in archived_tick_sizes
-                and Decimal(str(archived_tick_sizes[symbol])).is_finite()
-                and Decimal(str(archived_tick_sizes[symbol])) > 0
-                for symbol in symbols
-            )
-        ) if "symbols" in locals() else False
-        if archived_tick_sizes_valid:
+        if (archived_master and isinstance(archived_master.get("payload"), dict)
+                and archived_master["payload"]):
             master = {
                 "valid": True,
-                "tick_sizes": archived_tick_sizes,
+                "tick_sizes": archived_master["payload"],
                 "source": "LOCAL_REPLAY_ARCHIVE_METADATA",
                 "session_date": local_date.isoformat(),
                 "archive_payload_hash": archived_master.get("payload_hash"),
