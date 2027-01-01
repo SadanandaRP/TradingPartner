@@ -1433,6 +1433,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             elif progress_phase == "TIMELINE_REGIME_BUILD":
                 progress = 80.0 + min(1.0, phase_processed / max(1, phase_total)) * 2.0
                 detail = f"Building historical market-regime timeline · {phase_processed:,}/{phase_total:,} timestamps"
+            elif progress_phase == "TIMELINE_CACHE_HIT":
+                progress = 82.0
+                detail = "Loaded previously validated historical market-regime timeline from local cache"
             elif total_bars > 0:
                 progress = 82.0 + min(1.0, processed_bars / total_bars) * 3.0
                 detail = info.get("detail") or "Replaying completed 5-minute candles"
