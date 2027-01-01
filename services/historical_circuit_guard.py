@@ -36,42 +36,28 @@ def evaluate_dynamic_band_distance(previous_close, price, side):
             or base <= 0 or current <= 0 or direction not in {"LONG", "SHORT"}):
         return {"passed": False, "reason": "CIRCUIT_GUARD_INVALID_INPUT"}
     fraction = DYNAMIC_OPERATING_RANGE_PCT / Decimal("100")
-    upper_boundary = base * (Decimal("1") + fraction)
-    lower_boundary = base * (Decimal("1") - fraction)
-    # Both limits apply regardless of trade direction. If price has crossed
-    # either initial boundary, the exchange may have flexed/slid the operating
-    # range and the unarchived intraday update makes the exact band unknowable.
-    if current >= upper_boundary:
-        return {
-            "passed": False,
-            "reason": "CIRCUIT_GUARD_DYNAMIC_UPPER_RANGE_FLEX_UNOBSERVED",
-            "boundary": str(upper_boundary),
-        }
-    if current <= lower_boundary:
-        return {
-            "passed": False,
-            "reason": "CIRCUIT_GUARD_DYNAMIC_LOWER_RANGE_FLEX_UNOBSERVED",
-            "boundary": str(lower_boundary),
-        }
-    upper_distance_pct = (upper_boundary - current) / current * Decimal("100")
-    lower_distance_pct = (current - lower_boundary) / current * Decimal("100")
-    nearest_distance_pct = min(upper_distance_pct, lower_distance_pct)
-    passed = nearest_distance_pct > MINIMUM_CIRCUIT_DISTANCE_PCT
-    nearest_boundary = (
-        "UPPER" if upper_distance_pct <= lower_distance_pct else "LOWER"
-    )
+    if direction == "LONG":
+        boundary = base * (Decimal("1") + fraction)
+        if current >= boundary:
+            return {
+                "passed": False,
+                "reason": "CIRCUIT_GUARD_DYNAMIC_UPPER_RANGE_FLEX_UNOBSERVED",
+                "boundary": str(boundary),
+            }
+        distance_pct = (boundary - current) / current * Decimal("100")
+    else:
+        boundary = base * (Decimal("1") - fraction)
+        if current <= boundary:
+            return {
+                "passed": False,
+                "reason": "CIRCUIT_GUARD_DYNAMIC_LOWER_RANGE_FLEX_UNOBSERVED",
+                "boundary": str(boundary),
+            }
+        distance_pct = (current - boundary) / current * Decimal("100")
+    passed = distance_pct > MINIMUM_CIRCUIT_DISTANCE_PCT
     return {
         "passed": passed,
-        "reason": (
-            None if passed
-            else "CIRCUIT_GUARD_WITHIN_1_5PCT_OF_INITIAL_DYNAMIC_BOUNDARY"
-        ),
-        "boundary": str(
-            upper_boundary if nearest_boundary == "UPPER" else lower_boundary
-        ),
-        "nearest_boundary": nearest_boundary,
-        "upper_distance_pct": str(upper_distance_pct),
-        "lower_distance_pct": str(lower_distance_pct),
-        "nearest_distance_pct": str(nearest_distance_pct),
-        "side": direction,
+        "reason": None if passed else "CIRCUIT_GUARD_WITHIN_1_5PCT_OF_INITIAL_DYNAMIC_BOUNDARY",
+        "boundary": str(boundary),
+        "distance_pct": str(distance_pct),
     }
