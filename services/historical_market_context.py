@@ -399,9 +399,7 @@ def build_historical_regime_timeline(
             if schedule is None or local_time != schedule["open_time"]:
                 continue
             symbol_session_opens[day] = Decimal(str(row["open"]))
-        session_open_by_symbol_date[symbol] = {
-            day: value for day, (_stamp, value) in symbol_session_opens.items()
-        }
+        session_open_by_symbol_date[symbol] = dict(symbol_session_opens)
         if rejected:
             breadth_rejected[symbol] = rejected
     # Validate each daily observation before it can contribute to breadth.
