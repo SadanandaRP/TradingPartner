@@ -2084,6 +2084,7 @@ function renderHistorical(payload){
  // The diagnostic payload is also sanitized so the stale report is not presented as current.
  if(previousReportRetained){
   state.historical={...payload,result:null};
+  set('historical-report-timestamp','NEW REPLAY · '+formatReportTimestamp(payload?.queued_at||payload?.started_at));
  }
  if(diagnosticsPanel?.open)renderHistoricalDiagnosticsPayload(state.historical);
  const replayCoverage=previousReportRetained?{}:(payload?.result?.history_coverage||payload?.history_coverage||{});
@@ -2118,8 +2119,8 @@ function renderHistorical(payload){
  renderHistoricalDiscriminator(result?.backtest?.trade_discriminator,runStatus);
  if(!result){
   stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
-  ['historical-signals','historical-trades','historical-pnl','historical-drawdown',
-   'historical-paper-compare','historical-scanner-summary',
+  ['historical-signals','historical-trades','historical-pnl','historical-drawdown','historical-journal',
+   'historical-paper-compare','historical-scanner-summary','historical-walk-forward',
    'historical-signal-reconciliation','historical-unresolved-summary','historical-rejected-summary'].forEach(id=>set(id,'—'));
   const finalSummary=$('historical-final-summary');if(finalSummary)finalSummary.innerHTML='<div class="empty-cell">Final trade outcomes will appear when simulation completes.</div>';
   const scorecard=$('historical-profitability-scorecard');if(scorecard)scorecard.innerHTML='<div class="empty-cell">Profitability metrics will appear when trade simulation completes.</div>';
