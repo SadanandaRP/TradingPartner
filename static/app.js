@@ -2052,7 +2052,7 @@ function renderHistoricalDiagnosticsPayload(payload){
 function renderHistorical(payload){
  state.historical=payload||{};
  const diagnosticsPanel=$('historical-diagnostics');
- const reportCreated=payload?.result?.is_partial?null:payload?.result?.created_at;
+ const reportCreated=payload?.result?.created_at;
  const reportCompleted=payload?.completed_at;
  const reportStarted=payload?.started_at;
  const timestampLabel=reportCreated?'REPORT GENERATED':reportCompleted?'RUN COMPLETED':reportStarted?'RUN STARTED':'REPORT TIMESTAMP';
@@ -2282,16 +2282,112 @@ function renderHistorical(payload){
  if(rejectedSummary)rejectedSummary.textContent=!haveBacktest?'Waiting for trade simulation to publish rejected-signal outcomes.':rejectedRows.length
   ?rejectedRows.length+' rejected signal(s) · every row retains its signal timestamp, score, regime, rejection reason and available execution-gate details.'
   :'No generated signal was rejected by the historical execution simulator.';
- const funnel=$('historical-signal-funnel');
+ const funnel=$('historical-signal-funnel'),candidateFunnel=diag.candidate_funnel||{};
  if(funnel){
-  funnel.innerHTML='<tr><td colspan="9" class="empty-cell"><strong>GOLD MASTER V2.0 · HISTORICAL REPLAY ONLY</strong><br>'
-   +'Legacy directional funnel rules and score thresholds do not apply to this replay. '
-   +'Market regime: NIFTY VWAP + 15m EMA20/EMA50 alignment, 5m ADX14 ≥20, ATR expansion, ER10 ≥0.35 and VWAP-cross limit. '
-   +'Stock qualification: NATR expansion, RVOL ≥1.25, ORB close, stock VWAP, ADX14 ≥22, ER10 ≥0.35, circuit distance and sector/relative-strength alignment. '
-   +'Setup: impulse ≥2 ATR, expanding trend candles, V2.0 side-specific retracement zones, trigger range/body/close-location checks. '
-   +'Execution: next-bar open, structural stop with 0.40 ATR buffer, 1.0–1.8 ATR actual stop distance, dynamic risk and 4× MIS margin controls. '
-   +'Entry window 09:30–15:00 IST. Priority is |Intraday Alpha| × RVOL; it is not a threshold-based setup score. '
-   +'Per-stage V2.0 counts are not emitted by the engine, so no counts are inferred.</td></tr>';
+  const setupPolicy=candidateFunnel.setup_policy||{};
+  const pct=(value,fallback)=>{const n=Number(value??fallback);return Number.isFinite(n)?(n*100).toLocaleString('en-IN',{maximumFractionDigits:2})+'%':'—';};
+  const value=(key,fallback)=>String(setupPolicy[key]??fallback);
+  const minimumAdx=value('minimum_adx_15m',candidateFunnel.minimum_adx_15m??25);
+  const pullbackMin=pct(setupPolicy.pullback_retracement_minimum,0.25);
+  const pullbackMax=pct(setupPolicy.pullback_retracement_maximum,0.60);
+  const bodyMin=pct(setupPolicy.trigger_minimum_body_fraction,0.50);
+  const longClose=pct(setupPolicy.trigger_long_close_location_minimum,0.70);
+  const shortClose=pct(setupPolicy.trigger_short_close_location_maximum,0.30);
+  const vwapDistance=value('trigger_maximum_vwap_distance_atr','2.20');
+  const shortRange=value('short_trigger_maximum_range_atr','1.35');
+  const shortDisplacement=value('short_minimum_breakout_displacement_atr','0.10');
+  const shortWeakness=value('short_minimum_directional_relative_strength_score','60');
+  const minimumTodRvol=value('minimum_time_of_day_rvol','0.80');
+  const score=(key,fallback)=>String(setupPolicy[key]??fallback);
+  const rows=[];
+  const sideFunnel=candidateFunnel.directional_setup_funnel||{};
+  const hasStageCounts=!!(sideFunnel.LONG?.stage_counts||sideFunnel.SHORT?.stage_counts);
+  const number=(side,stage,metric)=>{
+   let n;
+   if(stage==='indicator_validation'){
+    const passed=Number(sideFunnel[side]?.indicator_validation_passes||0);
+    const rejected=Number(sideFunnel[side]?.indicator_validation_failures||0);
+    n=metric==='incoming'?passed+rejected:metric==='passed'?passed:rejected;
+   }else if(stage==='decision_validation'){
+    const passed=Number(sideFunnel[side]?.decision_validation_passes||0);
+    const rejected=Number(sideFunnel[side]?.decision_validation_failures||0);
+    n=metric==='incoming'?passed+rejected:metric==='passed'?passed:rejected;
+   }else n=sideFunnel[side]?.stage_counts?.[stage]?.[metric];
+   const available=stage==='indicator_validation'||stage==='decision_validation'
+    ?!!sideFunnel[side]:hasStageCounts;
+   return available&&Number.isFinite(Number(n))?Number(n).toLocaleString('en-IN'):'—';
+  };
+  const reasons=(side,stage)=>{
+   const all=sideFunnel[side]?.rejection_reasons||{};
+   return Object.entries(all).filter(([key])=>key.startsWith(stage+':'))
+    .map(([key,count])=>key.slice(stage.length+1)+' × '+count);
+  };
+  const countCell=(side,stage,metric)=>{
+   if(['short_pullback_rejection','short_breakout_displacement','short_stock_relative_weakness'].includes(stage)&&side==='LONG')return 'N/A';
+   const value=number(side,stage,metric);
+   if(metric!=='rejected'||value==='—'||Number(value)===0)return esc(value);
+   const detail=reasons(side,stage);
+   return esc(value)+(detail.length?'<details class="funnel-rejection-details"><summary>Reasons</summary><span>'+detail.map(esc).join('<br>')+'</span></details>':'');
+  };
+  const section=label=>rows.push('<tr class="funnel-section-row"><th colspan="9">'+esc(label)+'</th></tr>');
+  const add=(filter,longRule,shortRule,stage=null)=>rows.push(
+   '<tr><td>'+esc(filter)+'</td><td>'+esc(longRule)+'</td>'+
+   '<td>'+ (stage?countCell('LONG',stage,'incoming'):'—') +'</td>'+
+   '<td>'+ (stage?countCell('LONG',stage,'rejected'):'—') +'</td>'+
+   '<td>'+ (stage?countCell('LONG',stage,'passed'):'—') +'</td>'+
+   '<td>'+esc(shortRule)+'</td>'+
+   '<td>'+ (stage?countCell('SHORT',stage,'incoming'):'—') +'</td>'+
+   '<td>'+ (stage?countCell('SHORT',stage,'rejected'):'—') +'</td>'+
+   '<td>'+ (stage?countCell('SHORT',stage,'passed'):'—') +'</td></tr>'
+  );
+  section('1 · MARKET CONTEXT & DIRECTION · SHARED PREFILTERS');
+  add('Confirmed market regime','STRONG_BULLISH or WEAK_BULLISH','STRONG_BEARISH or WEAK_BEARISH');
+  add('Regime confirmation','Same eligible regime on 2 completed 15m bars','Same eligible regime on 2 completed 15m bars');
+  add('Market context / volatility','Valid NIFTY, VIX and breadth; entry VIX <20','Valid NIFTY, VIX and breadth; entry VIX <20');
+  add('Market breadth','At least 20 valid breadth observations','At least 20 valid breadth observations');
+  add('Daily regime proxy','WEAK_BULLISH only: BULLISH or SIDEWAYS; otherwise no daily gate','No separate weak-bearish daily confirmation gate');
+  section('2 · STOCK DATA & INDICATOR READINESS · SHARED PREFILTERS');
+  add('Historical data readiness','40 prior 5m warm-up bars; valid session history','40 prior 5m warm-up bars; valid session history');
+  add('Stock ADX14 · 15m','≥ '+minimumAdx,'≥ '+minimumAdx);
+  add('EMA20 · 5m','Must be available; no above-EMA entry rule','Must be available; no below-EMA entry rule');
+  add('ATR14 · 5m','Must be available for distance and stop','Must be available for distance and stop');
+  add('VWAP / RVOL / relative strength','Required data available; directional VWAP checks occur at trigger','Required data available; directional VWAP checks occur at trigger');
+  add('Time-of-day RVOL20','Valid and >0; contributes to score','Valid and >0; contributes to score');
+  section('3 · IMPULSE & PULLBACK');
+  add('Impulse window','3–5 completed 5m candles; positive net bullish move','3–5 completed 5m candles; negative net bearish move');
+  add('Impulse quality stage','Directional impulse quality','SHORT structure, bearish candle count, counter-body and close-location rules','impulse_quality');
+  add('Pullback retracement',pullbackMin+'–'+pullbackMax,pullbackMin+'–'+pullbackMax,'pullback_retracement');
+  add('Final pullback rejection','No separate final-candle rejection rule','Bearish final candle; close in lower 50%; upper wick ≥50% of body','short_pullback_rejection');
+  section('4 · TRIGGER CONFIRMATION');
+  add('Trigger candle direction','Bullish','Bearish','direction_confirmation');
+  add('Regime-side alignment','LONG only in bullish regimes','SHORT only in bearish regimes','regime_alignment');
+  add('Trigger confirmation stage','Break, body, close location, VWAP side/slope/distance','Break, body, close location, VWAP side/slope/distance and range ≤ '+shortRange+' × ATR14','trigger_confirmation');
+  add('Trigger candle body','≥ '+bodyMin+' of candle range','≥ '+bodyMin+' of candle range');
+  const longCloseUpper=pct(1-Number(setupPolicy.trigger_long_close_location_minimum??0.70),0.30);
+   add('Trigger close location','Close in upper '+longCloseUpper+' (≥ '+longClose+' from low)','Close in lower '+shortClose+' (≤ '+shortClose+' from low)');
+  add('VWAP position / slope','Above VWAP; rising over 3 completed 5m bars','Below VWAP; falling over 3 completed 5m bars');
+  add('Maximum VWAP distance','≤ '+vwapDistance+' × ATR14','≤ '+vwapDistance+' × ATR14');
+  add('Maximum trigger candle range','No separate maximum-range gate','≤ '+shortRange+' × ATR14');
+  add('Minimum breakout displacement','No separate minimum-distance gate','Close ≥ '+shortDisplacement+' × ATR14 below previous 5m low','short_breakout_displacement');
+  section('5 · SCORE & STRUCTURAL STOP');
+  add('Composite score stage','Strong bullish ≥ '+score('strong_bullish_score_threshold',75)+'; weak bullish ≥ '+score('weak_regime_score_threshold',82),'Strong bearish ≥ '+score('strong_bearish_score_threshold',75)+'; weak bearish ≥ '+score('weak_bearish_score_threshold',95),'composite_score');
+  add('Minimum time-of-day RVOL','≥ '+minimumTodRvol,'≥ '+minimumTodRvol);
+  add('Score composition','ADX 25%; relative strength 25%; time-of-day RVOL 20%; pullback 15%; candle conviction/spread 15%','Same weighted score components');
+  add('Stock-relative weakness','No separate minimum directional RS gate','Directional relative-strength score ≥ '+shortWeakness,'short_stock_relative_weakness');
+  add('Structural stop stage','Pullback low − 0.85 × ATR14','Pullback high + 0.85 × ATR14','structural_stop');
+  add('Stop-distance limits','Minimum max(ATR14, 0.60%); maximum 1.50%','Minimum max(ATR14, 0.60%); maximum 1.50%');
+  add('Stop validation','Correct side and valid tick-size alignment','Correct side and valid tick-size alignment');
+  section('6 · INDEPENDENT VALIDATION & EXECUTION');
+  add('Independent indicator validation','Reconstructed indicators must match','Reconstructed indicators must match','indicator_validation');
+  add('Independent setup decision validation','Independent LONG checks and stop reconstruction','Independent SHORT checks, including breakout displacement, relative weakness, range and trend rules','decision_validation');
+  add('Entry timing','09:45–14:45 IST; next completed 5m bar open','09:45–14:45 IST; next completed 5m bar open');
+  add('Execution / sizing limits','2% risk/trade; 20% minimum risk-budget utilisation; 3.5% trigger-bar participation','Same limits');
+  add('Portfolio capacity','Configured position slots; aggregate active stop-risk cap','Same limits');
+  add('Capital / margin constraints','98% cash utilisation cap; maximum 4× MIS','Same limits');
+  if(!hasStageCounts){
+   rows.push('<tr><td colspan="9" class="empty-cell">Stage counts are unavailable until the replay publishes directional diagnostics. Rules remain visible; no counts are inferred.</td></tr>');
+  }
+  funnel.innerHTML=rows.join('');
  }
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
@@ -2373,7 +2469,7 @@ function renderHistorical(payload){
     :(fallbackCostInclusiveRatio!==null&&Number.isFinite(fallbackCostInclusiveRatio)
       ?fallbackCostInclusiveRatio:null);
    const stopHistory=Array.isArray(row.stop_history)?row.stop_history:[];
-   const trailingHistory=stopHistory.filter(item=>item&&['BREAKEVEN','ATR_TRAIL','PEAK_R_LADDER'].includes(String(item.kind||'').toUpperCase()));
+   const trailingHistory=stopHistory.filter(item=>item&&['BREAKEVEN','ATR_TRAIL'].includes(String(item.kind||'').toUpperCase()));
    const exitBarStart=Number(row.exit_bar_start_timestamp??row.exit_timestamp);
    const protectiveStopsActiveAtExit=trailingHistory.filter(item=>{
     const effective=Number(item.effective_from_timestamp??item.timestamp);
@@ -2385,11 +2481,11 @@ function renderHistorical(payload){
    const exitStopKind=String(latestProtectiveStopAtExit?.kind||'').toUpperCase();
    const exitReasonLabel=String(row.exit_reason||'').toUpperCase()==='STOP'
     ?(exitStopKind==='ATR_TRAIL'?'ATR TRAILING STOP'
-      :exitStopKind==='BREAKEVEN'?'COST-AWARE BREAKEVEN STOP':exitStopKind==='PEAK_R_LADDER'?'PEAK-R LADDER STOP':'INITIAL STRUCTURAL STOP')
+      :exitStopKind==='BREAKEVEN'?'COST-AWARE BREAKEVEN STOP':'INITIAL STRUCTURAL STOP')
     :String(row.exit_reason||'—').replaceAll('_',' ');
    const peakR=num(row.peak_r),mfeR=num(row.mfe_r),maeR=num(row.mae_r);
    const stopHistoryDetail=stopHistory.length
-    ?'<details><summary>'+protectiveStopsActiveAtExit.length+' protective stop update(s) active at exit · '+stopHistory.length+' total</summary><pre class="mono">'+esc(JSON.stringify(stopHistory.map(item=>({
+    ?'<details><summary>'+protectiveStopsActiveAtExit.length+' BE / ATR stop update(s) active at exit · '+stopHistory.length+' total</summary><pre class="mono">'+esc(JSON.stringify(stopHistory.map(item=>({
       kind:item?.kind??null,
       timestamp:item?.timestamp??null,
       effective_from_timestamp:item?.effective_from_timestamp??null,
@@ -2421,7 +2517,7 @@ function renderHistorical(payload){
     ['Risk-budget utilisation',row.risk_budget_utilization_pct==null?'—':pct(row.risk_budget_utilization_pct)],
     ['Risk-limited quantity',row.risk_limited_quantity==null?'—':compact(row.risk_limited_quantity)],
     ['Margin-limited quantity',row.margin_limited_quantity==null?'—':compact(row.margin_limited_quantity)],
-    ['Participation limit',row.participation_cap_pct==null?'Not applied in Gold Master v2.0':'Applied · '+pct(row.participation_cap_pct)],
+    ['Participation-limited quantity',row.participation_limited_quantity==null?'—':compact(row.participation_limited_quantity)],
     ['Final quantity',row.final_quantity==null?'—':compact(row.final_quantity)],
     ['Quantity-limiting constraint',row.quantity_limiting_constraint??'—'],
     ['Stop distance',row.stop_distance_rupees==null?'—':money(row.stop_distance_rupees)],
@@ -2498,16 +2594,14 @@ function renderHistorical(payload){
  const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
  if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">'+esc(runStatus==='ERROR'?'Not available: historical trade simulation failed.':'Waiting for trade simulation.')+'</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(formatProfitFactor(x.profit_factor))+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
  const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{};
- if(sensitivity){const rows=Object.entries(runs);const sensitivityStatus=result.parameter_sensitivity?.status;const sensitivityReason=result.parameter_sensitivity?.reason||result.parameter_sensitivity?.warning||'';sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.average_net_r==null?'—':Number(x.average_net_r).toFixed(3)+'R')+'</td><td>'+esc(formatProfitFactor(x.profit_factor))+'</td><td>'+esc(pct(x.max_drawdown_pct))+'</td></tr>').join(''): '<tr><td colspan="7" class="empty-cell">'+(sensitivityStatus==='NOT_APPLICABLE_GOLD_MASTER_V2_FIXED_PRIORITY_NO_SCORE_FLOOR'?'NOT APPLICABLE · Gold Master v2.0 ranks candidates by |Intraday Alpha| × RVOL; it has no score-threshold sensitivity. '+esc(sensitivityReason):runStatus==='ERROR'?'Not available: historical validation stopped before sensitivity.':result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
+ if(sensitivity){const rows=Object.entries(runs);sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.average_net_r==null?'—':Number(x.average_net_r).toFixed(3)+'R')+'</td><td>'+esc(formatProfitFactor(x.profit_factor))+'</td><td>'+esc(pct(x.max_drawdown_pct))+'</td></tr>').join(''): '<tr><td colspan="7" class="empty-cell">'+(runStatus==='ERROR'?'Not available: historical validation stopped before sensitivity.':result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
  const strategyDiagnostics=result.strategy_diagnostics||{};
  const strategyDiagnosticsReady=availableSections.has('strategy_diagnostics')||!result.is_partial;
  const diagnosticRows=[];
  const entrySensitivity=strategyDiagnostics.entry_window_sensitivity||{};
- if(entrySensitivity.status==='NOT_APPLICABLE_GOLD_MASTER_V2_FIXED_ENTRY_WINDOW'){
-  // Gold Master v2.0 has one fixed entry window; do not render a legacy counterfactual row.
- }else if(entrySensitivity.baseline||entrySensitivity.counterfactual){
-  if(entrySensitivity.baseline)diagnosticRows.push(['Entry window · baseline',entrySensitivity.baseline]);
-  if(entrySensitivity.counterfactual)diagnosticRows.push(['Entry window · counterfactual',entrySensitivity.counterfactual]);
+ if(entrySensitivity.baseline||entrySensitivity.counterfactual){
+  diagnosticRows.push(['Entry window · baseline',entrySensitivity.baseline]);
+  diagnosticRows.push(['Entry window · morning-only',entrySensitivity.counterfactual]);
  }
  const exitSensitivity=strategyDiagnostics.exit_mode_sensitivity||{};
  if(exitSensitivity.trailing_stop_eod){
@@ -2627,7 +2721,7 @@ function renderHistorical(payload){
  }
  if(wfNote){
   const methodNote=wf.status==='CHRONOLOGICAL_RESEARCH_ONLY'
-   ?'Fixed strategy evaluated on chronological exit-time slices; no per-fold parameter re-optimisation is performed. Same-exit-bar groups stay intact; overlapping trade holding windows are purged and fold boundaries use an embargo.'
+   ?'Fixed strategy evaluated on chronological exit-time slices; no per-fold parameter re-optimisation is performed. Same-exit-bar groups stay intact, but overlapping trade holding windows are not purged.'
    :'';
   wfNote.textContent=wfReady?[methodNote,String(wf.warning||wf.reason||'Chronological research metrics only; fold and holdout results are not proof of independent out-of-sample performance.')].filter(Boolean).join(' ')
    :'Fold-level results are withheld until history coverage is assessed and the replay reaches its final validation stage.';
@@ -2767,10 +2861,7 @@ async function refreshHistorical(){
   renderHistorical(payload);
  }catch(error){
   if(requestSeq!==historicalRefreshSeq)return;
-  stopHistoricalTradePlayback();
-  state.historical=null;
-  renderHistorical({status:'UNAVAILABLE',progress:0,stage:'STATUS_UNAVAILABLE',result:null,detail:'Current status could not be confirmed. Previous report tables have been cleared.'});
-  set('historical-warning','Historical validation status unavailable: '+error.message+' · Previous report values cleared until status is confirmed.');
+  set('historical-warning','Historical validation status unavailable: '+error.message);
  }
 }
 const diagnosticsPanel=$('historical-diagnostics');
