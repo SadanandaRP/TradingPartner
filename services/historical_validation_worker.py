@@ -1416,13 +1416,20 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             _check_research_window()
             done = int(info.get("symbols_completed", 0))
             total = max(1, int(info.get("symbols_total", len(symbols))))
-            progress = 78 + int(min(1.0, done / total) * 7)
+            processed_bars = int(info.get("evaluation_bars_processed", 0) or 0)
+            total_bars = int(info.get("evaluation_bars_total", 0) or 0)
+            if total_bars > 0:
+                progress = 78 + int(min(1.0, processed_bars / total_bars) * 7)
+            else:
+                progress = 78 + int(min(1.0, done / total) * 7)
             detail = info.get("detail") or "Replaying completed 5-minute candles"
-            if info.get("symbol_bars_evaluated") is not None:
-                detail += f" · total evaluated {info.get('bars_evaluated', 0)}"
+            if total_bars > 0:
+                detail += f" · {processed_bars:,}/{total_bars:,} evaluation candles"
             _update(stage="POINT_IN_TIME_REPLAY", progress=progress, detail=detail,
                     replay_symbol=info.get("symbol"), replay_symbols_completed=done,
-                    replay_symbols_total=total, replay_bars_evaluated=info.get("bars_evaluated", 0))
+                    replay_symbols_total=total, replay_bars_evaluated=info.get("bars_evaluated", 0),
+                    replay_evaluation_bars_processed=processed_bars,
+                    replay_evaluation_bars_total=total_bars)
 
         # Build the baseline replay independently. Sensitivity thresholds are
         # replayed separately below rather than reusing this signal population.
