@@ -2078,10 +2078,13 @@ function renderHistorical(payload){
  );
  // Never leave a prior run's tables visible while a new replay is queued/running.
  // The diagnostic payload is also sanitized so the stale report is not presented as current.
- if(previousReportRetained)state.historical={...payload,result:null};
+ if(previousReportRetained){
+  state.historical={...payload,result:null};
+  set('historical-report-timestamp','NEW REPLAY · '+formatReportTimestamp(payload?.queued_at||payload?.started_at));
+ }
  if(diagnosticsPanel?.open)renderHistoricalDiagnosticsPayload(state.historical);
  const replayCoverage=previousReportRetained?{}:(payload?.result?.history_coverage||payload?.history_coverage||{});
- const replayPeriod=payload?.result?.replay_period||{};
+ const replayPeriod=previousReportRetained?{}:(payload?.result?.replay_period||{});
  const periodSelect=$('historical-period');
  const replayHasPeriod=Boolean(replayPeriod.key||replayCoverage.requested_period_start);
  const replayActive=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(runStatus);
