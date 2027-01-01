@@ -32,7 +32,7 @@ from services.historical_replay_simulator import simulate_trades
 from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
     DEFAULT_HISTORICAL_REPLAY_PERIOD, HISTORICAL_REPLAY_PERIOD_MONTHS,
-    INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+    DAILY_HISTORY_WARMUP_CALENDAR_DAYS, INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
     FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
     FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS, REQUIRED_PRIOR_DAILY_SESSIONS,
     GOLD_MASTER_V2_REQUIRED_PRIOR_DAILY_SESSIONS,
@@ -2826,7 +2826,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "end_date": evaluation_end_date.isoformat(),
                 "requested_calendar_days": requested_calendar_days,
                 "daily_warmup_start": daily_history_start_date.isoformat(),
-                "intraday_5m_warmup_start": indicator_warmup_start_date.isoformat(),
+                "intraday_5m_warmup_start": intraday_history_start_date.isoformat(),
                 "intraday_5m_warmup_end": (history_start_date - timedelta(days=1)).isoformat(),
                 "intraday_5m_warmup_calendar_days": INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
                 "intraday_rvol_reference_sessions_required": TIME_OF_DAY_RVOL_SESSIONS,
