@@ -178,6 +178,7 @@ HISTORICAL_MINIMUM_ADX_15M = Decimal("25")
 HISTORICAL_ADX_CONFIRMATION_BARS = 2
 HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES = True
 HISTORICAL_VWAP_CHOP_LOOKBACK_BARS = 12
+HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW = True
 HISTORICAL_VWAP_CHOP_MAX_CROSSINGS = 2
 HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM = Decimal("0.50")
 HISTORICAL_LONG_PULLBACK_REJECTION_LOWER_WICK_BODY_MINIMUM = Decimal("0.50")
@@ -461,6 +462,8 @@ def historical_policy_snapshot():
             "reject_consecutive_adx_declines": HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES,
             "vwap_chop_filter": {
                 "lookback_completed_5m_bars": HISTORICAL_VWAP_CHOP_LOOKBACK_BARS,
+                "require_contiguous_window": HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW,
+                "reject_if_window_unavailable": HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW,
                 "maximum_crossings_allowed": HISTORICAL_VWAP_CHOP_MAX_CROSSINGS,
                 "reject_at_crossings": HISTORICAL_VWAP_CHOP_MAX_CROSSINGS + 1,
             },
