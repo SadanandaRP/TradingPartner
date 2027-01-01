@@ -11,7 +11,6 @@ from services.historical_replay_policy import (
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE,
     HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
-    HISTORICAL_TRIGGER_MINIMUM_RANGE_ATR,
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
@@ -273,13 +272,8 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         previous_low = _number(previous["low"], "PREVIOUS_LOW")
         if atr_value is None or atr_value <= 0 or vwap_value is None or high <= low:
             raise ValueError("TRIGGER_INDICATORS_UNAVAILABLE")
-        trigger_range = high - low
-        minimum_trigger_range = HISTORICAL_TRIGGER_MINIMUM_RANGE_ATR * atr_value
-        if trigger_range < minimum_trigger_range:
-            raise ValueError("TRIGGER_CANDLE_RANGE_BELOW_0_75_ATR")
-        checks["trigger_range_minimum_0_75_atr"] = "PASS"
-        body = abs(close - o) / trigger_range
-        location = (close - low) / trigger_range
+        body = abs(close - o) / (high - low)
+        location = (close - low) / (high - low)
         if side == "SHORT":
             short_trigger_range = high - low
             short_trigger_range_limit = HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR * atr_value
