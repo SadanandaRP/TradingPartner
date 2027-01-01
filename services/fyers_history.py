@@ -423,22 +423,20 @@ def fetch_history(symbol: str, resolution: str="5", days: int=20, end_date: date
             if cache_is_acceptable(cached):
                 from services.fyers_rest_telemetry import record_cache_hit
                 record_cache_hit("history")
-                with _CACHE_LOCK:
-                    cache_diagnostic = dict(_HISTORY_DIAGNOSTICS.get(key) or {})
-                    cache_diagnostic.update({
-                        "source": "VALIDATED_CACHE",
-                        "cache_hit": True,
-                        "cache_validation": "PASSED",
-                        "requested_start_date": start.isoformat(),
-                        "requested_end_date": end.isoformat(),
-                        "returned_candles": len(cached),
-                    })
-                    _HISTORY_DIAGNOSTICS[key] = cache_diagnostic
-                _capture_history_sample(
-                    key[0], resolution, cached, source="VALIDATED_CACHE",
-                    requested_days=days,
-                    allow_socket_bootstrap=allow_socket_bootstrap,
-                )
+            with _CACHE_LOCK:
+                cache_diagnostic = dict(_HISTORY_DIAGNOSTICS.get(key) or {})
+                cache_diagnostic.update({
+                    "source": "VALIDATED_CACHE",
+                    "cache_hit": True,
+                    "cache_validation": "PASSED",
+                    "requested_start_date": start.isoformat(),
+                    "requested_end_date": end.isoformat(),
+                    "returned_candles": len(cached),
+                })
+                _HISTORY_DIAGNOSTICS[key] = cache_diagnostic
+
+                _capture_history_sample(key[0], resolution, cached, source="VALIDATED_CACHE",
+                                    requested_days=days, allow_socket_bootstrap=allow_socket_bootstrap)
                 return cached
         payload={"symbol":key[0],"resolution":resolution,"date_format":"1",
           "range_from":start.isoformat(),"range_to":end.isoformat(),"cont_flag":"1"}
