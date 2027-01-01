@@ -26,8 +26,11 @@ from services.scanner import composite_score
 from services.scan_validation import validate_candles
 
 from services.historical_scan_validation import validate_historical_setup_decision
-from core.time_utils import normalize_epoch_seconds, epoch_ist_date
+from core.time_utils import normalize_epoch_seconds, epoch_ist_date, parse_utc_datetime
 from services.historical_replay_policy import (
+    BASELINE_SCORE_THRESHOLD, WEAK_REGIME_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
+    HISTORICAL_REGIME_SCORE_THRESHOLDS, HISTORICAL_SCORE_POLICY_LABEL,
+    historical_score_threshold_for_regime,
     HISTORICAL_MINIMUM_ADX_15M,
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
@@ -45,6 +48,9 @@ from services.historical_replay_policy import (
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES, COVERAGE_GAP_SAMPLE_LIMIT,
     RELATIVE_STRENGTH_LONG_LOOKBACK,
     RELATIVE_STRENGTH_SHORT_LOOKBACK, PROGRESS_BAR_REPORT_INTERVAL,
+    PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE, NSE_REGULAR_SESSION_OPEN_MINUTES,
+    NSE_REGULAR_SESSION_CLOSE_MINUTES, EOD_CUTOFF,
+    historical_simulation_kwargs,
 )
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -528,11 +534,11 @@ def _historical_symbol_worker(task):
 
 
 def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_sizes,
-                                   index_daily, *, progress_callback=None,
+                                   index_daily, *, minimum_score=BASELINE_SCORE_THRESHOLD, progress_callback=None,
                                    evaluation_session_dates=None,
                                    holidays=None, special_sessions=None, calendar_years=None,
-                                   index_5m=None, market_context_timeline=None,
-                                   sector_5m_by_symbol=None):
+                                   index_5m=None, vix_5m=None,
+                                   market_context_timeline=None, sector_5m_by_symbol=None):
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
 
     Intraday regime and two-bar confirmation are reconstructed from completed
@@ -544,7 +550,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     calendar_collections = [
         candles_by_symbol, daily_by_symbol,
         {"index_daily": index_daily},
-        {"index_5m": index_5m or [],
+        {"index_5m": index_5m or [], "vix_5m": vix_5m or [],
          "sector_5m": sector_5m_by_symbol or {}},
     ]
     observed_calendar_years = set()
@@ -596,6 +602,854 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         progress_callback=progress_callback,
     )
 
+    market_context_diagnostics = None
+    if market_context_timeline is None:
+        market_context_timeline, market_context_diagnostics = build_historical_regime_timeline(
+            candles_by_symbol, daily_by_symbol, index_5m or [], vix_5m or [],
+            holidays=holidays, special_sessions=special_sessions,
+            calendar_years=calendar_years,
+        )
+    signals = []
+    evaluation_dates = (None if evaluation_session_dates is None
+                        else set(evaluation_session_dates))
+    diagnostics = {"symbols_requested": len(candles_by_symbol), "symbols_valid": 0,
+                   "bars_seen": 0, "bars_evaluated": 0,
+                   "evaluation_bars_seen": 0, "evaluation_setup_evaluations": 0,
+                   "setup_status_counts": {}, "setup_failure_counts": {},
+                   "independent_validation_failures": {},
+                   "market_regime_block_reasons": {},
+                   "independent_validation_failure_samples": [],
+                   "independent_indicator_failures": {},
+                   "prefilter_rejections": {}, "evaluation_dispositions": {},
+                   "rvol_unavailable_reasons": {},
+                   "per_symbol_evaluation": {}, "setup_stage_totals": {},
+                   "directional_setup_funnel": _empty_directional_setup_funnel(),
+                   "historical_continuity_resets": 0,
+                   "symbol_errors": {},
+                   "adx_gate_counts": {"passes": 0, "failures": 0},
+                   "daily_regime_gate": {"weak_bullish_bars_checked": 0, "allowed_bullish_daily": 0, "allowed_sideways_daily": 0, "rejected_bearish_daily": 0, "rejected_unavailable": 0},
+                   "circuit_guard": {**historical_circuit_guard_policy(), "signals_checked": 0, "rejected": 0, "rejection_reasons": {}},
+                   "signals": 0, "symbols_skipped": {},
+                   "regime_proxy": "HISTORICAL_INTRADAY_MARKET_REGIME",
+                   "regime_proxy_method": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_OHLC_BREADTH_AND_TWO_BAR_CONFIRMATION",
+                   "historical_market_context": market_context_diagnostics}
+    from services.market_data import WATCHLIST
+    max_symbols = len(WATCHLIST)
+    if len(candles_by_symbol) > max_symbols:
+        raise ValueError(
+            f"Historical replay is limited to the configured universe ({max_symbols} symbols)."
+        )
+    total_symbols = max(1, len(candles_by_symbol))
+    if len(candles_by_symbol) > 1:
+        items = list(candles_by_symbol.items())
+        tasks = [
+            (symbol, raw5, daily_by_symbol.get(symbol, []), tick_sizes.get(symbol))
+            for symbol, raw5 in items
+        ]
+        # Start the heaviest symbols first to reduce the final straggler tail.
+        # The original 'items' order is retained for deterministic aggregation.
+        tasks.sort(key=lambda task: -(len(task[1]) + len(task[2])))
+        worker_context = {
+            "index_daily": index_daily,
+            "minimum_score": minimum_score,
+            "evaluation_dates": evaluation_dates,
+            "holidays": set(holidays or []),
+            "special_sessions": dict(special_sessions or {}),
+            "calendar_years": sorted(verified_calendar_years),
+            # The timeline was built in the parent before worker dispatch.
+            # Passing its source candle arrays as well would duplicate large,
+            # unused payloads in every spawned worker.
+            "market_context_timeline": market_context_timeline,
+        }
+        worker_count = min(3, len(tasks))
+        diagnostics["parallel_replay"] = {
+            "enabled": True,
+            "worker_processes": worker_count,
+            "worker_limit": 3,
+            "scope": "INDEPENDENT_PER_SYMBOL_POINT_IN_TIME_SIGNAL_COMPUTATION",
+            "within_symbol_order": "CHRONOLOGICAL_SEQUENTIAL",
+            "portfolio_simulation": "CENTRALIZED_AFTER_SIGNAL_AGGREGATION",
+            "scheduling": "LARGEST_SYMBOL_WORKLOAD_FIRST",
+            "submission": "BOUNDED_IN_FLIGHT_DYNAMIC_REFILL",
+            "max_in_flight_tasks": min(len(tasks), worker_count * 2),
+            "worker_context": "INITIALIZED_ONCE_PER_PROCESS_WITH_PREBUILT_MARKET_TIMELINE",
+        }
+        completed_results = {}
+        completed = 0
+        completed_bars_evaluated = 0
+        process_pool_fallback = None
+        progress_callback_error = None
+
+        def report_completion(symbol, part, *, fallback=False):
+            nonlocal completed, completed_bars_evaluated
+            completed += 1
+            part_diag = (part or {}).get("diagnostics") or {}
+            completed_bars_evaluated += int(part_diag.get("bars_evaluated", 0) or 0)
+            if progress_callback:
+                progress_callback({
+                    "stage": "POINT_IN_TIME_REPLAY",
+                    "symbol": symbol,
+                    "symbols_completed": completed,
+                    "symbols_total": total_symbols,
+                    "bars_evaluated": completed_bars_evaluated,
+                    "symbol_bars_evaluated": part_diag.get("bars_evaluated", 0),
+                    "detail": (
+                        f"Sequential fallback completed {symbol} ({completed}/{total_symbols})"
+                        if fallback else f"Completed {symbol} ({completed}/{total_symbols})"
+                    ),
+                })
+
+        try:
+            with ProcessPoolExecutor(
+                max_workers=worker_count,
+                initializer=_initialize_historical_symbol_worker,
+                initargs=(worker_context,),
+            ) as pool:
+                # Bound queued IPC payloads while keeping workers continuously fed.
+                # Each completed task immediately makes room for the next stock.
+                max_in_flight = min(len(tasks), worker_count * 2)
+                next_task_index = 0
+                futures = {}
+                while next_task_index < max_in_flight:
+                    task = tasks[next_task_index]
+                    futures[pool.submit(_historical_symbol_worker, task)] = task[0]
+                    next_task_index += 1
+
+                while futures:
+                    finished, _ = wait(futures, return_when=FIRST_COMPLETED)
+                    # Stable handling when several workers finish in the same wait.
+                    for future in sorted(finished, key=lambda item: futures[item]):
+                        symbol = futures.pop(future)
+                        part = future.result()
+                        completed_results[symbol] = part
+                        try:
+                            report_completion(symbol, part)
+                        except Exception as callback_exc:
+                            progress_callback_error = callback_exc
+                            raise
+                        if next_task_index < len(tasks):
+                            task = tasks[next_task_index]
+                            futures[pool.submit(_historical_symbol_worker, task)] = task[0]
+                            next_task_index += 1
+        except Exception as exc:
+            if progress_callback_error is not None:
+                raise progress_callback_error
+            if type(exc).__name__ == "_ResearchWindowClosed":
+                raise
+            process_pool_fallback = {
+                "used": True,
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:240],
+                "strategy": "REPLAY_ALL_SYMBOLS_SEQUENTIALLY_IN_PARENT",
+            }
+            completed_results = {}
+            completed = 0
+            completed_bars_evaluated = 0
+            _initialize_historical_symbol_worker(worker_context)
+            for task in tasks:
+                symbol = task[0]
+                part = _historical_symbol_worker(task)
+                completed_results[symbol] = part
+                report_completion(symbol, part, fallback=True)
+
+        # Merge in source-universe order so output is deterministic even when
+        # worker completion order differs between runs.
+        combined_signals = []
+        for symbol, _ in items:
+            part = completed_results[symbol]
+            combined_signals.extend(part.get("signals") or [])
+            diag = part.get("diagnostics") or {}
+            diagnostics["symbols_valid"] += diag.get("symbols_valid", 0)
+            for key in ("bars_seen", "evaluation_bars_seen", "evaluation_setup_evaluations"):
+                diagnostics[key] += diag.get(key, 0)
+            for key in (
+                "setup_status_counts", "setup_failure_counts",
+                "independent_validation_failures", "market_regime_block_reasons",
+                "independent_indicator_failures", "prefilter_rejections",
+                "evaluation_dispositions", "rvol_unavailable_reasons",
+                "setup_stage_totals",
+            ):
+                for label, count in (diag.get(key) or {}).items():
+                    diagnostics[key][label] = diagnostics[key].get(label, 0) + count
+            _merge_directional_setup_funnels(
+                diagnostics["directional_setup_funnel"],
+                diag.get("directional_setup_funnel") or {},
+            )
+            for gate, count in (diag.get("adx_gate_counts") or {}).items():
+                diagnostics["adx_gate_counts"][gate] = (
+                    diagnostics["adx_gate_counts"].get(gate, 0) + int(count or 0)
+                )
+            for gate, count in (diag.get("daily_regime_gate") or {}).items():
+                diagnostics["daily_regime_gate"][gate] = diagnostics["daily_regime_gate"].get(gate, 0) + int(count or 0)
+            remaining_samples = max(
+                0, 10 - len(diagnostics["independent_validation_failure_samples"])
+            )
+            diagnostics["independent_validation_failure_samples"].extend(
+                (diag.get("independent_validation_failure_samples") or [])[:remaining_samples]
+            )
+            for failed_symbol, values in (diag.get("per_symbol_evaluation") or {}).items():
+                target = diagnostics["per_symbol_evaluation"].setdefault(failed_symbol, {
+                    "evaluation_bars_seen": 0, "accounted": 0, "setup_evaluations": 0,
+                    "prefilter_rejections": {}, "rvol_unavailable_reasons": {},
+                })
+                for key in ("evaluation_bars_seen", "accounted", "setup_evaluations"):
+                    target[key] += values.get(key, 0)
+                for reason, count in (values.get("prefilter_rejections") or {}).items():
+                    target["prefilter_rejections"][reason] = (
+                        target["prefilter_rejections"].get(reason, 0) + count
+                    )
+                for reason, count in (values.get("rvol_unavailable_reasons") or {}).items():
+                    target["rvol_unavailable_reasons"][reason] = (
+                        target["rvol_unavailable_reasons"].get(reason, 0) + count
+                    )
+            diagnostics["historical_continuity_resets"] += diag.get("historical_continuity_resets", 0)
+            diagnostics["bars_evaluated"] += diag.get("bars_evaluated", 0)
+            diagnostics["symbols_skipped"].update(diag.get("symbols_skipped") or {})
+            diagnostics["symbol_errors"].update(diag.get("symbol_errors") or {})
+
+        if process_pool_fallback:
+            diagnostics["process_pool_fallback"] = process_pool_fallback
+        diagnostics["independent_validation_failure_samples"].sort(
+            key=lambda item: (
+                str(item.get("symbol") or ""),
+                int(item.get("trigger_timestamp") or 0),
+            )
+        )
+        signals = _apply_historical_candidate_ranking(combined_signals)
+        diagnostics["signals"] = len(signals)
+        diagnostics["candidate_funnel"] = {
+            "bars_seen": diagnostics["evaluation_bars_seen"],
+            "setup_evaluations": diagnostics["evaluation_setup_evaluations"],
+            "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[0]): sum(
+                1 for row in signals
+                if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[0]))
+            ),
+            "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(
+                1 for row in signals
+                if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))
+            ),
+            **{
+                "signals_scoring_" + str(threshold): sum(
+                    1 for row in signals
+                    if dec(row.get("score", 0)) >= Decimal(str(threshold))
+                )
+                for threshold in SENSITIVITY_SCORE_THRESHOLDS
+            },
+            "candidate_generation_score_floor": int(minimum_score),
+            "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
+            "setup_policy": {
+                "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
+                "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
+                "trigger_minimum_body_fraction": str(HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION),
+                "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
+                "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
+                "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+                "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
+            "trigger_vwap_side_required": True,
+            "trigger_vwap_slope_required": True,
+            "trigger_vwap_slope_lookback_bars": 3,
+                "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
+                "strong_bullish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["STRONG_BULLISH"],
+                "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
+                "strong_bearish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["STRONG_BEARISH"],
+                "weak_bearish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["WEAK_BEARISH"],
+                "regime_score_thresholds": dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
+                "score_policy_label": HISTORICAL_SCORE_POLICY_LABEL,
+            },
+            "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
+            "setup_status_counts": dict(diagnostics["setup_status_counts"]),
+            "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
+            "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
+            "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
+            "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
+            "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
+            "market_regime_block_reasons": dict(diagnostics["market_regime_block_reasons"]),
+            "rvol_unavailable_reasons": dict(diagnostics["rvol_unavailable_reasons"]),
+            "evaluation_dispositions": dict(diagnostics["evaluation_dispositions"]),
+            "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
+            "evaluation_bars_unaccounted": (
+                diagnostics["evaluation_bars_seen"] - sum(diagnostics["evaluation_dispositions"].values())
+            ),
+            "per_symbol_evaluation": diagnostics["per_symbol_evaluation"],
+            "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
+            "directional_setup_funnel": diagnostics["directional_setup_funnel"],
+            "adx_gate_counts": diagnostics["adx_gate_counts"],
+            "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY},
+        }
+        if progress_callback:
+            progress_callback({
+                "stage": "POINT_IN_TIME_REPLAY",
+                "symbol": None,
+                "symbols_completed": total_symbols,
+                "symbols_total": total_symbols,
+                "bars_evaluated": diagnostics["bars_evaluated"],
+                "detail": f"Point-in-time replay complete · {diagnostics['bars_evaluated']} evaluated bars",
+            })
+        return {
+            "signals": signals,
+            "diagnostics": diagnostics,
+            "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
+            "limitations": [
+                "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown and receives neutral strategy scoring.",
+                "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
+                "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
+                f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
+                "Directional alignment is enforced after the confirmed intraday regime is reconstructed: LONG candidates require STRONG_BULLISH or WEAK_BULLISH; SHORT candidates require STRONG_BEARISH or WEAK_BEARISH. The opposite direction is rejected before trigger scoring and independent decision validation.",
+                "Circuit proximity uses the conservative initial 10% NSE dynamic operating range for F&O underlyings. Because historical intraday flex events are not present in FYERS OHLCV, entries within 1.5% of that initial boundary or beyond it are rejected; the filter is checked at signal close and next-bar entry open.",
+                "The daily NIFTY proxy gates WEAK_BULLISH entries: bullish/sideways pass; bearish or unavailable fail closed; other intraday regimes are unaffected.",
+            ],
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
+
+    for symbol_index, (symbol, raw5) in enumerate(candles_by_symbol.items(), start=1):
+        if progress_callback:
+            progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": symbol,
+                "symbols_completed": symbol_index - 1, "symbols_total": total_symbols,
+                "bars_evaluated": diagnostics["bars_evaluated"],
+                "detail": f"Preparing replay for {symbol} ({symbol_index}/{total_symbols})"})
+        try:
+            rows = sorted(raw5, key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            diagnostics["symbols_skipped"][symbol] = "INVALID_5M_CANDLE_SERIES"
+            continue
+        check = validate_candles(rows, interval_seconds=300)
+        if not check["valid"]:
+            diagnostics["symbols_skipped"][symbol] = "INVALID_5M_CANDLE_SERIES"
+            continue
+        try:
+            daily = sorted(daily_by_symbol.get(symbol, []),
+                           key=lambda x: normalize_epoch_seconds(x["timestamp"]))
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            diagnostics["symbols_skipped"][symbol] = "INSUFFICIENT_OR_INVALID_DAILY_HISTORY"
+            continue
+        daily_check = validate_candles(daily)
+        if not daily_check["valid"] or len(daily) < REQUIRED_PRIOR_DAILY_SESSIONS:
+            diagnostics["symbols_skipped"][symbol] = "INSUFFICIENT_OR_INVALID_DAILY_HISTORY"
+            continue
+        tick = tick_sizes.get(symbol)
+        if tick is None or dec(tick) <= 0:
+            diagnostics["symbols_skipped"][symbol] = "VERIFIED_TICK_SIZE_MISSING"
+            continue
+        diagnostics["symbols_valid"] += 1
+        symbol_bars_evaluated = 0
+        symbol_eval = diagnostics["per_symbol_evaluation"].setdefault(symbol, {
+            "evaluation_bars_seen": 0, "accounted": 0, "setup_evaluations": 0,
+            "prefilter_rejections": {}, "rvol_unavailable_reasons": {},
+        })
+        # Prepare immutable daily/index context once per exchange session.
+        # Keep the 5m prefix and complete 15m bars incrementally rather than
+        # rebuilding/aggregating the entire history for every trigger bar.
+        session_context = {}
+        prefix = []
+        indicator_state = HistoricalIndicatorState()
+        prefix_stamps = []
+        rvol_sessions_by_date = {}
+        prefix15 = []
+        session_rows = []
+        active_session = None
+        previous_timestamp = None
+        def reject_evaluation_bar(reason):
+            if is_evaluation_bar:
+                diagnostics["prefilter_rejections"][reason] = (
+                    diagnostics["prefilter_rejections"].get(reason, 0) + 1
+                )
+                diagnostics["evaluation_dispositions"][reason] = (
+                    diagnostics["evaluation_dispositions"].get(reason, 0) + 1
+                )
+                symbol_eval["accounted"] += 1
+                symbol_eval["prefilter_rejections"][reason] = (
+                    symbol_eval["prefilter_rejections"].get(reason, 0) + 1
+                )
+        for i, candle in enumerate(rows):
+            trigger = candle
+            stamp = normalize_epoch_seconds(candle["timestamp"])
+            if previous_timestamp is not None and not is_next_historical_bar(
+                previous_timestamp, stamp, holidays, special_sessions
+            ):
+                # Restart indicator state after a missing bar.
+                prefix = []
+                indicator_state = HistoricalIndicatorState()
+                prefix_stamps = []
+                prefix15 = []
+                session_rows = []
+                active_session = None
+                diagnostics["historical_continuity_resets"] += 1
+            previous_timestamp = stamp
+            prefix.append(candle)
+            indicator_state.push_5m(candle)
+            prefix_stamps.append(stamp)
+            session_date = epoch_ist_date(candle["timestamp"])
+            diagnostics["bars_seen"] += 1
+            is_evaluation_bar = (evaluation_dates is None or
+                                 session_date.isoformat() in evaluation_dates)
+            if is_evaluation_bar:
+                diagnostics["evaluation_bars_seen"] += 1
+                symbol_eval["evaluation_bars_seen"] += 1
+            if session_date != active_session:
+                active_session = session_date
+                session_rows = []
+                session_context.setdefault(session_date, None)
+            session_rows.append(candle)
+            if len(prefix) >= FIVE_MINUTE_BARS_PER_15M:
+                completed_15m = aggregate_15m(prefix[-FIVE_MINUTE_BARS_PER_15M:])
+                if completed_15m:
+                    prefix15.extend(completed_15m)
+                    for completed in completed_15m:
+                        indicator_state.push_15m(completed)
+            # Earlier history is indicator/context warm-up only. It must not
+            # generate candidate signals or inflate evaluation diagnostics.
+            if not is_evaluation_bar:
+                continue
+            if len(prefix) <= INDICATOR_WARMUP_5M_BARS:
+                reject_evaluation_bar("INDICATOR_WARMUP")
+                continue
+            if len(session_rows) < SESSION_WARMUP_5M_BARS:
+                reject_evaluation_bar("SESSION_WARMUP")
+                continue
+            signal_timestamp = normalize_epoch_seconds(candle["timestamp"])
+            market_state = market_context_timeline.get(signal_timestamp)
+            if market_state is None:
+                reject_evaluation_bar("HISTORICAL_MARKET_CONTEXT_UNAVAILABLE")
+                continue
+            if market_state.get("entries_allowed") is not True:
+                regime_label = str(market_state.get("regime") or "UNKNOWN")
+                reject_evaluation_bar("HISTORICAL_MARKET_REGIME_BLOCKED:" + regime_label)
+                block_details = list(
+                    market_state.get("block_reasons")
+                    or market_state.get("classification_reasons")
+                    or []
+                )
+                confirmation_status = str(
+                    market_state.get("confirmation_status") or "UNKNOWN"
+                ).upper()
+                confirmations = market_state.get("confirmations")
+                required = market_state.get("required_confirmations")
+                candidate_regime = market_state.get("confirmation_candidate_regime")
+                current_regime = market_state.get("raw_regime") or market_state.get("regime")
+                if confirmation_status == "REGIME_CHANGED_DURING_CONFIRMATION":
+                    block_details.append(
+                        "REGIME_CHANGED_DURING_CONFIRMATION:"
+                        f"CANDIDATE={candidate_regime}:CURRENT={current_regime}:"
+                        f"STREAK={confirmations}/{required}"
+                    )
+                elif confirmation_status == "INSUFFICIENT_CONSECUTIVE_15M_BARS":
+                    block_details.append(
+                        f"REGIME_CONFIRMATION_NOT_SATISFIED:{confirmations}/{required}"
+                    )
+                elif confirmation_status == "CURRENT_REGIME_NOT_ENTRY_ELIGIBLE":
+                    # Confirmation counters can retain the previous eligible
+                    # streak until the next completed 15m bar. They are not
+                    # evidence that the current raw regime failed confirmation.
+                    block_details.append("CURRENT_REGIME_NOT_ENTRY_ELIGIBLE")
+                if not block_details:
+                    block_details.append(
+                        str(market_state.get("reason") or "ENTRY_NOT_ALLOWED")
+                    )
+                for detail in block_details:
+                    key = f"{regime_label}:{str(detail)}"
+                    diagnostics["market_regime_block_reasons"][key] = (
+                        diagnostics["market_regime_block_reasons"].get(key, 0) + 1
+                    )
+                continue
+            regime_score_threshold = historical_score_threshold_for_regime(
+                market_state.get("regime")
+            )
+            minimum_score_required = max(
+                int(minimum_score), int(regime_score_threshold)
+            )
+            context = session_context[session_date]
+            if context is None:
+                prior_daily = _daily_before(daily, session_date)
+                daily_context = _daily_context(prior_daily, session_date, holidays=holidays,
+                                               special_sessions=special_sessions)
+                if daily_context is None:
+                    session_context[session_date] = False
+                    reject_evaluation_bar("DAILY_CONTEXT_UNAVAILABLE")
+                    continue
+                index_asof = _daily_before(index_daily, session_date)
+                if not _daily_context(index_asof, session_date, holidays=holidays,
+                                      special_sessions=special_sessions):
+                    session_context[session_date] = False
+                    reject_evaluation_bar("INDEX_DAILY_CONTEXT_UNAVAILABLE")
+                    continue
+                regime_proxy = _classify_daily_regime(index_asof)
+                rs20 = historical_relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_LONG_LOOKBACK)
+                rs5 = historical_relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_SHORT_LOOKBACK)
+                if rs20 is None or rs5 is None:
+                    session_context[session_date] = False
+                    reject_evaluation_bar("RELATIVE_STRENGTH_UNAVAILABLE")
+                    continue
+                adr_pct = sum(((dec(x["high"]) - dec(x["low"])) / dec(x["close"]) * 100
+                               for x in prior_daily[-ADR_LOOKBACK_SESSIONS:]), Decimal(0)) / Decimal(ADR_LOOKBACK_SESSIONS)
+                avg_turnover = sum((dec(x["close"]) * dec(x["volume"])
+                                    for x in prior_daily[-TURNOVER_LOOKBACK_SESSIONS:]), Decimal(0)) / Decimal(TURNOVER_LOOKBACK_SESSIONS)
+                prior_close = dec(prior_daily[-1]["close"])
+                # Opening-gap context remains part of historical candidate ranking.
+                day_open = dec(session_rows[0]["open"])
+                gap_pct = abs(day_open - prior_close) / prior_close * 100 if prior_close > 0 else Decimal(100)
+                context = {
+                    "relative_strength": (rs20 + rs5) / Decimal(2),
+                    "adr_pct": adr_pct, "average_turnover": avg_turnover,
+                    "gap_pct": gap_pct,
+                    "previous_close": str(prior_close),
+                    "regime_proxy": regime_proxy,
+                }
+                session_context[session_date] = context
+            if context is False:
+                reject_evaluation_bar("DAILY_SESSION_CONTEXT_REJECTED")
+                continue
+            # Apply only to WEAK_BULLISH; use the existing completed-daily proxy.
+            # Missing or unrecognized proxy states fail closed.
+            if str(market_state.get("regime") or "").upper() == "WEAK_BULLISH":
+                daily_proxy = str(context.get("regime_proxy") or "").upper()
+                if is_evaluation_bar:
+                    diagnostics["daily_regime_gate"]["weak_bullish_bars_checked"] += 1
+                if daily_proxy not in HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES:
+                    if is_evaluation_bar:
+                        key = "rejected_bearish_daily" if daily_proxy == "BEARISH_DAILY_PROXY" else "rejected_unavailable"
+                        diagnostics["daily_regime_gate"][key] += 1
+                    reject_evaluation_bar("WEAK_BULLISH_DAILY_REGIME_BEARISH" if daily_proxy == "BEARISH_DAILY_PROXY" else "WEAK_BULLISH_DAILY_REGIME_UNAVAILABLE")
+                    continue
+                if is_evaluation_bar:
+                    key = "allowed_bullish_daily" if daily_proxy == "BULLISH_DAILY_PROXY" else "allowed_sideways_daily"
+                    diagnostics["daily_regime_gate"][key] += 1
+            if len(prefix15) < MINIMUM_15M_CONTEXT_BARS:
+                reject_evaluation_bar("15M_CONTEXT_WARMUP")
+                continue
+            # Price, turnover, ADR and opening gap remain point-in-time context.
+            # The live scanner does not apply these four historical-only hard gates;
+            # candidate ranking is reconstructed separately.
+            if session_date not in rvol_sessions_by_date:
+                rvol_sessions_by_date[session_date] = _expected_regular_rvol_sessions(
+                    session_date, holidays, special_sessions, count=TIME_OF_DAY_RVOL_SESSIONS
+                )
+            rvol_reference_sessions = rvol_sessions_by_date[session_date]
+            first_reference = datetime.fromisoformat(rvol_reference_sessions[0]).replace(tzinfo=IST)
+            rvol_start = bisect_left(prefix_stamps, int(first_reference.timestamp()))
+            rvol_prefix = prefix[rvol_start:]
+            rvol_result = time_of_day_relative_volume_diagnostic(
+                rvol_prefix, lookback=TIME_OF_DAY_RVOL_SESSIONS, expected_sessions=rvol_reference_sessions,
+                special_sessions=special_sessions, holidays=holidays
+            )
+            tod_rvol = rvol_result.get("value")
+            if tod_rvol is None:
+                rvol_reason = str((rvol_result.get("diagnostics") or {}).get("reason") or "UNKNOWN_RVOL_FAILURE")
+                diagnostics["rvol_unavailable_reasons"][rvol_reason] = (
+                    diagnostics["rvol_unavailable_reasons"].get(rvol_reason, 0) + 1
+                )
+                symbol_eval["rvol_unavailable_reasons"][rvol_reason] = (
+                    symbol_eval["rvol_unavailable_reasons"].get(rvol_reason, 0) + 1
+                )
+                reject_evaluation_bar("TIME_OF_DAY_RVOL_UNAVAILABLE")
+                continue
+            # Match the live scanner's pure ranking components. Historical
+            # spread is unavailable and is not fabricated into the liquidity score.
+            spread = None
+            liquidity = liquidity_score_from_average_turnover(context["average_turnover"])
+            adr_score = adr_score_from_average_range_pct(context["adr_pct"])
+            if adr_score is None:
+                reject_evaluation_bar("ADR_SCORE_UNAVAILABLE")
+                continue
+            candidate_composite_score = composite_score(
+                liquidity_score=str(liquidity), adr_score=str(adr_score)
+            )
+            if is_evaluation_bar:
+                diagnostics["evaluation_setup_evaluations"] += 1
+                diagnostics["evaluation_dispositions"]["SETUP_EVALUATED"] = (
+                    diagnostics["evaluation_dispositions"].get("SETUP_EVALUATED", 0) + 1
+                )
+                symbol_eval["accounted"] += 1
+                symbol_eval["setup_evaluations"] += 1
+            result = evaluate_setup(
+                symbol, prefix, prefix15, tick_size=tick,
+                relative_strength=context["relative_strength"], liquidity=liquidity,
+                spread_pct=str(spread) if spread is not None else None, minimum_score=minimum_score,
+                session_candles=session_rows, time_of_day_rvol=tod_rvol,
+                historical_indicators=indicator_state.snapshot(),
+                market_regime=market_state.get("regime"),
+            )
+            if is_evaluation_bar:
+                stage_diagnostics = result.get("setup_diagnostics") or {}
+                _accumulate_directional_setup_funnel(
+                    diagnostics["directional_setup_funnel"], stage_diagnostics,
+                    minimum_score_required,
+                )
+                adx_value = (stage_diagnostics.get("indicator_values") or {}).get("adx14_15m")
+                if adx_value is not None:
+                    if dec(adx_value) >= HISTORICAL_MINIMUM_ADX_15M:
+                        diagnostics["adx_gate_counts"]["passes"] += 1
+                    else:
+                        diagnostics["adx_gate_counts"]["failures"] += 1
+                for stage in ("windows_tested", "directional_impulses", "pullbacks_in_range",
+                              "directional_trigger_bars", "regime_alignment_rejections",
+                              "valid_triggers", "score_passes",
+                              "short_trigger_range_passes", "short_trigger_range_rejections",
+                              "short_breakout_displacement_passes", "short_breakout_displacement_rejections",
+                              "short_relative_strength_passes", "short_relative_strength_rejections",
+                              "vwap_side_rejections", "vwap_slope_rejections"):
+                    value = int(stage_diagnostics.get(stage, 0) or 0)
+                    diagnostics["setup_stage_totals"][stage] = diagnostics["setup_stage_totals"].get(stage, 0) + value
+                status = str(result.get("status") or "UNKNOWN")
+                diagnostics["setup_status_counts"][status] = diagnostics["setup_status_counts"].get(status, 0) + 1
+                if status != "SIGNAL":
+                    reason = str(result.get("reason") or result.get("failure_reason") or status)
+                    diagnostics["setup_failure_counts"][reason] = diagnostics["setup_failure_counts"].get(reason, 0) + 1
+            diagnostics["bars_evaluated"] += 1
+            symbol_bars_evaluated += 1
+            if progress_callback and (symbol_bars_evaluated == 1 or symbol_bars_evaluated % PROGRESS_BAR_REPORT_INTERVAL == 0):
+                progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": symbol,
+                    "symbols_completed": symbol_index - 1, "symbols_total": total_symbols,
+                    "symbol_bars_evaluated": symbol_bars_evaluated,
+                    "bars_evaluated": diagnostics["bars_evaluated"],
+                    "detail": f"Replaying {symbol} ({symbol_index}/{total_symbols}) · {symbol_bars_evaluated} evaluated bars"})
+            if result.get("status") != "SIGNAL":
+                continue
+            # Circuit proximity is checked at the completed signal close and at
+            # the actual next-bar opening price used by the historical simulator.
+            # For F&O underlyings NSE uses a dynamic 10% operating range that can
+            # flex intraday. Without archived flex events, the initial range is a
+            # conservative boundary: prices near it or beyond it fail closed.
+            signal_side = str(result.get("side") or "").upper()
+            previous_close = context.get("previous_close")
+            signal_ts_for_circuit = normalize_epoch_seconds(trigger["timestamp"])
+            next_candle = rows[i + 1] if i + 1 < len(rows) else None
+            diagnostics["circuit_guard"]["signals_checked"] += 1
+            if (next_candle is None or not is_next_historical_bar(
+                    signal_ts_for_circuit,
+                    normalize_epoch_seconds(next_candle["timestamp"]),
+                    holidays, special_sessions)):
+                circuit_rejection = "CIRCUIT_GUARD_NEXT_BAR_ENTRY_UNAVAILABLE"
+            else:
+                checks = (
+                    evaluate_dynamic_band_distance(previous_close, trigger["close"], signal_side),
+                    evaluate_dynamic_band_distance(previous_close, next_candle["open"], signal_side),
+                )
+                circuit_rejection = next(
+                    (item["reason"] for item in checks if item.get("passed") is not True),
+                    None,
+                )
+            if circuit_rejection:
+                diagnostics["circuit_guard"]["rejected"] += 1
+                reasons = diagnostics["circuit_guard"]["rejection_reasons"]
+                reasons[circuit_rejection] = reasons.get(circuit_rejection, 0) + 1
+                diagnostics["setup_failure_counts"][circuit_rejection] = (
+                    diagnostics["setup_failure_counts"].get(circuit_rejection, 0) + 1
+                )
+                continue
+            from services.historical_indicator_parity import verify_historical_indicators
+            independent_indicator_validation = verify_historical_indicators(
+                prefix, prefix15, result.get("indicators") or {}
+            )
+            if independent_indicator_validation.get("valid") is not True:
+                failure_reason = str(
+                    independent_indicator_validation.get("failure_reason")
+                    or "HISTORICAL_INDICATOR_PARITY_FAILED"
+                )
+                diagnostics["independent_indicator_failures"][failure_reason] = (
+                    diagnostics["independent_indicator_failures"].get(failure_reason, 0) + 1
+                )
+                failed_side = str(result.get("side") or "").upper()
+                if failed_side in diagnostics["directional_setup_funnel"]:
+                    diagnostics["directional_setup_funnel"][failed_side]["indicator_validation_failures"] += 1
+                continue
+            signal_side = str(result.get("side") or "").upper()
+            if signal_side in diagnostics["directional_setup_funnel"]:
+                diagnostics["directional_setup_funnel"][signal_side]["indicator_validation_passes"] += 1
+            # This replay intentionally builds a score-70 superset in one pass
+            # for both baseline and sensitivity analysis. Validate the candidate
+            # against that generation floor here; the worker applies the recorded
+            # regime-specific minimum_score_required when selecting baseline trades.
+            # Do not raise this check to the adaptive floor or the 70/75/80/82
+            # sensitivity runs would no longer share the same candidate population.
+            decision_validation_score = minimum_score
+            # Independently verify the historical entry decision.
+            independent_decision_validation = validate_historical_setup_decision(
+                result, prefix, minimum_score=decision_validation_score,
+                baseline_minimum_score=minimum_score_required,
+                tick_size=tick, candles_15m=prefix15,
+                relative_strength=context.get("relative_strength"),
+                time_of_day_rvol=tod_rvol,
+                spread_pct=spread,
+                stock_daily=prior_daily, index_daily=index_asof,
+                rvol_candles=rvol_prefix, expected_rvol_sessions=rvol_reference_sessions,
+                holidays=holidays, special_sessions=special_sessions,
+            )
+            # Preserve the legacy field while making the candidate-generation
+            # floor explicit. Regime baseline eligibility is reported separately.
+            independent_decision_validation["minimum_score_checked"] = decision_validation_score
+            independent_decision_validation["candidate_generation_score_floor_checked"] = decision_validation_score
+            if independent_decision_validation.get("valid") is not True:
+                failure_reason = str(
+                    independent_decision_validation.get("failure_reason")
+                    or "INDEPENDENT_DECISION_VALIDATION_FAILED"
+                )
+                diagnostics["independent_validation_failures"][failure_reason] = (
+                    diagnostics["independent_validation_failures"].get(failure_reason, 0) + 1
+                )
+                if signal_side in diagnostics["directional_setup_funnel"]:
+                    diagnostics["directional_setup_funnel"][signal_side]["decision_validation_failures"] += 1
+                if len(diagnostics["independent_validation_failure_samples"]) < 10:
+                    diagnostics["independent_validation_failure_samples"].append({
+                        "symbol": symbol,
+                        "trigger_timestamp": normalize_epoch_seconds(trigger["timestamp"]),
+                        "failure_reason": failure_reason,
+                        "side": signal_side,
+                        "validator_checks": dict(independent_decision_validation.get("checks") or {}),
+                        
+                        "entry_reference": str(result.get("entry_reference")),
+                        "stop_loss": str(result.get("stop_loss")),
+                        })
+                continue
+            if signal_side in diagnostics["directional_setup_funnel"]:
+                side_counts = diagnostics["directional_setup_funnel"][signal_side]
+                side_counts["decision_validation_passes"] += 1
+                if dec(result.get("score") or 0) >= Decimal(str(minimum_score_required)):
+                    side_counts["validated_signals"] += 1
+            signal_ts = normalize_epoch_seconds(trigger["timestamp"])
+            setup_diagnostics = result.get("setup_diagnostics") or {}
+            entry_parameter_snapshot = {
+                "signal": {
+                    "timestamp": signal_ts,
+                    "side": result.get("side"),
+                    "entry_reference": result.get("entry_reference"),
+                    "stop_loss": result.get("stop_loss"),
+                    "score": result.get("score"),
+                    "one_r": result.get("one_r"),
+                    "tick_size": result.get("tick_size"),
+                    "trigger_bar_volume": result.get("trigger_bar_volume"),
+                },
+                "indicators": dict(result.get("indicators") or {}),
+                "module_scores": dict(result.get("module_scores") or {}),
+                "setup_window": dict(result.get("setup_window") or {}),
+                "context_scores": dict(result.get("context_scores") or {}),
+                "risk_checks": dict(result.get("risk_checks") or {}),
+                "short_entry_filters": dict(result.get("short_entry_filters") or {}),
+                "setup_window_evidence": [
+                    {
+                        key: value for key, value in window.items()
+                        if key not in {"impulse_candles", "pullback_candles"}
+                    }
+                    for window in setup_diagnostics.get("window_records", [])
+                    if isinstance(window, dict)
+                ],
+                "setup_diagnostics": {
+                    key: value for key, value in setup_diagnostics.items()
+                    if key != "window_records"
+                },
+                "point_in_time_context": {
+                    "relative_strength": str(context.get("relative_strength"))
+                    if context.get("relative_strength") is not None else None,
+                    "average_turnover": str(context.get("average_turnover"))
+                    if context.get("average_turnover") is not None else None,
+                    "adr_pct": str(context.get("adr_pct"))
+                    if context.get("adr_pct") is not None else None,
+                    "gap_pct": str(context.get("gap_pct"))
+                    if context.get("gap_pct") is not None else None,
+                    "liquidity_score": str(liquidity),
+                    "adr_score": str(adr_score),
+                    "candidate_composite_score": str(candidate_composite_score),
+                    "time_of_day_rvol": str(tod_rvol),
+                    "market_regime": market_state.get("regime"),
+                    "daily_regime_proxy": context.get("regime_proxy"),
+                    "daily_regime_gate": "PASS_BULLISH_OR_SIDEWAYS" if str(market_state.get("regime") or "").upper() == "WEAK_BULLISH" else "NOT_APPLICABLE",
+                    "raw_market_regime": market_state.get("raw_regime"),
+                    "regime_confirmations": market_state.get("confirmations"),
+                    "required_regime_confirmations": market_state.get("required_confirmations"),
+                    "breadth_pct": market_state.get("breadth_pct"),
+                    "india_vix": market_state.get("india_vix"),
+                    "minimum_score_required": minimum_score_required,
+                    "historical_spread_pct": "UNAVAILABLE_HISTORICAL_QUOTE_SPREAD",
+                    "historical_bid_ask": "UNAVAILABLE",
+                    "historical_market_depth": "UNAVAILABLE",
+                },
+                "indicator_validation": independent_indicator_validation,
+                "decision_validation": independent_decision_validation,
+            }
+            signals.append({
+                "symbol": symbol, "status": "SIGNAL", "side": result["side"],
+                "tick_size": str(tick),
+                "atr14": (result.get("indicators") or {}).get("atr14"),
+                "adx14": (result.get("indicators") or {}).get("adx15"),
+                "timestamp": signal_ts, "entry": result["entry_reference"],
+                "stop": result["stop_loss"],
+                "score": result.get("score"), "regime_proxy": market_state["regime"],
+                "daily_regime_proxy": context["regime_proxy"],
+                "market_regime": market_state["regime"],
+                "regime_confirmations": market_state.get("confirmations"),
+                "breadth_pct": market_state.get("breadth_pct"),
+                "liquidity_score": str(liquidity),
+                "adr_score": str(adr_score),
+                "candidate_composite_score": str(candidate_composite_score),
+                "tod_rvol": str(tod_rvol),
+                "india_vix": market_state.get("india_vix"),
+                "minimum_score_required": minimum_score_required,
+                "indicator_validation": independent_indicator_validation,
+                "decision_validation": independent_decision_validation,
+                "entry_parameter_snapshot": entry_parameter_snapshot,
+                "signal_reason": "POINT_IN_TIME_STRATEGY_ENGINE_REPLAY",
+            })
+    signals = _apply_historical_candidate_ranking(signals)
+    if progress_callback:
+        progress_callback({"stage": "POINT_IN_TIME_REPLAY", "symbol": None,
+            "symbols_completed": total_symbols, "symbols_total": total_symbols,
+            "bars_evaluated": diagnostics["bars_evaluated"],
+            "detail": f"Point-in-time replay complete · {diagnostics['bars_evaluated']} evaluated bars"})
+    diagnostics["signals"] = len(signals)
+    diagnostics["candidate_funnel"] = {
+        "bars_seen": diagnostics["evaluation_bars_seen"],
+        "setup_evaluations": diagnostics["evaluation_setup_evaluations"],
+        "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[0]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[0]))),
+        "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
+        **{"signals_scoring_" + str(threshold): sum(
+            1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(threshold))
+        ) for threshold in SENSITIVITY_SCORE_THRESHOLDS},
+        "candidate_generation_score_floor": int(minimum_score),
+        "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
+        "setup_policy": {
+            "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
+            "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
+            "trigger_minimum_body_fraction": str(HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION),
+            "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
+            "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
+            "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
+            "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
+            "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
+            "strong_bullish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["STRONG_BULLISH"],
+            "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
+            "strong_bearish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["STRONG_BEARISH"],
+            "weak_bearish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["WEAK_BEARISH"],
+            "regime_score_thresholds": dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
+            "score_policy_label": HISTORICAL_SCORE_POLICY_LABEL,
+        },
+        "market_regime_block_reasons": dict(diagnostics["market_regime_block_reasons"]),
+        "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
+        "setup_status_counts": dict(diagnostics["setup_status_counts"]),
+        "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
+        "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
+        "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
+        "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
+        "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
+        "rvol_unavailable_reasons": dict(diagnostics["rvol_unavailable_reasons"]),
+        "evaluation_dispositions": dict(diagnostics["evaluation_dispositions"]),
+        "evaluation_bars_accounted": sum(diagnostics["evaluation_dispositions"].values()),
+        "evaluation_bars_unaccounted": diagnostics["evaluation_bars_seen"] - sum(diagnostics["evaluation_dispositions"].values()),
+        "per_symbol_evaluation": diagnostics["per_symbol_evaluation"],
+        "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
+        "directional_setup_funnel": diagnostics["directional_setup_funnel"],
+            "adx_gate_counts": diagnostics["adx_gate_counts"],
+            "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY},
+    }
+    return {"signals": signals, "diagnostics": diagnostics,
+            "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
+            "limitations": [
+                "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown and receives neutral strategy scoring.",
+                "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
+                "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
+                f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
+                "The daily NIFTY proxy gates WEAK_BULLISH entries: bullish/sideways pass; bearish or unavailable fail closed; other intraday regimes are unaffected.",
+            ],
+            "entry_authorized": False, "live_orders_enabled": False}
 
 
 def regime_breakdown(trades):
@@ -622,3 +1476,224 @@ def regime_breakdown(trades):
     return result
 
 
+def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
+                          progress_callback=None, entry_windows=None,
+                          atr_candles_by_symbol=None, evaluation_candles_by_symbol=None,
+                          index_5m=None, vix_5m=None,
+                          evaluation_session_dates=None, holidays=None, special_sessions=None,
+                          calendar_years=None):
+    """Generate one lowest-floor candidate superset, then simulate each score floor independently."""
+    from services.backtest import simulate_trades
+
+    simulation_kwargs = historical_simulation_kwargs()
+    gold_master_v2 = simulation_kwargs.get("gold_master_v2") is True
+    if gold_master_v2:
+        return {
+            "status": "NOT_APPLICABLE_GOLD_MASTER_V2_FIXED_PRIORITY_NO_SCORE_FLOOR",
+            "baseline_threshold": "NOT_USED",
+            "baseline_score_policy": "GOLD_MASTER_V2_FIXED_RULES_PRIORITY_RANKING",
+            "thresholds": {},
+            "replay_passes": 0,
+            "warning": (
+                "Gold Master v2.0 has no absolute setup score threshold. "
+                "The portfolio is ordered by abs(Intraday_Alpha)*RVOL; legacy "
+                "70/75/80/82 score sensitivity is not applicable."
+            ),
+        }
+    if not index_5m or not vix_5m:
+        raise ValueError("Sensitivity replay requires index_5m and vix_5m.")
+    if not SENSITIVITY_SCORE_THRESHOLDS:
+        raise ValueError("Sensitivity score thresholds are not configured.")
+
+    # Signal generation consumes warm-up + evaluation history; portfolio
+    # accounting consumes evaluation candles only.
+    simulation_candles_by_symbol = (
+        evaluation_candles_by_symbol
+        if evaluation_candles_by_symbol is not None
+        else candles_by_symbol
+    )
+    calendar_kwargs = {}
+    if holidays is not None or special_sessions is not None or calendar_years is not None:
+        calendar_kwargs = {
+            "holidays": holidays,
+            "special_sessions": special_sessions,
+            "calendar_years": calendar_years,
+        }
+
+    # The strategy engine's score floor is a monotonic eligibility gate: it
+    # does not alter indicator, regime, setup, trigger, ranking, entry or stop
+    # calculations. Generate the superset once at the lowest configured floor.
+    # Higher thresholds then take a score-only subset of these same validated
+    # point-in-time candidates. Every threshold still receives its own complete
+    # portfolio simulation below.
+    generation_floor = min(SENSITIVITY_SCORE_THRESHOLDS)
+    threshold_count = len(SENSITIVITY_SCORE_THRESHOLDS)
+
+    def replay_progress(info):
+        if progress_callback:
+            progress_callback({
+                **info,
+                "threshold": generation_floor,
+                "threshold_index": 1,
+                "thresholds_total": threshold_count,
+                "detail": (
+                    f"Generating reusable candidate set at score floor {generation_floor} · "
+                    f"{info.get('detail', '')}"
+                ),
+            })
+
+    if progress_callback:
+        progress_callback({
+            "stage": "SENSITIVITY_AND_RECONCILIATION",
+            "threshold": generation_floor,
+            "threshold_index": 1,
+            "thresholds_total": threshold_count,
+            "detail": (
+                f"Generating one point-in-time candidate set at the lowest score floor "
+                f"{generation_floor} (reused across {threshold_count} thresholds)"
+            ),
+        })
+
+    replay = generate_point_in_time_signals(
+        candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
+        minimum_score=generation_floor, progress_callback=replay_progress,
+        index_5m=index_5m, vix_5m=vix_5m,
+        evaluation_session_dates=evaluation_session_dates,
+        holidays=holidays, special_sessions=special_sessions,
+        calendar_years=calendar_years,
+    )
+    candidate_signals = list(replay.get("signals") or [])
+    replay_diagnostics = replay.get("diagnostics") or {}
+    bars_evaluated = int(replay_diagnostics.get("bars_evaluated", 0) or 0)
+    symbols_valid = int(replay_diagnostics.get("symbols_valid", 0) or 0)
+
+    runs = {}
+    for threshold_index, threshold in enumerate(SENSITIVITY_SCORE_THRESHOLDS, start=1):
+        if progress_callback:
+            progress_callback({
+                "stage": "SENSITIVITY_AND_RECONCILIATION",
+                "threshold": threshold,
+                "threshold_index": threshold_index,
+                "thresholds_total": threshold_count,
+                "symbols_completed": len(candles_by_symbol),
+                "symbols_total": len(candles_by_symbol),
+                "detail": (
+                    f"Reusing {len(candidate_signals)} validated candidates; "
+                    f"simulating score floor {threshold} ({threshold_index}/{threshold_count})"
+                ),
+            })
+
+        selected = (
+            list(candidate_signals)
+            if any(row.get("priority_score") is not None for row in candidate_signals)
+            else [row for row in candidate_signals
+                  if dec(row.get("score", 0)) >= Decimal(str(threshold))]
+        )
+        backtest = simulate_trades(
+            simulation_candles_by_symbol, selected, **simulation_kwargs,
+            fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE), entry_windows=entry_windows,
+            atr_candles_by_symbol=atr_candles_by_symbol, **calendar_kwargs)
+        closed_rows = list(backtest.get("trades") or [])
+        net_r_values = [
+            dec(row.get("realised_r"))
+            for row in closed_rows if row.get("realised_r") is not None
+        ]
+        runs[str(threshold)] = {
+            "signals": len(selected),
+            "bars_evaluated": bars_evaluated,
+            "symbols_valid": symbols_valid,
+            "closed_trades": backtest.get("closed_trades", 0),
+            "ending_equity": backtest.get("ending_equity"),
+            "win_rate_pct": backtest.get("win_rate_pct") if backtest.get("closed_trades", 0) else None,
+            "profit_factor": backtest.get("profit_factor") if backtest.get("closed_trades", 0) else None,
+            "max_drawdown_pct": backtest.get("max_drawdown_pct") if backtest.get("closed_trades", 0) else None,
+            "average_net_r": str(sum(net_r_values, Decimal(0)) / Decimal(len(net_r_values))) if net_r_values else None,
+            "expectancy_net_per_trade": backtest.get("expectancy_net_per_trade") if closed_rows else None,
+            "cost_model": {
+                "type": "ITEMISED_EXCHANGE_CHARGES_PLUS_CONFIGURED_SLIPPAGE",
+                "fixed_cost_adjustment_rupees_per_round_trip_trade": str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE),
+                "fixed_cost_adjustment_is_additional_to_exchange_charges": True,
+                "itemised_brokerage_and_statutory_charges": True,
+                "configured_adverse_slippage_per_share_per_executed_side": str(
+                    simulation_kwargs["slippage_per_share"]
+                ),
+                "historical_bid_ask_and_depth": "UNAVAILABLE_NOT_MODELED",
+            },
+            "portfolio_path": "INDEPENDENT_SIMULATION_PER_THRESHOLD_WITH_SLOT_AND_RISK_GOVERNANCE",
+        }
+        if progress_callback:
+            progress_callback({
+                "stage": "SENSITIVITY_AND_RECONCILIATION",
+                "threshold": threshold,
+                "threshold_index": threshold_index,
+                "thresholds_total": threshold_count,
+                "threshold_results": dict(runs),
+                "symbols_completed": len(candles_by_symbol),
+                "symbols_total": len(candles_by_symbol),
+                "detail": (
+                    f"Completed independent portfolio simulation for score floor "
+                    f"{threshold} ({threshold_index}/{threshold_count})"
+                ),
+            })
+    return {
+        "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
+        "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
+        "thresholds": runs,
+        "replay_passes": 1,
+        "signal_generation_passes": 1,
+        "portfolio_simulation_passes": threshold_count,
+        "candidate_generation_score_floor": generation_floor,
+        "candidate_signals_generated": len(candidate_signals),
+        "signal_history_scope": "WARMUP_PLUS_EVALUATION",
+        "portfolio_simulation_scope": "EVALUATION_ONLY",
+        "warning": (
+            "One point-in-time candidate set is generated at the lowest configured score floor and reused by score-only filtering. "
+            "Each threshold is still simulated independently through portfolio slot and risk constraints. Results include itemised brokerage "
+            "and statutory charges plus configured adverse per-side slippage; historical bid/ask and depth are unavailable, and the fixed-cost "
+            "adjustment is an additional per-round-trip-trade amount. "
+            f"The {SENSITIVITY_SCORE_THRESHOLDS[-1]}-point result does not isolate weak-regime trades or validate the directional "
+            f"baseline score policy ({HISTORICAL_SCORE_POLICY_LABEL}). "
+            "Do not select a threshold from the same sample used to report performance."
+        ),
+    }
+
+
+def compare_paper_to_backtest(paper_positions, backtest_trades):
+    """Match closed paper positions to historical replay trades by symbol, side and IST date."""
+    def date_of(value):
+        if value is None:
+            return None
+        try:
+            return epoch_ist_date(value)
+        except (TypeError, ValueError, OverflowError):
+            try:
+                # PaperBroker stores closed_at as ISO-8601 UTC text, while
+                # historical simulator timestamps are Unix epoch seconds.
+                return parse_utc_datetime(value).astimezone(IST).date()
+            except (TypeError, ValueError, OverflowError):
+                return None
+    paper = [p for p in paper_positions if str(p.get("status", "")).upper() == "CLOSED"]
+    bt = list(backtest_trades)
+    matches = []
+    used = set()
+    for p in paper:
+        pdate = date_of(p.get("closed_at") or p.get("exit_timestamp"))
+        found = None
+        for i, trade in enumerate(bt):
+            if i in used:
+                continue
+            tdate = date_of(trade.get("exit_timestamp") or trade.get("entry_timestamp"))
+            if (p.get("symbol") == trade.get("symbol") and
+                str(p.get("side", "")).upper() == str(trade.get("side", "")).upper() and
+                pdate is not None and pdate == tdate):
+                found = (i, trade)
+                break
+        if found:
+            used.add(found[0])
+            matches.append({"symbol": p.get("symbol"), "side": p.get("side"),
+                "paper_net_pnl": str(p.get("net_pnl", p.get("realized_net_pnl", "0"))),
+                "backtest_net_pnl": str(found[1].get("net_pnl")),
+                "paper_position_id": p.get("id") or p.get("position_id")})
+    return {"paper_closed_trades": len(paper), "matched": len(matches),
+            "unmatched_paper_trades": len(paper) - len(matches), "matches": matches,
+            "warning": "Date/symbol/side matches are observational, not causal equivalence; paper fills, costs and live market conditions differ."}
