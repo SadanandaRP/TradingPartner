@@ -2113,7 +2113,7 @@ function renderHistorical(payload){
   const wfNote=$('historical-walk-forward-note');if(wfNote)wfNote.textContent='Fold-level metrics and the untouched chronological holdout will appear when validation completes.';
   const emptyTables=[
    ['historical-outcomes',2],['historical-monthly-performance',8],['historical-walk-forward-folds',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',13],
-   ['historical-rejected-ledger',9],['historical-signal-funnel',9],['historical-trade-ledger',25],['historical-per-symbol-performance',13],['historical-regimes',5],['historical-sensitivity',7],
+   ['historical-rejected-ledger',9],['historical-signal-funnel',5],['historical-trade-ledger',25],['historical-per-symbol-performance',13],['historical-regimes',5],['historical-sensitivity',7],
    ['historical-enhancement',8],['historical-strategy-diagnostics',7],['strategy-discovery-table',18],['historical-scanner-trades',6]
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
@@ -2276,50 +2276,15 @@ function renderHistorical(payload){
   const shortRange=value('short_trigger_maximum_range_atr','1.35');
   const score=(key,fallback)=>String(setupPolicy[key]??fallback);
   const rows=[];
-  const sideFunnel=candidateFunnel.directional_setup_funnel||{};
-  const hasStageCounts=!!(sideFunnel.LONG?.stage_counts||sideFunnel.SHORT?.stage_counts);
-  const number=(side,stage,metric)=>{
-   const n=sideFunnel[side]?.stage_counts?.[stage]?.[metric];
-   return hasStageCounts&&Number.isFinite(Number(n))?Number(n).toLocaleString('en-IN'):'—';
-  };
-  const reasons=(side,stage)=>{
-   const all=sideFunnel[side]?.rejection_reasons||{};
-   return Object.entries(all).filter(([key])=>key.startsWith(stage+':'))
-    .map(([key,count])=>key.slice(stage.length+1)+' × '+count);
-  };
-  const countCell=(side,stage,metric)=>{
-   const value=number(side,stage,metric);
-   if(metric!=='rejected'||value==='—'||Number(value)===0)return esc(value);
-   const detail=reasons(side,stage);
-   return esc(value)+(detail.length?'<details class="funnel-rejection-details"><summary>Reasons</summary><span>'+detail.map(esc).join('<br>')+'</span></details>':'');
-  };
-  const section=label=>rows.push('<tr class="funnel-section-row"><th colspan="9">'+esc(label)+'</th></tr>');
-  const add=(filter,longRule,shortRule,stage=null)=>rows.push(
-   '<tr><td>'+esc(filter)+'</td><td>'+esc(longRule)+'</td>'+
-   '<td>'+ (stage?countCell('LONG',stage,'incoming'):'—') +'</td>'+
-   '<td>'+ (stage?countCell('LONG',stage,'rejected'):'—') +'</td>'+
-   '<td>'+ (stage?countCell('LONG',stage,'passed'):'—') +'</td>'+
-   '<td>'+esc(shortRule)+'</td>'+
-   '<td>'+ (stage?countCell('SHORT',stage,'incoming'):'—') +'</td>'+
-   '<td>'+ (stage?countCell('SHORT',stage,'rejected'):'—') +'</td>'+
-   '<td>'+ (stage?countCell('SHORT',stage,'passed'):'—') +'</td></tr>'
-  );
-  const minimumAdx=value('minimum_adx_15m',candidateFunnel.minimum_adx_15m??25);
-  const pullbackMin=pct(setupPolicy.pullback_retracement_minimum,0.25);
-  const pullbackMax=pct(setupPolicy.pullback_retracement_maximum,0.60);
-  const bodyMin=pct(setupPolicy.trigger_minimum_body_fraction,0.50);
-  const longClose=pct(setupPolicy.trigger_long_close_location_minimum,0.70);
-  const shortClose=pct(setupPolicy.trigger_short_close_location_maximum,0.30);
-  const vwapDistance=value('trigger_maximum_vwap_distance_atr','2.20');
-  const shortRange=value('short_trigger_maximum_range_atr','1.35');
-  const score=(key,fallback)=>String(setupPolicy[key]??fallback);
-  section('1 · MARKET CONTEXT & DIRECTION · SHARED PREFILTERS');
+  const section=label=>rows.push('<tr class="funnel-section-row"><th colspan="3">'+esc(label)+'</th></tr>');
+  const add=(filter,longRule,shortRule)=>rows.push('<tr><td>'+esc(filter)+'</td><td>'+esc(longRule)+'</td><td>'+esc(shortRule)+'</td></tr>');
+  section('1 · MARKET CONTEXT & DIRECTION');
   add('Confirmed market regime','STRONG_BULLISH or WEAK_BULLISH','STRONG_BEARISH or WEAK_BEARISH');
   add('Regime confirmation','Same eligible regime on 2 completed 15m bars','Same eligible regime on 2 completed 15m bars');
   add('Market context / volatility','Valid NIFTY, VIX and breadth; entry VIX <20','Valid NIFTY, VIX and breadth; entry VIX <20');
   add('Market breadth','At least 20 valid breadth observations','At least 20 valid breadth observations');
   add('Daily regime proxy','WEAK_BULLISH only: BULLISH or SIDEWAYS; otherwise no daily gate','No separate weak-bearish daily confirmation gate');
-  section('2 · STOCK DATA & INDICATOR READINESS · SHARED PREFILTERS');
+  section('2 · STOCK DATA & INDICATOR READINESS');
   add('Historical data readiness','40 prior 5m warm-up bars; valid session history','40 prior 5m warm-up bars; valid session history');
   add('Stock ADX14 · 15m','≥ '+minimumAdx,'≥ '+minimumAdx);
   add('EMA20 · 5m','Must be available; no above-EMA entry rule','Must be available; no below-EMA entry rule');
@@ -2328,22 +2293,25 @@ function renderHistorical(payload){
   add('Time-of-day RVOL20','Valid and >0; contributes to score','Valid and >0; contributes to score');
   section('3 · IMPULSE & PULLBACK');
   add('Impulse window','3–5 completed 5m candles; positive net bullish move','3–5 completed 5m candles; negative net bearish move');
-  add('Impulse quality stage','Directional impulse quality','SHORT structure, bearish candle count, counter-body and close-location rules','impulse_quality');
-  add('Pullback retracement',pullbackMin+'–'+pullbackMax,pullbackMin+'–'+pullbackMax,'pullback_retracement');
-  add('Final pullback rejection','No separate final-candle rejection rule','Bearish final candle; close in lower 50%; upper wick ≥50% of body','short_pullback_rejection');
+  add('Impulse structure','No additional candle-by-candle structure gate','Final high and low below first; ≥50% transitions make lower highs and lower lows');
+  add('Impulse candle quality','No additional bearish-candle count rule','At least 2 bearish candles; bullish counter-body ≤50% of bearish body');
+  add('Impulse close location','No additional close-location gate','Final impulse close in lower 40% of impulse range');
+  add('Pullback window','1–4 completed 5m candles','1–4 completed 5m candles');
+  add('Pullback retracement',pullbackMin+'–'+pullbackMax,pullbackMin+'–'+pullbackMax);
+  add('Final pullback rejection','No separate final-candle rejection rule','Bearish final candle; close in lower 50%; upper wick ≥50% of body');
   section('4 · TRIGGER CONFIRMATION');
-  add('Trigger candle direction','Bullish','Bearish','direction_confirmation');
-  add('Regime-side alignment','LONG only in bullish regimes','SHORT only in bearish regimes','regime_alignment');
-  add('Trigger confirmation stage','Break, body, close location, VWAP side/slope/distance','Break, body, close location, VWAP side/slope/distance and range ≤ '+shortRange+' × ATR14','trigger_confirmation');
+  add('Trigger candle direction','Bullish','Bearish');
+  add('Previous-candle break','Close above previous candle high','Close below previous candle low');
   add('Trigger candle body','≥ '+bodyMin+' of candle range','≥ '+bodyMin+' of candle range');
   add('Trigger close location','Upper '+longClose+' of candle range','Lower '+shortClose+' of candle range');
-  add('VWAP position / slope','Above VWAP; rising over 3 completed 5m bars','Below VWAP; falling over 3 completed 5m bars');
+  add('VWAP position','Trigger close above VWAP','Trigger close below VWAP');
+  add('VWAP slope','Rising over 3 completed 5m bars','Falling over 3 completed 5m bars');
   add('Maximum VWAP distance','≤ '+vwapDistance+' × ATR14','≤ '+vwapDistance+' × ATR14');
   add('Maximum trigger candle range','No separate maximum-range gate','≤ '+shortRange+' × ATR14');
   section('5 · SCORE & STRUCTURAL STOP');
-  add('Composite score stage','Strong bullish ≥ '+score('strong_bullish_score_threshold',75)+'; weak bullish ≥ '+score('weak_regime_score_threshold',82),'Strong bearish ≥ '+score('strong_bearish_score_threshold',75)+'; weak bearish ≥ '+score('weak_bearish_score_threshold',95),'composite_score');
+  add('Minimum composite score','Strong bullish ≥ '+score('strong_bullish_score_threshold',78)+'; weak bullish ≥ '+score('weak_regime_score_threshold',82),'Strong bearish ≥ '+score('strong_bearish_score_threshold',80)+'; weak bearish ≥ '+score('weak_bearish_score_threshold',95));
   add('Score composition','ADX 25%; relative strength 25%; time-of-day RVOL 20%; pullback 15%; candle conviction/spread 15%','Same weighted score components');
-  add('Structural stop stage','Pullback low − 0.85 × ATR14','Pullback high + 0.85 × ATR14','structural_stop');
+  add('Structural stop','Pullback low − 0.85 × ATR14','Pullback high + 0.85 × ATR14');
   add('Stop-distance limits','Minimum max(ATR14, 0.60%); maximum 1.50%','Minimum max(ATR14, 0.60%); maximum 1.50%');
   add('Stop validation','Correct side and valid tick-size alignment','Correct side and valid tick-size alignment');
   section('6 · INDEPENDENT VALIDATION & EXECUTION');
@@ -2352,9 +2320,6 @@ function renderHistorical(payload){
   add('Execution / sizing limits','2% risk/trade; 20% minimum risk-budget utilisation; 2% trigger-bar participation','Same limits');
   add('Portfolio capacity','Configured position slots; aggregate active stop-risk cap','Same limits');
   add('Capital / margin constraints','98% cash utilisation cap; maximum 4× MIS','Same limits');
-  if(!hasStageCounts){
-   rows.push('<tr><td colspan="9" class="empty-cell">Stage counts are unavailable until the replay publishes directional diagnostics. Rules remain visible; no counts are inferred.</td></tr>');
-  }
   funnel.innerHTML=rows.join('');
  }
  const tradeLedger=$('historical-trade-ledger');
