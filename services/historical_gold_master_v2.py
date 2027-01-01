@@ -1232,6 +1232,7 @@ def generate_gold_master_v2_signals(
     ]
     worker_count = min(3, len(tasks)) if tasks else 0
     completed = {}
+    completed_bars_evaluated = 0
     process_pool_fallback = None
     if tasks:
         try:
@@ -1247,15 +1248,14 @@ def generate_gold_master_v2_signals(
                 for future in as_completed(futures):
                     result = future.result()
                     completed[futures[future]] = result
+                    completed_bars_evaluated += result[2].get("bars_evaluated", 0)
                     if progress_callback:
                         progress_callback({
                             "stage": "POINT_IN_TIME_REPLAY",
                             "symbol": result[0],
                             "symbols_completed": len(completed),
                             "symbols_total": len(tasks),
-                            "bars_evaluated": sum(
-                                item[2].get("bars_evaluated", 0) for item in completed.values()
-                            ),
+                            "bars_evaluated": completed_bars_evaluated,
                             "detail": (
                                 f"Gold Master v2.0 replayed {result[0]} "
                                 f"({len(completed)}/{len(tasks)})"
@@ -1269,15 +1269,14 @@ def generate_gold_master_v2_signals(
             for index, task in enumerate(tasks):
                 result = _replay_gold_master_symbol(task)
                 completed[index] = result
+                completed_bars_evaluated += result[2].get("bars_evaluated", 0)
                 if progress_callback:
                     progress_callback({
                         "stage": "POINT_IN_TIME_REPLAY",
                         "symbol": result[0],
                         "symbols_completed": index + 1,
                         "symbols_total": len(tasks),
-                        "bars_evaluated": sum(
-                            item[2].get("bars_evaluated", 0) for item in completed.values()
-                        ),
+                        "bars_evaluated": completed_bars_evaluated,
                         "detail": (
                             f"Gold Master v2.0 sequential fallback {result[0]} "
                             f"({index + 1}/{len(tasks)})"
