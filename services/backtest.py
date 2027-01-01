@@ -939,7 +939,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if governance["consecutive_loss_halt"]:
                 reject(signal,"THREE_CONSECUTIVE_LOSSES",
                        consecutive_losses=governance["consecutive_losses"],
-                       limit=MAX_CONSECUTIVE_LOSSES,
+                       limit=3 if gold_master_v2 else MAX_CONSECUTIVE_LOSSES,
                        scope="NSE_SESSION", session_date=day)
                 continue
             if enforce_slot_limit and len(open_trades)>=max_slots:
