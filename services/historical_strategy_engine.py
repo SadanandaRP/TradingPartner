@@ -17,7 +17,8 @@ from services.historical_replay_policy import (
     HISTORICAL_IMPULSE_BAR_COUNTS, HISTORICAL_PULLBACK_BAR_COUNTS,
     HISTORICAL_MINIMUM_ADX_15M, HISTORICAL_ADX_CONFIRMATION_BARS,
     HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES,
-    HISTORICAL_VWAP_CHOP_LOOKBACK_BARS, HISTORICAL_VWAP_CHOP_MAX_CROSSINGS,
+    HISTORICAL_VWAP_CHOP_LOOKBACK_BARS, HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW,
+    HISTORICAL_VWAP_CHOP_MAX_CROSSINGS,
     HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_LONG_PULLBACK_REJECTION_LOWER_WICK_BODY_MINIMUM,
     HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT,
@@ -894,7 +895,10 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "vwap_crossing_diagnostic": vwap_crossing_diagnostic,
         "adx_trend_diagnostic": adx_trend_diagnostic,
     }
-    if vwap_crossing_diagnostic.get("status") != "AVAILABLE":
+    if (
+        HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW
+        and vwap_crossing_diagnostic.get("status") != "AVAILABLE"
+    ):
         diagnostics["vwap_chop_rejections"] = 1
         diagnostics["vwap_chop_history_unavailable_rejections"] = 1
         diagnostics["failed_stage"] = "VWAP_CHOP"
