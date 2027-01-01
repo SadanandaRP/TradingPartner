@@ -1,4 +1,4 @@
-"""Quota-paced, research-only historical strategy validation worker."""
+"""Quota-paced, isolated Gold Master v2.0 historical replay worker."""
 import json
 from bisect import bisect_left
 import os
@@ -19,16 +19,12 @@ from services.fyers_history import (
 )
 from services.scanner import load_instrument_tick_sizes
 from services.historical_validation import (
-    generate_point_in_time_signals, regime_breakdown, parameter_sensitivity,
-    compare_paper_to_backtest, filter_nse_session_candles,
+    generate_point_in_time_signals, regime_breakdown, filter_nse_session_candles,
 )
 from services.historical_gold_master_v2 import SECTOR_INDEX_SYMBOLS
 from services.historical_replay_simulator import simulate_trades
-from services.historical_trade_discriminator import analyze_single_best_discriminator
 from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
-    BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
-    HISTORICAL_SCORE_POLICY_LABEL, historical_score_threshold_for_regime,
     DEFAULT_HISTORICAL_REPLAY_PERIOD, HISTORICAL_REPLAY_PERIOD_MONTHS,
     DAILY_HISTORY_WARMUP_CALENDAR_DAYS, INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
     FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
@@ -37,14 +33,8 @@ from services.historical_replay_policy import (
     TIME_OF_DAY_RVOL_SESSIONS, MINIMUM_15M_CONTEXT_BARS,
     COVERAGE_GAP_SAMPLE_LIMIT, FIFTEEN_MINUTE_INTERVAL_SECONDS,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
-    MINIMUM_OUTCOME_SAMPLE_TRADES, OUTCOME_BOOTSTRAP_SAMPLES,
-    MINIMUM_WALK_FORWARD_TRADES, WALK_FORWARD_FOLDS,
-    WALK_FORWARD_HOLDOUT_FRACTION, WALK_FORWARD_EMBARGO_TRADES,
-    MINIMUM_SENSITIVITY_COMPARISON_TRADES,
     historical_simulation_kwargs, historical_policy_snapshot,
 )
-from services.strategy_diagnostics import run_strategy_diagnostics
-from services.paper_broker import positions
 from core.time_utils import candle_is_complete, epoch_ist_date, normalize_epoch_seconds
 from services.exchange_calendar import (
     load_nse_holidays, refresh_nse_holiday_calendar,
@@ -351,7 +341,7 @@ def _aggregate_trades_by_symbol(
 
 
 def _publish_partial_result(section, **values):
-    """Atomically publish completed research sections without completing the run."""
+    """Atomically publish completed replay sections without completing the run."""
     with _LOCK:
         partial = dict(_STATE.get("result") or {})
         partial.update(values)
@@ -1569,9 +1559,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
         daily_coverage_by_symbol = {}
-        history_failures = {"daily": {}, "intraday_5m": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}, "sector_intraday_5m": {}}
-        history_integrity = {"daily": {}, "intraday_5m": {}, "index_daily": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}, "sector_intraday_5m": {}}
-        expected = len(symbols) * 2 + 3 + len(SECTOR_INDEX_SYMBOLS)
+        history_failures = {"daily": {}, "intraday_5m": {}, "index_intraday_5m": {}, "sector_intraday_5m": {}}
+        history_integrity = {"daily": {}, "intraday_5m": {}, "index_daily": {}, "index_intraday_5m": {}, "sector_intraday_5m": {}}
+        expected = len(symbols) * 2 + 2 + len(SECTOR_INDEX_SYMBOLS)
         completed_requests = 0
         # Each call can wait for a shared FYERS REST slot. This job deliberately
         # yields to the live scanner and never bypasses the shared quota limiter.
@@ -2035,15 +2025,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             current_symbol="NSE:NIFTY50-INDEX",
             detail=f"NIFTY daily history completed · {completed_requests}/{expected} history requests",
         )
-        # Historical intraday index and India VIX are required for the same
-        # market-regime calculation used by the live scanner. Missing series
-        # are retained as explicit failures; replay must not fall back to the
-        # former daily-only regime proxy for entry authorization.
+        # Gold Master v2.0 uses NIFTY 5-minute history for its market regime.
+        # India VIX is not an entry input and is not fetched by this replay.
         index_intraday_5m = []
-        vix_intraday_5m = []
         for market_symbol, failure_key, integrity_key in (
             ("NSE:NIFTY50-INDEX", "index_intraday_5m", "index_intraday_5m"),
-            ("NSE:INDIAVIX-INDEX", "vix_intraday_5m", "vix_intraday_5m"),
         ):
             _check_research_window()
             try:
@@ -2082,10 +2068,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                         + str(market_filter_diagnostics)
                     )
                     filtered_market[market_symbol] = []
-                if market_symbol == "NSE:NIFTY50-INDEX":
-                    index_intraday_5m = filtered_market.get(market_symbol, [])
-                else:
-                    vix_intraday_5m = filtered_market.get(market_symbol, [])
+                index_intraday_5m = filtered_market.get(market_symbol, [])
                 if not filtered_market.get(market_symbol):
                     history_failures[failure_key].setdefault(
                         market_symbol, "NO_VERIFIED_COMPLETED_INTRADAY_CANDLES"
@@ -2111,16 +2094,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "INVALID_NIFTY_5M_OHLCV_HISTORY: historical regime indicators "
                 "cannot be trusted without valid OHLCV rows"
             )
-        if vix_intraday_5m:
-            vix_intraday_integrity = validate_candles(
-                vix_intraday_5m, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS
-            )
-            if not vix_intraday_integrity["valid"]:
-                history_failures["vix_intraday_5m"]["NSE:INDIAVIX-INDEX"] = (
-                    "INVALID_VIX_5M_OHLCV_HISTORY: "
-                    + str(vix_intraday_integrity.get("errors") or [])[:300]
-                )
-                vix_intraday_5m = []
         # Validate the pre-evaluation NIFTY warm-up independently. These bars
         # seed EMA/ADX/ATR used by every later market-regime decision; checking
         # only the selected evaluation window can silently admit a corrupted
@@ -2136,11 +2109,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             start_date=history_start_date, end_date=evaluation_end_date,
             holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
         )
-        vix_intraday_coverage = _five_minute_coverage(
-            vix_intraday_5m,
-            start_date=history_start_date, end_date=evaluation_end_date,
-            holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
-        )
         # Shared index gaps reset the historical indicator prefix. Preserve
         # observations before and after a gap, and report incomplete coverage.
         if index_intraday_warmup_coverage.get("status") != "COMPLETE":
@@ -2153,20 +2121,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "INVALID_OR_INCOMPLETE_NIFTY_5M_EVALUATION_HISTORY: "
                 + str(index_intraday_coverage)
             )
-        # Duplicate/unexpected VIX rows make the corresponding historical
-        # observations ambiguous. Keep the run diagnostic, but remove the
-        # entire VIX series so the shared regime function fails closed at every
-        # timestamp rather than selecting an arbitrary duplicate row.
-        if (
-            vix_intraday_coverage.get("duplicate_timestamps", 0)
-            or vix_intraday_coverage.get("unexpected_timestamps", 0)
-            or vix_intraday_coverage.get("invalid_rows", 0)
-        ):
-            history_failures["vix_intraday_5m"]["NSE:INDIAVIX-INDEX"] = (
-                "VIX_SERIES_REJECTED_FOR_TIMESTAMP_INTEGRITY: "
-                + str(vix_intraday_coverage)
-            )
-            vix_intraday_5m = []
         # Gold Master v2.0 requires the actual sector index (not a synthetic
         # constituent basket) to be above/below its own session VWAP. Fetch each
         # official sector index independently so a failed sector only blocks its
@@ -2266,26 +2220,17 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     replay_symbol=info.get("symbol"), replay_symbols_completed=done,
                     replay_symbols_total=total, replay_bars_evaluated=info.get("bars_evaluated", 0))
 
-        # Build the baseline replay independently. Sensitivity thresholds are
-        # replayed separately below rather than reusing this signal population.
-        replay_at_70 = generate_point_in_time_signals(
+        # Gold Master v2.0 owns its complete candidate population and priority
+        # ordering; no legacy score-floor or sensitivity pass is applied.
+        replay = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
-            minimum_score=SENSITIVITY_SCORE_THRESHOLDS[0], progress_callback=replay_progress,
+            progress_callback=replay_progress,
             evaluation_session_dates=evaluation_session_dates,
             holidays=nse_holidays, special_sessions=nse_special_sessions,
             calendar_years=calendar.get("calendar_years"),
-            index_5m=index_intraday_5m, vix_5m=vix_intraday_5m,
+            index_5m=index_intraday_5m,
             sector_5m_by_symbol=sector_intraday_5m,
         )
-        # Gold Master v2.0 has no legacy absolute score floor. Every fully
-        # validated candidate enters the centralized priority-ranked portfolio.
-        baseline_signals = list(replay_at_70["signals"])
-        replay = {
-            **replay_at_70,
-            "signals": baseline_signals,
-            "diagnostics": {**replay_at_70["diagnostics"], "signals": len(baseline_signals),
-                            },
-        }
         _publish_partial_result(
             "point_in_time_replay",
             point_in_time_replay={
@@ -2313,18 +2258,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             calendar_years=calendar.get("calendar_years"),
         )
         _check_research_window()
-        # Research-only analysis: consumes immutable entry-time snapshots and
-        # completed net outcomes. It does not alter the replay trade set.
-        try:
-            backtest["trade_discriminator"] = analyze_single_best_discriminator(
-                backtest.get("trades", [])
-            )
-        except Exception as discriminator_exc:
-            backtest["trade_discriminator"] = {
-                "status": "ANALYSIS_ERROR",
-                "reason": f"{type(discriminator_exc).__name__}: {str(discriminator_exc)[:240]}",
-                "minimum_trade_retention_pct": 80.0,
-            }
         coverage_partial = bool(
             history_failures["daily"] or history_failures["intraday_5m"]
             or coverage_gap_symbols or intraday_5m_warmup_gap_symbols
@@ -2382,407 +2315,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             },
             regime_breakdown=regime,
         )
-        _check_research_window()
-        try:
-            strategy_diagnostics = run_strategy_diagnostics(
-                evaluation_candles_by_symbol, baseline_signals, baseline_result=backtest,
-                atr_candles_by_symbol=candles_by_symbol,
-            )
-        except _ResearchWindowClosed:
-            raise
-        except Exception as diagnostics_exc:
-            strategy_diagnostics = {
-                "status": "ERROR",
-                "error": f"{type(diagnostics_exc).__name__}: {str(diagnostics_exc)[:240]}",
-                "entry_authorized": False, "live_orders_enabled": False,
-            }
-        _publish_partial_result(
-            "strategy_diagnostics",
-            strategy_diagnostics=strategy_diagnostics,
-        )
-        _check_research_window()
-        _update(stage="INDEPENDENT_STRATEGY_DISCOVERY", progress=90,
-                detail="Exploring independent entry and exit strategy families on chronological data")
-        strategy_discovery = None
-        try:
-            from services.strategy_discovery import discover_strategies
-            def discovery_progress(info):
-                _check_research_window()
-                done = int(info.get("candidate_index", 0))
-                total = max(1, int(info.get("candidates_total", 1)))
-                _update(
-                    stage="INDEPENDENT_STRATEGY_DISCOVERY",
-                    progress=90 + int(min(1.0, done / total) * 2),
-                    detail=info.get("detail") or "Evaluating independent strategy candidates",
-                    discovery_candidate=info.get("candidate"),
-                    discovery_candidates_completed=done,
-                    discovery_candidates_total=total,
-                )
-            daily_symbols_valid = sum(
-                _daily_history_is_ready(
-                    value, as_of_date=local_date, holidays=nse_holidays,
-                    special_sessions=nse_special_sessions,
-                    minimum_sessions=GOLD_MASTER_V2_REQUIRED_PRIOR_DAILY_SESSIONS,
-                )
-                for value in daily_by_symbol.values()
-            )
-            missing_or_invalid_symbols = sorted(
-                set(history_failures["daily"])
-                | set(history_failures["intraday_5m"])
-                | set(coverage_gap_symbols)
-                | {
-                    symbol for symbol in symbols
-                    if not candles_by_symbol.get(symbol)
-                    or not _daily_history_is_ready(
-                        daily_by_symbol.get(symbol, []),
-                        as_of_date=local_date, holidays=nse_holidays,
-                        special_sessions=nse_special_sessions,
-                        minimum_sessions=GOLD_MASTER_V2_REQUIRED_PRIOR_DAILY_SESSIONS,
-                    )
-                }
-            )
-            discovery_coverage_complete = (
-                valid_intraday_symbols == len(symbols)
-                and daily_symbols_valid == len(symbols)
-                and not missing_or_invalid_symbols
-            )
-            strategy_discovery = discover_strategies(
-                candles_by_symbol, master["tick_sizes"],
-                simulation_kwargs=historical_simulation_kwargs(),
-                progress_callback=discovery_progress,
-                evaluation_session_dates=evaluation_session_dates,
-                coverage_context={
-                    "complete": discovery_coverage_complete,
-                    "status": "COMPLETE" if discovery_coverage_complete else "PARTIAL",
-                    "symbols_expected": len(symbols),
-                    "symbols_with_valid_intraday": valid_intraday_symbols,
-                    "symbols_with_valid_daily": daily_symbols_valid,
-                    "symbols_missing_or_invalid": missing_or_invalid_symbols,
-                },
-            )
-        except _ResearchWindowClosed:
-            raise
-        except Exception as discovery_exc:
-            # Discovery is an optional research track. A candidate-search failure
-            # must not erase a valid baseline replay or block scanner/paper work.
-            strategy_discovery = {
-                "status": "ERROR",
-                "error": f"{type(discovery_exc).__name__}: {str(discovery_exc)[:240]}",
-                "entry_authorized": False, "live_orders_enabled": False,
-            }
-        _publish_partial_result(
-            "strategy_discovery",
-            strategy_discovery=strategy_discovery,
-        )
-        _check_research_window()
-        _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=93,
-                detail="Running score-threshold sensitivity and paper-ledger comparison")
-        def sensitivity_progress(info):
-            _check_research_window()
-            threshold_index = int(info.get("threshold_index", 1))
-            progress = 93 + int(min(1.0, max(0.0, (threshold_index - 1) / 3)) * 5)
-            if info.get("threshold_results") is not None:
-                _publish_partial_result(
-                    "parameter_sensitivity",
-                    parameter_sensitivity={
-                        "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
-                        "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
-                        "thresholds": info["threshold_results"],
-                        "replay_passes": 1,
-                        "signal_generation_passes": 1,
-                        "portfolio_simulation_passes": len(SENSITIVITY_SCORE_THRESHOLDS),
-                        "candidate_generation_score_floor": min(SENSITIVITY_SCORE_THRESHOLDS),
-                        "status": "IN_PROGRESS",
-                    },
-                )
-            _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=progress,
-                    detail=info.get("detail") or "Calculating score-threshold sensitivity",
-                    sensitivity_threshold=info.get("threshold"),
-                    sensitivity_threshold_index=threshold_index,
-                    sensitivity_symbols_completed=info.get("symbols_completed", 0),
-                    sensitivity_symbols_total=info.get("symbols_total", len(symbols)))
-
-        try:
-            sensitivity = parameter_sensitivity(
-                candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
-                progress_callback=sensitivity_progress,
-                atr_candles_by_symbol=candles_by_symbol,
-                evaluation_candles_by_symbol=evaluation_candles_by_symbol,
-                index_5m=index_intraday_5m, vix_5m=vix_intraday_5m,
-                evaluation_session_dates=evaluation_session_dates,
-                holidays=nse_holidays, special_sessions=nse_special_sessions,
-                calendar_years=calendar.get("calendar_years"),
-            )
-            _publish_partial_result(
-                "parameter_sensitivity",
-                parameter_sensitivity={**sensitivity, "status": (
-                    "NOT_APPLICABLE_GOLD_MASTER_V2"
-                    if sensitivity.get("status", "").startswith("NOT_APPLICABLE_GOLD_MASTER_V2")
-                    else "COMPLETE"
-                )},
-            )
-            threshold_runs = sensitivity.get("thresholds") or {}
-            # Compare candidates against the actual regime-adaptive baseline portfolio,
-            # not the static score-75 sensitivity run.
-            baseline_closed_rows = list(backtest.get("trades") or [])
-            baseline_realised_r = [
-                Decimal(str(row["realised_r"])) for row in baseline_closed_rows
-                if row.get("realised_r") is not None
-            ]
-            baseline_threshold = {
-                "closed_trades": backtest.get("closed_trades", len(baseline_closed_rows)),
-                "win_rate_pct": backtest.get("win_rate_pct"),
-                "average_net_r": (
-                    str(sum(baseline_realised_r, Decimal(0)) / Decimal(len(baseline_realised_r)))
-                    if baseline_realised_r else None
-                ),
-                "ending_equity": backtest.get("ending_equity"),
-                "max_drawdown_pct": backtest.get("max_drawdown_pct"),
-                "basis": ("GOLD_MASTER_V2_FIXED_PRIORITY_BASELINE_SIMULATION"
-                          if sensitivity.get("status", "").startswith("NOT_APPLICABLE_GOLD_MASTER_V2")
-                          else f"ACTUAL_ADAPTIVE_{HISTORICAL_SCORE_POLICY_LABEL}_BASELINE_SIMULATION"),
-            }
-            baseline_avg_r = baseline_threshold.get("average_net_r")
-            baseline_win_rate = baseline_threshold.get("win_rate_pct")
-            comparable = [
-                (threshold, row) for threshold, row in threshold_runs.items()
-                if int(row.get("closed_trades") or 0) >= MINIMUM_SENSITIVITY_COMPARISON_TRADES
-                and row.get("average_net_r") is not None
-                and row.get("win_rate_pct") is not None
-                and baseline_avg_r is not None and baseline_win_rate is not None
-                and Decimal(str(row["average_net_r"])) > Decimal(str(baseline_avg_r))
-                and Decimal(str(row["win_rate_pct"])) > Decimal(str(baseline_win_rate))
-            ]
-            comparable.sort(
-                key=lambda item: Decimal(str(item[1]["average_net_r"])),
-                reverse=True,
-            )
-            best_threshold, best_threshold_metrics = comparable[0] if comparable else (None, None)
-            existing_strategy_enhancement = {
-                "status": ("NOT_APPLICABLE_GOLD_MASTER_V2"
-                           if sensitivity.get("status", "").startswith("NOT_APPLICABLE_GOLD_MASTER_V2")
-                           else "EXPLORATORY_ONLY" if best_threshold else "INSUFFICIENT_SAMPLE"),
-                "baseline_threshold": ("NOT_USED_GOLD_MASTER_V2"
-                                       if sensitivity.get("status", "").startswith("NOT_APPLICABLE_GOLD_MASTER_V2")
-                                       else HISTORICAL_SCORE_POLICY_LABEL),
-                "baseline": baseline_threshold,
-                "candidate_threshold": best_threshold,
-                "candidate": best_threshold_metrics,
-                "win_rate_delta_percentage_points": (
-                    str(Decimal(str(best_threshold_metrics.get("win_rate_pct") or 0))
-                        - Decimal(str(baseline_win_rate or 0)))
-                    if best_threshold_metrics and baseline_win_rate is not None
-                    and best_threshold_metrics.get("win_rate_pct") is not None else None
-                ),
-                "average_net_r_delta": (
-                    str(Decimal(str(best_threshold_metrics.get("average_net_r") or 0))
-                        - Decimal(str(baseline_avg_r or 0)))
-                    if best_threshold_metrics and baseline_avg_r is not None else None
-                ),
-                "warning": (
-                    "Gold Master v2.0 uses a fixed rule set and priority ranking; absolute score-threshold variants are not applicable."
-                    if sensitivity.get("status", "").startswith("NOT_APPLICABLE_GOLD_MASTER_V2")
-                    else "Threshold variants use the same historical sample as the baseline. This is a diagnostic lead only, not an out-of-sample improvement or an adoption recommendation."
-                ),
-            }
-            _publish_partial_result(
-                "existing_strategy_enhancement",
-                existing_strategy_enhancement=existing_strategy_enhancement,
-            )
-        except _ResearchWindowClosed:
-            raise
-        except Exception as sensitivity_exc:
-            error = f"{type(sensitivity_exc).__name__}: {str(sensitivity_exc)[:240]}"
-            optional_stage_errors["parameter_sensitivity"] = error
-            sensitivity = {
-                "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
-                "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
-                "thresholds": {},
-                "replay_passes": 1,
-                "status": "ERROR",
-                "history_coverage_status": "PARTIAL" if coverage_partial else "UNKNOWN",
-                "warning": "Optional score-threshold sensitivity failed; the published baseline simulation remains available. " + error,
-            }
-            existing_strategy_enhancement = {
-                "status": "BLOCKED_SENSITIVITY_ERROR",
-                "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
-                "error": error,
-            }
-            _publish_partial_result("parameter_sensitivity", parameter_sensitivity=sensitivity)
-            _publish_partial_result(
-                "existing_strategy_enhancement",
-                existing_strategy_enhancement=existing_strategy_enhancement,
-            )
-        # Reconcile each replay entry against contemporaneous scanner-cycle journal evidence.
-        # Absence of a detailed cycle/outcome is reported as unknown, never as NO_SIGNAL.
-        try:
-            from core.database import connect
-            import json
-            trades_for_reconciliation = backtest.get("trades", [])
-            scanner_events = []
-            signal_timestamps = [
-                int(row.get("timestamp") or 0) for row in replay.get("signals", [])
-                if int(row.get("timestamp") or 0) > 0
-            ]
-            journal_rows = []
-            if signal_timestamps:
-                # Scanner evidence is only meaningful near the replay signal dates.
-                # Expand the UTC date bounds by one day to tolerate IST/UTC rollover.
-                journal_start = (
-                    datetime.fromtimestamp(min(signal_timestamps), timezone.utc) - timedelta(days=1)
-                ).date().isoformat()
-                journal_end = (
-                    datetime.fromtimestamp(max(signal_timestamps), timezone.utc) + timedelta(days=1)
-                ).date().isoformat()
-                with connect() as db:
-                    journal_rows = db.execute(
-                        "SELECT event_type, payload, created_at FROM journal "
-                        "WHERE event_type IN ("
-                        "'STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION',"
-                        "'MISSED_TRADE_PROTECTION_CYCLE'"
-                        ") AND substr(created_at,1,10) BETWEEN ? AND ? ORDER BY seq",
-                        (journal_start, journal_end),
-                    ).fetchall()
-            for journal_row in journal_rows:
-                _check_research_window()
-                try:
-                    payload = json.loads(journal_row["payload"])
-                except (TypeError, ValueError):
-                    continue
-                scanner_events.append({"event_type": journal_row["event_type"],
-                                       "created_at": journal_row["created_at"], **payload})
-            candidates_by_symbol = {}
-            for event in scanner_events:
-                if event.get("event_type") in {
-                    "STRATEGY_SCAN_CYCLE", "MISSED_TRADE_PROTECTION_CYCLE"
-                }:
-                    outcomes = event.get("outcomes") or event.get("scanner_outcomes") or []
-                    for outcome in outcomes:
-                        if not isinstance(outcome, dict):
-                            continue
-                        symbol_key = str(outcome.get("symbol") or "").upper()
-                        candidates_by_symbol.setdefault(symbol_key, []).append({
-                            **outcome,
-                            "scan_started_at": event.get("scan_started_at"),
-                            "scan_completed_at": event.get("scan_completed_at"),
-                            "created_at": event.get("created_at"),
-                            "event_type": event.get("event_type"),
-                        })
-                else:
-                    symbol_key = str(event.get("symbol") or "").upper()
-                    candidates_by_symbol.setdefault(symbol_key, []).append(event)
-            reconciliation = []
-            for trade in trades_for_reconciliation:
-                _check_research_window()
-                symbol = str(trade.get("symbol") or "").upper()
-                side = str(trade.get("side") or "").upper()
-                signal_ts = int(trade.get("signal_timestamp") or 0)
-                candidates = candidates_by_symbol.get(symbol, [])
-                def observed_stamp(row, key):
-                    try:
-                        return normalize_epoch_seconds(row.get(key))
-                    except (TypeError, ValueError, OverflowError):
-                        return None
-
-                def contemporaneous(row):
-                    stamps = [observed_stamp(row, key) for key in
-                              ("trigger_bar_timestamp", "scan_observed_bar_timestamp")]
-                    if any(stamp is not None for stamp in stamps):
-                        return any(stamp is not None and
-                                   abs(stamp - signal_ts) <= FIFTEEN_MINUTE_INTERVAL_SECONDS
-                                   for stamp in stamps)
-                    raw_time = row.get("scan_started_at") or row.get("scan_completed_at") or row.get("created_at")
-                    try:
-                        scan_time = datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
-                        if scan_time.tzinfo is None:
-                            scan_time = scan_time.replace(tzinfo=timezone.utc)
-                        return abs(scan_time.timestamp() - (signal_ts + FIVE_MINUTE_INTERVAL_SECONDS)) <= FIVE_MINUTE_INTERVAL_SECONDS * 2
-                    except (TypeError, ValueError, OverflowError):
-                        return False
-
-                candidates = [row for row in candidates if contemporaneous(row)]
-                exact = [row for row in candidates
-                         if observed_stamp(row, "trigger_bar_timestamp") == signal_ts
-                         and str(row.get("side") or "").upper() == side]
-                nearby = [row for row in candidates
-                          if str(row.get("side") or "").upper() == side
-                          and any(stamp is not None and abs(stamp - signal_ts) <= FIFTEEN_MINUTE_INTERVAL_SECONDS
-                                  for stamp in (observed_stamp(row, "trigger_bar_timestamp"),
-                                                observed_stamp(row, "scan_observed_bar_timestamp")))
-                          and observed_stamp(row, "trigger_bar_timestamp") != signal_ts]
-                if exact:
-                    evidence = exact[-1]
-                    status = "EXACT_TRIGGER_RECORDED"
-                    reason = evidence.get("reason") or evidence.get("status") or "SCANNER_RECORDED_TRIGGER"
-                elif nearby:
-                    evidence = min(
-                        nearby,
-                        key=lambda row: min(abs(stamp - signal_ts) for stamp in (
-                            observed_stamp(row, "trigger_bar_timestamp"),
-                            observed_stamp(row, "scan_observed_bar_timestamp")
-                        ) if stamp is not None),
-                    )
-                    status = "NEARBY_SCAN_NO_EXACT_TRIGGER"
-                    reason = evidence.get("reason") or evidence.get("status") or "DIFFERENT_TRIGGER_TIMESTAMP"
-                elif candidates:
-                    evidence = candidates[-1]
-                    status = "SYMBOL_SCANNED_NO_MATCHING_TRIGGER"
-                    reason = evidence.get("reason") or evidence.get("status") or "NO_MATCHING_TRIGGER_RECORDED"
-                else:
-                    evidence = None
-                    status = "NO_RECORDED_SCANNER_EVIDENCE"
-                    reason = "NO_DETAILED_SYMBOL_DECISION_IN_JOURNAL"
-                reconciliation.append({
-                    "symbol": symbol, "side": side, "signal_timestamp": signal_ts,
-                    "entry_timestamp": trade.get("entry_timestamp"),
-                    "exit_timestamp": trade.get("exit_timestamp"),
-                    "trade_result": trade.get("exit_reason"), "net_pnl": trade.get("net_pnl"),
-                    "scanner_status": status, "scanner_reason": reason,
-                    "scanner_evidence": evidence,
-                    "entry_authorized": False, "live_orders_enabled": False,
-                })
-            scanner_reconciliation = {
-                "status": "COMPLETE" if reconciliation else "NO_CLOSED_TRADES",
-                "trades_checked": len(reconciliation),
-                "exact_trigger_matches": sum(x["scanner_status"] == "EXACT_TRIGGER_RECORDED" for x in reconciliation),
-                "nearby_scan_matches": sum(x["scanner_status"] == "NEARBY_SCAN_NO_EXACT_TRIGGER" for x in reconciliation),
-                "without_recorded_evidence": sum(x["scanner_status"] == "NO_RECORDED_SCANNER_EVIDENCE" for x in reconciliation),
-                "symbol_scanned_no_matching_trigger": sum(x["scanner_status"] == "SYMBOL_SCANNED_NO_MATCHING_TRIGGER" for x in reconciliation),
-                "trades": reconciliation,
-                "warning": "Scanner journal evidence is observational. Missing historical records are UNKNOWN, not proof the scanner failed. Development versions and configuration may differ from the replay.",
-            }
-        except _ResearchWindowClosed:
-            raise
-        except Exception as scanner_exc:
-            error = f"{type(scanner_exc).__name__}: {str(scanner_exc)[:240]}"
-            optional_stage_errors["scanner_reconciliation"] = error
-            scanner_reconciliation = {
-                "status": "ERROR",
-                "trades_checked": 0,
-                "trades": [],
-                "error": error,
-                "warning": "Optional scanner-journal reconciliation failed; the baseline replay trade results are unchanged.",
-            }
-        try:
-            paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
-        except Exception as paper_compare_exc:
-            error = f"{type(paper_compare_exc).__name__}: {str(paper_compare_exc)[:240]}"
-            optional_stage_errors["paper_comparison"] = error
-            paper_compare = {
-                "status": "ERROR", "paper_closed_trades": 0, "matched": 0,
-                "unmatched_paper_trades": 0, "matches": [], "error": error,
-            }
-        _publish_partial_result(
-            "scanner_reconciliation",
-            scanner_reconciliation=scanner_reconciliation,
-            paper_comparison=paper_compare,
-        )
         replay_skipped_symbols = replay.get("diagnostics", {}).get("symbols_skipped", {})
-        sensitivity["history_coverage_status"] = "PARTIAL" if coverage_partial else "COMPLETE"
-        if coverage_partial:
-            sensitivity["warning"] += (
-                " This sensitivity is calculated on an incomplete symbol/history subset and is descriptive only."
-            )
         _check_research_window()
         _update(symbols_loaded=replay.get("diagnostics", {}).get("symbols_valid", 0),
                 symbols_expected=len(symbols))
@@ -2881,14 +2414,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "nifty_daily_sessions_available": len(index_daily),
                 "nifty_intraday_5m_rows": len(index_intraday_5m),
                 "nifty_intraday_5m_status": "AVAILABLE" if index_intraday_5m else "UNAVAILABLE",
-                "india_vix_intraday_5m_rows": len(vix_intraday_5m),
-                "india_vix_intraday_5m_status": "AVAILABLE" if vix_intraday_5m else "UNAVAILABLE",
                 "nifty_intraday_5m_coverage": index_intraday_coverage,
                 "nifty_intraday_5m_warmup_coverage": index_intraday_warmup_coverage,
-                "india_vix_intraday_5m_coverage": vix_intraday_coverage,
                 "historical_market_context": replay.get("diagnostics", {}).get("historical_market_context"),
                 "index_intraday_5m_failures": history_failures["index_intraday_5m"],
-                "vix_intraday_5m_failures": history_failures["vix_intraday_5m"],
                 "intraday_5m_by_symbol": intraday_5m_coverage,
                 "intraday_5m_gap_symbols": coverage_gap_symbols,
                 "intraday_5m_warmup_by_symbol": intraday_5m_warmup_coverage,
@@ -2951,7 +2480,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             },
             "historical_policy": historical_policy_snapshot(),
             "parity_assessment": {
-                "strategy_decisions": "RECONSTRUCTED_WITH_HISTORICAL_CANDLE_INPUTS_AND_INDEPENDENT_SETUP_VALIDATION",
+                "strategy_decisions": "RECONSTRUCTED_FROM_GOLD_MASTER_V2_HISTORICAL_CANDLE_RULES",
                 "market_regime": "GOLD_MASTER_V2_NIFTY_VWAP_5M_ADX_ATR_ER_AND_COMPLETED_15M_EMA20_EMA50",
                 "adaptive_score": "NOT_APPLIED_FIXED_GOLD_MASTER_V2_RULES",
                 "candidate_order": "ABS_INTRADAY_ALPHA_TIMES_RVOL_THEN_SYMBOL",
@@ -2972,102 +2501,16 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     "PRE_REPLAY_WEEKLY_AND_CONSECUTIVE_LOSS_STATE",
                 ],
             },
-            "strategy_diagnostics": strategy_diagnostics,
             "regime_breakdown": regime,
-            "parameter_sensitivity": sensitivity,
-            "existing_strategy_enhancement": existing_strategy_enhancement,
-            "strategy_discovery": strategy_discovery,
-            "paper_comparison": paper_compare,
-            "scanner_reconciliation": scanner_reconciliation,
             "optional_stage_errors": dict(optional_stage_errors),
-            "walk_forward": {
-                "status": "BLOCKED_INCOMPLETE_HISTORY" if coverage_partial else "INSUFFICIENT_SAMPLE",
-                "trades_available": len(backtest.get("trades", [])),
-                "minimum_required": MINIMUM_WALK_FORWARD_TRADES,
-                "reason": (
-                    "Walk-forward validation is blocked because one or more symbols or history windows failed coverage."
-                    if coverage_partial else
-                    f"Three chronological development folds plus a locked {str(WALK_FORWARD_HOLDOUT_FRACTION)} holdout require at least {MINIMUM_WALK_FORWARD_TRADES} closed replay trades."
-                ),
-            },
             "entry_authorized": False, "live_orders_enabled": False,
             "research_warning": (
                 "Historical strategy decisions are reconstructed from completed candle evidence; exact live execution and authority parity are unavailable from OHLC history. "
-                "Gold Master v2.0 market regime uses NIFTY VWAP, 15m EMA20/EMA50 alignment, 5m ADX/ATR/ER and VWAP-cross controls; VIX and breadth are not entry gates in this strategy. "
+                "Gold Master v2.0 market regime uses NIFTY VWAP, 15m EMA20/EMA50 alignment, 5m ADX/ATR/ER and VWAP-cross controls. "
                 "Historical spread/depth and executable quote data are unavailable. Gold Master v2.0 disables the separate generic per-share slippage setting and applies its explicit ₹0.10/share execution buffer within the round-trip cost model, alongside statutory charges; actual execution friction may differ. "
                 "No live or paper orders are created by this workflow."
             ),
         }
-        trades = backtest.get("trades", [])
-        from services.validation import validate_outcomes
-        r_multiples = []
-        invalid_realised_r_count = 0
-        for trade in trades:
-            raw_r = trade.get("realised_r")
-            if raw_r is None:
-                continue
-            try:
-                parsed_r = Decimal(str(raw_r))
-                if not parsed_r.is_finite():
-                    invalid_realised_r_count += 1
-                    continue
-                r_multiples.append(str(parsed_r))
-            except (TypeError, ValueError, ArithmeticError):
-                invalid_realised_r_count += 1
-        missing_realised_r_count = len(trades) - len(r_multiples) - invalid_realised_r_count
-        try:
-            result["outcome_validation"] = (
-                {"status": "BLOCKED_INCOMPLETE_HISTORY", "trades": len(r_multiples),
-                 "reason": "Outcome inference is blocked because the replay did not have complete symbol and history coverage.",
-                 "warning": "No bootstrap confidence interval or expected-shortfall inference is presented for incomplete history."}
-                if coverage_partial else
-                {"status": "BLOCKED_INVALID_R_DATA", "trades": len(r_multiples),
-                 "closed_trades": len(trades), "invalid_realised_r": invalid_realised_r_count,
-                 "warning": "Outcome inference is blocked because one or more closed trades have invalid realised-R values."}
-                if invalid_realised_r_count else
-                {"status": "BLOCKED_INCOMPLETE_R_COVERAGE", "trades": len(r_multiples),
-                 "closed_trades": len(trades), "missing_realised_r": missing_realised_r_count,
-                 "warning": "Outcome inference is blocked because not every closed trade has realised-R evidence."}
-                if missing_realised_r_count else
-                validate_outcomes(r_multiples, bootstrap_samples=OUTCOME_BOOTSTRAP_SAMPLES)
-                if len(r_multiples) >= MINIMUM_OUTCOME_SAMPLE_TRADES else {
-                    "status": "INSUFFICIENT_SAMPLE", "trades": len(r_multiples),
-                    "minimum_required": MINIMUM_OUTCOME_SAMPLE_TRADES,
-                }
-            )
-        except Exception as outcome_exc:
-            error = f"{type(outcome_exc).__name__}: {str(outcome_exc)[:240]}"
-            optional_stage_errors["outcome_validation"] = error
-            result["outcome_validation"] = {
-                "status": "ERROR", "trades": len(r_multiples), "error": error,
-                "warning": "Optional outcome bootstrap/robustness calculation failed; baseline trade simulation remains valid.",
-            }
-        if not coverage_partial and (invalid_realised_r_count or missing_realised_r_count):
-            result["walk_forward"] = {
-                "status": "BLOCKED_INVALID_R_DATA" if invalid_realised_r_count else "BLOCKED_INCOMPLETE_R_COVERAGE",
-                "trades_available": len(r_multiples), "closed_trades": len(trades),
-                "reason": "Chronological validation requires finite realised-R evidence for every closed trade.",
-            }
-        elif len(r_multiples) >= MINIMUM_WALK_FORWARD_TRADES and not coverage_partial:
-            try:
-                from services.walk_forward import chronological_validation
-                wf_rows = [{
-                    "timestamp": x.get("exit_timestamp"),
-                    "entry_timestamp": x.get("entry_timestamp"),
-                    "r_multiple": str(x.get("realised_r")),
-                } for x in trades]
-                result["walk_forward"] = chronological_validation(
-                    wf_rows, folds=WALK_FORWARD_FOLDS,
-                    holdout_fraction=str(WALK_FORWARD_HOLDOUT_FRACTION),
-                    embargo_trades=WALK_FORWARD_EMBARGO_TRADES,
-                )
-            except Exception as walk_forward_exc:
-                error = f"{type(walk_forward_exc).__name__}: {str(walk_forward_exc)[:240]}"
-                optional_stage_errors["walk_forward"] = error
-                result["walk_forward"] = {
-                    "status": "ERROR", "trades_available": len(r_multiples),
-                    "error": error,
-                }
         _check_research_window()
         try:
             from core.journal import append_event
@@ -3084,7 +2527,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             optional_stage_errors["completion_journal"] = error
             result["journal_persisted"] = False
             result["journal_error"] = error
-        # Include failures from late optional robustness/journal steps as well.
+        # Include any completion-journal error in the final report.
         result["optional_stage_errors"] = dict(optional_stage_errors)
         # Keep the status API compact: raw candle arrays and full equity curves
         # are omitted; a selected closed-trade ledger is rendered by the dashboard.
@@ -3126,8 +2569,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             )
         result["available_sections"] = [
             "history_loading", "history_coverage", "point_in_time_replay",
-            "trade_simulation", "strategy_diagnostics", "strategy_discovery", "parameter_sensitivity",
-            "existing_strategy_enhancement", "scanner_reconciliation",
+            "trade_simulation",
         ]
         # Publication completeness and data-coverage quality are separate states.
         # A completed PARTIAL-coverage report is final, not an in-progress report.
@@ -3194,8 +2636,6 @@ def _start_now():
             failed_stage=None, failed_at=None, result=None,
             detail="Historical replay queued for FYERS read-only authentication.",
             history_progress=None, replay_progress=None,
-            discovery_progress=None, sensitivity_progress=None,
-            walk_forward_progress=None,
             entry_authorized=False, live_orders_enabled=False,
         )
         selected_months = list(_STATE.get("requested_months") or [])
