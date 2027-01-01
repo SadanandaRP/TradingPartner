@@ -280,6 +280,7 @@ def _failed_symbol_replay_result(symbol, exc):
         "setup_failure_counts": {},
         "independent_validation_failures": {},
         "market_regime_block_reasons": {},
+                   "adaptive_stock_regime_filter_rejections": {},
         "independent_validation_failure_samples": [],
         "independent_indicator_failures": {},
         "prefilter_rejections": {},
@@ -506,6 +507,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "setup_status_counts": {}, "setup_failure_counts": {},
                    "independent_validation_failures": {},
                    "market_regime_block_reasons": {},
+                   "adaptive_stock_regime_filter_rejections": {},
                    "independent_validation_failure_samples": [],
                    "independent_indicator_failures": {},
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
@@ -664,7 +666,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "independent_validation_failures", "market_regime_block_reasons",
                 "independent_indicator_failures", "prefilter_rejections",
                 "evaluation_dispositions", "rvol_unavailable_reasons",
-                "setup_stage_totals",
+                "setup_stage_totals", "adaptive_stock_regime_filter_rejections",
             ):
                 for label, count in (diag.get(key) or {}).items():
                     diagnostics[key][label] = diagnostics[key].get(label, 0) + count
@@ -1160,6 +1162,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
+                for filter_reason in (
+                    (stage_diagnostics.get("adaptive_stock_regime_filter") or {}).get("failures") or []
+                ):
+                    diagnostics["adaptive_stock_regime_filter_rejections"][filter_reason] = (
+                        diagnostics["adaptive_stock_regime_filter_rejections"].get(filter_reason, 0) + 1
+                    )
                 chop_diagnostics = diagnostics["chop_resilience_diagnostics"]
                 regime_name = str(stage_diagnostics.get("market_regime") or "UNKNOWN").upper()
                 regime_chop = chop_diagnostics["by_regime"].setdefault(regime_name, {
