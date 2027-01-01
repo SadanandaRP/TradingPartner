@@ -946,23 +946,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         )
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_PERSISTENCE_NOT_CONFIRMED",
                 "setup_diagnostics":diagnostic}
-    if (
-        HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES
-        and adx_trend_diagnostic.get("status") == "AVAILABLE"
-        and adx_trend_diagnostic.get("consecutive_falling") is True
-    ):
-        diagnostic = _historical_setup_input_diagnostics(
-            candles_5m, candles_15m, session_candles,
-            indicators=indicator_values, failed_stage="TREND_STRENGTH",
-            reason="ADX_CONSECUTIVE_DECLINE", minimum_score=minimum_score,
-        )
-        diagnostic["adx_trend_diagnostic"] = adx_trend_diagnostic
-        diagnostic["adx_deterioration_rejections"] = 1
-        return {
-            "symbol": symbol, "status": "NO_SIGNAL",
-            "reason": "ADX_CONSECUTIVE_DECLINE",
-            "setup_diagnostics": diagnostic,
-        }
     tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv_value
     indicator_values["time_of_day_rvol"] = str(tod_rvol) if tod_rvol is not None else None
     if tod_rvol is None or tod_rvol<=0:
