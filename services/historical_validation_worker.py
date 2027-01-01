@@ -1791,19 +1791,12 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             archived_master.get("payload")
             if isinstance(archived_master, dict) else None
         )
-
-        def valid_archived_tick_size(value):
-            try:
-                parsed = Decimal(str(value))
-                return parsed.is_finite() and parsed > 0
-            except Exception:
-                return False
-
         archived_tick_sizes_valid = (
             isinstance(archived_tick_sizes, dict)
             and all(
                 symbol in archived_tick_sizes
-                and valid_archived_tick_size(archived_tick_sizes[symbol])
+                and Decimal(str(archived_tick_sizes[symbol])).is_finite()
+                and Decimal(str(archived_tick_sizes[symbol])) > 0
                 for symbol in WATCHLIST
             )
         )
@@ -2310,7 +2303,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "requested_period_end": evaluation_end_date.isoformat(),
                 "requested_calendar_days": requested_calendar_days,
                 "daily_warmup_start": daily_history_start_date.isoformat(),
-                "intraday_5m_warmup_start": indicator_warmup_start_date.isoformat(),
+                "intraday_5m_warmup_start": intraday_history_start_date.isoformat(),
                 "intraday_5m_warmup_end": (history_start_date - timedelta(days=1)).isoformat(),
                 "intraday_5m_warmup_calendar_days": INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
                 "intraday_rvol_reference_sessions_required": TIME_OF_DAY_RVOL_SESSIONS,
