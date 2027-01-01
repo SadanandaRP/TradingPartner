@@ -2071,7 +2071,7 @@ function renderHistorical(payload){
  const candidateResult=payload?.result||null;
  const displayedPeriodKey=String(candidateResult?.replay_period?.key||candidateResult?.requested_period||'').toUpperCase();
  const resultCreatedMs=Date.parse(candidateResult?.created_at||'');
- const queuedAtMs=Date.parse(payload?.queued_at||payload?.started_at||'');
+ const queuedAtMs=Date.parse(payload?.queued_at||'');
  const previousReportRetained=replayActive&&!!candidateResult&&(
   (requestedPeriodKey&&displayedPeriodKey&&requestedPeriodKey!==displayedPeriodKey)
   ||(Number.isFinite(resultCreatedMs)&&Number.isFinite(queuedAtMs)&&resultCreatedMs<queuedAtMs)
