@@ -7,6 +7,8 @@ the explicit regime-policy signature. It never touches live scanner state.
 import hashlib
 import json
 import time
+from datetime import date, datetime, time as clock_time
+from decimal import Decimal
 
 from core.database import connect
 
@@ -17,9 +19,24 @@ CACHE_ALGORITHM_VERSION = "historical-market-regime-timeline-v1"
 CACHE_MAX_ENTRIES = 16
 
 
+def _normalize(value):
+    if isinstance(value, dict):
+        return {str(key): _normalize(item)
+                for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))}
+    if isinstance(value, (set, frozenset)):
+        return sorted((_normalize(item) for item in value), key=str)
+    if isinstance(value, (list, tuple)):
+        return [_normalize(item) for item in value]
+    if isinstance(value, (datetime, date, clock_time)):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return str(value)
+    return value
+
+
 def _json(value):
     return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+        _normalize(value), sort_keys=True, separators=(",", ":"), ensure_ascii=True,
         default=str, allow_nan=False,
     )
 
