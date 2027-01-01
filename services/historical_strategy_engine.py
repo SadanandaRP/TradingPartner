@@ -1,7 +1,8 @@
 """Historical-only evaluator; shared live strategy code remains unchanged."""
 from __future__ import annotations
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING, InvalidOperation
-from core.time_utils import normalize_epoch_seconds, epoch_ist_date
+from datetime import datetime
+from core.time_utils import IST, normalize_epoch_seconds, epoch_ist_date
 from services.strategy_engine import (
     dec, ema, atr, vwap, relative_volume, adx, setup_no_signal_reason,
     _setup_input_diagnostics as _shared_setup_input_diagnostics,
@@ -57,6 +58,11 @@ from services.historical_replay_policy import (
     HISTORICAL_CANDLE_BODY_SCORE_WEIGHT, HISTORICAL_CANDLE_CLOSE_SCORE_WEIGHT,
     HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT, HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE,
     HISTORICAL_SPREAD_SCORE_BASE,
+    HISTORICAL_STOCK_MINIMUM_NATR_PCT, HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS,
+    HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE, HISTORICAL_STOCK_MINIMUM_RVOL20,
+    HISTORICAL_STOCK_MINIMUM_ADX_5M, HISTORICAL_STOCK_MINIMUM_ER10,
+    HISTORICAL_STOCK_ORB_BARS, HISTORICAL_CIRCUIT_PROTECTION_STATUS,
+    HISTORICAL_CIRCUIT_PROTECTION_REASON,
 )
 
 D = Decimal
@@ -662,10 +668,105 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
     return {"stop":stop,"one_r":one_r}, None
 
 
+def _historical_efficiency_ratio(rows, period=10):
+    if len(rows) < period + 1:
+        return None
+    closes = [dec(row["close"]) for row in rows[-(period + 1):]]
+    path = sum((abs(right-left) for left, right in zip(closes, closes[1:])), D(0))
+    return abs(closes[-1]-closes[0])/path if path > 0 else D(0)
+
+
+def _historical_stock_regime_evidence(candles_5m, session_rows, daily_candles,
+                                     *, close, vwap_value, relative_volume_value, side):
+    evidence = {
+        "status": "UNAVAILABLE", "failures": [],
+        "natr_pct": None, "natr_20day_median_pct": None,
+        "natr_required_floor_pct": None, "rvol20": str(relative_volume_value) if relative_volume_value is not None else None,
+        "adx14_5m": None, "er10_5m": None,
+        "orb_high": None, "orb_low": None, "orb_status": "UNAVAILABLE",
+        "circuit_protection_status": HISTORICAL_CIRCUIT_PROTECTION_STATUS,
+        "circuit_protection_reason": HISTORICAL_CIRCUIT_PROTECTION_REASON,
+    }
+    failures = evidence["failures"]
+    daily_atr = atr(list(daily_candles or []), 14)
+    natr_values = []
+    for row, atr_value in zip(daily_candles or [], daily_atr):
+        try:
+            daily_close = dec(row["close"])
+            if atr_value is not None and daily_close > 0:
+                natr_values.append(atr_value / daily_close * D(100))
+        except (KeyError, TypeError, ValueError, ArithmeticError):
+            continue
+    natr_history = natr_values[-HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS:]
+    median_natr = None
+    if len(natr_history) == HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS:
+        ordered = sorted(natr_history)
+        middle = len(ordered) // 2
+        median_natr = (ordered[middle-1] + ordered[middle]) / D(2)
+    current_atr_values = atr(candles_5m, 14)
+    current_atr = current_atr_values[-1] if current_atr_values else None
+    current_close = dec(close)
+    natr = current_atr / current_close * D(100) if current_atr is not None and current_close > 0 else None
+    natr_floor = (max(HISTORICAL_STOCK_MINIMUM_NATR_PCT,
+                      HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE * median_natr)
+                  if median_natr is not None else None)
+    evidence["natr_pct"] = str(natr) if natr is not None else None
+    evidence["natr_20day_median_pct"] = str(median_natr) if median_natr is not None else None
+    evidence["natr_required_floor_pct"] = str(natr_floor) if natr_floor is not None else None
+    if natr is None:
+        failures.append("STOCK_NATR_UNAVAILABLE")
+    elif median_natr is None:
+        failures.append("STOCK_20DAY_MEDIAN_NATR_UNAVAILABLE")
+    elif natr < natr_floor:
+        failures.append("STOCK_NATR_BELOW_ADAPTIVE_FLOOR")
+
+    if relative_volume_value is None:
+        failures.append("STOCK_RVOL20_UNAVAILABLE")
+    elif relative_volume_value < HISTORICAL_STOCK_MINIMUM_RVOL20:
+        failures.append("STOCK_RVOL20_BELOW_1_25")
+
+    adx_values = adx(candles_5m, 14)
+    adx_value = adx_values[-1] if adx_values else None
+    evidence["adx14_5m"] = str(adx_value) if adx_value is not None else None
+    if adx_value is None:
+        failures.append("STOCK_5M_ADX14_UNAVAILABLE")
+    elif adx_value < HISTORICAL_STOCK_MINIMUM_ADX_5M:
+        failures.append("STOCK_5M_ADX14_BELOW_22")
+
+    er = _historical_efficiency_ratio(candles_5m, 10)
+    evidence["er10_5m"] = str(er) if er is not None else None
+    if er is None:
+        failures.append("STOCK_5M_ER10_UNAVAILABLE")
+    elif er < HISTORICAL_STOCK_MINIMUM_ER10:
+        failures.append("STOCK_5M_ER10_BELOW_0_35")
+
+    orb_rows = list(session_rows[:HISTORICAL_STOCK_ORB_BARS])
+    expected_times = ("09:15", "09:20", "09:25")
+    observed_times = [datetime.fromtimestamp(
+        normalize_epoch_seconds(row["timestamp"]), IST
+    ).strftime("%H:%M") for row in orb_rows]
+    if len(orb_rows) != HISTORICAL_STOCK_ORB_BARS or tuple(observed_times) != expected_times:
+        failures.append("STOCK_0915_0930_ORB_HISTORY_UNAVAILABLE")
+    else:
+        orb_high = max(dec(row["high"]) for row in orb_rows)
+        orb_low = min(dec(row["low"]) for row in orb_rows)
+        evidence["orb_high"], evidence["orb_low"] = str(orb_high), str(orb_low)
+        evidence["orb_status"] = "AVAILABLE"
+        if side == "LONG" and current_close <= orb_high:
+            failures.append("STOCK_CLOSE_NOT_ABOVE_0915_0930_ORB_HIGH")
+        elif side == "SHORT" and current_close >= orb_low:
+            failures.append("STOCK_CLOSE_NOT_BELOW_0915_0930_ORB_LOW")
+    if vwap_value is None:
+        failures.append("STOCK_SESSION_VWAP_UNAVAILABLE")
+    evidence["status"] = "PASS" if not failures else "BLOCKED"
+    return evidence
+
+
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                    relative_strength=50,liquidity=50,spread_pct=None,minimum_score=BASELINE_SCORE_THRESHOLD,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
                    require_indicator_snapshot=False,historical_indicators=None,market_regime=None,
+                   daily_candles=None,
 ):
     if (len(candles_5m) < INDICATOR_WARMUP_5M_BARS
             or len(candles_15m) < MINIMUM_15M_CONTEXT_BARS):
@@ -915,6 +1016,25 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "vwap_crossing_diagnostic": vwap_crossing_diagnostic,
         "adx_trend_diagnostic": adx_trend_diagnostic,
     }
+    stage3_evidence = _historical_stock_regime_evidence(
+        candles_5m, session_rows, daily_candles,
+        close=c["close"], vwap_value=current_session_vwap,
+        relative_volume_value=rv_value,
+        side=allowed_side if "allowed_side" in locals() else (
+            "LONG" if str(market_regime or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"} else "SHORT"
+        ),
+    )
+    diagnostics["adaptive_stock_regime_filter"] = stage3_evidence
+    diagnostics["circuit_protection"] = {
+        "status": HISTORICAL_CIRCUIT_PROTECTION_STATUS,
+        "reason": HISTORICAL_CIRCUIT_PROTECTION_REASON,
+    }
+    if stage3_evidence["failures"]:
+        diagnostics["failed_stage"] = "ADAPTIVE_STOCK_REGIME"
+        diagnostics["failure_reason"] = ",".join(stage3_evidence["failures"])
+        return {"symbol": symbol, "status": "NO_SIGNAL",
+                "reason": "ADAPTIVE_STOCK_REGIME_FILTER_BLOCKED",
+                "setup_diagnostics": diagnostics}
     if (
         HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW
         and vwap_crossing_diagnostic.get("status") != "AVAILABLE"
@@ -1032,6 +1152,14 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                         "low": min(dec(x["low"]) for x in pull),
                         "high": max(dec(x["high"]) for x in pull),
                     }
+                    long_attempt["stock_pullback_above_vwap"] = (
+                        current_session_vwap is not None
+                        and pullback_range["low"] > current_session_vwap
+                    )
+                    if not long_attempt["stock_pullback_above_vwap"]:
+                        long_attempt["rejection_stage"] = "STOCK_PULLBACK_VWAP_STRUCTURE"
+                        long_attempt["rejection_reason"] = "LONG_PULLBACK_LOW_NOT_ABOVE_SESSION_VWAP"
+                        continue
                     long_attempt["trigger_candle_direction_match"]=dec(c["close"])>dec(c["open"])
                     if long_attempt["trigger_candle_direction_match"]:
                         if allowed_side == "LONG":
@@ -1072,6 +1200,14 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                         "low": min(dec(x["low"]) for x in pull),
                         "high": max(dec(x["high"]) for x in pull),
                     }
+                    short_attempt["stock_pullback_below_vwap"] = (
+                        current_session_vwap is not None
+                        and pullback_range["high"] < current_session_vwap
+                    )
+                    if not short_attempt["stock_pullback_below_vwap"]:
+                        short_attempt["rejection_stage"] = "STOCK_PULLBACK_VWAP_STRUCTURE"
+                        short_attempt["rejection_reason"] = "SHORT_PULLBACK_HIGH_NOT_BELOW_SESSION_VWAP"
+                        continue
                     short_attempt["trigger_candle_direction_match"]=dec(c["close"])<dec(c["open"])
                     if short_attempt["trigger_candle_direction_match"]:
                         if allowed_side == "SHORT":
@@ -1169,7 +1305,14 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 "one_r":str(levels["one_r"]),
                 "indicators":{"ema20":str(e20_value),"atr14":str(a14_value),"vwap":str(vw_value),
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
-                    "adx15":str(adx_value)},
+                    "adx15":str(adx_value),
+                    "stock_adx5":stage3_evidence.get("adx14_5m"),
+                    "stock_er10":stage3_evidence.get("er10_5m"),
+                    "stock_natr_pct":stage3_evidence.get("natr_pct"),
+                    "stock_natr_20day_median_pct":stage3_evidence.get("natr_20day_median_pct"),
+                    "stock_rvol20":stage3_evidence.get("rvol20"),
+                    "orb_high":stage3_evidence.get("orb_high"),
+                    "orb_low":stage3_evidence.get("orb_low")},
                 "risk_checks":{"minimum_score":str(dec(minimum_score)),
                     "candidate_generation_score_floor":str(dec(minimum_score)),
                     "regime_score_thresholds":dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
