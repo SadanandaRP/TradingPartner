@@ -279,6 +279,15 @@ def _failed_symbol_replay_result(symbol, exc):
         "rvol_unavailable_reasons": {},
         "per_symbol_evaluation": {},
         "setup_stage_totals": {},
+        "chop_resilience_diagnostics": {
+            "vwap_crossing_window_samples": 0,
+            "vwap_crossing_window_unavailable": 0,
+            "vwap_crossing_count_distribution": {},
+            "adx_three_bar_samples": 0,
+            "adx_falling_sequences": 0,
+            "adx_mixed_or_rising_sequences": 0,
+            "adx_falling_steps_total": 0,
+        },
         "directional_setup_funnel": _empty_directional_setup_funnel(),
         "adx_gate_counts": {"passes": 0, "failures": 0},
         "daily_regime_gate": {"weak_bullish_bars_checked": 0, "allowed_bullish_daily": 0, "allowed_sideways_daily": 0, "rejected_bearish_daily": 0, "rejected_unavailable": 0},
@@ -493,6 +502,15 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
                    "rvol_unavailable_reasons": {},
                    "per_symbol_evaluation": {}, "setup_stage_totals": {},
+                   "chop_resilience_diagnostics": {
+            "vwap_crossing_window_samples": 0,
+            "vwap_crossing_window_unavailable": 0,
+            "vwap_crossing_count_distribution": {},
+            "adx_three_bar_samples": 0,
+            "adx_falling_sequences": 0,
+            "adx_mixed_or_rising_sequences": 0,
+            "adx_falling_steps_total": 0,
+        },
                    "directional_setup_funnel": _empty_directional_setup_funnel(),
                    "historical_continuity_resets": 0,
                    "symbol_errors": {},
@@ -741,6 +759,16 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             ),
             "per_symbol_evaluation": diagnostics["per_symbol_evaluation"],
             "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
+            "chop_resilience_diagnostics": {
+                **diagnostics["chop_resilience_diagnostics"],
+                "vwap_crossing_count_distribution": dict(
+                    diagnostics["chop_resilience_diagnostics"]["vwap_crossing_count_distribution"]
+                ),
+                "interpretation": (
+                    "Measurement only. VWAP crossing counts and ADX deterioration do not reject "
+                    "candidates, change scores, or alter execution."
+                ),
+            },
             "directional_setup_funnel": diagnostics["directional_setup_funnel"],
             "adx_gate_counts": diagnostics["adx_gate_counts"],
             "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY},
@@ -1038,6 +1066,25 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
+                chop_diagnostics = diagnostics["chop_resilience_diagnostics"]
+                vwap_crossing = stage_diagnostics.get("vwap_crossing_diagnostic") or {}
+                if vwap_crossing.get("status") == "AVAILABLE":
+                    chop_diagnostics["vwap_crossing_window_samples"] += 1
+                    crossing_count = str(int(vwap_crossing.get("crossings") or 0))
+                    distribution = chop_diagnostics["vwap_crossing_count_distribution"]
+                    distribution[crossing_count] = distribution.get(crossing_count, 0) + 1
+                elif vwap_crossing:
+                    chop_diagnostics["vwap_crossing_window_unavailable"] += 1
+                adx_trend = stage_diagnostics.get("adx_trend_diagnostic") or {}
+                if adx_trend.get("status") == "AVAILABLE":
+                    chop_diagnostics["adx_three_bar_samples"] += 1
+                    chop_diagnostics["adx_falling_steps_total"] += int(
+                        adx_trend.get("falling_steps") or 0
+                    )
+                    if adx_trend.get("consecutive_falling") is True:
+                        chop_diagnostics["adx_falling_sequences"] += 1
+                    else:
+                        chop_diagnostics["adx_mixed_or_rising_sequences"] += 1
                 _accumulate_directional_setup_funnel(
                     diagnostics["directional_setup_funnel"], stage_diagnostics,
                     minimum_score_required,
