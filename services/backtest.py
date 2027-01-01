@@ -1639,35 +1639,35 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                             "peak_net_r":str(p["peak_r"]),
                         })
                 if p in open_trades and bar_end.time().replace(tzinfo=None)>=effective_eod_cutoff:
-                buckets=p.setdefault("time_in_r_buckets",{})
-                buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
-                entry=dec(p["entry"])
-                raw_exit_reference=dec(c["close"])
-                px=_round_historical_protective_stop(
-                    raw_exit_reference-slippage if p["side"]=="LONG" else raw_exit_reference+slippage,
-                    p.get("tick_size"),p["side"]
-                )
-                gross=(raw_exit_reference-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
-                execution_slippage_cost=abs(raw_exit_reference-px)*Decimal(p["qty"])
-                base_costs, charge_breakdown = round_trip_cost(
-                    entry,px,p["qty"],p["side"],fixed,Decimal("0")
-                )
-                costs=base_costs+execution_slippage_cost
-                net=gross-costs;equity+=net;daily_net[day]+=net
-                if net<0:daily_losses[day]+=1
-                # Include the actual adverse EOD fill in MAE when slippage makes
-                # it worse than the candle's observed low/high extreme.
-                realised_exit_r=net/(dec(p["one_r"])*Decimal(p["qty"]))
-                p["mae_r"]=str(min(dec(p.get("mae_r","0")),realised_exit_r))
-                closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),
-                    "exit_reference_price":str(raw_exit_reference),
-                    "exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
-                    "costs":str(costs),"execution_slippage_cost":str(execution_slippage_cost),
-                    "exit_execution_slippage_cost":str(execution_slippage_cost),
-                    "charge_breakdown":charge_breakdown,"net_pnl":str(net),
-                    "exit_reason":"EOD_SQUARE_OFF"})
-                closed_by_session[day][int(bar_end.timestamp())].append(closed[-1])
-                open_trades.remove(p)
+                    buckets=p.setdefault("time_in_r_buckets",{})
+                    buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
+                    entry=dec(p["entry"])
+                    raw_exit_reference=dec(c["close"])
+                    px=_round_historical_protective_stop(
+                        raw_exit_reference-slippage if p["side"]=="LONG" else raw_exit_reference+slippage,
+                        p.get("tick_size"),p["side"]
+                    )
+                    gross=(raw_exit_reference-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
+                    execution_slippage_cost=abs(raw_exit_reference-px)*Decimal(p["qty"])
+                    base_costs, charge_breakdown = round_trip_cost(
+                        entry,px,p["qty"],p["side"],fixed,Decimal("0")
+                    )
+                    costs=base_costs+execution_slippage_cost
+                    net=gross-costs;equity+=net;daily_net[day]+=net
+                    if net<0:daily_losses[day]+=1
+                    # Include the actual adverse EOD fill in MAE when slippage makes
+                    # it worse than the candle's observed low/high extreme.
+                    realised_exit_r=net/(dec(p["one_r"])*Decimal(p["qty"]))
+                    p["mae_r"]=str(min(dec(p.get("mae_r","0")),realised_exit_r))
+                    closed.append({**p,**exit_excursion_metrics(p,net),"exit":str(px),
+                        "exit_reference_price":str(raw_exit_reference),
+                        "exit_timestamp":int(bar_end.timestamp()),"exit_bar_start_timestamp":ts,"exit_bar_end_timestamp":int(bar_end.timestamp()),"exit_time_precision":"FIVE_MINUTE_BAR_INTERVAL","gross_pnl":str(gross),
+                        "costs":str(costs),"execution_slippage_cost":str(execution_slippage_cost),
+                        "exit_execution_slippage_cost":str(execution_slippage_cost),
+                        "charge_breakdown":charge_breakdown,"net_pnl":str(net),
+                        "exit_reason":"EOD_SQUARE_OFF"})
+                    closed_by_session[day][int(bar_end.timestamp())].append(closed[-1])
+                    open_trades.remove(p)
             if p in open_trades:
                 buckets=p.setdefault("time_in_r_buckets",{})
                 buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
