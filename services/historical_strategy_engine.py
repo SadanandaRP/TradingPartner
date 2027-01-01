@@ -18,8 +18,7 @@ from services.historical_replay_policy import (
     HISTORICAL_IMPULSE_BAR_COUNTS, HISTORICAL_PULLBACK_BAR_COUNTS,
     HISTORICAL_MINIMUM_ADX_15M, HISTORICAL_ADX_CONFIRMATION_BARS,
     HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES,
-    HISTORICAL_VWAP_CHOP_LOOKBACK_BARS, HISTORICAL_VWAP_CHOP_MINIMUM_WINDOW_BARS,
-    HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW,
+    HISTORICAL_VWAP_CHOP_LOOKBACK_BARS, HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW,
     HISTORICAL_VWAP_CHOP_MAX_CROSSINGS,
     HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_LONG_PULLBACK_REJECTION_LOWER_WICK_BODY_MINIMUM,
@@ -311,25 +310,18 @@ def _adx_trend_diagnostic(adx_values):
     }
 
 
-def _vwap_crossing_diagnostic(
-    session_rows, session_vwap_values, lookback_bars=12, minimum_bars=6,
-    maximum_crossings=2,
-):
-    """Count VWAP side changes using available same-session bars, up to 12."""
+def _vwap_crossing_diagnostic(session_rows, session_vwap_values, lookback_bars=12):
+    """Count close/VWAP side changes in a contiguous completed 5m window."""
     rows = list(session_rows[-lookback_bars:])
     values = list(session_vwap_values[-lookback_bars:])
-    observed_bars = min(len(rows), len(values))
-    if observed_bars < minimum_bars:
+    if len(rows) < lookback_bars or len(values) != lookback_bars:
         return {
             "status": "INSUFFICIENT_HISTORY",
             "lookback_completed_5m_bars": lookback_bars,
-            "minimum_required_bars": minimum_bars,
-            "observed_bars": observed_bars,
+            "observed_bars": len(rows),
             "crossings": None,
             "side_sequence": [],
         }
-    rows = rows[-observed_bars:]
-    values = values[-observed_bars:]
     stamps = [normalize_epoch_seconds(row["timestamp"]) for row in rows]
     if any(right - left != FIVE_MINUTE_INTERVAL_SECONDS for left, right in zip(stamps, stamps[1:])):
         return {
@@ -357,20 +349,10 @@ def _vwap_crossing_diagnostic(
         1 for left, right in zip(non_neutral_sides, non_neutral_sides[1:])
         if left != right
     )
-    # Preserve the full-window rule (reject at 3 crossings) while scaling
-    # the rejection threshold proportionally during the opening-session warm-up.
-    reject_at_crossings = (
-        ((maximum_crossings + 1) * len(rows) + lookback_bars - 1)
-        // lookback_bars
-    )
-    reject_at_crossings = max(1, reject_at_crossings)
     return {
         "status": "AVAILABLE",
         "lookback_completed_5m_bars": lookback_bars,
-        "minimum_required_bars": minimum_bars,
         "observed_bars": len(rows),
-        "maximum_crossings_allowed": reject_at_crossings - 1,
-        "reject_at_crossings": reject_at_crossings,
         "crossings": crossings,
         "side_sequence": sides,
         "first_timestamp": stamps[0],
@@ -1017,8 +999,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
     vwap_crossing_diagnostic = _vwap_crossing_diagnostic(
         session_rows, session_vwap_values,
         lookback_bars=HISTORICAL_VWAP_CHOP_LOOKBACK_BARS,
-        minimum_bars=HISTORICAL_VWAP_CHOP_MINIMUM_WINDOW_BARS,
-        maximum_crossings=HISTORICAL_VWAP_CHOP_MAX_CROSSINGS,
     )
     vwap_session_consistent = current_session_vwap is not None and current_session_vwap == vw_value
     if not vwap_session_consistent:
