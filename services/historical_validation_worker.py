@@ -5,7 +5,6 @@ import re
 import subprocess
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from calendar import monthrange
 from decimal import Decimal
 from datetime import date, datetime, timedelta, timezone
@@ -1571,43 +1570,40 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         # yields to the live scanner and never bypasses the shared quota limiter.
         # A bad provider series quarantines that symbol only; it never gets
         # repaired, rounded, or filled with synthetic candles.
-        # Historical OHLCV loading is I/O-bound. Use a small bounded thread pool;
-        # every request still passes through fetch_history's shared FYERS quota gate.
-        # Validation remains per-symbol and all result publication stays in this thread.
-        history_load_workers = min(3, len(symbols)) if symbols else 1
-
-        def load_daily_symbol(symbol):
+        for symbol in symbols:
+            _check_research_window()
+            _update(stage="DAILY_HISTORY", progress=int(completed_requests / expected * 70),
+                    detail=f"Loading completed daily history for {symbol}")
             try:
                 rows, range_diagnostics, range_errors = _fetch_history_range(
                     symbol, "D", start_date=daily_history_start_date, end_date=local_date,
                     max_request_calendar_days=FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
                     now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
                 )
-                integrity_record = dict(range_diagnostics)
-                failure = None
+                history_integrity["daily"][symbol] = range_diagnostics
                 if range_errors:
-                    failure = "DAILY_HISTORY_CHUNK_FAILURE: " + str(range_errors[:2])[:240]
+                    history_failures["daily"][symbol] = "DAILY_HISTORY_CHUNK_FAILURE: " + str(range_errors[:2])[:240]
                 raw_daily_integrity = validate_candles(rows)
-                integrity_record["ohlcv_validation"] = raw_daily_integrity
+                history_integrity["daily"][symbol]["ohlcv_validation"] = raw_daily_integrity
                 if not raw_daily_integrity["valid"]:
-                    failure = (
+                    history_failures["daily"][symbol] = (
                         "INVALID_RAW_DAILY_OHLCV_HISTORY: "
                         + str(raw_daily_integrity.get("errors") or [])[:240]
                     )
                     rows = _valid_candle_prefix(rows, raw_daily_integrity)
-                daily_rows = _completed_nse_daily_rows(
+                daily_by_symbol[symbol] = _completed_nse_daily_rows(
                     rows, as_of_date=local_date, holidays=nse_holidays,
                     special_sessions=nse_special_sessions
                 )
-                daily_integrity = validate_candles(daily_rows)
-                period_coverage = _daily_coverage(
+                daily_integrity = validate_candles(daily_by_symbol[symbol])
+                period_daily_coverage = _daily_coverage(
                     rows, start_date=history_start_date,
                     end_date=evaluation_end_date, holidays=nse_holidays,
                     as_of_date=local_date, special_sessions=nse_special_sessions,
                     session_dates=evaluation_sessions,
                 )
                 prior_daily_rows = [
-                    item for item in daily_rows
+                    item for item in daily_by_symbol[symbol]
                     if datetime.fromtimestamp(
                         int(item["timestamp"]), timezone.utc
                     ).astimezone(IST).date() < history_start_date
@@ -1617,153 +1613,106 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     holidays=nse_holidays, special_sessions=nse_special_sessions,
                     minimum_sessions=GOLD_MASTER_V2_REQUIRED_PRIOR_DAILY_SESSIONS,
                 )
-                coverage = {
-                    **period_coverage,
+                daily_coverage_by_symbol[symbol] = {
+                    **period_daily_coverage,
                     "prior_warmup_sessions_ready": prior_daily_ready,
                 }
-                if not daily_rows:
-                    failure = "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
+                if not daily_by_symbol[symbol]:
+                    history_failures["daily"][symbol] = (
+                        "INSUFFICIENT_OR_MISSING_PRIOR_NSE_SESSION_DAILY_HISTORY"
+                    )
                 elif not daily_integrity["valid"]:
-                    failure = (
+                    history_failures["daily"][symbol] = (
                         "INVALID_DAILY_OHLCV_HISTORY: "
                         + str(daily_integrity.get("errors") or [])[:240]
                     )
-                    daily_rows = []
-                elif period_coverage["status"] != "COMPLETE" or not prior_daily_ready:
-                    failure = "INCOMPLETE_DAILY_REPLAY_CONTEXT: " + str(coverage)[:240]
-                    # Keep valid rows: each session independently checks its own
-                    # prior daily context, so a later gap cannot erase earlier signals.
-                return symbol, daily_rows, integrity_record, failure, coverage
+                    daily_by_symbol[symbol] = []
+                elif period_daily_coverage["status"] != "COMPLETE" or not prior_daily_ready:
+                    history_failures["daily"][symbol] = (
+                        "INCOMPLETE_DAILY_REPLAY_CONTEXT: "
+                        + str(daily_coverage_by_symbol[symbol])[:240]
+                    )
+                    # Keep valid rows. Each session checks its own prior
+                    # daily context, so a later gap cannot erase earlier signals.
             except _ResearchWindowClosed:
                 raise
             except MarketDataUnavailable as exc:
-                return symbol, [], {}, str(exc)[:240], {}
+                history_failures["daily"][symbol] = str(exc)[:240]
+                daily_by_symbol[symbol] = []
             except Exception as exc:
-                return symbol, [], {}, (
+                history_failures["daily"][symbol] = (
                     f"UNEXPECTED_DAILY_SYMBOL_ERROR: {type(exc).__name__}: {str(exc)[:180]}"
-                ), {}
-
-        def load_intraday_symbol(symbol):
+                )
+                daily_by_symbol[symbol] = []
+            completed_requests += 1
+            _publish_partial_result(
+                "history_loading",
+                history_progress={
+                    "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
+                    "daily_symbols_expected": len(symbols),
+                    "intraday_symbols_loaded": sum(bool(value) for value in candles_by_symbol.values()),
+                    "intraday_symbols_expected": len(symbols),
+                    "daily_failures": dict(history_failures["daily"]),
+                    "intraday_5m_failures": dict(history_failures["intraday_5m"]),
+                },
+            )
+        for symbol in symbols:
+            _check_research_window()
+            _update(stage="INTRADAY_HISTORY", progress=int(completed_requests / expected * 70),
+                    detail=f"Loading historical 5-minute candles for {symbol}")
             try:
+                # Reuse validated cache entries and coalesce identical chunk
+                # requests. Cache misses use the shared quota-limited FYERS adapter;
+                # incomplete chunks remain explicit history failures.
                 rows, range_diagnostics, range_errors = _fetch_history_range(
                     symbol, "5", start_date=intraday_history_start_date, end_date=local_date,
                     max_request_calendar_days=FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
                     now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
                 )
-                integrity_record = dict(range_diagnostics)
-                failure = None
+                history_integrity["intraday_5m"][symbol] = range_diagnostics
                 if range_errors:
-                    failure = (
+                    history_failures["intraday_5m"][symbol] = (
                         "INTRADAY_5M_HISTORY_CHUNK_FAILURE: " + str(range_errors[:2])[:480]
                     )
-                raw_integrity = validate_candles(rows)
-                integrity_record["ohlcv_validation"] = raw_integrity
-                if not raw_integrity["valid"]:
+                raw_intraday_integrity = validate_candles(rows)
+                history_integrity["intraday_5m"][symbol]["ohlcv_validation"] = raw_intraday_integrity
+                if not raw_intraday_integrity["valid"]:
+                    # Empty input commonly means a provider/chunk failure.
+                    # Preserve that cause instead of replacing it with an empty
+                    # OHLCV error list.
                     reason = (
                         "INVALID_RAW_INTRADAY_5M_OHLCV_HISTORY: "
-                        + str(raw_integrity.get("errors") or [])[:240]
+                        + str(raw_intraday_integrity.get("errors") or [])[:240]
                         if rows else "EMPTY_RAW_INTRADAY_5M_HISTORY"
                     )
-                    failure = failure or reason
-                    rows = _valid_candle_prefix(rows, raw_integrity)
-                completed_rows = [
-                    row for row in rows
-                    if candle_is_complete(
-                        row["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now
-                    )
+                    history_failures["intraday_5m"].setdefault(symbol, reason)
+                    rows = _valid_candle_prefix(rows, raw_intraday_integrity)
+                candles_by_symbol[symbol] = [
+                    x for x in rows if candle_is_complete(x["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
                 ]
-                return symbol, completed_rows, integrity_record, failure
             except _ResearchWindowClosed:
                 raise
             except MarketDataUnavailable as exc:
-                return symbol, [], {}, str(exc)[:240]
+                history_failures["intraday_5m"][symbol] = str(exc)[:240]
+                candles_by_symbol[symbol] = []
             except Exception as exc:
-                return symbol, [], {}, (
+                history_failures["intraday_5m"][symbol] = (
                     f"UNEXPECTED_INTRADAY_SYMBOL_ERROR: {type(exc).__name__}: {str(exc)[:180]}"
                 )
-
-        _check_research_window()
-        _update(
-            stage="DAILY_HISTORY",
-            progress=int(completed_requests / expected * 70),
-            detail=f"Loading daily history for {len(symbols)} symbols (up to {history_load_workers} concurrent requests)",
-        )
-        with ThreadPoolExecutor(
-            max_workers=history_load_workers,
-            thread_name_prefix="HistoricalReplayDaily",
-        ) as pool:
-            futures = {pool.submit(load_daily_symbol, symbol): symbol for symbol in symbols}
-            for future in as_completed(futures):
-                _check_research_window()
-                symbol, rows, integrity_record, failure, coverage = future.result()
-                daily_by_symbol[symbol] = rows
-                history_integrity["daily"][symbol] = integrity_record
-                if failure:
-                    history_failures["daily"][symbol] = failure
-                if coverage:
-                    daily_coverage_by_symbol[symbol] = coverage
-                completed_requests += 1
-                _update(
-                    progress=int(completed_requests / expected * 70),
-                    detail=f"Daily history completed for {symbol} ({len(daily_by_symbol)}/{len(symbols)})",
-                )
-                _publish_partial_result(
-                    "history_loading",
-                    history_progress={
-                        "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
-                        "daily_symbols_expected": len(symbols),
-                        "intraday_symbols_loaded": sum(bool(value) for value in candles_by_symbol.values()),
-                        "intraday_symbols_expected": len(symbols),
-                        "daily_failures": dict(history_failures["daily"]),
-                        "intraday_5m_failures": dict(history_failures["intraday_5m"]),
-                        "history_load_parallelism": {
-                            "enabled": history_load_workers > 1,
-                            "workers": history_load_workers,
-                            "completed_requests": completed_requests,
-                        },
-                    },
-                )
-
-        _check_research_window()
-        _update(
-            stage="INTRADAY_HISTORY",
-            progress=int(completed_requests / expected * 70),
-            detail=f"Loading 5-minute history for {len(symbols)} symbols (up to {history_load_workers} concurrent requests)",
-        )
-        with ThreadPoolExecutor(
-            max_workers=history_load_workers,
-            thread_name_prefix="HistoricalReplay5m",
-        ) as pool:
-            futures = {pool.submit(load_intraday_symbol, symbol): symbol for symbol in symbols}
-            for future in as_completed(futures):
-                _check_research_window()
-                symbol, rows, integrity_record, failure = future.result()
-                candles_by_symbol[symbol] = rows
-                history_integrity["intraday_5m"][symbol] = integrity_record
-                if failure:
-                    history_failures["intraday_5m"][symbol] = failure
-                completed_requests += 1
-                _update(
-                    symbols_loaded=sum(bool(value) for value in candles_by_symbol.values()),
-                    progress=int(completed_requests / expected * 70),
-                    detail=f"5-minute history completed for {symbol} ({len(candles_by_symbol)}/{len(symbols)})",
-                )
-                _publish_partial_result(
-                    "history_loading",
-                    history_progress={
-                        "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
-                        "daily_symbols_expected": len(symbols),
-                        "intraday_symbols_loaded": sum(bool(value) for value in candles_by_symbol.values()),
-                        "intraday_symbols_expected": len(symbols),
-                        "daily_failures": dict(history_failures["daily"]),
-                        "intraday_5m_failures": dict(history_failures["intraday_5m"]),
-                        "history_load_parallelism": {
-                            "enabled": history_load_workers > 1,
-                            "workers": history_load_workers,
-                            "completed_requests": completed_requests,
-                        },
-                    },
-                )
+                candles_by_symbol[symbol] = []
+            completed_requests += 1
+            _update(symbols_loaded=sum(bool(value) for value in candles_by_symbol.values()))
+            _publish_partial_result(
+                "history_loading",
+                history_progress={
+                    "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
+                    "daily_symbols_expected": len(symbols),
+                    "intraday_symbols_loaded": sum(bool(value) for value in candles_by_symbol.values()),
+                    "intraday_symbols_expected": len(symbols),
+                    "daily_failures": dict(history_failures["daily"]),
+                    "intraday_5m_failures": dict(history_failures["intraday_5m"]),
+                },
+            )
         candles_by_symbol, candle_session_diagnostics = filter_nse_session_candles(
             {symbol: rows for symbol, rows in candles_by_symbol.items() if rows},
             nse_holidays, nse_special_sessions
