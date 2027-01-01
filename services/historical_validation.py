@@ -195,8 +195,8 @@ def _apply_historical_candidate_ranking(signals):
         rows = sorted(
             grouped[timestamp],
             key=lambda row: (
-                -dec(row.get("priority_score") or row.get("candidate_composite_score") or 0),
-                -dec(row.get("rvol") or row.get("tod_rvol") or 0),
+                -dec(row.get("candidate_composite_score") or 0),
+                -dec(row.get("tod_rvol") or 0),
                 str(row.get("symbol") or ""),
             ),
         )
@@ -538,7 +538,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                                    evaluation_session_dates=None,
                                    holidays=None, special_sessions=None, calendar_years=None,
                                    index_5m=None, vix_5m=None,
-                                   market_context_timeline=None, sector_5m_by_symbol=None):
+                                   market_context_timeline=None):
     """Replay the existing setup engine at each completed 5m close, without look-ahead.
 
     Intraday regime and two-bar confirmation are reconstructed from completed
@@ -550,8 +550,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     calendar_collections = [
         candles_by_symbol, daily_by_symbol,
         {"index_daily": index_daily},
-        {"index_5m": index_5m or [], "vix_5m": vix_5m or [],
-         "sector_5m": sector_5m_by_symbol or {}},
+        {"index_5m": index_5m or [], "vix_5m": vix_5m or []},
     ]
     observed_calendar_years = set()
     for collection in calendar_collections:
@@ -588,19 +587,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             f"missing={missing_calendar_years}; "
             f"verified={sorted(verified_calendar_years)}"
         )
-
-    # Gold Master v2.0 replaces the former score-based historical setup policy.
-    # The existing <=3-worker/central-portfolio architecture is preserved inside
-    # the isolated v2.0 replay module; live scanner and shared strategy modules are
-    # not involved in candidate generation.
-    from services.historical_gold_master_v2 import generate_gold_master_v2_signals
-    return generate_gold_master_v2_signals(
-        candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, index_5m or [],
-        sector_5m_by_symbol or {},
-        evaluation_session_dates=evaluation_session_dates,
-        holidays=holidays, special_sessions=special_sessions,
-        progress_callback=progress_callback,
-    )
 
     market_context_diagnostics = None
     if market_context_timeline is None:
@@ -1485,21 +1471,6 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
     """Generate one lowest-floor candidate superset, then simulate each score floor independently."""
     from services.backtest import simulate_trades
 
-    simulation_kwargs = historical_simulation_kwargs()
-    gold_master_v2 = simulation_kwargs.get("gold_master_v2") is True
-    if gold_master_v2:
-        return {
-            "status": "NOT_APPLICABLE_GOLD_MASTER_V2_FIXED_PRIORITY_NO_SCORE_FLOOR",
-            "baseline_threshold": "NOT_USED",
-            "baseline_score_policy": "GOLD_MASTER_V2_FIXED_RULES_PRIORITY_RANKING",
-            "thresholds": {},
-            "replay_passes": 0,
-            "warning": (
-                "Gold Master v2.0 has no absolute setup score threshold. "
-                "The portfolio is ordered by abs(Intraday_Alpha)*RVOL; legacy "
-                "70/75/80/82 score sensitivity is not applicable."
-            ),
-        }
     if not index_5m or not vix_5m:
         raise ValueError("Sensitivity replay requires index_5m and vix_5m.")
     if not SENSITIVITY_SCORE_THRESHOLDS:
@@ -1512,6 +1483,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         if evaluation_candles_by_symbol is not None
         else candles_by_symbol
     )
+    simulation_kwargs = historical_simulation_kwargs()
     calendar_kwargs = {}
     if holidays is not None or special_sessions is not None or calendar_years is not None:
         calendar_kwargs = {
@@ -1583,12 +1555,10 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                 ),
             })
 
-        selected = (
-            list(candidate_signals)
-            if any(row.get("priority_score") is not None for row in candidate_signals)
-            else [row for row in candidate_signals
-                  if dec(row.get("score", 0)) >= Decimal(str(threshold))]
-        )
+        selected = [
+            row for row in candidate_signals
+            if dec(row.get("score", 0)) >= Decimal(str(threshold))
+        ]
         backtest = simulate_trades(
             simulation_candles_by_symbol, selected, **simulation_kwargs,
             fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE), entry_windows=entry_windows,

@@ -19,7 +19,6 @@ from services.historical_validation import (
     generate_point_in_time_signals, regime_breakdown, parameter_sensitivity,
     compare_paper_to_backtest, filter_nse_session_candles,
 )
-from services.historical_gold_master_v2 import SECTOR_INDEX_SYMBOLS
 from services.backtest import simulate_trades
 from services.historical_trade_discriminator import analyze_single_best_discriminator
 from services.scan_validation import validate_candles
@@ -1485,9 +1484,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
         daily_coverage_by_symbol = {}
-        history_failures = {"daily": {}, "intraday_5m": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}, "sector_intraday_5m": {}}
-        history_integrity = {"daily": {}, "intraday_5m": {}, "index_daily": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}, "sector_intraday_5m": {}}
-        expected = len(symbols) * 2 + 3 + len(SECTOR_INDEX_SYMBOLS)
+        history_failures = {"daily": {}, "intraday_5m": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}}
+        history_integrity = {"daily": {}, "intraday_5m": {}, "index_daily": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}}
+        expected = len(symbols) * 2 + 3
         completed_requests = 0
         # Each call can wait for a shared FYERS REST slot. This job deliberately
         # yields to the live scanner and never bypasses the shared quota limiter.
@@ -2002,85 +2001,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 + str(vix_intraday_coverage)
             )
             vix_intraday_5m = []
-        # Gold Master v2.0 requires the actual sector index (not a synthetic
-        # constituent basket) to be above/below its own session VWAP. Fetch each
-        # official sector index independently so a failed sector only blocks its
-        # mapped symbols, not unrelated peers.
-        sector_intraday_5m = {}
-        sector_intraday_coverage = {}
-        for sector_symbol in SECTOR_INDEX_SYMBOLS:
-            _check_research_window()
-            try:
-                raw_sector_rows, sector_range_diagnostics, sector_range_errors = _fetch_history_range(
-                    sector_symbol, "5", start_date=intraday_history_start_date,
-                    end_date=local_date,
-                    max_request_calendar_days=FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
-                    now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
-                )
-                history_integrity["sector_intraday_5m"][sector_symbol] = sector_range_diagnostics
-                if sector_range_errors:
-                    history_failures["sector_intraday_5m"][sector_symbol] = (
-                        "SECTOR_5M_HISTORY_CHUNK_FAILURE: " + str(sector_range_errors[:2])[:240]
-                    )
-                raw_sector_integrity = validate_candles(raw_sector_rows)
-                history_integrity["sector_intraday_5m"][sector_symbol]["ohlcv_validation"] = raw_sector_integrity
-                if not raw_sector_integrity["valid"]:
-                    history_failures["sector_intraday_5m"][sector_symbol] = (
-                        "INVALID_RAW_SECTOR_5M_OHLCV_HISTORY: "
-                        + str(raw_sector_integrity.get("errors") or [])[:260]
-                    )
-                    raw_sector_rows = _valid_candle_prefix(raw_sector_rows, raw_sector_integrity)
-                completed_sector_rows = [
-                    row for row in raw_sector_rows
-                    if candle_is_complete(row["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now)
-                ]
-                filtered_sector, sector_filter_diagnostics = filter_nse_session_candles(
-                    {sector_symbol: completed_sector_rows}, nse_holidays, nse_special_sessions
-                )
-                invalid_sector_timestamps = (
-                    (sector_filter_diagnostics.get("invalid_by_symbol") or {}).get(sector_symbol, 0)
-                    or (sector_filter_diagnostics.get("misaligned_by_symbol") or {}).get(sector_symbol, 0)
-                )
-                if invalid_sector_timestamps:
-                    history_failures["sector_intraday_5m"][sector_symbol] = (
-                        "INVALID_OR_MISALIGNED_SECTOR_5M_TIMESTAMP: " + str(sector_filter_diagnostics)
-                    )
-                    filtered_sector[sector_symbol] = []
-                rows = filtered_sector.get(sector_symbol, [])
-                sector_integrity = validate_candles(rows, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS)
-                if not sector_integrity["valid"]:
-                    history_failures["sector_intraday_5m"][sector_symbol] = (
-                        "INVALID_SECTOR_5M_OHLCV_HISTORY: " + str(sector_integrity.get("errors") or [])[:260]
-                    )
-                    rows = []
-                sector_intraday_5m[sector_symbol] = rows
-                coverage = _five_minute_coverage(
-                    rows, start_date=history_start_date, end_date=evaluation_end_date,
-                    holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
-                )
-                sector_intraday_coverage[sector_symbol] = coverage
-                if not rows:
-                    history_failures["sector_intraday_5m"].setdefault(
-                        sector_symbol, "NO_VERIFIED_COMPLETED_SECTOR_INDEX_CANDLES"
-                    )
-                elif coverage.get("status") != "COMPLETE":
-                    history_failures["sector_intraday_5m"].setdefault(
-                        sector_symbol,
-                        "INCOMPLETE_SECTOR_5M_HISTORY: " + str(coverage)[:260],
-                    )
-            except _ResearchWindowClosed:
-                raise
-            except MarketDataUnavailable as exc:
-                history_failures["sector_intraday_5m"][sector_symbol] = str(exc)[:240]
-                sector_intraday_5m[sector_symbol] = []
-            except Exception as exc:
-                history_failures["sector_intraday_5m"][sector_symbol] = (
-                    f"UNEXPECTED_SECTOR_HISTORY_ERROR: {type(exc).__name__}: {str(exc)[:180]}"
-                )
-                sector_intraday_5m[sector_symbol] = []
-            finally:
-                completed_requests += 1
-
         _check_research_window()
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
                 detail="Replaying each completed 5-minute candle using prefix-only inputs")
@@ -2105,11 +2025,17 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             holidays=nse_holidays, special_sessions=nse_special_sessions,
             calendar_years=calendar.get("calendar_years"),
             index_5m=index_intraday_5m, vix_5m=vix_intraday_5m,
-            sector_5m_by_symbol=sector_intraday_5m,
         )
-        # Gold Master v2.0 has no legacy absolute score floor. Every fully
-        # validated candidate enters the centralized priority-ranked portfolio.
-        baseline_signals = list(replay_at_70["signals"])
+        baseline_signals = [
+            row for row in replay_at_70["signals"]
+            if Decimal(str(row.get("score", 0))) >= Decimal(
+                str(
+                    row.get("minimum_score_required")
+                    if row.get("minimum_score_required") is not None
+                    else historical_score_threshold_for_regime(row.get("market_regime"))
+                )
+            )
+        ]
         replay = {
             **replay_at_70,
             "signals": baseline_signals,
@@ -2160,7 +2086,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             or coverage_gap_symbols or intraday_5m_warmup_gap_symbols
             or replay.get("diagnostics", {}).get("symbols_skipped", {})
             or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"]
-            or history_failures["sector_intraday_5m"]
             or index_intraday_coverage.get("missing_candles", 0) > 0
             or vix_intraday_coverage.get("missing_candles", 0) > 0
             or valid_intraday_symbols != len(symbols)
@@ -2342,11 +2267,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             )
             _publish_partial_result(
                 "parameter_sensitivity",
-                parameter_sensitivity={**sensitivity, "status": (
-                    "NOT_APPLICABLE_GOLD_MASTER_V2"
-                    if sensitivity.get("status", "").startswith("NOT_APPLICABLE_GOLD_MASTER_V2")
-                    else "COMPLETE"
-                )},
+                parameter_sensitivity={**sensitivity, "status": "COMPLETE"},
             )
             threshold_runs = sensitivity.get("thresholds") or {}
             # Compare candidates against the actual regime-adaptive baseline portfolio,
@@ -2365,9 +2286,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 ),
                 "ending_equity": backtest.get("ending_equity"),
                 "max_drawdown_pct": backtest.get("max_drawdown_pct"),
-                "basis": ("GOLD_MASTER_V2_FIXED_PRIORITY_BASELINE_SIMULATION"
-                          if sensitivity.get("status", "").startswith("NOT_APPLICABLE_GOLD_MASTER_V2")
-                          else f"ACTUAL_ADAPTIVE_{HISTORICAL_SCORE_POLICY_LABEL}_BASELINE_SIMULATION"),
+                "basis": f"ACTUAL_ADAPTIVE_{HISTORICAL_SCORE_POLICY_LABEL}_BASELINE_SIMULATION",
             }
             baseline_avg_r = baseline_threshold.get("average_net_r")
             baseline_win_rate = baseline_threshold.get("win_rate_pct")
@@ -2386,12 +2305,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             )
             best_threshold, best_threshold_metrics = comparable[0] if comparable else (None, None)
             existing_strategy_enhancement = {
-                "status": ("NOT_APPLICABLE_GOLD_MASTER_V2"
-                           if sensitivity.get("status", "").startswith("NOT_APPLICABLE_GOLD_MASTER_V2")
-                           else "EXPLORATORY_ONLY" if best_threshold else "INSUFFICIENT_SAMPLE"),
-                "baseline_threshold": ("NOT_USED_GOLD_MASTER_V2"
-                                       if sensitivity.get("status", "").startswith("NOT_APPLICABLE_GOLD_MASTER_V2")
-                                       else HISTORICAL_SCORE_POLICY_LABEL),
+                "status": "EXPLORATORY_ONLY" if best_threshold else "INSUFFICIENT_SAMPLE",
+                "baseline_threshold": HISTORICAL_SCORE_POLICY_LABEL,
                 "baseline": baseline_threshold,
                 "candidate_threshold": best_threshold,
                 "candidate": best_threshold_metrics,
@@ -2407,9 +2322,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     if best_threshold_metrics and baseline_avg_r is not None else None
                 ),
                 "warning": (
-                    "Gold Master v2.0 uses a fixed rule set and priority ranking; absolute score-threshold variants are not applicable."
-                    if sensitivity.get("status", "").startswith("NOT_APPLICABLE_GOLD_MASTER_V2")
-                    else "Threshold variants use the same historical sample as the baseline. This is a diagnostic lead only, not an out-of-sample improvement or an adoption recommendation."
+                    "Threshold variants use the same historical sample as the baseline. This is a diagnostic lead only, not an out-of-sample improvement or an adoption recommendation."
                 ),
             }
             _publish_partial_result(

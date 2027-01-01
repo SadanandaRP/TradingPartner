@@ -43,21 +43,6 @@ def _round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=
     charge = calculate_equity_intraday_charges(entry_price=entry, exit_price=exit_price, quantity=int(qty), side=side)
     return Decimal(charge["total_charges"]) + fixed + slippage * Decimal(qty), charge
 
-def _gold_master_v2_round_trip_cost(entry, exit_price, qty, side, fixed=Decimal("0"), slippage=Decimal("0")):
-    """Gold Master v2.0's explicit round-trip cost formula."""
-    turnover = (dec(entry) + dec(exit_price)) * Decimal(int(qty))
-    brokerage = min(Decimal("40"), Decimal("0.0006") * turnover)
-    exchange_cost = Decimal("0.00033") * turnover
-    execution_buffer = Decimal("0.10") * Decimal(int(qty))
-    total = brokerage + exchange_cost + execution_buffer
-    return total, {
-        "brokerage": str(brokerage),
-        "exchange_transaction_charges": str(exchange_cost),
-        "execution_buffer": str(execution_buffer),
-        "cost_model": "MIN_40_0_0006_TURNOVER_PLUS_0_00033_TURNOVER_PLUS_0_10_PER_SHARE",
-        "round_trip_turnover": str(turnover),
-    }
-
 def _round_historical_protective_stop(price, tick_size, side):
     """Round a historical trailing stop in the same adverse direction as live."""
     value = dec(price)
@@ -78,7 +63,7 @@ def _round_historical_entry_price(price, tick_size, side):
     rounding = ROUND_CEILING if side == "LONG" else ROUND_FLOOR
     return (value / tick).to_integral_value(rounding=rounding) * tick
 
-def _historical_mark_net_pnl(position, mark, fixed, slippage, gold_master_v2=False):
+def _historical_mark_net_pnl(position, mark, fixed, slippage):
     """Value a position using an observable reference and the modeled exit fill."""
     entry = dec(position["entry"])
     mark = dec(mark)
@@ -89,8 +74,7 @@ def _historical_mark_net_pnl(position, mark, fixed, slippage, gold_master_v2=Fal
     if fill <= 0:
         raise ValueError("historical marked exit fill must remain positive")
     gross = (mark - entry) * quantity * (1 if side == "LONG" else -1)
-    cost_function = _gold_master_v2_round_trip_cost if gold_master_v2 else _round_trip_cost
-    charges, _ = cost_function(entry, fill, int(quantity), side, fixed, Decimal(0))
+    charges, _ = _round_trip_cost(entry, fill, int(quantity), side, fixed, Decimal(0))
     return gross - charges - abs(mark - fill) * quantity
 
 
@@ -360,9 +344,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     cash_utilization_cap=str(CASH_UTILIZATION_CAP),
                     max_participation_pct=str(MAX_PARTICIPATION_PCT),
                     atr_candles_by_symbol=None, holidays=None, special_sessions=None,
-                    calendar_years=None, gold_master_v2=False):
-    if not isinstance(gold_master_v2, bool):
-        raise ValueError("gold_master_v2 must be boolean")
+                    calendar_years=None):
     if starting_equity is None:
         configured_capital = get_starting_capital()
         if configured_capital is None:
@@ -380,11 +362,9 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     current_max_daily_losses = MAX_DAILY_LOSSES
 
     equity=dec(starting_equity);risk_fraction=dec(risk_pct)/100
-    fixed=dec(fixed_cost);slippage=Decimal(0) if gold_master_v2 else dec(slippage_per_share)
-    round_trip_cost = _gold_master_v2_round_trip_cost if gold_master_v2 else _round_trip_cost
+    fixed=dec(fixed_cost);slippage=dec(slippage_per_share)
     daily_loss_fraction=dec(daily_loss_limit_pct)/100
-    leverage=Decimal("4.0") if gold_master_v2 else dec(leverage_factor)
-    cash_cap=dec(cash_utilization_cap)
+    leverage=dec(leverage_factor);cash_cap=dec(cash_utilization_cap)
     participation_cap=dec(max_participation_pct)
     active_entry_windows = None if entry_windows is None else tuple(entry_windows)
     if active_entry_windows is not None and (
@@ -402,29 +382,19 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         except (TypeError, ValueError) as exc:
             raise ValueError(f"invalid entry windows for session {session_key}") from exc
         active_entry_windows_by_date[parsed_date.isoformat()] = normalized_windows
-    if (not gold_master_v2 and (not fixed.is_finite() or fixed < 0
-            or not slippage.is_finite() or slippage < 0)):
+    if (not fixed.is_finite() or fixed < 0
+            or not slippage.is_finite() or slippage < 0):
         raise ValueError("fixed_cost and slippage_per_share must be finite and non-negative")
-    if not gold_master_v2 and (
-            not daily_loss_fraction.is_finite()
+    if (not daily_loss_fraction.is_finite()
             or not Decimal(0)<daily_loss_fraction<=MAX_HISTORICAL_DAILY_LOSS_FRACTION):
         raise ValueError("daily_loss_limit_pct must be >0 and <=10%")
     if (not equity.is_finite() or equity<=0 or not risk_fraction.is_finite()
             or not Decimal(0)<risk_fraction<=MAX_HISTORICAL_RISK_FRACTION):
         raise ValueError("equity must be positive and risk_pct must be >0 and <=5%")
-    if (
-        not leverage.is_finite()
-        or not Decimal(1) <= leverage <= MIS_MAX_LEVERAGE
-        or (
-            not gold_master_v2
-            and (
-                not cash_cap.is_finite()
-                or not Decimal(0) < cash_cap <= Decimal(1)
-                or not participation_cap.is_finite()
-                or not Decimal(0) < participation_cap <= MAX_PARTICIPATION_PCT
-            )
-        )
-    ):
+    if (not leverage.is_finite() or not Decimal(1)<=leverage<=MIS_MAX_LEVERAGE
+            or not cash_cap.is_finite() or not Decimal(0)<cash_cap<=Decimal(1)
+            or not participation_cap.is_finite()
+            or not Decimal(0)<participation_cap<=MAX_PARTICIPATION_PCT):
         raise ValueError("invalid MIS leverage, margin utilization, or participation limit")
     if (enforce_slot_limit and (
             isinstance(max_slots,bool) or not isinstance(max_slots,int)
@@ -578,7 +548,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     daily_losses=defaultdict(int);daily_net=defaultdict(lambda:Decimal(0))
     closed_by_session = defaultdict(lambda: defaultdict(list))
     daily_start_equity={};traded_symbols=defaultdict(set);equity_curve=[]
-    sector_entries_per_15m = set()
     last_observed_mark_by_symbol = {}
     weekly_start_equity = {}
     weekly_halted = set()
@@ -608,7 +577,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 continue
             if mark is None:
                 continue
-            total += _historical_mark_net_pnl(position, mark, fixed, slippage, gold_master_v2=gold_master_v2)
+            total += _historical_mark_net_pnl(position, mark, fixed, slippage)
         return total
 
 
@@ -660,41 +629,14 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         session_date = bar_end.date()
         exits_by_bar = closed_by_session[session_date.isoformat()]
         consecutive_losses = 0
-        daily_realized_r = Decimal(0)
-        if gold_master_v2:
-            # Gold Master kill-switch is based on realized R, not INR-loss counts.
-            for exit_bar in sorted(
-                exits_by_bar,
-                key=lambda value: -1 if value is None else int(value),
-                reverse=True,
-            ):
-                bar_trades = exits_by_bar[exit_bar]
-                bar_realized = []
-                for trade in bar_trades:
-                    realized_value = trade.get("realised_r")
-                    if realized_value is None:
-                        denominator = dec(trade.get("one_r", 0)) * Decimal(int(trade.get("qty", 0)))
-                        realized_value = (
-                            dec(trade.get("net_pnl", 0)) / denominator
-                            if denominator > 0 else Decimal(0)
-                        )
-                    bar_realized.append(dec(realized_value))
-                    daily_realized_r += dec(realized_value)
-                # Same-bar order is unknowable. Count same-bar losses as the
-                # conservative upper bound, then stop tracing the streak
-                # behind any genuine win. A 0..+0.10R scratch is neutral.
-                consecutive_losses += sum(1 for value in bar_realized if value < 0)
-                if any(value > Decimal("0.10") for value in bar_realized):
-                    break
-        else:
-            for exit_bar in sorted(exits_by_bar, key=lambda value: -1 if value is None else int(value), reverse=True):
-                bar_trades = exits_by_bar[exit_bar]
-                bar_losses = sum(1 for trade in bar_trades if dec(trade.get("net_pnl", 0)) < 0)
-                if bar_losses == 0:
-                    break
-                consecutive_losses += bar_losses
-                if bar_losses < len(bar_trades):
-                    break
+        for exit_bar in sorted(exits_by_bar, key=lambda value: -1 if value is None else int(value), reverse=True):
+            bar_trades = exits_by_bar[exit_bar]
+            bar_losses = sum(1 for trade in bar_trades if dec(trade.get("net_pnl", 0)) < 0)
+            if bar_losses == 0:
+                break
+            consecutive_losses += bar_losses
+            if bar_losses < len(bar_trades):
+                break
         return {
             "week_key": week_key,
             "peak_equity": peak_equity,
@@ -704,9 +646,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "peak_drawdown_threshold_breached": peak_drawdown_threshold_breached,
             "weekly_loss_pct": weekly_loss_pct,
             "consecutive_losses": consecutive_losses,
-            "consecutive_loss_halt": consecutive_losses >= (3 if gold_master_v2 else MAX_CONSECUTIVE_LOSSES),
-            "daily_realized_r": daily_realized_r,
-            "daily_realized_r_halt": gold_master_v2 and daily_realized_r <= Decimal("-3.0"),
+            "consecutive_loss_halt": consecutive_losses >= MAX_CONSECUTIVE_LOSSES,
         }
 
     for ts in timeline:
@@ -752,136 +692,22 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         daily_start_equity.setdefault(day, equity + unrealized_net_pnl())
         # The opening print is observable before this bar's high, low or close.
         # Establish the weekly baseline before applying the opening gap.
-        if not gold_master_v2:
-            update_risk_governance(ts, bar_end)
+        update_risk_governance(ts, bar_end)
         # Only visit symbols with a candle at this timestamp. Preserve the
         # original symbol insertion order within each timestamp bucket.
         for symbol, opening_candle in opening_candles_by_timestamp.get(ts, ()):
             last_observed_mark_by_symbol[symbol] = dec(opening_candle["open"])
-        if gold_master_v2:
-            # Close signals detected on the prior completed bar execute only
-            # at this bar's open; they never use the prior close as a fill.
-            for position in list(open_trades):
-                pending_reason = position.get("pending_exit_reason")
-                candle = indexes[position["symbol"]].get(ts)
-                if not pending_reason or candle is None:
-                    continue
-                entry_price = dec(position["entry"])
-                raw_exit = dec(candle["open"])
-                exit_price = _round_historical_protective_stop(
-                    raw_exit, position.get("tick_size"), position["side"]
-                )
-                quantity = int(position["qty"])
-                gross = (
-                    (raw_exit - entry_price) * quantity
-                    * (1 if position["side"] == "LONG" else -1)
-                )
-                execution_slippage_cost = abs(raw_exit - exit_price) * Decimal(quantity)
-                base_costs, charge_breakdown = round_trip_cost(
-                    entry_price, exit_price, quantity, position["side"], fixed, Decimal(0)
-                )
-                costs = base_costs + execution_slippage_cost
-                net = gross - costs
-                equity += net
-                daily_net[day] += net
-                if net < 0:
-                    daily_losses[day] += 1
-                realized_exit_r = net / (
-                    dec(position["one_r"]) * Decimal(quantity)
-                )
-                position["mae_r"] = str(min(dec(position.get("mae_r", "0")), realized_exit_r))
-                closed.append({
-                    **position,
-                    **exit_excursion_metrics(position, net),
-                    "exit": str(exit_price),
-                    "exit_reference_price": str(raw_exit),
-                    "exit_timestamp": ts,
-                    "exit_bar_start_timestamp": ts,
-                    "exit_bar_end_timestamp": ts,
-                    "exit_time_precision": "NEXT_5M_BAR_OPEN",
-                    "gross_pnl": str(gross),
-                    "costs": str(costs),
-                    "execution_slippage_cost": str(execution_slippage_cost),
-                    "exit_execution_slippage_cost": str(execution_slippage_cost),
-                    "charge_breakdown": charge_breakdown,
-                    "net_pnl": str(net),
-                    "exit_reason": pending_reason,
-                })
-                closed_by_session[day][ts].append(closed[-1])
-                open_trades.remove(position)
-                last_observed_mark_by_symbol[position["symbol"]] = exit_price
-        if gold_master_v2:
-            # A stop crossed by the opening print is observable before entry
-            # admission. Realize it now so freed slots and the daily kill-switch
-            # are reflected in this same opening decision.
-            for position in list(open_trades):
-                candle = indexes[position["symbol"]].get(ts)
-                if candle is None:
-                    continue
-                opening_price = dec(candle["open"])
-                active_stop = dec(position["stop"])
-                gap_stop_hit = (
-                    opening_price <= active_stop if position["side"] == "LONG"
-                    else opening_price >= active_stop
-                )
-                if not gap_stop_hit:
-                    continue
-                entry_price = dec(position["entry"])
-                quantity = int(position["qty"])
-                exit_price = _round_historical_protective_stop(
-                    opening_price, position.get("tick_size"), position["side"]
-                )
-                gross = (
-                    (opening_price - entry_price) * quantity
-                    * (1 if position["side"] == "LONG" else -1)
-                )
-                execution_slippage_cost = abs(opening_price - exit_price) * Decimal(quantity)
-                base_costs, charge_breakdown = round_trip_cost(
-                    entry_price, exit_price, quantity, position["side"], fixed, Decimal(0)
-                )
-                costs = base_costs + execution_slippage_cost
-                net = gross - costs
-                equity += net
-                daily_net[day] += net
-                if net < 0:
-                    daily_losses[day] += 1
-                realized_exit_r = net / (
-                    dec(position["one_r"]) * Decimal(quantity)
-                )
-                position["mae_r"] = str(
-                    min(dec(position.get("mae_r", "0")), realized_exit_r)
-                )
-                closed.append({
-                    **position,
-                    **exit_excursion_metrics(position, net),
-                    "exit": str(exit_price),
-                    "exit_reference_price": str(opening_price),
-                    "exit_timestamp": ts,
-                    "exit_bar_start_timestamp": ts,
-                    "exit_bar_end_timestamp": ts,
-                    "exit_time_precision": "NEXT_5M_BAR_OPEN_GAP_STOP",
-                    "gross_pnl": str(gross),
-                    "costs": str(costs),
-                    "execution_slippage_cost": str(execution_slippage_cost),
-                    "exit_execution_slippage_cost": str(execution_slippage_cost),
-                    "charge_breakdown": charge_breakdown,
-                    "net_pnl": str(net),
-                    "exit_reason": "STOP_GAP_AT_OPEN",
-                })
-                closed_by_session[day][ts].append(closed[-1])
-                open_trades.remove(position)
-                last_observed_mark_by_symbol[position["symbol"]] = exit_price
         governance = update_risk_governance(ts, bar_end)
-        # Gold Master v2.0 simultaneous candidates are ranked by the fixed
-        # ABS(Intraday_Alpha)*RVOL priority score, then symbol for deterministic ties.
+        # When simultaneous signals compete for limited slots, use the live
+        # scanner's final candidate ranking: 60/40 liquidity/ADR, then RVOL,
+        # then symbol. The same ordering is applied again before each entry.
         # Opening marks are available now. Later OHLC values cannot affect
         # entry authority, and positions exiting during this bar retain slots.
-        entries_this_bar = 0
         for signal in sorted(
             by_time.get(ts, []),
             key=lambda row: (
-                -dec(row.get("priority_score") or row.get("candidate_composite_score") or 0),
-                -dec(row.get("rvol") or row.get("tod_rvol") or 0),
+                -dec(row.get("candidate_composite_score") or 0),
+                -dec(row.get("tod_rvol") or 0),
                 str(row.get("symbol", "")),
             ),
         ):
@@ -889,23 +715,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             # round-trip costs, before considering the next candidate.
             governance = update_risk_governance(ts, bar_end)
             account_equity = governance["account_marked_equity"]
-            if gold_master_v2 and entries_this_bar >= 2:
-                reject(signal, "MAX_TWO_NEW_ENTRIES_PER_5M_BAR",
-                       entries_this_bar=entries_this_bar, limit=2)
-                continue
-            sector_index_key = signal.get("sector_index_symbol")
-            sector_period_key = (
-                (str(sector_index_key), int(ts // 900))
-                if sector_index_key else None
-            )
-            if gold_master_v2 and sector_period_key is None:
-                reject(signal, "HISTORICAL_SECTOR_INDEX_MAPPING_UNAVAILABLE")
-                continue
-            if gold_master_v2 and sector_period_key in sector_entries_per_15m:
-                reject(signal, "MAX_ONE_ENTRY_PER_SECTOR_PER_15M",
-                       sector_index_symbol=sector_index_key,
-                       period_start_timestamp=int(ts // 900) * 900)
-                continue
             if any(ts not in indexes[p["symbol"]] for p in open_trades):
                 reject(signal, "OPEN_POSITION_CURRENT_BAR_UNAVAILABLE", execution_timestamp=ts)
                 continue
@@ -920,21 +729,17 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                           else "UNRESOLVED_PRIOR_SESSION_POSITION")
                 reject(signal,reason)
                 continue
-            if not gold_master_v2 and governance["peak_drawdown_active"]:
+            if governance["peak_drawdown_active"]:
                 reject(signal,"PAPER_PEAK_DRAWDOWN_LIMIT_REACHED",
                        peak_equity=str(governance["peak_equity"]),
                        current_equity=str(governance["account_marked_equity"]),
                        drawdown_pct=str(governance["peak_drawdown_pct"]),
                        limit_pct=str(max_peak_drawdown_pct))
                 continue
-            if not gold_master_v2 and governance["week_key"] in weekly_halted:
+            if governance["week_key"] in weekly_halted:
                 reject(signal,"WEEKLY_LOSS_LIMIT_REACHED",
                        weekly_loss_pct=str(governance["weekly_loss_pct"]),
                        limit_pct=str(weekly_loss_limit_pct))
-                continue
-            if governance["daily_realized_r_halt"]:
-                reject(signal, "DAILY_REALIZED_LOSS_KILL_SWITCH",
-                       daily_realized_r=str(governance["daily_realized_r"]), limit="-3.0R")
                 continue
             if governance["consecutive_loss_halt"]:
                 reject(signal,"THREE_CONSECUTIVE_LOSSES",
@@ -978,11 +783,11 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     slot_release_semantics="EXITS_DURING_THIS_BAR_RELEASE_SLOTS_FOR_NEXT_BAR_OPEN",
                 )
                 continue
-            if not gold_master_v2 and enforce_daily_loss_count and daily_losses[day]>=max_daily_losses:
+            if enforce_daily_loss_count and daily_losses[day]>=max_daily_losses:
                 reject(signal,"MAX_DAILY_LOSSES_REACHED")
                 continue
             session_pnl = daily_net[day] + unrealized_net_pnl(day)
-            if not gold_master_v2 and session_pnl<=-daily_start_equity[day]*daily_loss_fraction:
+            if session_pnl<=-daily_start_equity[day]*daily_loss_fraction:
                 reject(signal,"DAILY_NET_LOSS_LIMIT_REACHED",
                        realized_net_pnl=str(daily_net[day]),
                        unrealized_net_pnl=str(unrealized_net_pnl(day)))
@@ -1002,7 +807,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             if symbol not in indexes:
                 reject(signal,"SYMBOL_CANDLES_UNAVAILABLE")
                 continue
-            if not gold_master_v2 and symbol in traded_symbols[day]:
+            if symbol in traded_symbols[day]:
                 reject(signal,"SYMBOL_ALREADY_TRADED_TODAY")
                 continue
             side=signal.get("side")
@@ -1041,14 +846,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             stop_distance=abs(entry-stop)
             try:
                 atr14=dec(signal.get("atr14"))
-                if gold_master_v2:
-                    minimum_stop_distance = atr14
-                    maximum_stop_distance = Decimal("1.80") * atr14
-                else:
-                    minimum_stop_distance=max(
-                        atr14,entry*MINIMUM_STOP_DISTANCE_PCT/Decimal("100")
-                    )
-                    maximum_stop_distance=entry*MAX_STOP_DISTANCE_PCT/Decimal("100")
+                minimum_stop_distance=max(
+                    atr14,entry*MINIMUM_STOP_DISTANCE_PCT/Decimal("100")
+                )
+                maximum_stop_distance=entry*MAX_STOP_DISTANCE_PCT/Decimal("100")
                 if (not atr14.is_finite() or atr14<=0
                         or minimum_stop_distance>maximum_stop_distance):
                     raise ValueError("ATR_OR_STOP_DISTANCE_POLICY_INVALID")
@@ -1063,243 +864,125 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        atr14=str(atr14))
                 continue
             stop_distance_pct=stop_distance/entry*100
-            if gold_master_v2:
-                # Exact v2.0 quantity: risk-budget ceiling and 4x slot-margin ceiling.
-                risk_budget = account_equity * risk_fraction
-                if stop_distance <= 0 or risk_budget <= 0:
-                    reject(signal, "INVALID_DYNAMIC_RISK_OR_STOP_DISTANCE",
-                           execution_timestamp=ts, risk_budget=str(risk_budget))
-                    continue
-                risk_limited_qty = int(
-                    (risk_budget / stop_distance).to_integral_value(rounding=ROUND_FLOOR)
+            # Enforce the configured minimum and maximum stop-distance
+            # percentages before sizing; position sizing and aggregate
+            # stop-risk limits provide the additional risk controls.
+            risk_budget=account_equity*risk_fraction
+            if stop_distance<=0 or risk_budget<=fixed:
+                reject(signal,"ROUND_TRIP_COST_EXCEEDS_RISK_BUDGET",execution_timestamp=ts,
+                       risk_budget=str(risk_budget),fixed_cost=str(fixed))
+                continue
+            # Charges are not linear per share: brokerage is capped per order,
+            # and the itemised charges are rounded to paise. Find the largest
+            # integer quantity whose *actual* round-trip stop exposure fits
+            # the risk budget. Include fixed adjustment and slippage exactly
+            # once, at the proposed order quantity.
+            low_qty=1
+            high_qty=int((risk_budget/stop_distance).to_integral_value(rounding=ROUND_FLOOR))
+            qty=0
+            while low_qty<=high_qty:
+                candidate_qty=(low_qty+high_qty)//2
+                candidate_stop_risk, _, _ = _historical_stop_risk(
+                    entry,stop,candidate_qty,side,tick,fixed,slippage
                 )
-                slot_count = max(1, int(effective_position_count))
-                slot_capital = account_equity / Decimal(slot_count)
-                margin_budget = slot_capital
-                margin_limited_qty = int(
-                    (slot_capital * Decimal("4.0") / entry).to_integral_value(rounding=ROUND_FLOOR)
+                if candidate_stop_risk<=risk_budget:
+                    qty=candidate_qty
+                    low_qty=candidate_qty+1
+                else:
+                    high_qty=candidate_qty-1
+            risk_limited_qty = qty
+            committed_margin=Decimal(0)
+            for position in open_trades:
+                position_leverage=dec(position.get("mis_leverage_factor", "1"))
+                if not Decimal(1)<=position_leverage<=leverage:
+                    raise ValueError("INVALID_OPEN_POSITION_MIS_LEVERAGE")
+                committed_margin += dec(position["entry"])*Decimal(position["qty"])/position_leverage
+            margin_budget=max(Decimal(0),account_equity*cash_cap-committed_margin)
+            margin_limited_qty=int((margin_budget*leverage/entry).to_integral_value(rounding=ROUND_FLOOR))
+            trigger_bar=indexes[symbol][signal["_signal_timestamp"]]
+            trigger_volume=dec(trigger_bar.get("volume",0))
+            if (not trigger_volume.is_finite() or trigger_volume<=0
+                    or trigger_volume!=trigger_volume.to_integral_value()):
+                reject(signal,"CURRENT_TRIGGER_BAR_VOLUME_UNAVAILABLE",execution_timestamp=ts)
+                continue
+            participation_limited_qty=int(
+                (trigger_volume*participation_cap/100).to_integral_value(rounding=ROUND_FLOOR)
+            )
+            qty=min(qty,margin_limited_qty,participation_limited_qty)
+            quantity_limit_candidates = {
+                "RISK": risk_limited_qty,
+                "MARGIN": margin_limited_qty,
+                "PARTICIPATION": participation_limited_qty,
+            }
+            quantity_limiting_constraint = "+".join(
+                name for name, limit in quantity_limit_candidates.items()
+                if limit == qty
+            )
+            if qty<1:
+                reject(signal,"POSITION_SIZE_ZERO_AFTER_RISK_MARGIN_AND_PARTICIPATION_CAPS",
+                       execution_timestamp=ts,risk_budget=str(risk_budget),
+                       margin_budget=str(margin_budget),leverage=str(leverage),
+                       trigger_bar_volume=str(trigger_volume),
+                       participation_cap_pct=str(participation_cap),
+                       entry_price=str(entry),stop_distance=str(stop_distance))
+                continue
+            proposed_stop_risk, modeled_stop_fill, _ = _historical_stop_risk(
+                entry,stop,qty,side,tick,fixed,slippage
+            )
+            risk_budget_utilization_pct = (
+                proposed_stop_risk / risk_budget * Decimal(100) if risk_budget > 0 else Decimal(0)
+            )
+            # Apply the floor only to the final quantity after every sizing cap.
+            # Never enlarge a position to satisfy the floor; reject undersized
+            # positions while preserving the configured per-trade risk ceiling.
+            if risk_budget_utilization_pct < MINIMUM_RISK_UTILIZATION_PCT:
+                reject(
+                    signal,
+                    "MINIMUM_RISK_UTILIZATION_FLOOR_NOT_MET",
+                    execution_timestamp=ts,
+                    minimum_risk_utilization_pct=str(MINIMUM_RISK_UTILIZATION_PCT),
+                    actual_risk_utilization_pct=str(risk_budget_utilization_pct),
+                    proposed_stop_risk=str(proposed_stop_risk),
+                    risk_budget=str(risk_budget),
+                    final_quantity=qty,
+                    risk_limited_quantity=risk_limited_qty,
+                    margin_limited_quantity=margin_limited_qty,
+                    participation_limited_quantity=participation_limited_qty,
+                    quantity_limiting_constraint=quantity_limiting_constraint,
                 )
-                qty = min(risk_limited_qty, margin_limited_qty)
-                participation_limited_qty = qty
-                quantity_limit_candidates = {
-                    "DYNAMIC_RISK": risk_limited_qty,
-                    "SLOT_4X_MARGIN": margin_limited_qty,
-                }
-                quantity_limiting_constraint = "+".join(
-                    name for name, limit in quantity_limit_candidates.items()
-                    if limit == qty
+                continue
+            cash_margin_capacity = account_equity * cash_cap
+            margin_reserved = entry * Decimal(qty) / leverage
+            total_margin_reserved_after_entry = committed_margin + margin_reserved
+            margin_utilization_pct = (
+                total_margin_reserved_after_entry / cash_margin_capacity * Decimal(100)
+                if cash_margin_capacity > 0 else Decimal(0)
+            )
+            existing_stop_risk=Decimal(0)
+            for position in open_trades:
+                p_entry=dec(position["entry"]); p_stop=dec(position["stop"])
+                p_qty=Decimal(position["qty"])
+                residual=max(Decimal(0),p_entry-p_stop) if position["side"]=="LONG" else max(Decimal(0),p_stop-p_entry)
+                if residual<=0:
+                    residual=dec(position["one_r"])*RESIDUAL_STOP_RISK_FALLBACK_R
+                effective_risk_stop=(
+                    p_entry-residual if position["side"]=="LONG" else p_entry+residual
                 )
-                if qty < 10:
-                    reject(signal, "ANTI_DUST_MINIMUM_10_SHARES_NOT_MET",
-                           quantity=qty, risk_limited_quantity=risk_limited_qty,
-                           margin_limited_quantity=margin_limited_qty)
-                    continue
-                gross_notional = entry * Decimal(qty)
-                if gross_notional < Decimal("25000"):
-                    reject(signal, "ANTI_DUST_MINIMUM_NOTIONAL_NOT_MET",
-                           gross_notional=str(gross_notional), minimum_notional="25000",
-                           quantity=qty)
-                    continue
-                proposed_stop_risk = stop_distance * Decimal(qty)
-                minimum_actual_risk = max(Decimal("250"), Decimal("0.35") * risk_budget)
-                if proposed_stop_risk < minimum_actual_risk:
-                    reject(signal, "ANTI_DUST_MINIMUM_ACTUAL_RISK_NOT_MET",
-                           actual_risk=str(proposed_stop_risk),
-                           minimum_actual_risk=str(minimum_actual_risk),
-                           dynamic_risk_inr=str(risk_budget))
-                    continue
-                estimated_round_trip_cost, estimated_cost_breakdown = round_trip_cost(
-                    entry, stop, qty, side, fixed, Decimal(0)
+                existing_position_risk, _, _ = _historical_stop_risk(
+                    p_entry,effective_risk_stop,int(p_qty),position["side"],
+                    dec(position["tick_size"]),fixed,slippage
                 )
-                cost_to_r_pct = (
-                    estimated_round_trip_cost / proposed_stop_risk * Decimal(100)
-                    if proposed_stop_risk > 0 else Decimal("Infinity")
-                )
-                if cost_to_r_pct > Decimal("12"):
-                    reject(signal, "COST_TO_R_EXCEEDS_12_PERCENT",
-                           estimated_round_trip_cost=str(estimated_round_trip_cost),
-                           actual_stop_risk=str(proposed_stop_risk),
-                           cost_to_r_pct=str(cost_to_r_pct), limit_pct="12")
-                    continue
-                committed_margin = sum(
-                    (
-                        dec(position["entry"]) * Decimal(position["qty"]) / Decimal("4.0")
-                        for position in open_trades
-                    ),
-                    Decimal(0),
-                )
-                available_cash = account_equity - committed_margin * Decimal("1.05")
-                required_cash = (gross_notional / Decimal("4.0")) * Decimal("1.05")
-                if available_cash < required_cash:
-                    reject(signal, "AVAILABLE_CASH_BELOW_105_PERCENT_OF_4X_MARGIN",
-                           available_cash=str(available_cash),
-                           required_cash=str(required_cash),
-                           committed_margin=str(committed_margin),
-                           proposed_margin=str(gross_notional / Decimal("4.0")))
-                    continue
-                risk_budget_utilization_pct = (
-                    proposed_stop_risk / risk_budget * Decimal(100)
-                )
-                trigger_bar = indexes[symbol][signal["_signal_timestamp"]]
-                trigger_volume = dec(trigger_bar.get("volume", 0))
-                cash_margin_capacity = account_equity
-                margin_reserved = gross_notional / Decimal("4.0")
-                total_margin_reserved_after_entry = committed_margin + margin_reserved
-                margin_utilization_pct = (
-                    total_margin_reserved_after_entry / cash_margin_capacity * Decimal(100)
-                    if cash_margin_capacity > 0 else Decimal(0)
-                )
-                existing_stop_risk = sum(
-                    (
-                        max(
-                            Decimal(0),
-                            dec(position["entry"]) - dec(position["stop"])
-                            if position["side"] == "LONG"
-                            else dec(position["stop"]) - dec(position["entry"]),
-                        ) * Decimal(position["qty"])
-                        for position in open_trades
-                    ),
-                    Decimal(0),
-                )
-                active_stop_risk_cap = account_equity * global_active_stop_risk_pct / Decimal(100)
-                if existing_stop_risk + proposed_stop_risk > active_stop_risk_cap:
-                    reject(
-                        signal, "GLOBAL_ACTIVE_STOP_RISK_LIMIT",
-                        execution_timestamp=ts,
-                        existing_active_stop_risk=str(existing_stop_risk),
-                        proposed_stop_risk=str(proposed_stop_risk),
-                        active_stop_risk_cap=str(active_stop_risk_cap),
-                    )
-                    continue
-                modeled_stop_fill = stop
-                slot_capital_inr = slot_capital
-                cash_available_at_entry = available_cash
-                cash_required_for_entry = required_cash
-                expected_cost_to_stop = estimated_round_trip_cost
-                expected_cost_breakdown_to_stop = estimated_cost_breakdown
-            else:
-                # Enforce the configured minimum and maximum stop-distance
-                # percentages before sizing; position sizing and aggregate
-                # stop-risk limits provide the additional risk controls.
-                risk_budget=account_equity*risk_fraction
-                if stop_distance<=0 or risk_budget<=fixed:
-                    reject(signal,"ROUND_TRIP_COST_EXCEEDS_RISK_BUDGET",execution_timestamp=ts,
-                           risk_budget=str(risk_budget),fixed_cost=str(fixed))
-                    continue
-                # Charges are not linear per share: brokerage is capped per order,
-                # and the itemised charges are rounded to paise. Find the largest
-                # integer quantity whose *actual* round-trip stop exposure fits
-                # the risk budget. Include fixed adjustment and slippage exactly
-                # once, at the proposed order quantity.
-                low_qty=1
-                high_qty=int((risk_budget/stop_distance).to_integral_value(rounding=ROUND_FLOOR))
-                qty=0
-                while low_qty<=high_qty:
-                    candidate_qty=(low_qty+high_qty)//2
-                    candidate_stop_risk, _, _ = _historical_stop_risk(
-                        entry,stop,candidate_qty,side,tick,fixed,slippage
-                    )
-                    if candidate_stop_risk<=risk_budget:
-                        qty=candidate_qty
-                        low_qty=candidate_qty+1
-                    else:
-                        high_qty=candidate_qty-1
-                risk_limited_qty = qty
-                committed_margin=Decimal(0)
-                for position in open_trades:
-                    position_leverage=dec(position.get("mis_leverage_factor", "1"))
-                    if not Decimal(1)<=position_leverage<=leverage:
-                        raise ValueError("INVALID_OPEN_POSITION_MIS_LEVERAGE")
-                    committed_margin += dec(position["entry"])*Decimal(position["qty"])/position_leverage
-                margin_budget=max(Decimal(0),account_equity*cash_cap-committed_margin)
-                margin_limited_qty=int((margin_budget*leverage/entry).to_integral_value(rounding=ROUND_FLOOR))
-                trigger_bar=indexes[symbol][signal["_signal_timestamp"]]
-                trigger_volume=dec(trigger_bar.get("volume",0))
-                if (not trigger_volume.is_finite() or trigger_volume<=0
-                        or trigger_volume!=trigger_volume.to_integral_value()):
-                    reject(signal,"CURRENT_TRIGGER_BAR_VOLUME_UNAVAILABLE",execution_timestamp=ts)
-                    continue
-                participation_limited_qty=int(
-                    (trigger_volume*participation_cap/100).to_integral_value(rounding=ROUND_FLOOR)
-                )
-                qty=min(qty,margin_limited_qty,participation_limited_qty)
-                quantity_limit_candidates = {
-                    "RISK": risk_limited_qty,
-                    "MARGIN": margin_limited_qty,
-                    "PARTICIPATION": participation_limited_qty,
-                }
-                quantity_limiting_constraint = "+".join(
-                    name for name, limit in quantity_limit_candidates.items()
-                    if limit == qty
-                )
-                if qty<1:
-                    reject(signal,"POSITION_SIZE_ZERO_AFTER_RISK_MARGIN_AND_PARTICIPATION_CAPS",
-                           execution_timestamp=ts,risk_budget=str(risk_budget),
-                           margin_budget=str(margin_budget),leverage=str(leverage),
-                           trigger_bar_volume=str(trigger_volume),
-                           participation_cap_pct=str(participation_cap),
-                           entry_price=str(entry),stop_distance=str(stop_distance))
-                    continue
-                proposed_stop_risk, modeled_stop_fill, _ = _historical_stop_risk(
-                    entry,stop,qty,side,tick,fixed,slippage
-                )
-                risk_budget_utilization_pct = (
-                    proposed_stop_risk / risk_budget * Decimal(100) if risk_budget > 0 else Decimal(0)
-                )
-                # Apply the floor only to the final quantity after every sizing cap.
-                # Never enlarge a position to satisfy the floor; reject undersized
-                # positions while preserving the configured per-trade risk ceiling.
-                if risk_budget_utilization_pct < MINIMUM_RISK_UTILIZATION_PCT:
-                    reject(
-                        signal,
-                        "MINIMUM_RISK_UTILIZATION_FLOOR_NOT_MET",
-                        execution_timestamp=ts,
-                        minimum_risk_utilization_pct=str(MINIMUM_RISK_UTILIZATION_PCT),
-                        actual_risk_utilization_pct=str(risk_budget_utilization_pct),
-                        proposed_stop_risk=str(proposed_stop_risk),
-                        risk_budget=str(risk_budget),
-                        final_quantity=qty,
-                        risk_limited_quantity=risk_limited_qty,
-                        margin_limited_quantity=margin_limited_qty,
-                        participation_limited_quantity=participation_limited_qty,
-                        quantity_limiting_constraint=quantity_limiting_constraint,
-                    )
-                    continue
-                cash_margin_capacity = account_equity * cash_cap
-                margin_reserved = entry * Decimal(qty) / leverage
-                total_margin_reserved_after_entry = committed_margin + margin_reserved
-                margin_utilization_pct = (
-                    total_margin_reserved_after_entry / cash_margin_capacity * Decimal(100)
-                    if cash_margin_capacity > 0 else Decimal(0)
-                )
-                existing_stop_risk=Decimal(0)
-                for position in open_trades:
-                    p_entry=dec(position["entry"]); p_stop=dec(position["stop"])
-                    p_qty=Decimal(position["qty"])
-                    residual=max(Decimal(0),p_entry-p_stop) if position["side"]=="LONG" else max(Decimal(0),p_stop-p_entry)
-                    if residual<=0:
-                        residual=dec(position["one_r"])*RESIDUAL_STOP_RISK_FALLBACK_R
-                    effective_risk_stop=(
-                        p_entry-residual if position["side"]=="LONG" else p_entry+residual
-                    )
-                    existing_position_risk, _, _ = _historical_stop_risk(
-                        p_entry,effective_risk_stop,int(p_qty),position["side"],
-                        dec(position["tick_size"]),fixed,slippage
-                    )
-                    existing_stop_risk += existing_position_risk
-                active_stop_risk_cap=account_equity*global_active_stop_risk_pct/100
-                if existing_stop_risk+proposed_stop_risk>active_stop_risk_cap:
-                    reject(signal,"GLOBAL_ACTIVE_STOP_RISK_LIMIT",execution_timestamp=ts,
-                           existing_active_stop_risk=str(existing_stop_risk),
-                           proposed_stop_risk=str(proposed_stop_risk),
-                           active_stop_risk_cap=str(active_stop_risk_cap))
-                    continue
-            if gold_master_v2:
-                atr_multiplier, atr_multiplier_basis = None, "GOLD_MASTER_V2_PEAK_R_LADDER"
-            else:
-                atr_multiplier, atr_multiplier_basis = _historical_atr_trail_multiplier(
-                    signal.get("adx14")
-                )
+                existing_stop_risk += existing_position_risk
+            active_stop_risk_cap=account_equity*global_active_stop_risk_pct/100
+            if existing_stop_risk+proposed_stop_risk>active_stop_risk_cap:
+                reject(signal,"GLOBAL_ACTIVE_STOP_RISK_LIMIT",execution_timestamp=ts,
+                       existing_active_stop_risk=str(existing_stop_risk),
+                       proposed_stop_risk=str(proposed_stop_risk),
+                       active_stop_risk_cap=str(active_stop_risk_cap))
+                continue
+            atr_multiplier, atr_multiplier_basis = _historical_atr_trail_multiplier(
+                signal.get("adx14")
+            )
             position={
                 "symbol":symbol,"side":side,"entry":str(entry),
                 "entry_reference_price":str(raw_open),
@@ -1308,14 +991,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "initial_stop":str(stop),"one_r":str(abs(entry-stop)),
                 "tick_size":signal.get("tick_size"),
                 "peak_r":"0","mfe_r":"0","mae_r":"0","time_in_r_buckets":{},
-                "bars_in_trade":0,"pending_exit_reason":None,
-                "pullback_swing_low":signal.get("pullback_swing_low"),
-                "pullback_swing_high":signal.get("pullback_swing_high"),
-                "sector_index_symbol":signal.get("sector_index_symbol"),
-                "priority_score":signal.get("priority_score"),
-                "intraday_alpha":signal.get("intraday_alpha"),
-                "rvol":signal.get("rvol"),
-                "gold_master_version":"2.0" if gold_master_v2 else None,
                 "peak_favorable_price":str(entry),
                 "breakeven_stop":None,"trailing_stage":"STRUCTURAL",
                 "atr_trail_multiplier":str(atr_multiplier),
@@ -1353,20 +1028,12 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "breadth_pct":signal.get("breadth_pct"),
                 "india_vix":signal.get("india_vix"),
                 "risk_per_trade_pct_applied":str(dec(risk_pct)),
-                "slot_capital_inr":str(slot_capital_inr) if gold_master_v2 else None,
-                "cash_available_at_entry":str(cash_available_at_entry) if gold_master_v2 else None,
-                "cash_required_for_entry":str(cash_required_for_entry) if gold_master_v2 else None,
-                "expected_cost_to_stop":str(expected_cost_to_stop) if gold_master_v2 else None,
-                "expected_cost_breakdown_to_stop":expected_cost_breakdown_to_stop if gold_master_v2 else None,
-                "cost_to_r_pct_at_entry":str(cost_to_r_pct) if gold_master_v2 else None,
                 "risk_budget":str(risk_budget),
                 "risk_equity_basis":str(account_equity),
                 "risk_budget_utilization_pct":str(risk_budget_utilization_pct),
                 "risk_limited_quantity":risk_limited_qty,
                 "margin_limited_quantity":margin_limited_qty,
-                "participation_limited_quantity":(
-                    None if gold_master_v2 else participation_limited_qty
-                ),
+                "participation_limited_quantity":participation_limited_qty,
                 "final_quantity":qty,
                 "quantity_limiting_constraint":quantity_limiting_constraint,
                 "stop_distance_rupees":str(stop_distance),
@@ -1374,10 +1041,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "atr14_at_signal":str(atr14),
                 "minimum_stop_distance_at_execution":str(minimum_stop_distance),
                 "trigger_bar_volume":str(trigger_volume),
-                "participation_cap_pct":None if gold_master_v2 else str(participation_cap),
-                "daily_loss_limit_pct_applied":None if gold_master_v2 else str(dec(daily_loss_limit_pct)),
+                "participation_cap_pct":str(participation_cap),
+                "daily_loss_limit_pct_applied":str(dec(daily_loss_limit_pct)),
                 "mis_leverage_factor":str(leverage),
-                "cash_utilization_cap_pct":None if gold_master_v2 else str(cash_cap*100),
+                "cash_utilization_cap_pct":str(cash_cap*100),
                 "margin_budget":str(margin_budget),
                 "margin_reserved":str(margin_reserved),
                 "committed_margin_before_entry":str(committed_margin),
@@ -1389,14 +1056,10 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "estimated_stop_risk":str(proposed_stop_risk),
                 "modeled_adverse_stop_fill":str(modeled_stop_fill)}
             open_trades.append(position)
-            if gold_master_v2:
-                entries_this_bar += 1
-                sector_entries_per_15m.add(sector_period_key)
             max_observed_open_positions=max(
                 max_observed_open_positions, len(open_trades)
             )
-            if not gold_master_v2:
-                traded_symbols[day].add(symbol)
+            traded_symbols[day].add(symbol)
             entered_signals+=1
 
         # After all open-time entries are decided, evaluate the bar's OHLC
@@ -1418,7 +1081,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 )
                 gross=(raw_stop_exit-dec(p["entry"]))*p["qty"]*(1 if p["side"]=="LONG" else -1)
                 execution_slippage_cost=abs(raw_stop_exit-px)*Decimal(p["qty"])
-                base_costs, charge_breakdown = round_trip_cost(
+                base_costs, charge_breakdown = _round_trip_cost(
                     dec(p["entry"]),px,p["qty"],p["side"],fixed,Decimal("0")
                 )
                 costs=base_costs+execution_slippage_cost
@@ -1443,21 +1106,20 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             adverse_extreme=lo if p["side"]=="LONG" else hi
             favorable_move=(favorable_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-favorable_extreme)
             adverse_move=(adverse_extreme-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-adverse_extreme)
-            favorable_cost=round_trip_cost(entry_for_excursion,favorable_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
-            adverse_cost=round_trip_cost(entry_for_excursion,adverse_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            favorable_cost=_round_trip_cost(entry_for_excursion,favorable_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            adverse_cost=_round_trip_cost(entry_for_excursion,adverse_extreme,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
             p["mfe_r"]=str(max(dec(p.get("mfe_r","0")),max(Decimal(0),(favorable_move-favorable_cost)/risk_for_excursion)))
             p["mae_r"]=str(min(dec(p.get("mae_r","0")),min(Decimal(0),(adverse_move-adverse_cost)/risk_for_excursion)))
             close_price=dec(c["close"])
             close_move=(close_price-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-close_price)
-            close_cost=round_trip_cost(entry_for_excursion,close_price,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
+            close_cost=_round_trip_cost(entry_for_excursion,close_price,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"])
             close_r=(close_move-close_cost)/risk_for_excursion
             bucket=bucket_for_r(close_r)
 
             favorable=hi if p["side"]=="LONG" else lo
             move=(favorable-entry_for_excursion) if p["side"]=="LONG" else (entry_for_excursion-favorable)
-            friction=(round_trip_cost(entry_for_excursion,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
-            net_peak=(max(Decimal(0), move/risk_for_excursion) if gold_master_v2
-                      else max(Decimal(0),(move-friction)/risk_for_excursion))
+            friction=(_round_trip_cost(entry_for_excursion,favorable,p["qty"],p["side"],fixed,slippage)[0]/Decimal(p["qty"]))
+            net_peak=max(Decimal(0),(move-friction)/risk_for_excursion)
             p["peak_r"]=max(dec(p["peak_r"]),net_peak)
             previous_favorable_peak=dec(p.get("peak_favorable_price",p["entry"]))
             favorable_peak=(
@@ -1466,180 +1128,91 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             )
             p["peak_favorable_price"]=str(favorable_peak)
 
-            if gold_master_v2:
-                peak_r = dec(p["peak_r"])
-                if peak_r < Decimal("0.85"):
-                    protected_r = Decimal("-1.00")
-                elif peak_r < Decimal("1.20"):
-                    protected_r = Decimal("-0.35")
-                elif peak_r < Decimal("1.55"):
-                    protected_r = Decimal("0.10")
-                elif peak_r < Decimal("2.00"):
-                    protected_r = Decimal("1.00")
-                elif peak_r < Decimal("2.50"):
-                    protected_r = Decimal("1.55")
-                elif peak_r < Decimal("3.00"):
-                    protected_r = Decimal("2.05")
-                else:
-                    protected_r = peak_r - Decimal("0.45")
-                raw_candidate = (
-                    entry_for_excursion + protected_r * risk_for_excursion
-                    if p["side"] == "LONG"
-                    else entry_for_excursion - protected_r * risk_for_excursion
+            # Stage 2: require a completed-bar CLOSE at net +0.85R before
+            # protecting the trade at cost-inclusive breakeven. The stop is
+            # modeled against charges, fixed adjustment and adverse exit
+            # slippage, then becomes active only on the next 5m bar.
+            if (p.get("breakeven_stop") is None
+                    and close_r >= HISTORICAL_BREAKEVEN_TRIGGER_R
+                    and bar_end.time().replace(tzinfo=None)<effective_eod_cutoff):
+                breakeven = _historical_cost_aware_breakeven_stop(
+                    entry_for_excursion, p["qty"], p["side"], p["tick_size"],
+                    fixed, slippage,
                 )
-                trailing_tick = Decimal("0.05")
-                trailing_rounding = (
-                    ROUND_FLOOR if p["side"] == "LONG" else ROUND_CEILING
-                )
-                candidate = (
-                    (dec(raw_candidate) / trailing_tick).to_integral_value(
-                        rounding=trailing_rounding
-                    ) * trailing_tick
-                )
-                old_stop = dec(p["stop"])
-                improvement = (
-                    candidate - old_stop if p["side"] == "LONG"
-                    else old_stop - candidate
-                )
-                minimum_step = max(
-                    Decimal("0.25") * risk_for_excursion, Decimal("0.15")
-                )
-                tightens = (
-                    candidate > old_stop if p["side"] == "LONG"
-                    else candidate < old_stop
-                )
-                if (
-                    tightens and improvement >= minimum_step
-                    and bar_end.time().replace(tzinfo=None) < effective_eod_cutoff
-                ):
-                    p["stop"] = str(candidate)
-                    p["trailing_stage"] = f"PEAK_R_PROTECT_{protected_r}"
-                    p.setdefault("stop_history", []).append({
-                        "timestamp": ts,
-                        "effective_from_timestamp": ts + FIVE_MINUTE_INTERVAL_SECONDS,
-                        "price": str(candidate),
-                        "kind": "PEAK_R_LADDER",
-                        "activation": "NEXT_5M_BAR",
-                        "peak_r": str(peak_r),
-                        "protected_r": str(protected_r),
-                        "minimum_improvement_points": str(minimum_step),
-                    })
-                p["bars_in_trade"] = int(p.get("bars_in_trade", 0)) + 1
-                close_for_early_exit = dec(c["close"])
-                close_move_for_early_exit = (
-                    close_for_early_exit - entry_for_excursion
-                    if p["side"] == "LONG"
-                    else entry_for_excursion - close_for_early_exit
-                )
-                close_r_gross = close_move_for_early_exit / risk_for_excursion
-                if (
-                    peak_r < Decimal("1.20")
-                    and bar_end.time().replace(tzinfo=None) < effective_eod_cutoff
-                ):
-                    swing_low = _d(p.get("pullback_swing_low"))
-                    swing_high = _d(p.get("pullback_swing_high"))
-                    structural_kill = (
-                        swing_low is not None and close_for_early_exit < swing_low
-                        if p["side"] == "LONG" else
-                        swing_high is not None and close_for_early_exit > swing_high
-                    )
-                    stagnation_kill = (
-                        int(p["bars_in_trade"]) >= 4
-                        and peak_r < Decimal("0.40")
-                        and close_r_gross < Decimal("-0.15")
-                    )
-                    if structural_kill:
-                        p["pending_exit_reason"] = "POST_ENTRY_STRUCTURAL_CLOSE_KILL"
-                        p["pending_exit_signal_timestamp"] = ts
-                    elif stagnation_kill:
-                        p["pending_exit_reason"] = "FOUR_BAR_STAGNATION_EXIT"
-                        p["pending_exit_signal_timestamp"] = ts
-            else:
-                # Stage 2: require a completed-bar CLOSE at net +0.85R before
-                # protecting the trade at cost-inclusive breakeven. The stop is
-                # modeled against charges, fixed adjustment and adverse exit
-                # slippage, then becomes active only on the next 5m bar.
-                if (p.get("breakeven_stop") is None
-                        and close_r >= HISTORICAL_BREAKEVEN_TRIGGER_R
-                        and bar_end.time().replace(tzinfo=None)<effective_eod_cutoff):
-                    breakeven = _historical_cost_aware_breakeven_stop(
-                        entry_for_excursion, p["qty"], p["side"], p["tick_size"],
-                        fixed, slippage,
-                    )
-                    if breakeven is not None:
-                        candidate=breakeven["stop_price"]
-                        old=dec(p["stop"])
-                        candidate_tightens=(
-                            candidate>old if p["side"]=="LONG" else candidate<old
-                        )
-                        if candidate_tightens:
-                            p["stop"]=str(candidate)
-                            p["breakeven_stop"]=str(candidate)
-                            p["trailing_stage"]="BREAKEVEN"
-                            p.setdefault("stop_history", []).append({
-                                "timestamp":ts,
-                                "effective_from_timestamp":ts+FIVE_MINUTE_INTERVAL_SECONDS,
-                                "price":str(candidate),
-                                "kind":"BREAKEVEN",
-                                "activation":"NEXT_5M_BAR",
-                                "trigger_close_net_r":str(close_r),
-                                "modeled_exit_fill":str(breakeven["modeled_exit_fill"]),
-                                "modeled_net_pnl":str(breakeven["modeled_net_pnl"]),
-                            })
-    
-                # Stage 3: after cost-aware breakeven is secured and lifetime net peak
-                # reaches +1.5R, apply Wilder ATR(14) using the multiplier fixed
-                # from the signal's entry-time 15m ADX. The multiplier never changes
-                # during the trade; only the protective stop ratchets tighter.
-                breakeven_stop=p.get("breakeven_stop")
-                current_atr=atr_by_symbol.get(p["symbol"],{}).get(ts)
-                if (breakeven_stop is not None
-                        and dec(p["peak_r"]) >= HISTORICAL_ATR_TRAIL_ACTIVATION_R
-                        and current_atr is not None and current_atr.is_finite()
-                        and current_atr>0
-                        and bar_end.time().replace(tzinfo=None)<effective_eod_cutoff):
-                    multiplier=dec(p["atr_trail_multiplier"])
-                    raw_candidate=(
-                        favorable_peak-current_atr*multiplier
-                        if p["side"]=="LONG"
-                        else favorable_peak+current_atr*multiplier
-                    )
-                    # Once cost-aware breakeven is reached, ATR trailing may
-                    # never move the stop back into a modeled net-loss region.
-                    floor=dec(breakeven_stop)
-                    if p["side"]=="LONG":
-                        raw_candidate=max(raw_candidate,floor)
-                    else:
-                        raw_candidate=min(raw_candidate,floor)
-                    candidate=_round_historical_protective_stop(
-                        raw_candidate,p.get("tick_size"),p["side"]
-                    )
+                if breakeven is not None:
+                    candidate=breakeven["stop_price"]
                     old=dec(p["stop"])
-                    improvement=candidate-old if p["side"]=="LONG" else old-candidate
-                    minimum_step=max(
-                        risk_for_excursion*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
-                        TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
+                    candidate_tightens=(
+                        candidate>old if p["side"]=="LONG" else candidate<old
                     )
-                    candidate_tightens=candidate>old if p["side"]=="LONG" else candidate<old
-                    # A candidate from this completed bar is never tested against
-                    # the same bar's earlier OHLC range.
-                    if candidate_tightens and improvement>=minimum_step:
+                    if candidate_tightens:
                         p["stop"]=str(candidate)
-                        p["trailing_stage"]="ATR_TRAIL"
+                        p["breakeven_stop"]=str(candidate)
+                        p["trailing_stage"]="BREAKEVEN"
                         p.setdefault("stop_history", []).append({
                             "timestamp":ts,
                             "effective_from_timestamp":ts+FIVE_MINUTE_INTERVAL_SECONDS,
                             "price":str(candidate),
-                            "kind":"ATR_TRAIL",
+                            "kind":"BREAKEVEN",
                             "activation":"NEXT_5M_BAR",
-                            "atr14":str(current_atr),
-                            "atr_multiplier":str(multiplier),
-                            "atr_multiplier_basis":p.get("atr_trail_multiplier_basis"),
-                            "adx14_at_entry":p.get("atr_trail_adx_at_entry"),
-                            "favorable_peak_price":str(favorable_peak),
-                            "peak_net_r":str(p["peak_r"]),
+                            "trigger_close_net_r":str(close_r),
+                            "modeled_exit_fill":str(breakeven["modeled_exit_fill"]),
+                            "modeled_net_pnl":str(breakeven["modeled_net_pnl"]),
                         })
-                if p in open_trades and bar_end.time().replace(tzinfo=None)>=effective_eod_cutoff:
+
+            # Stage 3: after cost-aware breakeven is secured and lifetime net peak
+            # reaches +1.5R, apply Wilder ATR(14) using the multiplier fixed
+            # from the signal's entry-time 15m ADX. The multiplier never changes
+            # during the trade; only the protective stop ratchets tighter.
+            breakeven_stop=p.get("breakeven_stop")
+            current_atr=atr_by_symbol.get(p["symbol"],{}).get(ts)
+            if (breakeven_stop is not None
+                    and dec(p["peak_r"]) >= HISTORICAL_ATR_TRAIL_ACTIVATION_R
+                    and current_atr is not None and current_atr.is_finite()
+                    and current_atr>0
+                    and bar_end.time().replace(tzinfo=None)<effective_eod_cutoff):
+                multiplier=dec(p["atr_trail_multiplier"])
+                raw_candidate=(
+                    favorable_peak-current_atr*multiplier
+                    if p["side"]=="LONG"
+                    else favorable_peak+current_atr*multiplier
+                )
+                # Once cost-aware breakeven is reached, ATR trailing may
+                # never move the stop back into a modeled net-loss region.
+                floor=dec(breakeven_stop)
+                if p["side"]=="LONG":
+                    raw_candidate=max(raw_candidate,floor)
+                else:
+                    raw_candidate=min(raw_candidate,floor)
+                candidate=_round_historical_protective_stop(
+                    raw_candidate,p.get("tick_size"),p["side"]
+                )
+                old=dec(p["stop"])
+                improvement=candidate-old if p["side"]=="LONG" else old-candidate
+                minimum_step=max(
+                    risk_for_excursion*TRAILING_STOP_MINIMUM_IMPROVEMENT_R,
+                    TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
+                )
+                candidate_tightens=candidate>old if p["side"]=="LONG" else candidate<old
+                # A candidate from this completed bar is never tested against
+                # the same bar's earlier OHLC range.
+                if candidate_tightens and improvement>=minimum_step:
+                    p["stop"]=str(candidate)
+                    p["trailing_stage"]="ATR_TRAIL"
+                    p.setdefault("stop_history", []).append({
+                        "timestamp":ts,
+                        "effective_from_timestamp":ts+FIVE_MINUTE_INTERVAL_SECONDS,
+                        "price":str(candidate),
+                        "kind":"ATR_TRAIL",
+                        "activation":"NEXT_5M_BAR",
+                        "atr14":str(current_atr),
+                        "atr_multiplier":str(multiplier),
+                        "atr_multiplier_basis":p.get("atr_trail_multiplier_basis"),
+                        "adx14_at_entry":p.get("atr_trail_adx_at_entry"),
+                        "favorable_peak_price":str(favorable_peak),
+                        "peak_net_r":str(p["peak_r"]),
+                    })
+            if p in open_trades and bar_end.time().replace(tzinfo=None)>=effective_eod_cutoff:
                 buckets=p.setdefault("time_in_r_buckets",{})
                 buckets[bucket]=round(float(buckets.get(bucket,0.0))+float(FIVE_MINUTE_INTERVAL_SECONDS),3)
                 entry=dec(p["entry"])
@@ -1650,7 +1223,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 )
                 gross=(raw_exit_reference-entry)*p["qty"]*(1 if p["side"]=="LONG" else -1)
                 execution_slippage_cost=abs(raw_exit_reference-px)*Decimal(p["qty"])
-                base_costs, charge_breakdown = round_trip_cost(
+                base_costs, charge_breakdown = _round_trip_cost(
                     entry,px,p["qty"],p["side"],fixed,Decimal("0")
                 )
                 costs=base_costs+execution_slippage_cost
@@ -1796,7 +1369,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         total_entry_execution_slippage_cost + total_exit_execution_slippage_cost
     )
     charge_fields=("brokerage","exchange_transaction_charges","clearing_charges",
-                   "sebi_turnover_fee","nse_ipft","stt","stamp_duty","gst","execution_buffer")
+                   "sebi_turnover_fee","nse_ipft","stt","stamp_duty","gst")
     charge_breakdown_totals={
         name:str(sum((dec(x.get("charge_breakdown",{}).get(name,0)) for x in closed),Decimal(0)))
         for name in charge_fields
@@ -1835,7 +1408,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             row["mark_to_market_gross_pnl"]=str(mark_gross)
             row["mark_to_market_estimated_exit_costs"]=str(mark_gross-mark_net)
             row["mark_to_market_net_pnl"]=str(mark_net)
-            row["mark_to_market_charge_breakdown"]=round_trip_cost(
+            row["mark_to_market_charge_breakdown"]=_round_trip_cost(
                 entry_price,
                 _round_historical_protective_stop(
                     mark_price-slippage if side=="LONG" else mark_price+slippage,
@@ -1856,7 +1429,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     accounting_reconciliation_counts = {"PASS": 0, "FAIL": 0, "INCOMPLETE": 0}
     charge_fields_for_audit = (
         "brokerage", "exchange_transaction_charges", "clearing_charges",
-        "sebi_turnover_fee", "nse_ipft", "stt", "stamp_duty", "gst", "execution_buffer",
+        "sebi_turnover_fee", "nse_ipft", "stt", "stamp_duty", "gst",
     )
     for trade in closed:
         gross = dec(trade.get("gross_pnl", 0))
@@ -2181,36 +1754,17 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         str(trade.get("side") or ""),
     ))
     return {"mode":"HISTORICAL_RESEARCH_ONLY",
-      "trailing_stop_policy": (
-          {
-              "model": "GOLD_MASTER_V2_PEAK_R_PROTECTION_LADDER",
-              "tiers": [
-                  {"peak_r_below": "0.85", "protect_r": "-1.00"},
-                  {"peak_r_from": "0.85", "peak_r_below": "1.20", "protect_r": "-0.35"},
-                  {"peak_r_from": "1.20", "peak_r_below": "1.55", "protect_r": "0.10"},
-                  {"peak_r_from": "1.55", "peak_r_below": "2.00", "protect_r": "1.00"},
-                  {"peak_r_from": "2.00", "peak_r_below": "2.50", "protect_r": "1.55"},
-                  {"peak_r_from": "2.50", "peak_r_below": "3.00", "protect_r": "2.05"},
-                  {"peak_r_from": "3.00", "protect_r": "PEAK_R_MINUS_0.45"},
-              ],
-              "minimum_ratchet_improvement": "max(0.25*R_points,0.15)",
-              "tick_rounding": "0.05",
-              "activation": "NEXT_5M_BAR",
-              "early_exit_activation": "COMPLETED_BAR_CLOSE_EXECUTE_NEXT_BAR_OPEN",
-          }
-          if gold_master_v2 else
-          {
-              "model":"STRUCTURAL_TO_COST_AWARE_BREAKEVEN_TO_SINGLE_ATR_CHANDELIER",
-              "breakeven_trigger_close_net_r":str(HISTORICAL_BREAKEVEN_TRIGGER_R),
-              "atr_trail_activation_net_peak_r":str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
-              "atr_period":STRATEGY_ATR_PERIOD,
-              "entry_minimum_adx_15m":str(HISTORICAL_MINIMUM_ADX_15M),
-              "atr_multiplier":str(HISTORICAL_ATR_TRAIL_MULTIPLIER),
-              "stop_activation":"NEXT_COMPLETED_5M_BAR",
-              "breakeven_cost_basis":"ITEMISED_ROUND_TRIP_CHARGES_PLUS_FIXED_ADJUSTMENT_AND_ADVERSE_EXIT_SLIPPAGE",
-              "atr_basis":"POINT_IN_TIME_WILDER_ATR_FROM_COMPLETED_5M_OHLC",
-          }
-      ),
+      "trailing_stop_policy":{
+          "model":"STRUCTURAL_TO_COST_AWARE_BREAKEVEN_TO_SINGLE_ATR_CHANDELIER",
+          "breakeven_trigger_close_net_r":str(HISTORICAL_BREAKEVEN_TRIGGER_R),
+          "atr_trail_activation_net_peak_r":str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
+          "atr_period":STRATEGY_ATR_PERIOD,
+          "entry_minimum_adx_15m":str(HISTORICAL_MINIMUM_ADX_15M),
+          "atr_multiplier":str(HISTORICAL_ATR_TRAIL_MULTIPLIER),
+          "stop_activation":"NEXT_COMPLETED_5M_BAR",
+          "breakeven_cost_basis":"ITEMISED_ROUND_TRIP_CHARGES_PLUS_FIXED_ADJUSTMENT_AND_ADVERSE_EXIT_SLIPPAGE",
+          "atr_basis":"POINT_IN_TIME_WILDER_ATR_FROM_COMPLETED_5M_OHLC",
+      },
       "breakeven_stop_exits":breakeven_stop_exits,
       "atr_trailing_stop_exits":atr_trailing_stop_exits,
       "trailing_stop_exits":trailing_stop_exits,
@@ -2326,15 +1880,8 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "scale":str(position_risk_limits["position_count_scale"]),
         },
         "global_active_stop_risk_pct":str(global_active_stop_risk_pct),
-        "consecutive_true_loss_limit": 3 if gold_master_v2 else MAX_CONSECUTIVE_LOSSES,
-        "minimum_risk_utilization_pct":(
-            None if gold_master_v2 else str(MINIMUM_RISK_UTILIZATION_PCT)
-        ),
-        "risk_utilization_basis":(
-            "GOLD_MASTER_V2_ACTUAL_STOP_RISK_DIVIDED_BY_DYNAMIC_RISK_INR"
-            if gold_master_v2 else
-            "FINAL_COST_INCLUSIVE_STOP_RISK_DIVIDED_BY_PER_TRADE_RISK_BUDGET_AFTER_RISK_MARGIN_AND_PARTICIPATION_CAPS"
-        ),
+        "minimum_risk_utilization_pct":str(MINIMUM_RISK_UTILIZATION_PCT),
+        "risk_utilization_basis":"FINAL_COST_INCLUSIVE_STOP_RISK_DIVIDED_BY_PER_TRADE_RISK_BUDGET_AFTER_RISK_MARGIN_AND_PARTICIPATION_CAPS",
         "weekly_loss_warning_pct":str(weekly_loss_warning_pct),
         "weekly_loss_limit_pct":str(weekly_loss_limit_pct),
         "weekly_warning_weeks":sorted(weekly_warning_weeks),
