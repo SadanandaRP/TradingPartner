@@ -506,6 +506,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             candles_by_symbol, daily_by_symbol, index_5m or [], vix_5m or [],
             holidays=holidays, special_sessions=special_sessions,
             calendar_years=calendar_years,
+            progress_callback=progress_callback,
         )
     signals = []
     evaluation_dates = (None if evaluation_session_dates is None
