@@ -1563,10 +1563,28 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     daily_by_day.pop(day, None)
                     daily_values_by_day.pop(day, None)
                     daily_conflicts.add(day)
+                    diagnostic.setdefault("conflicting_duplicate_samples", []).append({
+                        "timestamp": stamp,
+                        "first_ohlcv": {
+                            field: str(value)
+                            for field, value in zip(
+                                ("open", "high", "low", "close", "volume"),
+                                previous_values,
+                            )
+                        },
+                        "conflicting_ohlcv": {
+                            field: str(value)
+                            for field, value in zip(
+                                ("open", "high", "low", "close", "volume"),
+                                values,
+                            )
+                        },
+                        "action": "EXCLUDED_AMBIGUOUS_TIMESTAMP",
+                    })
 
             chunk_rows = sorted(
-                (item for stamp, item in daily_by_day.items()
-                 if stamp not in archive_conflicts),
+                (item for item in daily_by_day.values()
+                 if int(item["timestamp"]) not in archive_conflicts),
                 key=lambda item: int(item["timestamp"]),
             )
             final_coverage = _daily_coverage(
