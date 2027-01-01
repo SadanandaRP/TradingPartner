@@ -41,7 +41,7 @@ from services.historical_replay_policy import (
     HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS,
     HISTORICAL_STOCK_ORB_BARS, HISTORICAL_CIRCUIT_PROTECTION_STATUS,
     HISTORICAL_CIRCUIT_PROTECTION_REASON,
-    HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
+    HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
@@ -348,7 +348,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                     counts["short_trigger_range_rejections"] += 1
             if checks.get("previous_bar_break") is True:
                 counts["previous_bar_break_passes"] += 1
-                if checks.get("body_at_least_50pct") is True:
+                if checks.get("body_at_least_65pct") is True:
                     counts["body_passes"] += 1
                     if checks.get("close_location") is True:
                         counts["close_location_passes"] += 1
@@ -372,10 +372,10 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 "body": False, "close": False, "vwap": False,
                 "trigger": False, "score": False, "stop_valid": False,
                 })
-            state["pullback"] |= attempt.get("pullback_in_25_60_band") is True
+            state["pullback"] |= attempt.get("pullback_in_directional_band") is True
             state["direction"] |= attempt.get("trigger_candle_direction_match") is True
             state["break"] |= checks.get("previous_bar_break") is True
-            state["body"] |= checks.get("body_at_least_50pct") is True
+            state["body"] |= checks.get("body_at_least_65pct") is True
             state["close"] |= checks.get("close_location") is True
             state["vwap"] |= checks.get("vwap_distance_within_2_2_atr") is True
             state["trigger"] |= trigger.get("passed") is True
@@ -779,7 +779,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "candidate_generation_score_floor": int(minimum_score),
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
             "setup_policy": {
-                "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
+                "pullback_retracement_long_minimum": str(HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT),
+                "pullback_retracement_short_minimum": str(HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT),
                 "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
                 "trigger_minimum_body_fraction": str(HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION),
                 "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
