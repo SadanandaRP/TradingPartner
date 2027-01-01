@@ -11,8 +11,7 @@ from zoneinfo import ZoneInfo
 
 from services.market_data import WATCHLIST, MarketDataUnavailable
 from services.fyers_history import (
-    fetch_history, history_diagnostics, read_replay_recovery_cache,
-    persist_replay_recovery_cache,
+    fetch_history, history_diagnostics, persist_recovered_replay_history,
 )
 from services.scanner import load_instrument_tick_sizes
 from services.historical_validation import (
@@ -591,12 +590,9 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
     def retryable_history_error(exc):
         message = str(exc).lower()
         cooldown = re.search(
-            r"(?:cooldown remains active for|for another)\s+(\d+)\s+seconds",
-            message,
+            r"cooldown remains active for (\d+)\s+seconds", message
         )
-        if cooldown or "provider cooldown remains active" in message or "request deferred" in message:
-            # The REST adapter's replay wait budget is 65 seconds. Longer
-            # local cooldowns cannot dispatch on an immediate retry.
+        if cooldown and int(cooldown.group(1)) > 300:
             return False
         if any(token in message for token in (
             "requests/day", "requests per day", "per-day limit",
@@ -641,34 +637,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         return None, attempt_errors, MarketDataUnavailable(
             "HISTORY_REQUEST_RETRY_LOOP_EXHAUSTED"
         )
-
-    def fetch_with_coverage_retry(*, validator, **kwargs):
-        """Retry a successful but incomplete response once, with bounded attempts."""
-        errors = []
-        attempts = []
-        last_result = None
-        last_error = None
-        for attempt in range(1, max_attempts + 1):
-            result, request_errors, error = fetch_with_bounded_retry(**kwargs)
-            errors.extend(request_errors)
-            if result is None:
-                last_error = error
-                attempts.append({"attempt": attempt, "status": "REQUEST_FAILED"})
-                break
-            last_result = result
-            rejection = {}
-            try:
-                complete = bool(validator(result))
-            except Exception as exc:
-                complete = False
-                rejection = {"status": "COVERAGE_CHECK_ERROR", "error_type": type(exc).__name__}
-            attempts.append({
-                "attempt": attempt, "status": "COMPLETE" if complete else "INCOMPLETE",
-                "rejection": rejection,
-            })
-            if complete:
-                return result, errors, None, attempts
-        return last_result, errors, last_error, attempts
 
     def inspect_five_minute_rows(source_rows, range_start, range_end):
         """Apply completion, NSE-session filtering and coverage rules consistently."""
@@ -802,14 +770,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 chunk_start, cursor_end, coverage_rejection
             )
 
-        # Recovered replay data is stored separately from scanner history.
-        replay_cached = None
-        replay_cache_diagnostic = {"status": "MISS"}
-        if resolution == "5" and request_days * 2 == (cursor_end - chunk_start).days:
-            replay_cached, replay_cache_diagnostic = read_replay_recovery_cache(
-                symbol, request_days, cursor_end, cache_validator=cache_validator
-            )
-
         # Use identical retry behavior for initial requests and recovery requests.
         initial_kwargs = {
             "symbol": symbol,
@@ -824,12 +784,9 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             "cache_validator": cache_validator,
             "cancel_check": _check_research_window,
         }
-        if replay_cached is not None:
-            fetched, request_attempt_errors, final_request_error = replay_cached, [], None
-        else:
-            fetched, request_attempt_errors, final_request_error = fetch_with_bounded_retry(
-                **initial_kwargs
-            )
+        fetched, request_attempt_errors, final_request_error = fetch_with_bounded_retry(
+            **initial_kwargs
+        )
 
         if fetched is None:
             chunk_errors.append({
@@ -853,12 +810,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         diagnostic["start_date"] = chunk_start.isoformat()
         diagnostic["end_date"] = cursor_end.isoformat()
         diagnostic["request_days_argument"] = request_days
-        diagnostic["request_attempts"] = (
-            0 if replay_cached is not None else len(request_attempt_errors) + 1
-        )
-        diagnostic["replay_recovery_cache"] = replay_cache_diagnostic
-        if replay_cached is not None:
-            diagnostic["source"] = "VALIDATED_REPLAY_RECOVERY_CACHE"
+        diagnostic["request_attempts"] = len(request_attempt_errors) + 1
         if request_attempt_errors:
             diagnostic["retry_attempt_errors"] = request_attempt_errors
 
@@ -916,46 +868,9 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     "cache_validator": block_validator,
                     "cancel_check": _check_research_window,
                 }
-                recovery_result, recovery_attempt_errors, recovery_error, coverage_attempts = (
-                    fetch_with_coverage_retry(validator=block_validator, **recovery_kwargs)
+                recovery_result, recovery_attempt_errors, recovery_error = (
+                    fetch_with_bounded_retry(**recovery_kwargs)
                 )
-                split_recovery_details = []
-                if recovery_result is not None:
-                    first_rows = rows_in_range(recovery_result, block_start, block_end)
-                    first_coverage, _ = inspect_five_minute_rows(first_rows, block_start, block_end)
-                    remaining_gap_days = [
-                        date.fromisoformat(item["session_date"])
-                        for item in first_coverage.get("sessions", [])
-                        if item.get("missing_candles", 0) > 0
-                    ]
-                    for gap_day in remaining_gap_days:
-                        _check_research_window()
-                        day_rejection = {}
-                        day_validator = make_five_minute_validator(gap_day, gap_day, day_rejection)
-                        day_kwargs = {
-                            "symbol": symbol, "resolution": "5", "days": 1,
-                            "end_date": gap_day, "use_cache": False,
-                            "single_flight": False, "cache_result": False,
-                            "return_incomplete_for_replay": True,
-                            "budget_wait_seconds": 65,
-                            "cache_validator": day_validator,
-                            "cancel_check": _check_research_window,
-                        }
-                        day_result, day_errors, day_error, day_attempts = (
-                            fetch_with_coverage_retry(validator=day_validator, **day_kwargs)
-                        )
-                        day_rows = rows_in_range(day_result, gap_day, gap_day) if day_result else []
-                        recovered_rows.extend(day_rows)
-                        day_coverage, _ = inspect_five_minute_rows(day_rows, gap_day, gap_day)
-                        split_recovery_details.append({
-                            "session_date": gap_day.isoformat(),
-                            "status": day_coverage["status"] if day_result else "REQUEST_FAILED",
-                            "missing_candles": day_coverage.get("missing_candles"),
-                            "request_errors": day_errors,
-                            "coverage_attempts": day_attempts,
-                            "error": str(day_error)[:200] if day_error else None,
-                            "coverage_rejection": dict(day_rejection),
-                        })
                 if recovery_result is None:
                     recovery_details.append({
                         "start_date": block_start.isoformat(),
@@ -967,8 +882,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                         "request_attempts": len(recovery_attempt_errors),
                         "attempt_errors": recovery_attempt_errors,
                         "coverage_rejection": dict(block_rejection),
-                        "coverage_attempts": coverage_attempts,
-                        "split_recovery": split_recovery_details,
                     })
                     continue
 
@@ -993,8 +906,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     ],
                     "request_attempts": len(recovery_attempt_errors) + 1,
                     "attempt_errors": recovery_attempt_errors,
-                    "coverage_attempts": coverage_attempts,
-                    "split_recovery": split_recovery_details,
                     "coverage_rejection": dict(block_rejection),
                     "source_diagnostics": history_diagnostics(
                         symbol, "5", block_request_days, end_date=block_end
@@ -1094,37 +1005,31 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
 
             cache_persistence = {"status": "NOT_REQUIRED"}
             if initial_incomplete and recovery_details and final_status == "COMPLETE":
-                cache_request_start = cursor_end - timedelta(days=request_days * 2)
-                if cache_request_start != chunk_start:
+                try:
+                    cacheable_rows = [
+                        item for item in chunk_rows
+                        if candle_is_complete(
+                            item["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now
+                        )
+                    ]
+                    persisted = persist_recovered_replay_history(
+                        symbol, "5", request_days, cursor_end, cacheable_rows,
+                        cache_validator=cache_validator,
+                    )
                     cache_persistence = {
-                        "status": "SKIPPED_CACHE_WINDOW_MISMATCH",
-                        "cache_start_date": cache_request_start.isoformat(),
-                        "validated_start_date": chunk_start.isoformat(),
-                        "reason": "The key interval extends beyond the validated chunk; cache write refused.",
+                        **persisted,
+                        "status": (
+                            "PERSISTED"
+                            if persisted.get("disk") or persisted.get("sqlite")
+                            else "MEMORY_ONLY"
+                        ),
                     }
-                else:
-                    try:
-                        cacheable_rows = [
-                            item for item in chunk_rows
-                            if candle_is_complete(
-                                item["timestamp"], FIVE_MINUTE_INTERVAL_SECONDS, now=now
-                            )
-                        ]
-                        isolated_validator = make_five_minute_validator(
-                            cache_request_start, cursor_end, {}
-                        )
-                        persisted = persist_replay_recovery_cache(
-                            symbol, request_days, cursor_end, cacheable_rows,
-                            cache_validator=isolated_validator,
-                        )
-                        cache_persistence = {
-                            **persisted, "status": "PERSISTED" if persisted.get("sqlite") else "NOT_PERSISTED",
-                        }
-                    except (MarketDataUnavailable, TypeError, ValueError) as exc:
-                        cache_persistence = {
-                            "status": "REFUSED", "error": str(exc)[:240],
-                            "reason": "Recovered replay data failed isolated full-window validation.",
-                        }
+                except (MarketDataUnavailable, TypeError, ValueError) as exc:
+                    cache_persistence = {
+                        "status": "REFUSED",
+                        "error": str(exc)[:240],
+                        "reason": "Recovered range was not cached because final validation did not pass.",
+                    }
             elif initial_incomplete:
                 cache_persistence = {
                     "status": "SKIPPED_INCOMPLETE",
