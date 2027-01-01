@@ -37,11 +37,6 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
     HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
-    STRATEGY_FAST_EMA_PERIOD, STRATEGY_EMA_PERIOD,
-    HISTORICAL_MINIMUM_IMPULSE_DISPLACEMENT_ATR,
-    HISTORICAL_MINIMUM_STRUCTURE_TRANSITION_FRACTION,
-    HISTORICAL_CHOP_PERIOD, HISTORICAL_CHOP_DIRECTIONAL_THRESHOLD, HISTORICAL_CHOPPY_THRESHOLD,
-    HISTORICAL_SCORE_WEIGHTS,
     DAILY_REGIME_PROXY_CHANGE_PCT,
     HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES,
     HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY,
@@ -215,7 +210,8 @@ def _empty_directional_setup_funnel():
         "trigger_direction_passes", "previous_bar_break_passes",
         "body_passes", "close_location_passes", "vwap_distance_passes",
         "short_trigger_range_passes", "short_trigger_range_rejections",
-        "impulse_quality_passes", "impulse_quality_rejections",
+        "short_breakout_displacement_passes", "short_breakout_displacement_rejections",
+        "short_relative_strength_passes", "short_relative_strength_rejections",
         "trigger_confirmation_passes", "score_passes",
         "stop_valid_passes",
         "indicator_validation_passes", "decision_validation_passes",
@@ -230,8 +226,10 @@ def _empty_directional_setup_funnel():
         "unique_score_passes", "unique_stop_valid_passes",
     )
     stages = (
-        "impulse_quality", "pullback_retracement", "direction_confirmation",
-        "regime_alignment", "trigger_confirmation", "composite_score", "structural_stop",
+        "impulse_quality", "pullback_retracement", "short_pullback_rejection",
+        "direction_confirmation", "regime_alignment", "trigger_confirmation",
+        "short_breakout_displacement", "short_stock_relative_weakness",
+        "composite_score", "structural_stop",
     )
     return {
         side: {
@@ -355,32 +353,48 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 score_passed_for_stage = score_value >= score_minimum
             except Exception:
                 score_passed_for_stage = False
-            impulse_quality = attempt.get("impulse_quality") or {}
-            impulse_passed = impulse_quality.get("passed") is True
             stage_reached = {
                 "impulse_quality": True,
-                "pullback_retracement": impulse_passed,
-                "direction_confirmation": pullback_passed,
+                "pullback_retracement": rejection_stage != "SHORT_IMPULSE_QUALITY",
+                "short_pullback_rejection": (
+                    side == "SHORT" and pullback_passed
+                    and rejection_stage != "SHORT_IMPULSE_QUALITY"
+                ),
+                "direction_confirmation": (
+                    pullback_passed
+                    and (side != "SHORT" or rejection_stage != "SHORT_PULLBACK_REJECTION")
+                ),
                 "regime_alignment": direction_passed,
                 "trigger_confirmation": bool(stage_trigger),
-                "composite_score": trigger_passed,
+                "short_breakout_displacement": side == "SHORT" and bool(stage_trigger),
+                "short_stock_relative_weakness": side == "SHORT" and isinstance(attempt.get("short_relative_strength_evaluation"), dict),
+                "composite_score": trigger_passed and (
+                    side != "SHORT"
+                    or (attempt.get("short_relative_strength_evaluation") or {}).get("passed") is True
+                ),
                 "structural_stop": score_passed_for_stage,
             }
             stage_passed = {
-                "impulse_quality": impulse_passed,
+                "impulse_quality": rejection_stage != "SHORT_IMPULSE_QUALITY",
                 "pullback_retracement": pullback_passed,
+                "short_pullback_rejection": rejection_stage != "SHORT_PULLBACK_REJECTION",
                 "direction_confirmation": direction_passed,
                 "regime_alignment": rejection_stage != "REGIME_ALIGNMENT",
                 "trigger_confirmation": trigger_passed,
+                "short_breakout_displacement": (stage_trigger.get("checks") or {}).get("short_breakout_displacement_at_least_minimum") is True,
+                "short_stock_relative_weakness": (attempt.get("short_relative_strength_evaluation") or {}).get("passed") is True,
                 "composite_score": score_passed_for_stage,
                 "structural_stop": bool(attempt.get("risk_result")),
             }
             stage_rejection_labels = {
-                "impulse_quality": "IMPULSE_QUALITY",
+                "impulse_quality": "SHORT_IMPULSE_QUALITY",
                 "pullback_retracement": "PULLBACK_RETRACEMENT",
+                "short_pullback_rejection": "SHORT_PULLBACK_REJECTION",
                 "direction_confirmation": "DIRECTION_CONFIRMATION",
                 "regime_alignment": "REGIME_ALIGNMENT",
                 "trigger_confirmation": "TRIGGER_CONFIRMATION",
+                "short_breakout_displacement": "SHORT_BREAKOUT_DISPLACEMENT",
+                "short_stock_relative_weakness": "SHORT_STOCK_RELATIVE_WEAKNESS",
                 "composite_score": "SCORE",
                 "structural_stop": "STRUCTURAL_STOP",
             }
@@ -399,7 +413,11 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 # score-70 discovery floor is lower than this funnel's
                 # regime-specific baseline score threshold.
                 stage_counts["rejected"] += 1
-                if stage == "composite_score":
+                if stage == "short_breakout_displacement":
+                    reason = "SHORT_BREAKOUT_DISPLACEMENT_BELOW_0_10_ATR"
+                elif stage == "short_stock_relative_weakness":
+                    reason = "SHORT_STOCK_RELATIVE_WEAKNESS_BELOW_60"
+                elif stage == "composite_score":
                     reason = "BELOW_REGIME_SCORE_THRESHOLD"
                 elif rejection_stage == stage_rejection_labels[stage]:
                     reason = str(attempt.get("rejection_reason") or rejection_stage)
@@ -411,10 +429,6 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 )
             counts["attempts"] += 1
             counts["impulse_windows"] += 1
-            if impulse_passed:
-                counts["impulse_quality_passes"] += 1
-            else:
-                counts["impulse_quality_rejections"] += 1
             if attempt.get("pullback_in_25_60_band") is True:
                 counts["pullback_passes"] += 1
             if attempt.get("trigger_candle_direction_match") is True:
@@ -815,17 +829,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
                 "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
                 "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
-                "ema_fast_period": STRATEGY_FAST_EMA_PERIOD,
-                "ema_slow_period": STRATEGY_EMA_PERIOD,
-                "ema_long_rule": "EMA9_ABOVE_EMA20_BOTH_RISING_CLOSE_ABOVE_BOTH_AND_VWAP",
-                "ema_short_rule": "EMA9_BELOW_EMA20_BOTH_FALLING_CLOSE_BELOW_BOTH_AND_VWAP",
-                "minimum_impulse_displacement_atr": str(HISTORICAL_MINIMUM_IMPULSE_DISPLACEMENT_ATR),
-                "minimum_structure_transition_fraction": str(HISTORICAL_MINIMUM_STRUCTURE_TRANSITION_FRACTION),
-                "nifty_chop_period_15m": HISTORICAL_CHOP_PERIOD,
-                "nifty_chop_directional_below": str(HISTORICAL_CHOP_DIRECTIONAL_THRESHOLD),
-                "nifty_chop_choppy_above": str(HISTORICAL_CHOPPY_THRESHOLD),
-                "nifty_chop_policy": "CONTEXT_ONLY; NO_MARKET_WIDE_ENTRY_BLOCK",
-                "score_weights": {name: weight for name, weight in HISTORICAL_SCORE_WEIGHTS},
+            "trigger_vwap_side_required": True,
+            "trigger_vwap_slope_required": True,
+            "trigger_vwap_slope_lookback_bars": 3,
                 "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
                 "strong_bullish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["STRONG_BULLISH"],
                 "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
@@ -1144,8 +1150,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 session_candles=session_rows, time_of_day_rvol=tod_rvol,
                 historical_indicators=indicator_state.snapshot(),
                 market_regime=market_state.get("regime"),
-                market_chop14_15m=market_state.get("nifty_chop14_15m"),
-                market_chop_band=market_state.get("nifty_chop_band"),
             )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
@@ -1163,7 +1167,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                               "directional_trigger_bars", "regime_alignment_rejections",
                               "valid_triggers", "score_passes",
                               "short_trigger_range_passes", "short_trigger_range_rejections",
-                              "vwap_side_rejections"):
+                              "short_breakout_displacement_passes", "short_breakout_displacement_rejections",
+                              "short_relative_strength_passes", "short_relative_strength_rejections",
+                              "vwap_side_rejections", "vwap_slope_rejections"):
                     value = int(stage_diagnostics.get(stage, 0) or 0)
                     diagnostics["setup_stage_totals"][stage] = diagnostics["setup_stage_totals"].get(stage, 0) + value
                 status = str(result.get("status") or "UNKNOWN")
@@ -1295,9 +1301,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "candidate_composite_score": str(candidate_composite_score),
                     "time_of_day_rvol": str(tod_rvol),
                     "market_regime": market_state.get("regime"),
-                    "nifty_chop14_15m": market_state.get("nifty_chop14_15m"),
-                    "nifty_chop_band": market_state.get("nifty_chop_band"),
-                    "nifty_chop_source": market_state.get("nifty_chop_source"),
                     "daily_regime_proxy": context.get("regime_proxy"),
                     "daily_regime_gate": "PASS_BULLISH_OR_SIDEWAYS" if str(market_state.get("regime") or "").upper() == "WEAK_BULLISH" else "NOT_APPLICABLE",
                     "raw_market_regime": market_state.get("raw_regime"),
@@ -1323,8 +1326,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "score": result.get("score"), "regime_proxy": market_state["regime"],
                 "daily_regime_proxy": context["regime_proxy"],
                 "market_regime": market_state["regime"],
-                "nifty_chop14_15m": market_state.get("nifty_chop14_15m"),
-                "nifty_chop_band": market_state.get("nifty_chop_band"),
                 "regime_confirmations": market_state.get("confirmations"),
                 "breadth_pct": market_state.get("breadth_pct"),
                 "liquidity_score": str(liquidity),
@@ -1363,17 +1364,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
             "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
-            "ema_fast_period": STRATEGY_FAST_EMA_PERIOD,
-            "ema_slow_period": STRATEGY_EMA_PERIOD,
-            "ema_long_rule": "EMA9_ABOVE_EMA20_BOTH_RISING_CLOSE_ABOVE_BOTH_AND_VWAP",
-            "ema_short_rule": "EMA9_BELOW_EMA20_BOTH_FALLING_CLOSE_BELOW_BOTH_AND_VWAP",
-            "minimum_impulse_displacement_atr": str(HISTORICAL_MINIMUM_IMPULSE_DISPLACEMENT_ATR),
-            "minimum_structure_transition_fraction": str(HISTORICAL_MINIMUM_STRUCTURE_TRANSITION_FRACTION),
-            "nifty_chop_period_15m": HISTORICAL_CHOP_PERIOD,
-            "nifty_chop_directional_below": str(HISTORICAL_CHOP_DIRECTIONAL_THRESHOLD),
-            "nifty_chop_choppy_above": str(HISTORICAL_CHOPPY_THRESHOLD),
-            "nifty_chop_policy": "CONTEXT_ONLY; NO_MARKET_WIDE_ENTRY_BLOCK",
-            "score_weights": {name: weight for name, weight in HISTORICAL_SCORE_WEIGHTS},
             "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
             "strong_bullish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["STRONG_BULLISH"],
             "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
