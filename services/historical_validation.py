@@ -335,7 +335,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             counts = funnel[side]
             counts["attempts"] += 1
             counts["impulse_windows"] += 1
-            if attempt.get("pullback_in_25_60_band") is True:
+            if attempt.get("pullback_in_directional_band") is True:
                 counts["pullback_passes"] += 1
             if attempt.get("trigger_candle_direction_match") is True:
                 counts["trigger_direction_passes"] += 1
@@ -899,9 +899,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
                 "Directional alignment is enforced after the confirmed intraday regime is reconstructed: LONG candidates require STRONG_BULLISH or WEAK_BULLISH; SHORT candidates require STRONG_BEARISH or WEAK_BEARISH. The opposite direction is rejected before trigger scoring and independent decision validation.",
-                "The daily NIFTY proxy gates WEAK_BULLISH entries: bullish/sideways pass; bearish or unavailable fail closed; other intraday regimes are unaffected.",
+                "The daily NIFTY proxy gates all bullish intraday regimes (STRONG_BULLISH and WEAK_BULLISH): bullish/sideways daily proxy states pass; bearish or unavailable states fail closed. Bearish intraday regimes are not subject to this bullish-only daily proxy gate.",
                 "Stage 2 adaptive NIFTY regime gates require directional 5m VWAP alignment, 15m EMA20/EMA50 alignment, 5m ADX14 >= 20, ATR14 >= max(12.0, 0.85*SMA(ATR14,50)), ER10 >= 0.35, and no more than three VWAP crosses since 09:45; all prior market-quality and two-15m-bar confirmation gates remain active.",
-                "Stage 3 adaptive stock gates require latest completed DAILY NATR14 >= max(0.12%, 0.85*median of the previous 20 completed DAILY NATR14 sessions), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
+                "Stage 3 adaptive stock gates require latest completed DAILY NATR14 >= max(0.12%, 0.85*median of the previous 20 completed DAILY NATR14 sessions), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, no more than three close-side VWAP crossings since 09:30 (neutral AT-VWAP closes ignored), a directionally aligned EMA20 slope versus three completed 5m bars earlier, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
                 "Historical circuit-limit data is unavailable. Under approved Option B, circuit-distance protection is not evaluated, is never estimated, and is explicitly recorded as CIRCUIT_PROTECTION_NOT_EVALUATED; it is not used as an entry rejection.",
             ],
             "entry_authorized": False,
@@ -1308,12 +1308,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             signal_side = str(result.get("side") or "").upper()
             if signal_side in diagnostics["directional_setup_funnel"]:
                 diagnostics["directional_setup_funnel"][signal_side]["indicator_validation_passes"] += 1
-            # This replay intentionally builds a score-70 superset in one pass
-            # for both baseline and sensitivity analysis. Validate the candidate
-            # against that generation floor here; the worker applies the recorded
-            # regime-specific minimum_score_required when selecting baseline trades.
-            # Do not raise this check to the adaptive floor or the 70/75/80/82
-            # sensitivity runs would no longer share the same candidate population.
+            # Build one score-70 candidate superset for baseline and score-only
+            # sensitivity analysis. This validator checks the generation floor;
+            # parameter_sensitivity applies each signal's recorded directional
+            # regime floor in the separate baseline portfolio simulation.
             decision_validation_score = minimum_score
             # Independently verify the historical entry decision.
             independent_decision_validation = validate_historical_setup_decision(
@@ -1456,7 +1454,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "candidate_generation_score_floor": int(minimum_score),
         "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
         "setup_policy": {
-            "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
+            "pullback_retracement_long_minimum": str(HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT),
+            "pullback_retracement_short_minimum": str(HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
             "trigger_minimum_body_fraction": str(HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION),
             "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
@@ -1496,9 +1495,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
-                "The daily NIFTY proxy gates WEAK_BULLISH entries: bullish/sideways pass; bearish or unavailable fail closed; other intraday regimes are unaffected.",
+                "The daily NIFTY proxy gates all bullish intraday regimes (STRONG_BULLISH and WEAK_BULLISH): bullish/sideways daily proxy states pass; bearish or unavailable states fail closed. Bearish intraday regimes are not subject to this bullish-only daily proxy gate.",
                 "Stage 2 adaptive NIFTY regime gates require directional 5m VWAP alignment, 15m EMA20/EMA50 alignment, 5m ADX14 >= 20, ATR14 >= max(12.0, 0.85*SMA(ATR14,50)), ER10 >= 0.35, and no more than three VWAP crosses since 09:45; all prior market-quality and two-15m-bar confirmation gates remain active.",
-                "Stage 3 adaptive stock gates require latest completed DAILY NATR14 >= max(0.12%, 0.85*median of the previous 20 completed DAILY NATR14 sessions), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
+                "Stage 3 adaptive stock gates require latest completed DAILY NATR14 >= max(0.12%, 0.85*median of the previous 20 completed DAILY NATR14 sessions), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, no more than three close-side VWAP crossings since 09:30 (neutral AT-VWAP closes ignored), a directionally aligned EMA20 slope versus three completed 5m bars earlier, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
                 "Historical circuit-limit data is unavailable. Under approved Option B, circuit-distance protection is not evaluated, is never estimated, and is explicitly recorded as CIRCUIT_PROTECTION_NOT_EVALUATED; it is not used as an entry rejection.",
             ],
             "entry_authorized": False, "live_orders_enabled": False}
@@ -1621,6 +1620,8 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                 ),
             })
 
+        # Numeric threshold runs are score-only sensitivity diagnostics.
+        # The directional regime-specific baseline is simulated separately.
         selected = [
             row for row in candidate_signals
             if dec(row.get("score", 0)) >= Decimal(str(threshold))
@@ -1671,24 +1672,57 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
                     f"{threshold} ({threshold_index}/{threshold_count})"
                 ),
             })
+    # The production baseline applies the recorded regime-specific floor to
+    # each signal; the numeric threshold runs above remain score-only diagnostics.
+    baseline_selected = [
+        row for row in candidate_signals
+        if dec(row.get("score", 0)) >= Decimal(str(max(
+            BASELINE_SCORE_THRESHOLD,
+            int(row.get("minimum_score_required", BASELINE_SCORE_THRESHOLD)),
+        )))
+    ]
+    baseline_backtest = simulate_trades(
+        simulation_candles_by_symbol, baseline_selected, **simulation_kwargs,
+        fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE), entry_windows=entry_windows,
+        atr_candles_by_symbol=atr_candles_by_symbol, **calendar_kwargs)
+    baseline_closed_rows = list(baseline_backtest.get("trades") or [])
+    baseline_net_r_values = [
+        dec(row.get("realised_r")) for row in baseline_closed_rows
+        if row.get("realised_r") is not None
+    ]
+    runs["baseline"] = {
+        "signals": len(baseline_selected), "bars_evaluated": bars_evaluated,
+        "symbols_valid": symbols_valid,
+        "closed_trades": baseline_backtest.get("closed_trades", 0),
+        "ending_equity": baseline_backtest.get("ending_equity"),
+        "win_rate_pct": baseline_backtest.get("win_rate_pct") if baseline_backtest.get("closed_trades", 0) else None,
+        "profit_factor": baseline_backtest.get("profit_factor") if baseline_backtest.get("closed_trades", 0) else None,
+        "max_drawdown_pct": baseline_backtest.get("max_drawdown_pct") if baseline_backtest.get("closed_trades", 0) else None,
+        "average_net_r": str(sum(baseline_net_r_values, Decimal(0))/Decimal(len(baseline_net_r_values))) if baseline_net_r_values else None,
+        "expectancy_net_per_trade": baseline_backtest.get("expectancy_net_per_trade") if baseline_closed_rows else None,
+        "score_policy": HISTORICAL_SCORE_POLICY_LABEL,
+        "selection_rule": "SCORE >= max(BASELINE_SCORE_THRESHOLD, SIGNAL.minimum_score_required)",
+        "portfolio_path": "INDEPENDENT_BASELINE_SIMULATION_WITH_DIRECTIONAL_REGIME_SCORE_FLOORS",
+    }
     return {
         "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
         "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
         "thresholds": runs,
         "replay_passes": 1,
         "signal_generation_passes": 1,
-        "portfolio_simulation_passes": threshold_count,
+        "portfolio_simulation_passes": threshold_count + 1,
         "candidate_generation_score_floor": generation_floor,
         "candidate_signals_generated": len(candidate_signals),
         "signal_history_scope": "WARMUP_PLUS_EVALUATION",
         "portfolio_simulation_scope": "EVALUATION_ONLY",
         "warning": (
-            "One point-in-time candidate set is generated at the lowest configured score floor and reused by score-only filtering. "
-            "Each threshold is still simulated independently through portfolio slot and risk constraints. Results include itemised brokerage "
+            "One point-in-time candidate set is generated at the lowest configured score floor. "
+            "The separate baseline simulation applies each signal's recorded directional regime-specific "
+            f"minimum ({HISTORICAL_SCORE_POLICY_LABEL}); numeric threshold runs remain score-only sensitivity diagnostics. "
+            "Every portfolio simulation is independent and applies configured slot and risk governance. Results include itemised brokerage "
             "and statutory charges plus configured adverse per-side slippage; historical bid/ask and depth are unavailable, and the fixed-cost "
             "adjustment is an additional per-round-trip-trade amount. "
-            f"The {SENSITIVITY_SCORE_THRESHOLDS[-1]}-point result does not isolate weak-regime trades or validate the directional "
-            f"baseline score policy ({HISTORICAL_SCORE_POLICY_LABEL}). "
+            f"The {SENSITIVITY_SCORE_THRESHOLDS[-1]}-point score-only result does not isolate weak-regime trades. "
             "Do not select a threshold from the same sample used to report performance."
         ),
     }
