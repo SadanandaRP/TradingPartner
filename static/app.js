@@ -2063,10 +2063,10 @@ function renderHistorical(payload){
  set('historical-status',String(payload?.status||'NOT RUN').replaceAll('_',' '));
  const progressValue=Math.max(0,Math.min(100,Number(payload?.progress)||0));
  const historyProgress=payload?.history_progress||{};
- const historyRequestsDone=Number(historyProgress.history_tasks_completed)||0;
- const historyRequestsTotal=Number(historyProgress.history_tasks_expected)||0;
+ const historyRequestsDone=Number(historyProgress.requests_completed)||0;
+ const historyRequestsTotal=Number(historyProgress.requests_expected)||0;
  const historyRequestLabel=historyRequestsTotal
-  ?' · '+historyRequestsDone+'/'+historyRequestsTotal+' HISTORY TASKS':'';
+  ?' · '+historyRequestsDone+'/'+historyRequestsTotal+' HISTORY REQUESTS':'';
  const progressStage=String(payload?.stage||'Waiting to start').replaceAll('_',' ').toUpperCase()+historyRequestLabel;
  set('historical-progress-label',String(progressValue)+'%');
  set('historical-progress-stage',progressStage);
