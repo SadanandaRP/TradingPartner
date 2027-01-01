@@ -341,7 +341,7 @@
     <p id="historical-discriminator-conclusion">Run a historical replay to automatically discover one validated indicator and threshold. Research only; no strategy rule is changed.</p>
    </div>
   </article>
-  <article class="panel"><div class="panel-header"><div><div class="section-kicker">GOLD MASTER V2.0 · HISTORICAL REPLAY ONLY</div><h3>Point-in-time replay and robustness</h3><small id="historical-report-timestamp">REPORT NOT GENERATED</small></div><div class="historical-run-controls"><label for="historical-period">REPLAY PERIOD</label><select id="historical-period" aria-label="Historical replay period"><option value="1M" selected>1 month</option><option value="3M">3 months</option><option value="6M">6 months</option><option value="1Y">1 year</option></select><button class="button button-primary" id="run-historical-validation">Run historical replay ↗</button></div></div>
+  <article class="panel"><div class="panel-header"><div><div class="section-kicker">HISTORICAL REPLAY</div><h3>Point-in-time replay and robustness</h3><small id="historical-report-timestamp">REPORT NOT GENERATED</small></div><div class="historical-run-controls"><label for="historical-period">REPLAY PERIOD</label><select id="historical-period" aria-label="Historical replay period"><option value="1M" selected>1 month</option><option value="3M">3 months</option><option value="6M">6 months</option><option value="1Y">1 year</option></select><button class="button button-primary" id="run-historical-validation">Run historical replay ↗</button></div></div>
    <div id="historical-month-picker" class="historical-month-picker" aria-label="Select replay months">
     <div class="scanner-panel-copy"><strong>SELECT MONTHS</strong> · Choose one month for 1M or any three months for 3M. Selection is limited to the latest 12 calendar months.</div>
     <div id="historical-month-options" class="historical-month-options" style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px"></div>
@@ -444,6 +444,6 @@
   setTimeout(()=>{if(!rows.some(row=>row.message.startsWith('APP SCRIPT EXECUTING')))record('APP SCRIPT NOT STARTED · Check bundle load or a parse error','error');},4000);
  })();
 </script>
-<script src="/static/app.js?v=gold-master-v2-ui-sync-20270101-r1" defer></script>
+<script src="/static/app.js?v=research-lab-trades-progress-20261229-r1" defer></script>
 </body>
 </html>
