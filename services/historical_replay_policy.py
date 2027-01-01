@@ -180,6 +180,7 @@ HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.25")
 HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT = Decimal("0.60")
 HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE = Decimal("0.85")
 HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION = Decimal("0.50")
+HISTORICAL_TRIGGER_MINIMUM_RANGE_ATR = Decimal("0.75")
 HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
 HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM = Decimal("0.30")
 HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR = Decimal("2.20")
@@ -450,6 +451,7 @@ def historical_policy_snapshot():
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
             "structural_stop_atr_buffer_multiple": str(HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE),
             "trigger_minimum_body_fraction": str(HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION),
+            "trigger_minimum_range_atr": str(HISTORICAL_TRIGGER_MINIMUM_RANGE_ATR),
             "trigger_long_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
             "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
