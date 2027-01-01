@@ -38,7 +38,6 @@ from services.historical_replay_policy import (
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
     STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD,
     TIME_OF_DAY_RVOL_SESSIONS,
-    HISTORICAL_MINIMUM_TIME_OF_DAY_RVOL,
     RELATIVE_STRENGTH_LONG_LOOKBACK, RELATIVE_STRENGTH_SHORT_LOOKBACK,
     HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE,
     HISTORICAL_RELATIVE_STRENGTH_SCORE_POINTS_PER_PERCENT,
@@ -464,9 +463,6 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 checks["short_stock_relative_weakness_minimum_60"] = "PASS"
             if abs(rvol_input - supplied_rvol) > HISTORICAL_SCORE_VALIDATION_TOLERANCE:
                 raise ValueError("INDEPENDENT_TIME_OF_DAY_RVOL_INPUT_MISMATCH")
-            if rvol_input < HISTORICAL_MINIMUM_TIME_OF_DAY_RVOL:
-                raise ValueError("TIME_OF_DAY_RVOL_BELOW_0_80")
-            checks["minimum_time_of_day_rvol_0_80"] = "PASS"
             checks["independent_raw_relative_strength"] = "PASS"
             checks["independent_raw_time_of_day_rvol"] = "PASS"
             if result.get("time_of_day_rvol") is None or (
