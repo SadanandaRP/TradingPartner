@@ -86,14 +86,14 @@ def run_strategy_diagnostics(candles_by_symbol, signals, *, baseline_result,
             **{
                 key: value for key, value in policy_kwargs.items()
                 if not gold_master_v2 or key not in {
-                    "slippage_per_share", "cash_utilization_cap", "max_participation_pct", "max_daily_losses", "daily_loss_limit_pct"
+                    "slippage_per_share", "cash_utilization_cap", "max_participation_pct"
                 }
             },
             "starting_equity": baseline_capital,
             "legacy_generic_settings_not_applied": (
                 {
                     key: policy_kwargs[key]
-                    for key in ("slippage_per_share", "cash_utilization_cap", "max_participation_pct", "max_daily_losses", "daily_loss_limit_pct")
+                    for key in ("slippage_per_share", "cash_utilization_cap", "max_participation_pct")
                 } if gold_master_v2 else {}
             ),
             "score_threshold": "NOT_APPLICABLE_FIXED_PRIORITY_RANKING" if gold_master_v2 else "ADAPTIVE_75_STRONG_82_WEAK",
