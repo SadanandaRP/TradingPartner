@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-long-impulse-quality-policy-v50"
+HISTORICAL_POLICY_VERSION = "historical-replay-long-impulse-quality-policy-v51"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -181,7 +181,7 @@ HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT = Decimal("0.50")
 # Backward-compatible alias for the LONG minimum used by older diagnostics.
 HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT = HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT
 HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE = Decimal("0.85")
-HISTORICAL_MINIMUM_STOP_DISTANCE_ATR_MULTIPLE = Decimal("1.50")
+HISTORICAL_MINIMUM_STOP_DISTANCE_ATR_MULTIPLE = Decimal("1.00")
 HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION = Decimal("0.65")
 HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
 HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM = Decimal("0.30")
