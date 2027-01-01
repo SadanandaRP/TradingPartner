@@ -15,7 +15,7 @@ from services.historical_replay_policy import (
     HISTORICAL_MINIMUM_STOP_DISTANCE_PCT, HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
     INDICATOR_WARMUP_5M_BARS, MINIMUM_15M_CONTEXT_BARS, SESSION_WARMUP_5M_BARS,
     HISTORICAL_IMPULSE_BAR_COUNTS, HISTORICAL_PULLBACK_BAR_COUNTS,
-    HISTORICAL_MINIMUM_ADX_15M,
+    HISTORICAL_MINIMUM_ADX_15M, HISTORICAL_ADX_CONFIRMATION_BARS,
     HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE,
@@ -566,6 +566,12 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         return {"symbol": symbol, "status": "REJECTED",
                 "reason": "ROLLING_INDICATOR_SNAPSHOT_NOT_SYNCED",
                 "setup_diagnostics": diagnostic}
+    adx15_history = adx(candles_15m, STRATEGY_ADX_PERIOD)
+    previous_adx_value = (
+        adx15_history[-2]
+        if len(adx15_history) >= HISTORICAL_ADX_CONFIRMATION_BARS
+        else None
+    )
     if historical_indicators is not None:
         if (historical_indicators.get("timestamp_5m") != normalize_epoch_seconds(candles_5m[-1]["timestamp"])
                 or historical_indicators.get("timestamp_15m") != normalize_epoch_seconds(candles_15m[-1]["timestamp"])):
@@ -584,15 +590,15 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
     else:
         closes=[dec(c["close"]) for c in candles_5m]
         e20=ema(closes,STRATEGY_EMA_PERIOD);a14=atr(candles_5m,STRATEGY_ATR_PERIOD);vw=vwap(candles_5m);rv=relative_volume(candles_5m,STRATEGY_RVOL_PERIOD)
-        adx15=adx(candles_15m,STRATEGY_ADX_PERIOD)
         e20_value=e20[i];a14_value=a14[i];vw_value=vw[i];rv_value=rv[i]
-        adx_value=adx15[-1] if adx15 else None
+        adx_value=adx15_history[-1] if adx15_history else None
     indicator_values = {
         "ema20_5m": str(e20_value) if e20_value is not None else None,
         "atr14_5m": str(a14_value) if a14_value is not None else None,
         "vwap_5m": str(vw_value) if vw_value is not None else None,
         "relative_volume20_5m": str(rv_value) if rv_value is not None else None,
         "adx14_15m": str(adx_value) if adx_value is not None else None,
+        "adx14_15m_previous": str(previous_adx_value) if previous_adx_value is not None else None,
         "time_of_day_rvol": str(time_of_day_rvol) if time_of_day_rvol is not None else None,
     }
     session_rows=list(session_candles) if session_candles is not None else list(candles_5m)
@@ -613,6 +619,22 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             minimum_score=minimum_score,
         )
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":f"ADX_BELOW_{_historical_policy_reason_token(HISTORICAL_MINIMUM_ADX_15M)}",
+                "setup_diagnostics":diagnostic}
+    if previous_adx_value is None:
+        diagnostic = _historical_setup_input_diagnostics(
+            candles_5m, candles_15m, session_rows if "session_rows" in locals() else (session_candles or candles_5m),
+            indicators=indicator_values, failed_stage="TREND_STRENGTH",
+            reason="ADX_PERSISTENCE_HISTORY_UNAVAILABLE", minimum_score=minimum_score,
+        )
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_PERSISTENCE_HISTORY_UNAVAILABLE",
+                "setup_diagnostics":diagnostic}
+    if previous_adx_value < HISTORICAL_MINIMUM_ADX_15M:
+        diagnostic = _historical_setup_input_diagnostics(
+            candles_5m, candles_15m, session_candles if session_candles is not None else candles_5m,
+            indicators=indicator_values, failed_stage="TREND_STRENGTH",
+            reason="ADX_PERSISTENCE_NOT_CONFIRMED", minimum_score=minimum_score,
+        )
+        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_PERSISTENCE_NOT_CONFIRMED",
                 "setup_diagnostics":diagnostic}
     tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv_value
     indicator_values["time_of_day_rvol"] = str(tod_rvol) if tod_rvol is not None else None
