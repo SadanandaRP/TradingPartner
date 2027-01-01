@@ -625,89 +625,115 @@ def _find_impulse_pullback(session_rows, side, atr_value):
     last = len(session_rows) - 1
     if last < 3 or atr_value is None or atr_value <= 0:
         return None
-    candidates = []
+
+    # Prefix counts let each candidate impulse test expanding-candle count in O(1).
+    expanding_prefix = [0]
+    for previous, current in zip(session_rows, session_rows[1:]):
+        previous_range = _d(previous["high"]) - _d(previous["low"])
+        current_range = _d(current["high"]) - _d(current["low"])
+        directional = (
+            _d(current["close"]) > _d(current["open"])
+            if side == "LONG" else
+            _d(current["close"]) < _d(current["open"])
+        )
+        expanding_prefix.append(
+            expanding_prefix[-1] + int(directional and current_range > previous_range)
+        )
+
     earliest_peak = max(1, last - 8)
     for peak_index in range(last - 1, earliest_peak - 1, -1):
         if last - peak_index > 8 or last - peak_index > 15:
             continue
-        for start in range(0, peak_index - 1):
-            impulse = session_rows[start:peak_index + 1]
-            if len(impulse) < 3 or _expanding_trend_candles(impulse, side) < 2:
+        pullback = session_rows[peak_index + 1:last]
+        # Zone entry may occur by bar six, while the trigger itself may
+        # complete as late as bar eight from the impulse peak.
+        if not pullback or len(pullback) > 7:
+            continue
+
+        peak_row = session_rows[peak_index]
+        peak_high = _d(peak_row["high"])
+        peak_low = _d(peak_row["low"])
+        high = max(_d(session_rows[index]["high"]) for index in range(peak_index - 2, peak_index + 1))
+        low = min(_d(session_rows[index]["low"]) for index in range(peak_index - 2, peak_index + 1))
+        best_candidate = None
+
+        # Walk the impulse start backwards. The earliest valid start is the
+        # longest valid impulse and therefore wins the existing deterministic sort.
+        for start in range(peak_index - 2, -1, -1):
+            row = session_rows[start]
+            row_high, row_low = _d(row["high"]), _d(row["low"])
+            if side == "LONG" and row_high >= peak_high:
+                break
+            if side == "SHORT" and row_low <= peak_low:
+                break
+            high = max(high, row_high)
+            low = min(low, row_low)
+            impulse_bars = peak_index - start + 1
+            expanding_count = expanding_prefix[peak_index] - expanding_prefix[start]
+            if expanding_count < 2:
                 continue
-            high = max(_d(row["high"]) for row in impulse)
-            low = min(_d(row["low"]) for row in impulse)
             span = high - low
             if span < D(2) * atr_value:
                 continue
-            peak_row = max(impulse, key=lambda row: _d(row["high"])) if side == "LONG" else min(
-                impulse, key=lambda row: _d(row["low"])
-            )
-            if _stamp(peak_row) != _stamp(session_rows[peak_index]):
-                continue
-            pullback = session_rows[peak_index + 1:last]
-            # Zone entry may occur by bar six, while the trigger itself may
-            # complete as late as bar eight from the impulse peak.
-            if not pullback or len(pullback) > 7:
-                continue
+
             if side == "LONG":
-                deepest = min(_d(row["low"]) for row in pullback)
+                deepest = min(_d(item["low"]) for item in pullback)
                 retracement = (high - deepest) / span
-                zone_low, zone_high = high - D("0.50") * span, high - D("0.382") * span
+                zone_low = high - D("0.50") * span
+                zone_high = high - D("0.382") * span
                 invalidation = high - D("0.618") * span
                 invalid_close = (
-                    any(_d(row["close"]) < invalidation for row in pullback)
+                    any(_d(item["close"]) < invalidation for item in pullback)
                     or _d(session_rows[last]["close"]) < invalidation
                 )
                 zone_indices = [
-                    index for index, row in enumerate(pullback)
-                    if _d(row["low"]) <= zone_high and _d(row["high"]) >= zone_low
+                    index for index, item in enumerate(pullback)
+                    if _d(item["low"]) <= zone_high and _d(item["high"]) >= zone_low
                 ]
-                zone_count = len(zone_indices)
+                lower, upper = D("0.382"), D("0.50")
             else:
-                deepest = max(_d(row["high"]) for row in pullback)
+                deepest = max(_d(item["high"]) for item in pullback)
                 retracement = (deepest - low) / span
-                zone_low, zone_high = low + D("0.236") * span, low + D("0.50") * span
+                zone_low = low + D("0.236") * span
+                zone_high = low + D("0.50") * span
                 invalidation = low + D("0.618") * span
                 invalid_close = (
-                    any(_d(row["close"]) > invalidation for row in pullback)
+                    any(_d(item["close"]) > invalidation for item in pullback)
                     or _d(session_rows[last]["close"]) > invalidation
                 )
                 zone_indices = [
-                    index for index, row in enumerate(pullback)
-                    if _d(row["high"]) >= zone_low and _d(row["low"]) <= zone_high
+                    index for index, item in enumerate(pullback)
+                    if _d(item["high"]) >= zone_low and _d(item["low"]) <= zone_high
                 ]
-                zone_count = len(zone_indices)
-            lower, upper = (
-                (D("0.382"), D("0.50")) if side == "LONG"
-                else (D("0.236"), D("0.50"))
-            )
+                lower, upper = D("0.236"), D("0.50")
+
+            zone_count = len(zone_indices)
             if invalid_close or not lower <= retracement <= upper:
                 continue
-            if (
-                zone_count < 1 or zone_count > 3
-                or zone_indices[0] + 1 > 6
-            ):
+            if zone_count < 1 or zone_count > 3 or zone_indices[0] + 1 > 6:
                 continue
-            candidates.append({
-                "side": side, "impulse_start_index": start,
-                "impulse_end_index": peak_index, "impulse_bars": len(impulse),
-                "pullback_bars": len(pullback), "impulse_high": high,
-                "impulse_low": low, "impulse_span": span,
-                "retracement": retracement, "zone_bars": zone_count,
+
+            best_candidate = {
+                "side": side,
+                "impulse_start_index": start,
+                "impulse_end_index": peak_index,
+                "impulse_bars": impulse_bars,
+                "pullback_bars": len(pullback),
+                "impulse_high": high,
+                "impulse_low": low,
+                "impulse_span": span,
+                "retracement": retracement,
+                "zone_bars": zone_count,
                 "zone_entry_bars_after_peak": zone_indices[0] + 1,
                 "pullback": pullback,
-                "pullback_low": min(_d(row["low"]) for row in pullback),
-                "pullback_high": max(_d(row["high"]) for row in pullback),
-                "peak_timestamp": _stamp(session_rows[peak_index]),
-            })
-        if candidates:
-            break
-    if not candidates:
-        return None
-    candidates.sort(key=lambda item: (
-        -item["impulse_bars"], item["pullback_bars"], item["impulse_start_index"]
-    ))
-    return candidates[0]
+                "pullback_low": min(_d(item["low"]) for item in pullback),
+                "pullback_high": max(_d(item["high"]) for item in pullback),
+                "peak_timestamp": _stamp(peak_row),
+            }
+
+        if best_candidate is not None:
+            return best_candidate
+    return None
 
 
 def evaluate_gold_master_setup(
