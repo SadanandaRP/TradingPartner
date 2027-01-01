@@ -681,7 +681,8 @@ def _historical_efficiency_ratio(rows, period=10):
 
 
 def _historical_stock_regime_evidence(candles_5m, session_rows, daily_candles,
-                                     *, close, vwap_value, relative_volume_value, side):
+                                     *, close, vwap_value, relative_volume_value,
+                                     atr14_value, adx14_5m_value, side):
     evidence = {
         "status": "UNAVAILABLE", "failures": [],
         "natr_pct": None, "natr_20day_median_pct": None,
@@ -707,8 +708,7 @@ def _historical_stock_regime_evidence(candles_5m, session_rows, daily_candles,
         ordered = sorted(natr_history)
         middle = len(ordered) // 2
         median_natr = (ordered[middle-1] + ordered[middle]) / D(2)
-    current_atr_values = atr(candles_5m, 14)
-    current_atr = current_atr_values[-1] if current_atr_values else None
+    current_atr = atr14_value
     current_close = dec(close)
     natr = current_atr / current_close * D(100) if current_atr is not None and current_close > 0 else None
     natr_floor = (max(HISTORICAL_STOCK_MINIMUM_NATR_PCT,
@@ -729,8 +729,10 @@ def _historical_stock_regime_evidence(candles_5m, session_rows, daily_candles,
     elif relative_volume_value < HISTORICAL_STOCK_MINIMUM_RVOL20:
         failures.append("STOCK_RVOL20_BELOW_1_25")
 
-    adx_values = adx(candles_5m, 14)
-    adx_value = adx_values[-1] if adx_values else None
+    adx_value = adx14_5m_value
+    if adx_value is None:
+        adx_values = adx(candles_5m, 14)
+        adx_value = adx_values[-1] if adx_values else None
     evidence["adx14_5m"] = str(adx_value) if adx_value is not None else None
     if adx_value is None:
         failures.append("STOCK_5M_ADX14_UNAVAILABLE")
@@ -1023,7 +1025,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
     stage3_evidence = _historical_stock_regime_evidence(
         candles_5m, session_rows, daily_candles,
         close=c["close"], vwap_value=current_session_vwap,
-        relative_volume_value=rv_value,
+        relative_volume_value=rv_value, atr14_value=a14_value,
+        adx14_5m_value=(historical_indicators or {}).get("adx14_5m"),
         side=("LONG" if str(market_regime or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"} else "SHORT"),
     )
     diagnostics["adaptive_stock_regime_filter"] = stage3_evidence
