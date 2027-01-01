@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-chop-and-pullback-protection-policy-v53"
+HISTORICAL_POLICY_VERSION = "historical-replay-chop-and-pullback-protection-policy-v54"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -178,6 +178,7 @@ HISTORICAL_MINIMUM_ADX_15M = Decimal("25")
 HISTORICAL_ADX_CONFIRMATION_BARS = 2
 HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES = True
 HISTORICAL_VWAP_CHOP_LOOKBACK_BARS = 12
+HISTORICAL_VWAP_CHOP_MINIMUM_WINDOW_BARS = 6
 HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW = True
 HISTORICAL_VWAP_CHOP_MAX_CROSSINGS = 2
 HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM = Decimal("0.50")
@@ -462,6 +463,8 @@ def historical_policy_snapshot():
             "reject_consecutive_adx_declines": HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES,
             "vwap_chop_filter": {
                 "lookback_completed_5m_bars": HISTORICAL_VWAP_CHOP_LOOKBACK_BARS,
+                "minimum_opening_window_5m_bars": HISTORICAL_VWAP_CHOP_MINIMUM_WINDOW_BARS,
+                "opening_window_policy": "USE_AVAILABLE_CURRENT_SESSION_BARS_WITH_PROPORTIONAL_CROSSING_THRESHOLD",
                 "require_contiguous_window": HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW,
                 "reject_if_window_unavailable": HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW,
                 "maximum_crossings_allowed": HISTORICAL_VWAP_CHOP_MAX_CROSSINGS,
