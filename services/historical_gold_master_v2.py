@@ -653,6 +653,11 @@ def _find_impulse_pullback(session_rows, side, atr_value):
         peak_row = session_rows[peak_index]
         peak_high = _d(peak_row["high"])
         peak_low = _d(peak_row["low"])
+        preceding_peak_window = session_rows[peak_index - 2:peak_index]
+        if side == "LONG" and any(_d(item["high"]) >= peak_high for item in preceding_peak_window):
+            continue
+        if side == "SHORT" and any(_d(item["low"]) <= peak_low for item in preceding_peak_window):
+            continue
         high = max(_d(session_rows[index]["high"]) for index in range(peak_index - 2, peak_index + 1))
         low = min(_d(session_rows[index]["low"]) for index in range(peak_index - 2, peak_index + 1))
         best_candidate = None
