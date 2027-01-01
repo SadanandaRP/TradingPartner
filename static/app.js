@@ -2298,7 +2298,7 @@ function renderHistorical(payload){
   const vwapFilter=setupPolicy.vwap_chop_filter||{};
   const vwapWindow=Number(vwapFilter.lookback_completed_5m_bars??12);
   const vwapReject=Number(vwapFilter.reject_at_crossings??3);
-  add('VWAP chop protection','Reject at '+vwapReject+'+ close-side crossings in latest '+vwapWindow+' completed 5m candles','Same rule','Rejections: '+stageCount('vwap_chop_rejections'),'—');
+  add('VWAP chop protection','Requires '+vwapWindow+' contiguous completed 5m candles; reject at '+vwapReject+'+ close-side crossings; unavailable/gapped window rejects','Same rule','Rejections: '+stageCount('vwap_chop_rejections'),'Unavailable: '+stageCount('vwap_chop_history_unavailable_rejections'));
   add('Time-of-day RVOL20','Valid and >0; contributes to score','Valid and >0; contributes to score');
   section('3 · IMPULSE & PULLBACK');
   add('Directional impulse opportunities','3–5 completed 5m candles; positive net bullish move','3–5 completed 5m candles; negative net bearish move',count('LONG','unique_trigger_opportunities'),count('SHORT','unique_trigger_opportunities'));
