@@ -2911,12 +2911,7 @@ function renderHistoricalMonthPicker(){
  if(!historicalMonthPicker||!historicalMonthOptions)return;
  const limit=historicalMonthLimit();
  historicalMonthPicker.hidden=limit===0;
- if(limit===0){
-  const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.historical?.status||'').toUpperCase());
-  const blocked=state.historical?.research_scheduler?.market_window?.historical_validation_allowed===false;
-  if(historicalButton)historicalButton.disabled=active||blocked;
-  return;
- }
+ if(limit===0)return;
  const choices=historicalMonthChoices();
  const allowed=new Set(choices.map(item=>item.value));
  historicalSelectedMonths=new Set([...historicalSelectedMonths].filter(value=>allowed.has(value)).slice(0,limit));
