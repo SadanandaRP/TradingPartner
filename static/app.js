@@ -2275,7 +2275,7 @@ function renderHistorical(payload){
  const rejectedLedger=$('historical-rejected-ledger');
  if(rejectedLedger)rejectedLedger.innerHTML=rejectedRows.length?rejectedRows.map(row=>{
   const details={...row};delete details.symbol;delete details.side;delete details.signal_timestamp;delete details.execution_timestamp;delete details.score;delete details.minimum_score_required;delete details.market_regime;delete details.reason;
-  return '<tr><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.signal_timestamp))+'</td><td class="mono">'+esc(time(row.execution_timestamp))+'</td><td>'+esc(row.score??'—')+'</td><td>'+'N/A · no score floor'+'</td><td>'+esc(row.market_regime??'—')+'</td><td>'+esc(String(row.reason||'UNKNOWN').replaceAll('_',' '))+'</td><td><details><summary>Details</summary><pre class="mono">'+esc(JSON.stringify(details,null,2))+'</pre></details></td></tr>';
+  return '<tr><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.signal_timestamp))+'</td><td class="mono">'+esc(time(row.execution_timestamp))+'</td><td>'+esc(row.score??'—')+'</td><td>'+esc(row.minimum_score_required??'—')+'</td><td>'+esc(row.market_regime??'—')+'</td><td>'+esc(String(row.reason||'UNKNOWN').replaceAll('_',' '))+'</td><td><details><summary>Details</summary><pre class="mono">'+esc(JSON.stringify(details,null,2))+'</pre></details></td></tr>';
  }).join('')
   :'<tr><td colspan="9" class="empty-cell">'+(haveBacktest?'No rejected entry signals.':'Waiting for trade simulation.')+'</td></tr>';
  const rejectedSummary=$('historical-rejected-summary');
