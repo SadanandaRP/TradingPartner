@@ -806,10 +806,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "index_vwap_crosses_since_0945_maximum": HISTORICAL_INDEX_MAX_VWAP_CROSSES,
                 },
                 "adaptive_stock_regime_stage3": {
+                    "natr14_timeframe": "DAILY",
+                    "natr14_current_value": "LATEST_COMPLETED_DAILY_SESSION",
+                    "natr14_baseline": "MEDIAN_OF_PREVIOUS_20_COMPLETED_DAILY_SESSIONS",
                     "natr14_minimum_pct": str(HISTORICAL_STOCK_MINIMUM_NATR_PCT),
                     "natr_adaptive_floor": (
                         f"MAX({HISTORICAL_STOCK_MINIMUM_NATR_PCT}, "
-                        f"{HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE}*MEDIAN_NATR_{HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS}D)"
+                        f"{HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE}*PREVIOUS_{HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS}_COMPLETED_DAILY_NATR14_MEDIAN)"
                     ),
                     "rvol20_minimum": str(HISTORICAL_STOCK_MINIMUM_RVOL20),
                     "adx14_5m_minimum": str(HISTORICAL_STOCK_MINIMUM_ADX_5M),
@@ -885,7 +888,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Directional alignment is enforced after the confirmed intraday regime is reconstructed: LONG candidates require STRONG_BULLISH or WEAK_BULLISH; SHORT candidates require STRONG_BEARISH or WEAK_BEARISH. The opposite direction is rejected before trigger scoring and independent decision validation.",
                 "The daily NIFTY proxy gates WEAK_BULLISH entries: bullish/sideways pass; bearish or unavailable fail closed; other intraday regimes are unaffected.",
                 "Stage 2 adaptive NIFTY regime gates require directional 5m VWAP alignment, 15m EMA20/EMA50 alignment, 5m ADX14 >= 20, ATR14 >= max(12.0, 0.85*SMA(ATR14,50)), ER10 >= 0.35, and no more than three VWAP crosses since 09:45; all prior market-quality and two-15m-bar confirmation gates remain active.",
-                "Stage 3 adaptive stock gates require NATR14 >= max(0.12%, 0.85*20-day median NATR14), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
+                "Stage 3 adaptive stock gates require latest completed DAILY NATR14 >= max(0.12%, 0.85*median of the previous 20 completed DAILY NATR14 sessions), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
                 "Historical circuit-limit data is unavailable. Under approved Option B, circuit-distance protection is not evaluated, is never estimated, and is explicitly recorded as CIRCUIT_PROTECTION_NOT_EVALUATED; it is not used as an entry rejection.",
             ],
             "entry_authorized": False,
