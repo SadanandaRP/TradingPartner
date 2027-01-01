@@ -17,9 +17,6 @@ from services.fyers_history import (
     fetch_history, history_diagnostics, read_replay_recovery_cache,
     persist_replay_recovery_cache,
 )
-from services.historical_replay_archive import (
-    read_archive_range, persist_archive_rows,
-)
 from services.scanner import load_instrument_tick_sizes
 from services.historical_validation import (
     generate_point_in_time_signals, regime_breakdown, filter_nse_session_candles,
@@ -943,25 +940,10 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 chunk_start, cursor_end, coverage_rejection
             )
 
-        # The permanent replay archive is checked before any FYERS request.
-        # A fully validated local chunk is reused without touching the provider;
-        # partial local observations are merged with provider/recovery rows.
-        archive_read = read_archive_range(
-            symbol, resolution, chunk_start, cursor_end
-        )
-        archive_rows = archive_read.get("rows") or []
-        archive_conflicts = set(archive_read.get("conflicting_timestamps") or [])
-        archive_complete = False
-        if not archive_conflicts and callable(cache_validator):
-            try:
-                archive_complete = bool(cache_validator(archive_rows))
-            except Exception:
-                archive_complete = False
-        # Recovered replay data remains a secondary cache for older installations.
+        # Recovered replay data is stored separately from scanner history.
         replay_cached = None
         replay_cache_diagnostic = {"status": "MISS"}
-        if (not archive_complete and not archive_rows and resolution == "5"
-                and request_days * 2 == (cursor_end - chunk_start).days):
+        if resolution == "5" and request_days * 2 == (cursor_end - chunk_start).days:
             replay_cached, replay_cache_diagnostic = read_replay_recovery_cache(
                 symbol, request_days, cursor_end, cache_validator=cache_validator
             )
@@ -983,28 +965,14 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             "cache_validator": None if resolution == "D" else cache_validator,
             "cancel_check": _check_research_window,
         }
-        if archive_complete:
-            fetched, request_attempt_errors, final_request_error = archive_rows, [], None
-        elif replay_cached is not None:
+        if replay_cached is not None:
             fetched, request_attempt_errors, final_request_error = replay_cached, [], None
         else:
             fetched, request_attempt_errors, final_request_error = fetch_with_bounded_retry(
                 **initial_kwargs
             )
 
-        provider_request_failed = fetched is None and not archive_complete and replay_cached is None
-        if fetched is None and archive_rows:
-            # Preserve usable local observations when FYERS is unavailable;
-            # the ordinary coverage/recovery path still decides what is usable.
-            fetched = list(archive_rows)
-        elif fetched is not None and not archive_complete and archive_rows:
-            fetched = list(archive_rows) + list(fetched)
-        if archive_conflicts and fetched is not None:
-            fetched = [
-                item for item in fetched
-                if not isinstance(item, dict) or int(item.get("timestamp", -1)) not in archive_conflicts
-            ]
-        initial_request_failed = provider_request_failed
+        initial_request_failed = fetched is None
         initial_request_failure = None
         if initial_request_failed:
             initial_request_failure = {
@@ -1022,9 +990,9 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             recoverable_daily_failure = (
                 resolution == "D" and retryable_history_error(final_request_error)
             )
-            if (not archive_rows and (resolution not in {"5", "D"}
+            if (resolution not in {"5", "D"}
                     or (not retryable_history_error(final_request_error)
-                        and not recoverable_daily_failure))):
+                        and not recoverable_daily_failure)):
                 chunk_errors.append(initial_request_failure)
                 # Do not fan out into many smaller provider calls for permanent
                 # failures such as exhausted daily quota or unsupported history.
@@ -1032,7 +1000,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 continue
             # Recoverable 5m and daily request failures enter their respective
             # bounded, calendar-aware recovery paths with an empty initial set.
-            fetched = list(archive_rows)
+            fetched = []
 
         diagnostic = history_diagnostics(
             symbol, resolution, request_days, end_date=cursor_end
@@ -1048,28 +1016,12 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         if initial_request_failure is not None:
             diagnostic["initial_request_failure"] = initial_request_failure
         diagnostic["replay_recovery_cache"] = replay_cache_diagnostic
-        if archive_complete:
-            diagnostic["source"] = "LOCAL_REPLAY_ARCHIVE"
-        elif archive_rows:
-            diagnostic["source"] = "LOCAL_ARCHIVE_PLUS_PROVIDER"
-        elif replay_cached is not None:
+        if replay_cached is not None:
             diagnostic["source"] = "VALIDATED_REPLAY_RECOVERY_CACHE"
-        diagnostic["local_archive"] = {
-            "status": "COMPLETE_HIT" if archive_complete else archive_read.get("status"),
-            "observations": archive_read.get("observations", 0),
-            "unique_timestamps": archive_read.get("unique_timestamps", 0),
-            "conflicting_timestamps": len(archive_conflicts),
-            "provider_request_skipped": archive_complete,
-        }
         if request_attempt_errors:
             diagnostic["retry_attempt_errors"] = request_attempt_errors
 
         chunk_rows = rows_in_range(fetched, chunk_start, cursor_end)
-        if archive_conflicts:
-            chunk_rows = [
-                item for item in chunk_rows
-                if not isinstance(item, dict) or int(item.get("timestamp", -1)) not in archive_conflicts
-            ]
 
         if resolution == "5":
             initial_rejection = dict(coverage_rejection)
@@ -1318,9 +1270,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     })
 
             chunk_rows = sorted(
-                (item for stamp, item in merged_by_timestamp.items()
-                 if stamp not in archive_conflicts),
-                key=lambda item: int(item["timestamp"]),
+                merged_by_timestamp.values(), key=lambda item: int(item["timestamp"])
             )
             final_coverage, final_filter_info = inspect_five_minute_rows(
                 chunk_rows, chunk_start, cursor_end
@@ -1560,9 +1510,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     daily_conflicts.add(day)
 
             chunk_rows = sorted(
-                (item for stamp, item in daily_by_day.items()
-                 if stamp not in archive_conflicts),
-                key=lambda item: int(item["timestamp"]),
+                daily_by_day.values(), key=lambda item: int(item["timestamp"])
             )
             final_coverage = _daily_coverage(
                 chunk_rows, start_date=chunk_start, end_date=coverage_end,
@@ -1617,29 +1565,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 "details": daily_recovery_details,
             }
 
-        conflict_observations = list(
-            diagnostic.get("conflicting_duplicate_samples") or []
-        )
-        conflict_observations.extend(
-            diagnostic.get("coverage_recovery", {}).get(
-                "conflicting_timestamp_samples", []
-            )
-        )
-        archive_persistence = persist_archive_rows(
-            symbol, resolution, chunk_rows,
-            source=("LOCAL_REPLAY_ARCHIVE" if archive_complete else "FYERS_HISTORY"),
-            conflicting_observations=conflict_observations,
-        )
-        diagnostic["local_archive"] = {
-            **diagnostic.get("local_archive", {}),
-            "persisted_observations": archive_persistence.get(
-                "observations_submitted", 0
-            ),
-            "invalid_observations": archive_persistence.get(
-                "invalid_observations", []
-            ),
-            "append_only": True,
-        }
         chunk_diagnostics.append(diagnostic)
         rows.extend(chunk_rows)
         cursor_end = chunk_start - timedelta(days=1)
@@ -1776,22 +1701,13 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         else:
             evaluation_end_date = last_completed_session_date
             history_start_date = _period_start_date(evaluation_end_date, period)
-        # Bootstrap a rolling one-year local replay archive on the first run.
-        # FYERS minute history is limited to approximately one year, so never
-        # request a range older than that provider window. For shorter replay
-        # periods this deliberately captures the wider one-year archive; for a
-        # full 1Y replay, the earliest warm-up prefix may be unavailable and
-        # remains explicitly incomplete rather than being fabricated.
-        archive_start_date = evaluation_end_date - timedelta(days=365)
-        daily_history_start_date = max(
-            history_start_date - timedelta(days=DAILY_HISTORY_WARMUP_CALENDAR_DAYS),
-            archive_start_date,
+        daily_history_start_date = history_start_date - timedelta(
+            days=DAILY_HISTORY_WARMUP_CALENDAR_DAYS
         )
-        # Intraday warm-up supplies prior regular sessions for same-time RVOL
-        # and NIFTY 5m/15m context, within the same one-year provider boundary.
-        intraday_history_start_date = max(
-            history_start_date - timedelta(days=INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS),
-            archive_start_date,
+        # Intraday warm-up supplies the 20 prior regular sessions required by
+        # same-time RVOL and enough NIFTY 5m/15m context for regime indicators.
+        intraday_history_start_date = history_start_date - timedelta(
+            days=INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS
         )
         required_calendar_start_date = min(
             daily_history_start_date, intraday_history_start_date
