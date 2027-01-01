@@ -2074,9 +2074,7 @@ function renderHistorical(payload){
  const queuedAtMs=Date.parse(payload?.queued_at||payload?.started_at||'');
  const previousReportRetained=replayActive&&!!candidateResult&&(
   (requestedPeriodKey&&displayedPeriodKey&&requestedPeriodKey!==displayedPeriodKey)
-  ||!Number.isFinite(resultCreatedMs)
-  ||!Number.isFinite(queuedAtMs)
-  ||resultCreatedMs<queuedAtMs
+  ||(Number.isFinite(resultCreatedMs)&&Number.isFinite(queuedAtMs)&&resultCreatedMs<queuedAtMs)
  );
  // Never leave a prior run's tables visible while a new replay is queued/running.
  // The diagnostic payload is also sanitized so the stale report is not presented as current.
