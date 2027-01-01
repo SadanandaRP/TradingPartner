@@ -1583,8 +1583,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             completed = min(expected, max(0, completed_requests))
             progress = int(78 * completed / max(1, expected))
             progress_payload = {
-                "history_tasks_completed": completed,
-                "history_tasks_expected": expected,
+                "requests_completed": completed,
+                "requests_expected": expected,
                 "daily_symbols_completed": len(daily_by_symbol),
                 "daily_symbols_expected": len(symbols),
                 "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
@@ -1600,7 +1600,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 stage=stage,
                 progress=progress,
                 detail=detail or (
-                    f"Historical history tasks {completed}/{expected} completed "
+                    f"Historical data requests {completed}/{expected} completed "
                     f"· {progress}% overall"
                 ),
                 history_progress=progress_payload,
