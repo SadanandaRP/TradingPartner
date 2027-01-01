@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import defaultdict
-from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from datetime import date, datetime, time
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 from statistics import median
@@ -1241,30 +1241,48 @@ def generate_gold_master_v2_signals(
                 initializer=_initialize_gold_master_worker,
                 initargs=(context,),
             ) as pool:
-                futures = {
-                    pool.submit(_replay_gold_master_symbol, task): index
-                    for index, task in enumerate(tasks)
-                }
-                for future in as_completed(futures):
-                    result = future.result()
-                    completed[futures[future]] = result
-                    completed_bars_evaluated += result[2].get("bars_evaluated", 0)
-                    if progress_callback:
-                        progress_callback({
-                            "stage": "POINT_IN_TIME_REPLAY",
-                            "symbol": result[0],
-                            "symbols_completed": len(completed),
-                            "symbols_total": len(tasks),
-                            "bars_evaluated": completed_bars_evaluated,
-                            "detail": (
-                                f"Gold Master v2.0 replayed {result[0]} "
-                                f"({len(completed)}/{len(tasks)})"
-                            ),
-                        })
+                # Keep only a small number of large candle payloads in flight.
+                # Completed results are still collected by original task index.
+                max_in_flight = min(len(tasks), worker_count * 2)
+                next_task_index = 0
+                futures = {}
+                while next_task_index < max_in_flight:
+                    futures[
+                        pool.submit(_replay_gold_master_symbol, tasks[next_task_index])
+                    ] = next_task_index
+                    next_task_index += 1
+
+                while futures:
+                    finished, _ = wait(futures, return_when=FIRST_COMPLETED)
+                    for future in sorted(finished, key=lambda item: futures[item]):
+                        task_index = futures.pop(future)
+                        result = future.result()
+                        completed[task_index] = result
+                        completed_bars_evaluated += result[2].get("bars_evaluated", 0)
+                        if progress_callback:
+                            progress_callback({
+                                "stage": "POINT_IN_TIME_REPLAY",
+                                "symbol": result[0],
+                                "symbols_completed": len(completed),
+                                "symbols_total": len(tasks),
+                                "bars_evaluated": completed_bars_evaluated,
+                                "detail": (
+                                    f"Gold Master v2.0 replayed {result[0]} "
+                                    f"({len(completed)}/{len(tasks)})"
+                                ),
+                            })
+                        if next_task_index < len(tasks):
+                            futures[
+                                pool.submit(
+                                    _replay_gold_master_symbol, tasks[next_task_index]
+                                )
+                            ] = next_task_index
+                            next_task_index += 1
         except Exception as exc:
             # No partial pool output is trusted after a pool-level failure.
             process_pool_fallback = f"{type(exc).__name__}: {str(exc)[:240]}"
             completed = {}
+            completed_bars_evaluated = 0
             _initialize_gold_master_worker(context)
             for index, task in enumerate(tasks):
                 result = _replay_gold_master_symbol(task)
@@ -1325,6 +1343,8 @@ def generate_gold_master_v2_signals(
             "enabled": worker_count > 1,
             "worker_processes": worker_count,
             "worker_limit": 3,
+            "max_in_flight_tasks": min(len(tasks), worker_count * 2),
+            "scheduling": "BOUNDED_IN_FLIGHT_DYNAMIC_REFILL",
             "within_symbol_order": "CHRONOLOGICAL_SEQUENTIAL",
             "portfolio_simulation": "CENTRALIZED_AFTER_DETERMINISTIC_AGGREGATION",
             "result_order": "TIMESTAMP_PRIORITY_SCORE_SYMBOL",
