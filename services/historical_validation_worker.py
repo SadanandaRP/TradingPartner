@@ -1,6 +1,5 @@
 """Quota-paced, research-only historical strategy validation worker."""
 import os
-import re
 import subprocess
 import threading
 import time
@@ -10,9 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from services.market_data import WATCHLIST, MarketDataUnavailable
-from services.fyers_history import (
-    fetch_history, history_diagnostics, persist_recovered_replay_history,
-)
+from services.fyers_history import fetch_history, history_diagnostics
 from services.scanner import load_instrument_tick_sizes
 from services.historical_validation import (
     generate_point_in_time_signals, regime_breakdown, parameter_sensitivity,
@@ -579,80 +576,35 @@ def _daily_coverage(rows, *, start_date, end_date, holidays, as_of_date,
 
 def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                          max_request_calendar_days, now, holidays, special_sessions=None):
-    """Load replay history with bounded retries and targeted, validated 5m recovery."""
+    """Load a replay range with bounded transient retries and targeted 5m gap recovery.
+
+    The initial request remains provider-safe and quota-governed. A transient
+    request failure is retried once. When a successful 5m response is incomplete,
+    only the affected seven-calendar-day windows are fetched again. Every candle
+    remains provider-sourced; ambiguous duplicate timestamps are quarantined and
+    no synthetic candles are created.
+    """
     rows = []
     chunk_diagnostics = []
     chunk_errors = []
     cursor_end = end_date
     local_today = now.astimezone(IST).date()
-    max_attempts = 2
 
     def retryable_history_error(exc):
         message = str(exc).lower()
         if any(token in message for token in (
             "requests/day", "requests per day", "per-day limit",
-            "daily api quota", "daily quota", "daily limit",
-            "limit for the day", "blocked for the rest of the day",
-            "max requests reached for the day",
+            "daily api quota", "daily quota", "blocked for the rest of the day",
         )):
             return False
-        if re.search(r"\b(?:500|502|503|504)\b", message):
-            return True
         return any(token in message for token in (
             "timed out", "timeout", "429", "-360", "rate limit",
             "too many requests", "no valid historical candles",
-            "connection reset", "connection aborted", "connection refused",
+            "connection reset", "connection aborted",
             "remote end closed", "temporarily unavailable",
-            "temporarily exhausted", "local request budget is occupied",
-            "provider cooldown remains active", "rest worker capacity",
-            "service unavailable", "bad gateway", "gateway timeout",
+            "temporarily exhausted", "code=500", "code=502",
+            "code=503", "code=504",
         ))
-
-    def fetch_with_bounded_retry(**kwargs):
-        """Apply identical bounded transient retry semantics to every replay request."""
-        attempt_errors = []
-        for attempt in range(1, max_attempts + 1):
-            try:
-                return fetch_history(**kwargs), attempt_errors, None
-            except MarketDataUnavailable as exc:
-                retryable = retryable_history_error(exc)
-                attempt_errors.append({
-                    "attempt": attempt,
-                    "error": str(exc)[:240],
-                    "error_type": type(exc).__name__,
-                    "retryable": retryable,
-                    "retry_scheduled": bool(
-                        attempt < max_attempts and retryable
-                    ),
-                })
-                if attempt < max_attempts and retryable:
-                    continue
-                return None, attempt_errors, exc
-        return None, attempt_errors, MarketDataUnavailable(
-            "HISTORY_REQUEST_RETRY_LOOP_EXHAUSTED"
-        )
-
-    def inspect_five_minute_rows(source_rows, range_start, range_end):
-        """Apply the same NSE-session filtering and coverage rules everywhere."""
-        filtered, filter_info = filter_nse_session_candles(
-            {symbol: list(source_rows or [])}, holidays, special_sessions
-        )
-        invalid = (
-            int((filter_info.get("invalid_by_symbol") or {}).get(symbol, 0) or 0)
-            + int((filter_info.get("misaligned_by_symbol") or {}).get(symbol, 0) or 0)
-        )
-        coverage = _five_minute_coverage(
-            filtered.get(symbol, []), start_date=range_start,
-            end_date=range_end, holidays=holidays, now=now,
-            special_sessions=special_sessions,
-        )
-        coverage["invalid_timestamps"] = invalid
-        coverage["excluded_non_session_candles"] = int(
-            (filter_info.get("excluded_by_symbol") or {}).get(symbol, 0) or 0
-        ) - invalid
-        if invalid:
-            coverage["status"] = "INVALID_ROWS"
-        return coverage, filter_info
 
     def make_five_minute_validator(range_start, range_end, rejection):
         def validate(cached):
@@ -669,17 +621,26 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                         int(item["timestamp"]), timezone.utc
                     ).astimezone(IST).date() <= range_end
                 ]
-                coverage, _ = inspect_five_minute_rows(
-                    completed, range_start, range_end
+                filtered, filter_info = filter_nse_session_candles(
+                    {symbol: completed}, holidays, special_sessions
+                )
+                invalid = (
+                    (filter_info.get("invalid_by_symbol") or {}).get(symbol, 0)
+                    or (filter_info.get("misaligned_by_symbol") or {}).get(symbol, 0)
+                )
+                coverage = _five_minute_coverage(
+                    filtered.get(symbol, []), start_date=range_start,
+                    end_date=range_end, holidays=holidays, now=now,
+                    special_sessions=special_sessions,
                 )
                 rejection.clear()
-                if coverage["status"] != "COMPLETE":
+                if invalid or coverage["status"] != "COMPLETE":
                     rejection.update({
                         "status": coverage["status"],
                         "missing_candles": coverage["missing_candles"],
                         "duplicate_timestamps": coverage.get("duplicate_timestamps", 0),
                         "unexpected_timestamps": coverage.get("unexpected_timestamps", 0),
-                        "invalid_timestamps": coverage.get("invalid_timestamps", 0),
+                        "invalid_timestamps": invalid,
                         "gap_samples": coverage.get("gap_samples", [])[:3],
                         "gap_sessions": [
                             item["session_date"] for item in coverage.get("sessions", [])
@@ -697,31 +658,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 return False
         return validate
 
-    def rows_in_range(source_rows, range_start, range_end):
-        accepted = []
-        for item in source_rows or []:
-            try:
-                item_day = datetime.fromtimestamp(
-                    int(item["timestamp"]), timezone.utc
-                ).astimezone(IST).date()
-                if not range_start <= item_day <= range_end:
-                    continue
-                if resolution == "D" and item_day >= local_today:
-                    continue
-                accepted.append(item)
-            except (KeyError, TypeError, ValueError, OverflowError, OSError):
-                accepted.append(item)
-        return accepted
-
-    def numeric_ohlcv(row):
-        values = tuple(
-            Decimal(str(row[field]))
-            for field in ("open", "high", "low", "close", "volume")
-        )
-        if not all(value.is_finite() for value in values):
-            raise ValueError("NON_FINITE_OHLCV_DURING_RECOVERY_MERGE")
-        return values
-
     while cursor_end >= start_date:
         chunk_start = max(
             start_date,
@@ -729,8 +665,8 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         )
         span_days = (cursor_end - chunk_start).days
         request_days = max(1, (span_days + 1) // 2)
-        coverage_rejection = {}
         cache_validator = None
+        coverage_rejection = {}
 
         if resolution == "D":
             def cache_validator(cached, _start=chunk_start, _end=cursor_end):
@@ -754,34 +690,38 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 chunk_start, cursor_end, coverage_rejection
             )
 
-        fetched, request_attempt_errors, final_request_error = fetch_with_bounded_retry(
-            symbol, resolution, request_days, end_date=cursor_end,
-            use_cache=True, single_flight=True, cache_result=True,
-            return_incomplete_for_replay=(resolution == "5"),
-            budget_wait_seconds=65, cache_validator=cache_validator,
-            cancel_check=_check_research_window,
-        ) if False else (None, [], None)
-
-        # Keep the first positional arguments explicit while using the same
-        # retry wrapper for both initial and recovery calls.
-        initial_kwargs = {
-            "symbol": symbol,
-            "resolution": resolution,
-            "days": request_days,
-            "end_date": cursor_end,
-            "use_cache": True,
-            "single_flight": True,
-            "cache_result": True,
-            "return_incomplete_for_replay": resolution == "5",
-            "budget_wait_seconds": 65,
-            "cache_validator": cache_validator,
-            "cancel_check": _check_research_window,
-        }
-        fetched, request_attempt_errors, final_request_error = fetch_with_bounded_retry(
-            **initial_kwargs
-        )
+        fetched = None
+        request_attempt_errors = []
+        final_request_error = None
+        for attempt in range(2):
+            try:
+                fetched = fetch_history(
+                    symbol, resolution, request_days, end_date=cursor_end,
+                    use_cache=True, single_flight=True, cache_result=True,
+                    # Preserve unambiguous observations from partial 5m responses;
+                    # their exact coverage is checked and recovered below.
+                    return_incomplete_for_replay=(resolution == "5"),
+                    budget_wait_seconds=65, cache_validator=cache_validator,
+                    cancel_check=_check_research_window,
+                )
+                final_request_error = None
+                break
+            except MarketDataUnavailable as exc:
+                final_request_error = exc
+                request_attempt_errors.append({
+                    "attempt": attempt + 1,
+                    "error": str(exc)[:240],
+                    "error_type": type(exc).__name__,
+                })
+                if attempt == 0 and retryable_history_error(exc):
+                    continue
+                break
 
         if fetched is None:
+            # A failed provider call is a request/data failure, even when an
+            # earlier cached candidate failed its coverage validator. Preserve
+            # that cache diagnostic separately instead of misclassifying the
+            # provider failure as a coverage rejection.
             chunk_errors.append({
                 "start_date": chunk_start.isoformat(),
                 "end_date": cursor_end.isoformat(),
@@ -807,30 +747,40 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         if request_attempt_errors:
             diagnostic["retry_attempt_errors"] = request_attempt_errors
 
+        def rows_in_range(source_rows, range_start, range_end):
+            accepted = []
+            for item in source_rows or []:
+                try:
+                    item_day = datetime.fromtimestamp(
+                        int(item["timestamp"]), timezone.utc
+                    ).astimezone(IST).date()
+                    if not range_start <= item_day <= range_end:
+                        continue
+                    if resolution == "D" and item_day >= local_today:
+                        continue
+                    accepted.append(item)
+                except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                    accepted.append(item)
+            return accepted
+
         chunk_rows = rows_in_range(fetched, chunk_start, cursor_end)
 
         if resolution == "5":
             initial_rejection = dict(coverage_rejection)
-            initial_coverage, _ = inspect_five_minute_rows(
-                chunk_rows, chunk_start, cursor_end
-            )
-            initial_incomplete = (
-                initial_coverage["status"] != "COMPLETE"
-                or bool(initial_rejection)
+            initial_coverage = _five_minute_coverage(
+                chunk_rows, start_date=chunk_start, end_date=cursor_end,
+                holidays=holidays, now=now, special_sessions=special_sessions,
             )
 
-            # Build recovery windows from both the validator's rejection and
-            # the independently recomputed coverage. This prevents stale or
-            # incomplete validator diagnostics from suppressing recovery.
-            gap_days = {
+            # A wide request can return a successful but incomplete payload.
+            # Re-fetch only seven-day windows containing missing NSE sessions,
+            # rather than discarding the complete observations or reloading the
+            # entire quarter. The recovery calls bypass caches so they cannot
+            # repeat the same incomplete cached candidate.
+            gap_days = sorted({
                 date.fromisoformat(value)
                 for value in (initial_rejection.get("gap_sessions") or [])
-            }
-            gap_days.update(
-                date.fromisoformat(item["session_date"])
-                for item in initial_coverage.get("sessions", [])
-                if item.get("missing_candles", 0) > 0
-            )
+            })
             recovery_windows = {}
             for gap_day in gap_days:
                 offset = (gap_day - chunk_start).days
@@ -848,128 +798,101 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 )
                 block_span_days = (block_end - block_start).days
                 block_request_days = max(1, (block_span_days + 1) // 2)
-                recovery_kwargs = {
-                    "symbol": symbol,
-                    "resolution": "5",
-                    "days": block_request_days,
-                    "end_date": block_end,
-                    "use_cache": False,
-                    "single_flight": False,
-                    "cache_result": False,
-                    "return_incomplete_for_replay": True,
-                    "budget_wait_seconds": 65,
-                    "cache_validator": block_validator,
-                    "cancel_check": _check_research_window,
-                }
-                recovery_result, recovery_attempt_errors, recovery_error = (
-                    fetch_with_bounded_retry(**recovery_kwargs)
-                )
-                if recovery_result is None:
+                try:
+                    recovery_result = fetch_history(
+                        symbol, "5", block_request_days, end_date=block_end,
+                        use_cache=False, single_flight=False, cache_result=False,
+                        return_incomplete_for_replay=True,
+                        budget_wait_seconds=65, cache_validator=block_validator,
+                        cancel_check=_check_research_window,
+                    )
+                    block_rows = rows_in_range(
+                        recovery_result, block_start, block_end
+                    )
+                    recovered_rows.extend(block_rows)
+                    block_coverage = _five_minute_coverage(
+                        block_rows, start_date=block_start, end_date=block_end,
+                        holidays=holidays, now=now,
+                        special_sessions=special_sessions,
+                    )
+                    recovery_details.append({
+                        "start_date": block_start.isoformat(),
+                        "end_date": block_end.isoformat(),
+                        "request_days_argument": block_request_days,
+                        "status": block_coverage["status"],
+                        "missing_candles": block_coverage["missing_candles"],
+                        "observed_candles": block_coverage["observed_candles"],
+                        "source_diagnostics": history_diagnostics(
+                            symbol, "5", block_request_days, end_date=block_end
+                        ),
+                    })
+                except MarketDataUnavailable as exc:
                     recovery_details.append({
                         "start_date": block_start.isoformat(),
                         "end_date": block_end.isoformat(),
                         "request_days_argument": block_request_days,
                         "status": "REQUEST_FAILED",
-                        "error": str(recovery_error)[:240],
-                        "error_type": type(recovery_error).__name__,
-                        "request_attempts": len(recovery_attempt_errors),
-                        "attempt_errors": recovery_attempt_errors,
-                        "coverage_rejection": dict(block_rejection),
+                        "error": str(exc)[:240],
+                        "error_type": type(exc).__name__,
                     })
-                    continue
 
-                block_rows = rows_in_range(
-                    recovery_result, block_start, block_end
-                )
-                recovered_rows.extend(block_rows)
-                block_coverage, _ = inspect_five_minute_rows(
-                    block_rows, block_start, block_end
-                )
-                recovery_details.append({
-                    "start_date": block_start.isoformat(),
-                    "end_date": block_end.isoformat(),
-                    "request_days_argument": block_request_days,
-                    "status": block_coverage["status"],
-                    "missing_candles": block_coverage["missing_candles"],
-                    "observed_candles": block_coverage["observed_candles"],
-                    "invalid_timestamps": block_coverage.get("invalid_timestamps", 0),
-                    "gap_sessions": [
-                        item["session_date"] for item in block_coverage.get("sessions", [])
-                        if item.get("missing_candles", 0) > 0
-                    ],
-                    "request_attempts": len(recovery_attempt_errors) + 1,
-                    "attempt_errors": recovery_attempt_errors,
-                    "coverage_rejection": dict(block_rejection),
-                    "source_diagnostics": history_diagnostics(
-                        symbol, "5", block_request_days, end_date=block_end
-                    ),
-                })
-
-            # Merge with Decimal equality: textual formatting differences such
-            # as "100.0" and "100.00" are the same OHLCV value, not conflicts.
+            # Merge exact duplicates once. If separate provider requests return
+            # different OHLCV for the same timestamp, quarantine that timestamp
+            # rather than arbitrarily selecting one revision.
             merged_by_timestamp = {}
-            values_by_timestamp = {}
             conflicting_recovery_timestamps = set()
             conflicting_recovery_samples = []
-            exact_duplicates_collapsed = 0
-            invalid_merge_rows = 0
-            invalid_merge_samples = []
             for item in chunk_rows + recovered_rows:
                 try:
                     stamp = int(item["timestamp"])
-                    values = numeric_ohlcv(item)
-                except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
-                    invalid_merge_rows += 1
-                    if len(invalid_merge_samples) < 10:
-                        invalid_merge_samples.append({
-                            "timestamp": item.get("timestamp") if isinstance(item, dict) else None,
-                            "action": "EXCLUDED_INVALID_MERGE_ROW",
-                        })
+                    values = tuple(
+                        str(item[field]) for field in
+                        ("open", "high", "low", "close", "volume")
+                    )
+                except (KeyError, TypeError, ValueError, OverflowError):
                     continue
-
                 if stamp in conflicting_recovery_timestamps:
                     continue
-                existing_values = values_by_timestamp.get(stamp)
-                if existing_values is None:
+                existing = merged_by_timestamp.get(stamp)
+                if existing is None:
                     merged_by_timestamp[stamp] = dict(item)
-                    values_by_timestamp[stamp] = values
                     continue
-                if existing_values == values:
-                    exact_duplicates_collapsed += 1
-                    continue
-
-                merged_by_timestamp.pop(stamp, None)
-                values_by_timestamp.pop(stamp, None)
-                conflicting_recovery_timestamps.add(stamp)
-                if len(conflicting_recovery_samples) < 10:
-                    fields = ("open", "high", "low", "close", "volume")
-                    conflicting_recovery_samples.append({
-                        "timestamp": stamp,
-                        "first_ohlcv": {
-                            field: str(value)
-                            for field, value in zip(fields, existing_values)
-                        },
-                        "recovery_ohlcv": {
-                            field: str(value)
-                            for field, value in zip(fields, values)
-                        },
-                        "action": "EXCLUDED_AMBIGUOUS_TIMESTAMP",
-                    })
+                existing_values = tuple(
+                    str(existing[field]) for field in
+                    ("open", "high", "low", "close", "volume")
+                )
+                if existing_values != values:
+                    merged_by_timestamp.pop(stamp, None)
+                    conflicting_recovery_timestamps.add(stamp)
+                    if len(conflicting_recovery_samples) < 10:
+                        conflicting_recovery_samples.append({
+                            "timestamp": stamp,
+                            "first_ohlcv": dict(zip(
+                                ("open", "high", "low", "close", "volume"),
+                                existing_values,
+                            )),
+                            "recovery_ohlcv": dict(zip(
+                                ("open", "high", "low", "close", "volume"),
+                                values,
+                            )),
+                            "action": "EXCLUDED_AMBIGUOUS_TIMESTAMP",
+                        })
 
             chunk_rows = sorted(
                 merged_by_timestamp.values(), key=lambda item: int(item["timestamp"])
             )
-            final_coverage, final_filter_info = inspect_five_minute_rows(
-                chunk_rows, chunk_start, cursor_end
+            final_coverage = _five_minute_coverage(
+                chunk_rows, start_date=chunk_start, end_date=cursor_end,
+                holidays=holidays, now=now, special_sessions=special_sessions,
             )
-            final_status = final_coverage["status"]
             initial_status = (
                 initial_rejection.get("status") or "REJECTED"
                 if initial_rejection else initial_coverage["status"]
             )
+            final_status = final_coverage["status"]
             diagnostic["coverage_validation"] = {
                 "status": (
-                    "RECOVERED" if final_status == "COMPLETE" and initial_incomplete
+                    "RECOVERED" if final_status == "COMPLETE" and recovery_details
                     else "PASSED" if final_status == "COMPLETE"
                     else "REJECTED"
                 ),
@@ -979,44 +902,16 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 "missing_candles": final_coverage["missing_candles"],
                 "duplicate_timestamps": final_coverage["duplicate_timestamps"],
                 "unexpected_timestamps": final_coverage["unexpected_timestamps"],
-                "invalid_timestamps": final_coverage.get("invalid_timestamps", 0),
-                "invalid_merge_rows": invalid_merge_rows,
-                "unexpected_timestamps_from_filter": (
-                    final_filter_info.get("misaligned_by_symbol") or {}
-                ).get(symbol, 0),
+                "invalid_rows": final_coverage["invalid_rows"],
                 "gap_sessions": [
                     item["session_date"] for item in final_coverage["sessions"]
                     if item.get("missing_candles", 0) > 0
                 ],
                 "gap_samples": final_coverage["gap_samples"][:3],
             }
-
-            cache_persistence = {"status": "NOT_REQUIRED"}
-            if initial_incomplete and recovery_details and final_status == "COMPLETE":
-                try:
-                    persisted = persist_recovered_replay_history(
-                        symbol, "5", request_days, cursor_end, chunk_rows,
-                        cache_validator=cache_validator,
-                    )
-                    cache_persistence = {
-                        "status": "PERSISTED",
-                        **persisted,
-                    }
-                except (MarketDataUnavailable, TypeError, ValueError) as exc:
-                    cache_persistence = {
-                        "status": "REFUSED",
-                        "error": str(exc)[:240],
-                        "reason": "Recovered range was not cached because final validation did not pass.",
-                    }
-            elif initial_incomplete:
-                cache_persistence = {
-                    "status": "SKIPPED_INCOMPLETE",
-                    "reason": "Only fully validated recovered ranges may be persisted.",
-                }
-            diagnostic["cache_persistence"] = cache_persistence
             diagnostic["coverage_recovery"] = {
                 "status": (
-                    "NOT_NEEDED" if not initial_incomplete
+                    "NOT_NEEDED" if not initial_rejection
                     else "COMPLETE" if final_status == "COMPLETE" and recovery_details
                     else "NO_RECOVERABLE_SESSION_GAPS" if not recovery_details
                     else "PARTIAL"
@@ -1032,13 +927,10 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     item.get("status") not in {"COMPLETE", "REQUEST_FAILED"}
                     for item in recovery_details
                 ),
-                "exact_duplicates_collapsed_during_merge": exact_duplicates_collapsed,
                 "conflicting_timestamps_quarantined": len(
                     conflicting_recovery_timestamps
                 ),
                 "conflicting_timestamp_samples": conflicting_recovery_samples,
-                "invalid_merge_rows_excluded": invalid_merge_rows,
-                "invalid_merge_row_samples": invalid_merge_samples,
                 "details": recovery_details,
             }
 
@@ -1096,10 +988,9 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         "ambiguous_timestamps_excluded": sum(known_conflicts),
         "conflicting_duplicate_samples": conflict_samples,
         "conflict_policy": (
-            "DECIMAL_OHLCV_EQUALITY; EXACT_DUPLICATES_COLLAPSED; "
-            "AMBIGUOUS_TIMESTAMP_QUARANTINED; NO_SYNTHETIC_CANDLES; "
-            "TARGETED_7_DAY_GAP_RECOVERY; BOUNDED_RETRIES; "
-            "RECOVERED_RANGE_CACHED_ONLY_AFTER_COMPLETE_VALIDATION"
+            "EXACT_DUPLICATES_COLLAPSED; AMBIGUOUS_TIMESTAMP_QUARANTINED; "
+            "OTHER_VALID_PROVIDER_CANDLES_PRESERVED; NO_SYNTHETIC_CANDLES; "
+            "TARGETED_7_DAY_GAP_RECOVERY; FINAL_RANGE_COVERAGE_REVALIDATED"
         ),
     }
     return rows, diagnostics, chunk_errors
