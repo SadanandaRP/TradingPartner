@@ -6,6 +6,7 @@ the explicit regime-policy signature. It never touches live scanner state.
 """
 import hashlib
 import json
+import math
 import time
 from datetime import date, datetime, time as clock_time
 from decimal import Decimal
@@ -30,6 +31,8 @@ def _normalize(value):
     if isinstance(value, (datetime, date, clock_time)):
         return value.isoformat()
     if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, float) and not math.isfinite(value):
         return str(value)
     return value
 
