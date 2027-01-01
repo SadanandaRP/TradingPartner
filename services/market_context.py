@@ -424,15 +424,8 @@ def market_regime(index_5m,index_15m,vix_value,breadth_advancers,breadth_decline
     unchanged=total-int(breadth_advancers)-int(breadth_decliners)
     session_open=dec(today15[0]["open"])
     price=dec(today15[-1]["close"])
-    # Historical replay requires genuinely directional EMA movement. Preserve
-    # the established live classification semantics; a flat EMA is neither
-    # rising nor falling in the point-in-time historical regime timeline.
-    if historical_indicator_evidence is None:
-        slope_up=e20[-1]>=e20[-2]
-        slope_down=e20[-1]<=e20[-2]
-    else:
-        slope_up=e20[-1]>e20[-2]
-        slope_down=e20[-1]<e20[-2]
+    slope_up=e20[-1]>=e20[-2]
+    slope_down=e20[-1]<=e20[-2]
     common={"breadth_pct":str(breadth),"breadth_observations":total,"breadth_total":total,"breadth_unchanged":unchanged,"india_vix":str(vix),
       "index_ema20_15m":str(e20[-1]),"index_ema20_slope_up":slope_up,
       "index_adx14_15m":str(adx_now),"plus_di14":str(plus_di),"minus_di14":str(minus_di),
