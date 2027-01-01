@@ -7,6 +7,9 @@ scanner state, or the persisted live regime guard.
 from collections import deque
 from decimal import Decimal
 from datetime import datetime
+import hashlib
+import inspect
+from pathlib import Path
 
 from core.time_utils import IST, normalize_epoch_seconds, epoch_ist_date
 from services.exchange_calendar import ensure_nse_calendar_years, nse_session_schedule, previous_nse_session
@@ -27,6 +30,33 @@ from services.historical_replay_policy import (
 _ALLOWED_ENTRY_REGIMES = {
     "STRONG_BULLISH", "WEAK_BULLISH", "STRONG_BEARISH", "WEAK_BEARISH",
 }
+
+
+def _historical_regime_source_fingerprint():
+    """Invalidate cached timelines when any calculation dependency changes."""
+    source_objects = (
+        market_regime, HistoricalIndicatorState, aggregate_15m,
+        is_next_historical_bar, nse_session_schedule,
+        normalize_epoch_seconds, epoch_ist_date,
+    )
+    source_paths = {Path(__file__).resolve()}
+    for source_object in source_objects:
+        try:
+            source_path = inspect.getsourcefile(source_object)
+            if source_path:
+                source_paths.add(Path(source_path).resolve())
+        except (TypeError, OSError):
+            continue
+    digest = hashlib.sha256()
+    try:
+        for source_path in sorted(source_paths, key=lambda item: str(item)):
+            digest.update(str(source_path.name).encode("utf-8"))
+            digest.update(source_path.read_bytes())
+    except OSError:
+        # The explicit algorithm version remains a safe manual invalidation
+        # mechanism if source files are unavailable in a packaged runtime.
+        return "SOURCE_FINGERPRINT_UNAVAILABLE"
+    return digest.hexdigest()
 
 
 def _assert_unique_timestamps(rows, label):
@@ -407,6 +437,7 @@ def build_historical_regime_timeline(
         "index_minimum_er10": str(HISTORICAL_INDEX_MINIMUM_ER10),
         "index_max_vwap_crosses": HISTORICAL_INDEX_MAX_VWAP_CROSSES,
         "index_vwap_cross_start_minutes": HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES,
+        "source_fingerprint": _historical_regime_source_fingerprint(),
     }
     regime_cache_key = build_regime_cache_key(
         candles_by_symbol, daily_by_symbol, index_5m, vix_5m,
