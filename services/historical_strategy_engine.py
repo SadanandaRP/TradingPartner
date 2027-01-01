@@ -16,6 +16,10 @@ from services.historical_replay_policy import (
     INDICATOR_WARMUP_5M_BARS, MINIMUM_15M_CONTEXT_BARS, SESSION_WARMUP_5M_BARS,
     HISTORICAL_IMPULSE_BAR_COUNTS, HISTORICAL_PULLBACK_BAR_COUNTS,
     HISTORICAL_MINIMUM_ADX_15M, HISTORICAL_ADX_CONFIRMATION_BARS,
+    HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES,
+    HISTORICAL_VWAP_CHOP_LOOKBACK_BARS, HISTORICAL_VWAP_CHOP_MAX_CROSSINGS,
+    HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM,
+    HISTORICAL_LONG_PULLBACK_REJECTION_LOWER_WICK_BODY_MINIMUM,
     HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE,
@@ -491,6 +495,43 @@ def historical_long_impulse_quality(impulse):
     }
 
 
+def historical_long_pullback_rejection(pullback):
+    """Require the final LONG pullback bar to reject lower prices."""
+    if not pullback:
+        return {"passed": False, "failed_checks": ["LONG_PULLBACK_EMPTY"]}
+    candle = pullback[-1]
+    opening, high, low, close = [
+        dec(candle[key]) for key in ("open", "high", "low", "close")
+    ]
+    candle_range = high - low
+    body = close - opening
+    close_location = (close - low) / candle_range if candle_range > 0 else None
+    lower_wick = min(opening, close) - low
+    checks = {
+        "final_pullback_candle_bullish": close > opening,
+        "final_pullback_close_in_upper_half": (
+            close_location is not None
+            and close_location >= HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM
+        ),
+        "lower_rejection_wick_present": (
+            body > 0
+            and lower_wick >= (
+                body * HISTORICAL_LONG_PULLBACK_REJECTION_LOWER_WICK_BODY_MINIMUM
+            )
+        ),
+    }
+    return {
+        "passed": all(checks.values()),
+        "checks": checks,
+        "failed_checks": [name for name, passed in checks.items() if not passed],
+        "final_pullback_close_location": (
+            str(close_location) if close_location is not None else None
+        ),
+        "final_pullback_body": str(body),
+        "final_pullback_lower_wick": str(lower_wick),
+    }
+
+
 def historical_short_pullback_rejection(pullback):
     """Require the final pullback bar to reject higher prices."""
     if not pullback:
@@ -721,6 +762,23 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         )
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"ADX_PERSISTENCE_NOT_CONFIRMED",
                 "setup_diagnostics":diagnostic}
+    if (
+        HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES
+        and adx_trend_diagnostic.get("status") == "AVAILABLE"
+        and adx_trend_diagnostic.get("consecutive_falling") is True
+    ):
+        diagnostic = _historical_setup_input_diagnostics(
+            candles_5m, candles_15m, session_candles,
+            indicators=indicator_values, failed_stage="TREND_STRENGTH",
+            reason="ADX_CONSECUTIVE_DECLINE", minimum_score=minimum_score,
+        )
+        diagnostic["adx_trend_diagnostic"] = adx_trend_diagnostic
+        diagnostic["adx_deterioration_rejections"] = 1
+        return {
+            "symbol": symbol, "status": "NO_SIGNAL",
+            "reason": "ADX_CONSECUTIVE_DECLINE",
+            "setup_diagnostics": diagnostic,
+        }
     tod_rvol=dec(time_of_day_rvol) if time_of_day_rvol is not None else rv_value
     indicator_values["time_of_day_rvol"] = str(tod_rvol) if tod_rvol is not None else None
     if tod_rvol is None or tod_rvol<=0:
@@ -789,7 +847,10 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         if vwap_slope_history_valid:
             vwap_slope_reference = session_vwap_values[-(HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS + 1)]
     current_session_vwap = session_vwap_values[-1] if session_vwap_values else None
-    vwap_crossing_diagnostic = _vwap_crossing_diagnostic(session_rows, session_vwap_values)
+    vwap_crossing_diagnostic = _vwap_crossing_diagnostic(
+        session_rows, session_vwap_values,
+        lookback_bars=HISTORICAL_VWAP_CHOP_LOOKBACK_BARS,
+    )
     vwap_session_consistent = current_session_vwap is not None and current_session_vwap == vw_value
     if not vwap_session_consistent:
         vwap_slope_history_valid = False
@@ -816,6 +877,10 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "short_impulse_quality_rejections": 0,
         "short_pullback_rejection_passes": 0,
         "short_pullback_rejection_rejections": 0,
+        "long_pullback_rejection_passes": 0,
+        "long_pullback_rejection_rejections": 0,
+        "vwap_chop_rejections": 0,
+        "adx_deterioration_rejections": 0,
         "stop_distance_failures": 0,
         "level_validation_failures": 0,
         "latest_5m_timestamp": c.get("timestamp"),
@@ -828,6 +893,19 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "vwap_crossing_diagnostic": vwap_crossing_diagnostic,
         "adx_trend_diagnostic": adx_trend_diagnostic,
     }
+    if (
+        vwap_crossing_diagnostic.get("status") == "AVAILABLE"
+        and int(vwap_crossing_diagnostic.get("crossings") or 0)
+            > HISTORICAL_VWAP_CHOP_MAX_CROSSINGS
+    ):
+        diagnostics["vwap_chop_rejections"] = 1
+        diagnostics["failed_stage"] = "VWAP_CHOP"
+        diagnostics["failure_reason"] = "VWAP_CHOP_CROSSINGS_3_OR_MORE"
+        return {
+            "symbol": symbol, "status": "NO_SIGNAL",
+            "reason": "VWAP_CHOP_CROSSINGS_3_OR_MORE",
+            "setup_diagnostics": diagnostics,
+        }
     results=[]
     normalized_regime = str(market_regime or "").upper()
     allowed_side = {
@@ -906,22 +984,32 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 )
             if in_band:
                 diagnostics["pullbacks_in_range"] += 1
-                pullback_range = {
-                    "low": min(dec(x["low"]) for x in pull),
-                    "high": max(dec(x["high"]) for x in pull),
-                }
-                long_attempt["trigger_candle_direction_match"]=dec(c["close"])>dec(c["open"])
-                if long_attempt["trigger_candle_direction_match"]:
-                    if allowed_side == "LONG":
-                        diagnostics["directional_trigger_bars"] += 1
-                        sides.append(("LONG",retrace,long_attempt,pullback_range))
-                    else:
-                        diagnostics["regime_alignment_rejections"] += 1
-                        long_attempt["rejection_stage"] = "REGIME_ALIGNMENT"
-                        long_attempt["rejection_reason"] = f"LONG_NOT_ALIGNED_WITH_{normalized_regime}"
+                rejection = historical_long_pullback_rejection(pull)
+                long_attempt["pullback_rejection"] = rejection
+                if not rejection["passed"]:
+                    diagnostics["long_pullback_rejection_rejections"] += 1
+                    long_attempt["rejection_stage"] = "LONG_PULLBACK_REJECTION"
+                    long_attempt["rejection_reason"] = ",".join(
+                        rejection["failed_checks"]
+                    )
                 else:
-                    long_attempt["rejection_stage"]="DIRECTION_CONFIRMATION"
-                    long_attempt["rejection_reason"]="LATEST_CANDLE_NOT_BULLISH"
+                    diagnostics["long_pullback_rejection_passes"] += 1
+                    pullback_range = {
+                        "low": min(dec(x["low"]) for x in pull),
+                        "high": max(dec(x["high"]) for x in pull),
+                    }
+                    long_attempt["trigger_candle_direction_match"]=dec(c["close"])>dec(c["open"])
+                    if long_attempt["trigger_candle_direction_match"]:
+                        if allowed_side == "LONG":
+                            diagnostics["directional_trigger_bars"] += 1
+                            sides.append(("LONG",retrace,long_attempt,pullback_range))
+                        else:
+                            diagnostics["regime_alignment_rejections"] += 1
+                            long_attempt["rejection_stage"] = "REGIME_ALIGNMENT"
+                            long_attempt["rejection_reason"] = f"LONG_NOT_ALIGNED_WITH_{normalized_regime}"
+                    else:
+                        long_attempt["rejection_stage"]="DIRECTION_CONFIRMATION"
+                        long_attempt["rejection_reason"]="LATEST_CANDLE_NOT_BULLISH"
         if bearish:
             retrace=pullback_retracement("SHORT",imp_high,imp_low,pull)
             in_band=retrace is not None and HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
