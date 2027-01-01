@@ -881,7 +881,8 @@ def _replay_gold_master_symbol(task):
     symbol, raw_rows, daily_rows, tick_size = task
     diagnostics = {
         "bars_seen": 0, "bars_evaluated": 0, "signals": 0,
-        "failure_reasons": {}, "sector_index_symbol": SECTOR_INDEX_BY_SYMBOL.get(symbol),
+        "failure_reasons": {}, "circuit_guard_checks": 0,
+        "sector_index_symbol": SECTOR_INDEX_BY_SYMBOL.get(symbol),
         "status": "READY",
     }
     try:
@@ -966,6 +967,7 @@ def _replay_gold_master_symbol(task):
             if result is None:
                 _increment(diagnostics["failure_reasons"], reason or "SETUP_REJECTED")
                 continue
+            diagnostics["circuit_guard_checks"] += 1
             next_open_check = evaluate_dynamic_band_distance(
                 previous_close, next_open, result["side"]
             )
@@ -1159,7 +1161,7 @@ def generate_gold_master_v2_signals(
         },
         "circuit_guard": {
             **historical_circuit_guard_policy(),
-            "signals_checked": sum(row.get("signals", 0) for row in per_symbol.values()),
+            "signals_checked": sum(row.get("circuit_guard_checks", 0) for row in per_symbol.values()),
             "method": "SIGNAL_CLOSE_AND_NEXT_BAR_OPEN",
         },
         "strategy_policy": {
