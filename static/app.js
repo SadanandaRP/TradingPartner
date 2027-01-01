@@ -2265,6 +2265,8 @@ function renderHistorical(payload){
  if(funnel){
   const setupPolicy=candidateFunnel.setup_policy||{};
   const sideFunnel=candidateFunnel.directional_setup_funnel||diag.directional_setup_funnel||{};
+  const stageTotals=candidateFunnel.setup_stage_totals||{};
+  const stageCount=key=>{const n=Number(stageTotals[key]??0);return Number.isFinite(n)?n.toLocaleString('en-IN'):'0';};
   const pct=(value,fallback)=>{const n=Number(value??fallback);return Number.isFinite(n)?(n*100).toLocaleString('en-IN',{maximumFractionDigits:2})+'%':'—';};
   const value=(key,fallback)=>String(setupPolicy[key]??fallback);
   const count=(side,key)=>{const n=sideFunnel?.[side]?.[key];return Number.isInteger(n)&&n>=0?n.toLocaleString('en-IN'):'—';};
@@ -2289,16 +2291,21 @@ function renderHistorical(payload){
   section('2 · STOCK DATA & INDICATOR READINESS');
   add('Historical data readiness','40 prior 5m warm-up bars; valid session history','40 prior 5m warm-up bars; valid session history');
   const adxBars=Number(setupPolicy.minimum_adx_confirmation_bars??2);
-  add('ADX14 persistence · 15m','≥ '+minimumAdx+' on both latest '+adxBars+' completed 15m candles','≥ '+minimumAdx+' on both latest '+adxBars+' completed 15m candles');
+  add('ADX14 persistence · 15m','≥ '+minimumAdx+' on both latest '+adxBars+' completed 15m candles; reject if ADX falls on both steps across latest 3 completed candles','Same rule; deterioration rejections: '+stageCount('adx_deterioration_rejections'), '—', '—');
   add('EMA20 / ATR14 · 5m','EMA20 available; ATR14 available for distance and stop','EMA20 available; ATR14 available for distance and stop');
   add('VWAP / RVOL / relative strength','Required inputs available; directional VWAP checks at trigger','Required inputs available; directional VWAP checks at trigger');
+  const vwapFilter=setupPolicy.vwap_chop_filter||{};
+  const vwapWindow=Number(vwapFilter.lookback_completed_5m_bars??12);
+  const vwapReject=Number(vwapFilter.reject_at_crossings??3);
+  add('VWAP chop protection','Reject at '+vwapReject+'+ close-side crossings in latest '+vwapWindow+' completed 5m candles','Same rule; rejections: '+stageCount('vwap_chop_rejections'),'—','—');
   add('Time-of-day RVOL20','Valid and >0; contributes to score','Valid and >0; contributes to score');
   section('3 · IMPULSE & PULLBACK');
   add('Directional impulse opportunities','3–5 completed 5m candles; positive net bullish move','3–5 completed 5m candles; negative net bearish move',count('LONG','unique_trigger_opportunities'),count('SHORT','unique_trigger_opportunities'));
   add('Impulse structure / quality','No additional candle-by-candle structure gate','Lower-high/lower-low structure; ≥50% transitions; ≥2 bearish candles; counter-body ≤50%; final close in lower 40%');
   add('Pullback window','1–4 completed 5m candles','1–4 completed 5m candles');
   add('Pullback retracement',pullbackMin+'–'+pullbackMax,pullbackMin+'–'+pullbackMax,count('LONG','unique_pullback_passes'),count('SHORT','unique_pullback_passes'));
-  add('Final pullback rejection','No separate final-candle rejection rule','Bearish final candle; close in lower 50%; upper wick ≥50% of body');
+  add('Final pullback rejection','Bullish final candle; close in upper half; lower wick ≥50% of body','Bearish final candle; close in lower half; upper wick ≥50% of body',
+   'Passes / rejects: '+stageCount('long_pullback_rejection_passes')+' / '+stageCount('long_pullback_rejection_rejections'),'Passes / rejects: '+stageCount('short_pullback_rejection_passes')+' / '+stageCount('short_pullback_rejection_rejections'));
   section('4 · TRIGGER CONFIRMATION');
   add('Trigger candle direction','Bullish','Bearish',count('LONG','unique_trigger_direction_passes'),count('SHORT','unique_trigger_direction_passes'));
   add('Previous-candle break','Close above previous candle high','Close below previous candle low',count('LONG','unique_previous_bar_break_passes'),count('SHORT','unique_previous_bar_break_passes'));
