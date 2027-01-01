@@ -14,11 +14,15 @@ from services.historical_candle_continuity import is_next_historical_bar
 from services.historical_indicator_state import HistoricalIndicatorState
 from services.market_context import market_regime
 from services.scan_validation import validate_candles
-from services.strategy_engine import aggregate_15m
+from services.strategy_engine import aggregate_15m, ema, adx, vwap
 from services.historical_replay_policy import (
     MINIMUM_BREADTH_OBSERVATIONS, HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT,
     HISTORICAL_MINIMUM_DI_DOMINANCE_PCT, FIFTEEN_MINUTE_INTERVAL_SECONDS,
     FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS, REGIME_CONFIRMATION_BARS,
+    HISTORICAL_INDEX_MINIMUM_ADX_5M, HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS,
+    HISTORICAL_INDEX_ATR_SMA_LOOKBACK, HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE,
+    HISTORICAL_INDEX_MINIMUM_ER10, HISTORICAL_INDEX_MAX_VWAP_CROSSES,
+    HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES,
 )
 
 _ALLOWED_ENTRY_REGIMES = {
@@ -43,9 +47,127 @@ def _assert_unique_timestamps(rows, label):
         )
 
 
+
+def _efficiency_ratio(rows, period=10):
+    """Kaufman-style directional efficiency ratio from completed OHLC closes."""
+    if len(rows) < period + 1:
+        return None
+    closes = [Decimal(str(row["close"])) for row in rows[-(period + 1):]]
+    path = sum((abs(right - left) for left, right in zip(closes, closes[1:])), Decimal(0))
+    return abs(closes[-1] - closes[0]) / path if path > 0 else Decimal(0)
+
+
+def _index_stage2_evidence(index_5m_prefix, index_15m_prefix, index_5m_state):
+    """Reconstruct the adaptive NIFTY 5m/15m filter from completed bars only."""
+    evidence = {
+        "status": "UNAVAILABLE",
+        "failures": [],
+        "index_close_5m": None,
+        "index_vwap_5m": None,
+        "index_adx14_5m": None,
+        "index_atr14_5m": None,
+        "index_atr14_sma50_5m": None,
+        "index_atr14_required_floor_5m": None,
+        "index_er10_5m": None,
+        "index_vwap_crosses_since_0945": None,
+        "index_ema20_15m": None,
+        "index_ema50_15m": None,
+    }
+    failures = evidence["failures"]
+    if not index_5m_prefix:
+        failures.append("NIFTY_5M_STAGE2_HISTORY_UNAVAILABLE")
+        return evidence
+    close = Decimal(str(index_5m_prefix[-1]["close"]))
+    session_vwap = index_5m_state.vwap
+    evidence["index_close_5m"] = str(close)
+    evidence["index_vwap_5m"] = str(session_vwap) if session_vwap is not None else None
+    if session_vwap is None:
+        failures.append("NIFTY_5M_VWAP_UNAVAILABLE")
+    elif close == session_vwap:
+        failures.append("NIFTY_CLOSE_AT_VWAP")
+    elif close < session_vwap:
+        evidence["vwap_direction"] = "BELOW"
+    else:
+        evidence["vwap_direction"] = "ABOVE"
+
+    adx_values = adx(index_5m_prefix, 14)
+    adx_value = adx_values[-1] if adx_values else None
+    evidence["index_adx14_5m"] = str(adx_value) if adx_value is not None else None
+    if adx_value is None:
+        failures.append("NIFTY_5M_ADX14_UNAVAILABLE")
+    elif adx_value < HISTORICAL_INDEX_MINIMUM_ADX_5M:
+        failures.append("NIFTY_5M_ADX14_BELOW_20")
+
+    atr_value = index_5m_state.atr
+    atr_samples = list(index_5m_state.atr_sample)
+    atr_average = (
+        sum(atr_samples[-HISTORICAL_INDEX_ATR_SMA_LOOKBACK:], Decimal(0))
+        / Decimal(HISTORICAL_INDEX_ATR_SMA_LOOKBACK)
+        if len(atr_samples) >= HISTORICAL_INDEX_ATR_SMA_LOOKBACK else None
+    )
+    atr_floor = (
+        max(HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS,
+            HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE * atr_average)
+        if atr_average is not None else None
+    )
+    evidence["index_atr14_5m"] = str(atr_value) if atr_value is not None else None
+    evidence["index_atr14_sma50_5m"] = str(atr_average) if atr_average is not None else None
+    evidence["index_atr14_required_floor_5m"] = str(atr_floor) if atr_floor is not None else None
+    if atr_value is None:
+        failures.append("NIFTY_5M_ATR14_UNAVAILABLE")
+    elif atr_floor is None:
+        failures.append("NIFTY_5M_ATR14_SMA50_UNAVAILABLE")
+    elif atr_value < atr_floor:
+        failures.append("NIFTY_5M_ATR14_BELOW_ADAPTIVE_FLOOR")
+
+    er = _efficiency_ratio(index_5m_prefix, 10)
+    evidence["index_er10_5m"] = str(er) if er is not None else None
+    if er is None:
+        failures.append("NIFTY_5M_ER10_UNAVAILABLE")
+    elif er < HISTORICAL_INDEX_MINIMUM_ER10:
+        failures.append("NIFTY_5M_ER10_BELOW_0_35")
+
+    session_date = epoch_ist_date(index_5m_prefix[-1]["timestamp"])
+    session_rows = [row for row in index_5m_prefix
+                    if epoch_ist_date(row["timestamp"]) == session_date]
+    session_vwaps = vwap(session_rows)
+    crosses = 0
+    prior_sign = None
+    for row, row_vwap in zip(session_rows, session_vwaps):
+        local = datetime.fromtimestamp(
+            normalize_epoch_seconds(row["timestamp"]), IST
+        ).time().replace(tzinfo=None)
+        minute = local.hour * 60 + local.minute
+        if minute < HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES or row_vwap is None:
+            continue
+        delta = Decimal(str(row["close"])) - row_vwap
+        sign = 1 if delta > 0 else (-1 if delta < 0 else 0)
+        if sign and prior_sign and sign != prior_sign:
+            crosses += 1
+        if sign:
+            prior_sign = sign
+    evidence["index_vwap_crosses_since_0945"] = crosses
+    if crosses > HISTORICAL_INDEX_MAX_VWAP_CROSSES:
+        failures.append("NIFTY_VWAP_CROSSES_SINCE_0945_ABOVE_3")
+
+    closes_15m = [Decimal(str(row["close"])) for row in index_15m_prefix]
+    ema20_values = ema(closes_15m, 20)
+    ema50_values = ema(closes_15m, 50)
+    ema20_value = ema20_values[-1] if ema20_values else None
+    ema50_value = ema50_values[-1] if ema50_values else None
+    evidence["index_ema20_15m"] = str(ema20_value) if ema20_value is not None else None
+    evidence["index_ema50_15m"] = str(ema50_value) if ema50_value is not None else None
+    if ema20_value is None or ema50_value is None:
+        failures.append("NIFTY_15M_EMA20_EMA50_UNAVAILABLE")
+    elif ema20_value == ema50_value:
+        failures.append("NIFTY_15M_EMA20_EQUALS_EMA50")
+    evidence["status"] = "PASS" if not failures else "BLOCKED"
+    return evidence
+
 def _apply_historical_regime_quality_gates(
     raw, *, index_evidence, index_adx_history, session_breadth_pct,
     breadth_coverage_pct, breadth_expected_symbols, breadth_minimum_observations,
+    index_stage2_evidence,
 ):
     """Apply replay-only market quality checks without changing the shared live classifier."""
     result = dict(raw or {})
@@ -70,7 +192,27 @@ def _apply_historical_regime_quality_gates(
     bullish = base_regime in {"STRONG_BULLISH", "WEAK_BULLISH"}
     bearish = base_regime in {"STRONG_BEARISH", "WEAK_BEARISH"}
     failures = []
+    stage2 = dict(index_stage2_evidence or {})
+    result["adaptive_index_regime_filter"] = stage2
     if bullish or bearish:
+        failures.extend(list(stage2.get("failures") or []))
+        direction = "BULLISH" if bullish else "BEARISH"
+        vwap_direction = stage2.get("vwap_direction")
+        if vwap_direction is None:
+            if "NIFTY_5M_VWAP_UNAVAILABLE" not in failures:
+                failures.append("NIFTY_5M_VWAP_DIRECTION_UNAVAILABLE")
+        elif (bullish and vwap_direction != "ABOVE") or (bearish and vwap_direction != "BELOW"):
+            failures.append("NIFTY_5M_VWAP_DIRECTION_MISMATCH")
+        ema20_15m = stage2.get("index_ema20_15m")
+        ema50_15m = stage2.get("index_ema50_15m")
+        try:
+            ema20_15m = Decimal(str(ema20_15m))
+            ema50_15m = Decimal(str(ema50_15m))
+        except (TypeError, ValueError, ArithmeticError):
+            ema20_15m = ema50_15m = None
+        if ema20_15m is not None and ema50_15m is not None:
+            if (bullish and ema20_15m <= ema50_15m) or (bearish and ema20_15m >= ema50_15m):
+                failures.append("NIFTY_15M_EMA20_EMA50_DIRECTION_MISMATCH")
         try:
             price = Decimal(str(result["last_completed_close"]))
             ema_value = Decimal(str(result["index_ema20_15m"]))
@@ -338,6 +480,7 @@ def build_historical_regime_timeline(
         "breadth_coverage_min_pct": None,
         "breadth_coverage_below_minimum_timestamps": 0,
         "market_regime_quality_gate_rejections": {},
+        "adaptive_index_regime_filter_rejections": {},
         "daily_breadth_input_rejections": daily_rejections,
         "intraday_input_rejections": {"index": index_rejected, "vix": vix_rejected,
                                       "symbols": breadth_rejected},
@@ -355,6 +498,7 @@ def build_historical_regime_timeline(
             "nifty_price_vs_ema20_required": True,
             "strict_ema20_slope_required": True,
             "index_adx_consecutive_decline_rejected": True,
+            "adaptive_stage2_nifty_filter": True,
         },
         "unsupported_special_session_timestamps": 0,
     }
@@ -521,6 +665,9 @@ def build_historical_regime_timeline(
             }
 
         index_evidence = index_5m_state.market_evidence(index_15m_state)
+        index_stage2_evidence = _index_stage2_evidence(
+            index_5m_prefix, index_15m_prefix, index_5m_state
+        )
         raw = _apply_historical_regime_quality_gates(
             raw,
             index_evidence=index_evidence,
@@ -529,6 +676,7 @@ def build_historical_regime_timeline(
             breadth_coverage_pct=breadth_coverage_pct,
             breadth_expected_symbols=breadth_expected_symbols,
             breadth_minimum_observations=breadth_minimum_observations,
+            index_stage2_evidence=index_stage2_evidence,
         )
         raw_regime = raw.get("regime")
         eligible = raw_regime in _ALLOWED_ENTRY_REGIMES and raw.get("entries_allowed") is True
@@ -606,6 +754,10 @@ def build_historical_regime_timeline(
                 diagnostics["blocked_reasons"][str(reason)] = (
                     diagnostics["blocked_reasons"].get(str(reason), 0) + 1
                 )
+        for quality_reason in (row.get("adaptive_index_regime_filter") or {}).get("failures") or []:
+            diagnostics["adaptive_index_regime_filter_rejections"][quality_reason] = (
+                diagnostics["adaptive_index_regime_filter_rejections"].get(quality_reason, 0) + 1
+            )
         for quality_reason in row.get("market_regime_quality_failures") or []:
             diagnostics["market_regime_quality_gate_rejections"][quality_reason] = (
                 diagnostics["market_regime_quality_gate_rejections"].get(quality_reason, 0) + 1
