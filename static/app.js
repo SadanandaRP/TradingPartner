@@ -2311,7 +2311,7 @@ function renderHistorical(payload){
   add('Minimum composite score','Strong bullish ≥ '+score('strong_bullish_score_threshold',75)+'; weak bullish ≥ '+score('weak_regime_score_threshold',82),'Strong bearish ≥ '+score('strong_bearish_score_threshold',75)+'; weak bearish ≥ '+score('weak_bearish_score_threshold',82),count('LONG','unique_score_passes'),count('SHORT','unique_score_passes'));
   add('Score composition','ADX 25%; relative strength 25%; time-of-day RVOL 20%; pullback 15%; candle conviction/spread 15%','Same weighted score components');
   add('Structural stop','Pullback low − 0.85 × ATR14','Pullback high + 0.85 × ATR14');
-  add('Stop-distance limits','Minimum max(ATR14, 0.60%); maximum 1.50%','Minimum max(ATR14, 0.60%); maximum 1.50%');
+  add('Stop-distance limits','Minimum max(1.00×ATR14, 0.30% of entry); maximum 1.50%; reject tighter structural stops without widening','Minimum max(1.00×ATR14, 0.30% of entry); maximum 1.50%; reject tighter structural stops without widening');
   add('Stop validation','Correct side and valid tick-size alignment','Correct side and valid tick-size alignment',count('LONG','unique_stop_valid_passes'),count('SHORT','unique_stop_valid_passes'));
   add('Independent indicator validation','Independent indicator parity check passed','Independent indicator parity check passed',count('LONG','indicator_validation_passes'),count('SHORT','indicator_validation_passes'));
   add('Independent decision validation','Setup and stop decision independently reconstructed','Setup and stop decision independently reconstructed',count('LONG','decision_validation_passes'),count('SHORT','decision_validation_passes'));
