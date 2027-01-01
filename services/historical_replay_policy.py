@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-two-stage-adaptive-regime-orb-policy-v56"
+HISTORICAL_POLICY_VERSION = "historical-replay-two-stage-adaptive-regime-orb-session-chop-policy-v57"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -264,6 +264,9 @@ HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE = Decimal("0.85")
 HISTORICAL_STOCK_MINIMUM_RVOL20 = Decimal("1.25")
 HISTORICAL_STOCK_MINIMUM_ADX_5M = Decimal("22")
 HISTORICAL_STOCK_MINIMUM_ER10 = Decimal("0.35")
+HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES = 3
+HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES = 9 * 60 + 30
+HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS = 3
 HISTORICAL_STOCK_ORB_BARS = 3
 HISTORICAL_CIRCUIT_PROTECTION_STATUS = "NOT_EVALUATED"
 HISTORICAL_CIRCUIT_PROTECTION_REASON = "HISTORICAL_CIRCUIT_LIMIT_DATA_UNAVAILABLE"
