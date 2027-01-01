@@ -685,7 +685,7 @@ def _historical_stock_regime_evidence(candles_5m, session_rows, daily_candles,
                                      atr14_value, adx14_5m_value, side):
     evidence = {
         "status": "UNAVAILABLE", "failures": [],
-        "natr_pct": None, "natr_20day_median_pct": None,
+        "natr_daily_pct": None, "natr_previous_20day_median_pct": None,
         "natr_required_floor_pct": None, "rvol20": str(relative_volume_value) if relative_volume_value is not None else None,
         "adx14_5m": None, "er10_5m": None,
         "orb_high": None, "orb_low": None, "orb_status": "UNAVAILABLE",
@@ -693,36 +693,41 @@ def _historical_stock_regime_evidence(candles_5m, session_rows, daily_candles,
         "circuit_protection_reason": HISTORICAL_CIRCUIT_PROTECTION_REASON,
     }
     failures = evidence["failures"]
-    daily_atr = atr(list(daily_candles or []), 14)
-    natr_values = []
-    for row, atr_value in zip(daily_candles or [], daily_atr):
+    # Daily timeframe only: use the latest completed daily NATR as the
+    # current reading, compared with the median of the 20 completed sessions
+    # immediately before it. The in-progress replay session is never used.
+    daily_rows = list(daily_candles or [])
+    daily_atr_values = atr(daily_rows, 14)
+    daily_natr_values = []
+    for row, daily_atr_value in zip(daily_rows, daily_atr_values):
         try:
             daily_close = dec(row["close"])
-            if atr_value is not None and daily_close > 0:
-                natr_values.append(atr_value / daily_close * D(100))
+            if daily_atr_value is not None and daily_close > 0:
+                daily_natr_values.append(daily_atr_value / daily_close * D(100))
         except (KeyError, TypeError, ValueError, ArithmeticError):
             continue
-    natr_history = natr_values[-HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS:]
+    current_daily_natr = None
     median_natr = None
-    if len(natr_history) == HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS:
-        ordered = sorted(natr_history)
+    if len(daily_natr_values) >= HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS + 1:
+        current_daily_natr = daily_natr_values[-1]
+        baseline_natr = daily_natr_values[-(HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS + 1):-1]
+        ordered = sorted(baseline_natr)
         middle = len(ordered) // 2
         median_natr = (ordered[middle-1] + ordered[middle]) / D(2)
-    current_atr = atr14_value
     current_close = dec(close)
-    natr = current_atr / current_close * D(100) if current_atr is not None and current_close > 0 else None
+    natr = current_daily_natr
     natr_floor = (max(HISTORICAL_STOCK_MINIMUM_NATR_PCT,
                       HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE * median_natr)
                   if median_natr is not None else None)
-    evidence["natr_pct"] = str(natr) if natr is not None else None
-    evidence["natr_20day_median_pct"] = str(median_natr) if median_natr is not None else None
+    evidence["natr_daily_pct"] = str(natr) if natr is not None else None
+    evidence["natr_previous_20day_median_pct"] = str(median_natr) if median_natr is not None else None
     evidence["natr_required_floor_pct"] = str(natr_floor) if natr_floor is not None else None
     if natr is None:
-        failures.append("STOCK_NATR_UNAVAILABLE")
+        failures.append("STOCK_DAILY_NATR14_UNAVAILABLE_OR_INSUFFICIENT_21_COMPLETED_SESSIONS")
     elif median_natr is None:
-        failures.append("STOCK_20DAY_MEDIAN_NATR_UNAVAILABLE")
+        failures.append("STOCK_PREVIOUS_20DAY_MEDIAN_DAILY_NATR_UNAVAILABLE")
     elif natr < natr_floor:
-        failures.append("STOCK_NATR_BELOW_ADAPTIVE_FLOOR")
+        failures.append("STOCK_DAILY_NATR14_BELOW_ADAPTIVE_FLOOR")
 
     if relative_volume_value is None:
         failures.append("STOCK_RVOL20_UNAVAILABLE")
@@ -1313,8 +1318,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                     "adx15":str(adx_value),
                     "stock_adx5":stage3_evidence.get("adx14_5m"),
                     "stock_er10":stage3_evidence.get("er10_5m"),
-                    "stock_natr_pct":stage3_evidence.get("natr_pct"),
-                    "stock_natr_20day_median_pct":stage3_evidence.get("natr_20day_median_pct"),
+                    "stock_daily_natr14_pct":stage3_evidence.get("natr_daily_pct"),
+                    "stock_previous_20day_median_daily_natr_pct":stage3_evidence.get("natr_previous_20day_median_pct"),
                     "stock_rvol20":stage3_evidence.get("rvol20"),
                     "orb_high":stage3_evidence.get("orb_high"),
                     "orb_low":stage3_evidence.get("orb_low")},
