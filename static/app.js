@@ -2766,7 +2766,7 @@ function renderHistorical(payload){
   ?previousReportRetained
    ?'NEW REPLAY QUEUED · '+(periodNames[requestedPeriodKey]||requestedPeriodKey)+' is waiting to start. The metrics currently displayed belong to the previous '+(periodNames[displayedPeriodKey]||displayedPeriodKey)+' report and are not results of this run. '+(historyLabel?historyLabel+' · ':'')+'Research only; no execution authority.'
    :'LIVE PARTIAL REPORT · '+(historyLabel?historyLabel+' · ':'')+(available.length?'Available: '+available.join(' · '):'Waiting for the first completed section')+' · Remaining sections will appear as each stage finishes. Research only; no execution authority.'
-  :reportPrefix+time(result.created_at)+' · STARTED '+(reportStartedAt?time(reportStartedAt):'NOT RECORDED')+' · CODE '+codeRevision.slice(0,12)+' ('+codeTreeStatus+') · '+String(replay.method||'')+' · '+reportFailure++(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
+  :reportPrefix+time(result.created_at)+' · STARTED '+(reportStartedAt?time(reportStartedAt):'NOT RECORDED')+' · CODE '+codeRevision.slice(0,12)+' ('+codeTreeStatus+') · '+String(replay.method||'')+' · '+reportFailure+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
 }
 let scannerProgressBusy=false;
 async function refreshScannerProgress(){
