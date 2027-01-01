@@ -10,34 +10,15 @@ from __future__ import annotations
 from datetime import datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
-import sqlite3
+import json
 import time as clock
-from contextlib import contextmanager
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from core.config import settings
 from services.market_data import canonical_symbol
 
 IST = ZoneInfo("Asia/Kolkata")
 _TABLE = "historical_replay_archive_observations"
 _FIELDS = ("open", "high", "low", "close", "volume")
-_ARCHIVE_PATH = Path(settings.database_path).parent / "historical_replay_archive.sqlite3"
-
-
-@contextmanager
-def _connect():
-    """Open the dedicated replay archive DB, never the shared live application DB."""
-    _ARCHIVE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(_ARCHIVE_PATH, timeout=10, isolation_level=None)
-    db.row_factory = sqlite3.Row
-    db.execute("PRAGMA journal_mode=WAL")
-    db.execute("PRAGMA synchronous=FULL")
-    db.execute("PRAGMA busy_timeout=10000")
-    try:
-        yield db
-    finally:
-        db.close()
 
 
 def _bounds(start_date, end_date):
@@ -89,7 +70,9 @@ def read_archive_range(symbol, resolution, start_date, end_date):
     if end_date < start_date:
         raise ValueError("ARCHIVE_RANGE_END_PRECEDES_START")
     start_epoch, end_epoch = _bounds(start_date, end_date)
-    with _connect() as db:
+    from core.database import connect
+
+    with connect() as db:
         _ensure_table(db)
         raw = [dict(row) for row in db.execute(
             f"SELECT timestamp,ohlcv_hash,open,high,low,close,volume FROM {_TABLE} "
@@ -164,11 +147,14 @@ def persist_archive_rows(symbol, resolution, rows, *, source="FYERS_HISTORY",
             except (KeyError, TypeError, ValueError, InvalidOperation, ArithmeticError, OverflowError):
                 rejected.append({"timestamp": stamp, "error": "INVALID_CONFLICT_OBSERVATION"})
 
+    from core.database import connect
+    from collections import defaultdict
+
     unique_batch = {}
     for record in batch:
         unique_batch[(record[2], record[3])] = record
     try:
-        with _connect() as db:
+        with connect() as db:
             _ensure_table(db)
             db.execute("BEGIN IMMEDIATE")
             try:
