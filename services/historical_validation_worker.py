@@ -836,9 +836,8 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             )
 
         initial_request_failed = fetched is None
-        initial_request_failure = None
         if initial_request_failed:
-            initial_request_failure = {
+            chunk_errors.append({
                 "start_date": chunk_start.isoformat(),
                 "end_date": cursor_end.isoformat(),
                 "error": str(final_request_error)[:240],
@@ -849,9 +848,8 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     {"last_cache_candidate_validation": dict(coverage_rejection)}
                     if coverage_rejection else {}
                 ),
-            }
+            })
             if resolution != "5" or not retryable_history_error(final_request_error):
-                chunk_errors.append(initial_request_failure)
                 # Do not fan out into many smaller provider calls for permanent
                 # failures such as exhausted daily quota or unsupported history.
                 cursor_end = chunk_start - timedelta(days=1)
@@ -871,9 +869,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             0 if replay_cached is not None else
             (len(request_attempt_errors) if initial_request_failed else len(request_attempt_errors) + 1)
         )
-        diagnostic["initial_request_failed"] = initial_request_failed
-        if initial_request_failure is not None:
-            diagnostic["initial_request_failure"] = initial_request_failure
         diagnostic["replay_recovery_cache"] = replay_cache_diagnostic
         if replay_cached is not None:
             diagnostic["source"] = "VALIDATED_REPLAY_RECOVERY_CACHE"
@@ -938,40 +933,20 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     fetch_with_coverage_retry(validator=block_validator, **recovery_kwargs)
                 )
                 split_recovery_details = []
-                # Recompute gaps from the combined initial and block-recovery
-                # observations. Deduplicate identical timestamps for coverage,
-                # but quarantine conflicting OHLCV timestamps so they remain gaps.
-                first_rows = (
-                    rows_in_range(recovery_result, block_start, block_end)
-                    if recovery_result is not None else []
-                )
-                coverage_rows_by_timestamp = {}
-                coverage_values_by_timestamp = {}
-                coverage_conflicts = set()
-                for coverage_row in chunk_rows + first_rows:
-                    try:
-                        coverage_stamp = int(coverage_row["timestamp"])
-                        coverage_values = numeric_ohlcv(coverage_row)
-                    except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
-                        continue
-                    if coverage_stamp in coverage_conflicts:
-                        continue
-                    previous_values = coverage_values_by_timestamp.get(coverage_stamp)
-                    if previous_values is None:
-                        coverage_rows_by_timestamp[coverage_stamp] = coverage_row
-                        coverage_values_by_timestamp[coverage_stamp] = coverage_values
-                    elif previous_values != coverage_values:
-                        coverage_rows_by_timestamp.pop(coverage_stamp, None)
-                        coverage_values_by_timestamp.pop(coverage_stamp, None)
-                        coverage_conflicts.add(coverage_stamp)
-                combined_coverage, _ = inspect_five_minute_rows(
-                    list(coverage_rows_by_timestamp.values()), block_start, block_end
-                )
+                # Seed from the original missing sessions, not only the
+                # response from the larger recovery request. This guarantees
+                # fallback attempts still occur when that request fails.
                 remaining_gap_days = sorted(
-                    date.fromisoformat(item["session_date"])
-                    for item in combined_coverage.get("sessions", [])
-                    if item.get("missing_candles", 0) > 0
+                    day for day in gap_days if block_start <= day <= block_end
                 )
+                if recovery_result is not None:
+                    first_rows = rows_in_range(recovery_result, block_start, block_end)
+                    first_coverage, _ = inspect_five_minute_rows(first_rows, block_start, block_end)
+                    remaining_gap_days = sorted(set(remaining_gap_days) | {
+                        date.fromisoformat(item["session_date"])
+                        for item in first_coverage.get("sessions", [])
+                        if item.get("missing_candles", 0) > 0
+                    })
                 for gap_day in remaining_gap_days:
                         _check_research_window()
                         day_rejection = {}
@@ -1122,9 +1097,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 initial_rejection.get("status") or "REJECTED"
                 if initial_rejection else initial_coverage["status"]
             )
-            diagnostic["request_failed"] = bool(
-                initial_request_failed and final_status != "COMPLETE"
-            )
             diagnostic["coverage_validation"] = {
                 "status": (
                     "RECOVERED" if final_status == "COMPLETE" and initial_incomplete
@@ -1250,10 +1222,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         "chunks_requested": len(chunk_diagnostics) + len(chunk_errors),
         "chunks_completed": len(chunk_diagnostics),
         "chunks_returned": len(chunk_diagnostics),
-        "chunks_failed": (
-            sum(bool(item.get("request_failed", True)) for item in chunk_errors)
-            + sum(bool(item.get("request_failed", False)) for item in chunk_diagnostics)
-        ),
+        "chunks_failed": sum(bool(item.get("request_failed", True)) for item in chunk_errors),
         "chunks_coverage_rejected": (
             sum(
                 item.get("coverage_validation", {}).get("status") == "REJECTED"
