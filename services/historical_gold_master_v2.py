@@ -390,37 +390,6 @@ def _build_15m_bars(index_rows):
     return result
 
 
-def _segmented_ema_15m(rows, period, holidays, special_sessions):
-    """Calculate EMA only across contiguous complete 15-minute candle segments.
-
-    The 15m timestamp is the first constituent 5m bar. Continuity is checked
-    from the previous 15m candle's final constituent 5m timestamp to the next
-    15m candle's first constituent timestamp, preserving normal overnight
-    session transitions while resetting after unexpected intraday gaps.
-    """
-    output = [None] * len(rows)
-    if not rows:
-        return output
-    segment_start = 0
-    for index in range(1, len(rows)):
-        previous_last_5m = _stamp(rows[index - 1]) + 2 * FIVE_MINUTES
-        current_first_5m = _stamp(rows[index])
-        if not is_next_historical_bar(
-            previous_last_5m, current_first_5m, holidays, special_sessions
-        ):
-            segment_values = _ema(
-                [_d(row.get("close")) for row in rows[segment_start:index]],
-                period,
-            )
-            output[segment_start:index] = segment_values
-            segment_start = index
-    output[segment_start:] = _ema(
-        [_d(row.get("close")) for row in rows[segment_start:]],
-        period,
-    )
-    return output
-
-
 def build_gold_master_market_timeline(index_5m, index_daily, holidays, special_sessions):
     """Build exact v2.0 NIFTY-only regime from completed historical candles."""
     rows = sorted(index_5m or [], key=_stamp)
@@ -436,8 +405,9 @@ def build_gold_master_market_timeline(index_5m, index_daily, holidays, special_s
     )
     market_segment_starts = [left for left, _ in market_segments]
     fifteen = _build_15m_bars(rows)
-    ema20 = _segmented_ema_15m(fifteen, 20, holidays, special_sessions)
-    ema50 = _segmented_ema_15m(fifteen, 50, holidays, special_sessions)
+    fifteen_closes = [_d(row["close"]) for row in fifteen]
+    ema20 = _ema(fifteen_closes, 20)
+    ema50 = _ema(fifteen_closes, 50)
     fifteen_ends = [_stamp(row) + FIFTEEN_MINUTES for row in fifteen]
     result = {}
     current_day = None
