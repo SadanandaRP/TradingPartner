@@ -2159,9 +2159,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             history_failures["daily"] or history_failures["intraday_5m"]
             or coverage_gap_symbols or intraday_5m_warmup_gap_symbols
             or replay.get("diagnostics", {}).get("symbols_skipped", {})
-            or history_failures["index_intraday_5m"]
+            or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"]
             or history_failures["sector_intraday_5m"]
             or index_intraday_coverage.get("missing_candles", 0) > 0
+            or vix_intraday_coverage.get("missing_candles", 0) > 0
             or valid_intraday_symbols != len(symbols)
             or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
             or bool(replay.get("diagnostics", {}).get("rvol_unavailable_reasons"))
