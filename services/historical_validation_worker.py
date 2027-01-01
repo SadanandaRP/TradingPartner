@@ -1,5 +1,4 @@
 """Quota-paced, research-only historical strategy validation worker."""
-import json
 import os
 import re
 import subprocess
@@ -56,8 +55,6 @@ _THREAD = None
 _WINDOW_CHECK_LOCK = threading.Lock()
 _LAST_WINDOW_CHECK_MONOTONIC = 0.0
 _LAST_WINDOW_ALLOWED = True
-_PERSISTED_REPORT_KEY = "historical_validation_latest_gold_master_v2"
-_PERSISTED_RESTORE_ATTEMPTED = False
 _STATE = {
     "status": "IDLE", "progress": 0, "stage": "NOT_STARTED",
     "started_at": None, "completed_at": None, "symbols_loaded": 0,
@@ -69,51 +66,8 @@ _STATE = {
 
 
 def snapshot():
-    global _PERSISTED_RESTORE_ATTEMPTED
     with _LOCK:
-        current = dict(_STATE)
-        should_restore = (
-            not _PERSISTED_RESTORE_ATTEMPTED
-            and current.get("status") in {"IDLE", "NOT_STARTED"}
-            and current.get("result") is None
-        )
-        if should_restore:
-            _PERSISTED_RESTORE_ATTEMPTED = True
-    if should_restore:
-        try:
-            from core.database import connect
-            with connect() as db:
-                row = db.execute(
-                    "SELECT value FROM app_state WHERE key=?", (_PERSISTED_REPORT_KEY,)
-                ).fetchone()
-            if row and row["value"]:
-                saved = json.loads(row["value"])
-                if isinstance(saved, dict) and isinstance(saved.get("result"), dict):
-                    with _LOCK:
-                        if _STATE.get("status") in {"IDLE", "NOT_STARTED"} and _STATE.get("result") is None:
-                            _STATE.update({
-                                "status": saved.get("status", "COMPLETE"),
-                                "progress": 100,
-                                "stage": saved.get("status", "COMPLETE"),
-                                "started_at": saved.get("started_at"),
-                                "completed_at": saved.get("completed_at"),
-                                "queued_at": None,
-                                "symbols_loaded": saved.get("symbols_loaded", 0),
-                                "symbols_expected": saved.get("symbols_expected", len(WATCHLIST)),
-                                "last_error": None,
-                                "result": saved["result"],
-                                "requested_period": saved.get("requested_period", DEFAULT_HISTORICAL_REPLAY_PERIOD),
-                                "requested_months": saved.get("requested_months", []),
-                                "entry_authorized": False,
-                                "live_orders_enabled": False,
-                                "detail": "Restored the latest durable historical replay report.",
-                            })
-                        current = dict(_STATE)
-        except Exception:
-            # A persistence read failure must not prevent the status endpoint
-            # from serving the current process state.
-            pass
-    return current
+        return dict(_STATE)
 
 
 def worker_thread():
@@ -3004,33 +2958,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             "trade_simulation", "strategy_diagnostics", "strategy_discovery", "parameter_sensitivity",
             "existing_strategy_enhancement", "scanner_reconciliation",
         ]
-        # Publication completeness and data-coverage quality are separate states.
-        # A completed PARTIAL-coverage report is final, not an in-progress report.
-        result["is_partial"] = False
-        result["coverage_partial"] = bool(coverage_partial)
-        result["durable_persistence_status"] = "PERSISTED"
-        try:
-            saved_state = {
-                "status": "PARTIAL" if coverage_partial else "COMPLETE",
-                "started_at": result.get("started_at"),
-                "completed_at": datetime.now(timezone.utc).isoformat(),
-                "symbols_loaded": _STATE.get("symbols_loaded", 0),
-                "symbols_expected": len(symbols),
-                "requested_period": period,
-                "requested_months": selected_months,
-                "result": result,
-            }
-            from core.database import connect
-            with connect() as db:
-                db.execute(
-                    "INSERT OR REPLACE INTO app_state(key,value) VALUES(?,?)",
-                    (_PERSISTED_REPORT_KEY, json.dumps(saved_state, default=str, separators=(",", ":"))),
-                )
-        except Exception as persistence_exc:
-            result["durable_persistence_status"] = "FAILED"
-            result["durable_persistence_error"] = (
-                f"{type(persistence_exc).__name__}: {str(persistence_exc)[:240]}"
-            )
+        result["is_partial"] = coverage_partial
         _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,
                 stage="PARTIAL" if coverage_partial else "COMPLETE",
                 completed_at=datetime.now(timezone.utc).isoformat(),
