@@ -2087,7 +2087,7 @@ function renderHistorical(payload){
  const replayPeriod=previousReportRetained?{}:(payload?.result?.replay_period||{});
  const periodSelect=$('historical-period');
  const replayHasPeriod=Boolean(replayPeriod.key||replayCoverage.requested_period_start);
- const replayActive=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(runStatus);
+
  const selectedPeriod=String(periodSelect?.value||'1M').toUpperCase();
  const periodKey=String(replayHasPeriod?(replayPeriod.key||replayCoverage.requested_period):replayActive?(payload?.requested_period||selectedPeriod):selectedPeriod).toUpperCase();
  const periodLabel=replayPeriod.label||({'1M':'1 month','3M':'3 months','6M':'6 months','1Y':'1 year'}[periodKey]||periodKey);
