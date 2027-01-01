@@ -994,26 +994,11 @@ def _segment_indicators(rows, holidays, special_sessions):
             volume_prefix_invalid.append(
                 volume_prefix_invalid[-1] + (1 if volume is None or volume < 0 else 0)
             )
-        # Parse closes once per contiguous segment. ER is still calculated from
-        # the exact trailing 11-close point-in-time window, but avoids repeatedly
-        # converting the same candle values from dictionaries to Decimal.
-        close_values = [_d(row["close"]) for row in part]
         for offset in range(len(part)):
             absolute = left + offset
             atr_values[absolute] = atr_part[offset]
             adx_values[absolute] = adx_part[offset]
-            if offset >= 10:
-                er_window = close_values[offset - 10:offset + 1]
-                if len(er_window) == 11 and all(value is not None for value in er_window):
-                    er_path = sum(
-                        (abs(right - left_value)
-                         for left_value, right in zip(er_window, er_window[1:])),
-                        D(0),
-                    )
-                    er_values[absolute] = (
-                        abs(er_window[-1] - er_window[0]) / er_path
-                        if er_path > 0 else D(0)
-                    )
+            er_values[absolute] = _efficiency_ratio(part, 10, offset, 0)
             if offset >= 20:
                 current_volume = _d(part[offset].get("volume"))
                 invalid_previous = (
@@ -1039,14 +1024,6 @@ def _replay_gold_master_symbol(task):
     }
     try:
         rows = sorted(raw_rows or [], key=_stamp)
-        # Cache timestamp/date/time projections once per source candle. The replay
-        # loop and next-bar checks reuse these immutable point-in-time values.
-        row_stamps = [_stamp(row) for row in rows]
-        row_days = [epoch_ist_date(stamp).isoformat() for stamp in row_stamps]
-        row_local_times = [
-            datetime.fromtimestamp(stamp, IST).time().replace(tzinfo=None)
-            for stamp in row_stamps
-        ]
         daily = sorted(daily_rows or [], key=_stamp)
         daily_by_date = {
             epoch_ist_date(_stamp(daily_row)).isoformat(): daily_row
@@ -1077,12 +1054,10 @@ def _replay_gold_master_symbol(task):
         session_vwap_denominator = D(0)
         session_volume_valid = True
         orb_rows = []
-        orb_local_times = []
         signals = []
         for index, candle in enumerate(rows):
-            stamp = row_stamps[index]
-            day = row_days[index]
-            local_time = row_local_times[index]
+            stamp = _stamp(candle)
+            day = epoch_ist_date(stamp).isoformat()
             diagnostics["bars_seen"] += 1
             if index in segment_starts or previous_timestamp is None:
                 session_rows = []
@@ -1094,7 +1069,6 @@ def _replay_gold_master_symbol(task):
                 session_vwap_denominator = D(0)
                 session_volume_valid = True
                 orb_rows = []
-                orb_local_times = []
             session_rows.append(candle)
             current_volume = _d(candle.get("volume"))
             if current_volume is None or current_volume < 0:
@@ -1102,9 +1076,8 @@ def _replay_gold_master_symbol(task):
             elif session_volume_valid and current_volume > 0:
                 session_vwap_numerator += _typical(candle) * current_volume
                 session_vwap_denominator += current_volume
-            if time(9, 15) <= local_time < time(9, 30):
+            if time(9, 15) <= _local_time(candle) < time(9, 30):
                 orb_rows.append(candle)
-                orb_local_times.append(local_time)
             previous_timestamp = stamp
             if context["evaluation_dates"] is not None and day not in context["evaluation_dates"]:
                 continue
@@ -1114,7 +1087,7 @@ def _replay_gold_master_symbol(task):
                 _increment(diagnostics["failure_reasons"], "NIFTY_MARKET_REGIME_NOT_ELIGIBLE")
                 continue
             if index + 1 >= len(rows) or not is_next_historical_bar(
-                stamp, row_stamps[index + 1],
+                stamp, _stamp(rows[index + 1]),
                 context["holidays"], context["special_sessions"],
             ):
                 _increment(diagnostics["failure_reasons"], "NEXT_BAR_ENTRY_UNAVAILABLE")
@@ -1157,7 +1130,8 @@ def _replay_gold_master_symbol(task):
                 stock_vwap_override_supplied=True,
                 orb_override=(
                     len(orb_rows) == 3
-                    and orb_local_times == [time(9, 15), time(9, 20), time(9, 25)],
+                    and [_local_time(item) for item in orb_rows]
+                    == [time(9, 15), time(9, 20), time(9, 25)],
                     max((_d(item["high"]) for item in orb_rows), default=None),
                     min((_d(item["low"]) for item in orb_rows), default=None),
                 ),
@@ -1179,7 +1153,7 @@ def _replay_gold_master_symbol(task):
                 )
                 _increment(diagnostics["failure_reasons"], circuit_reason or "CIRCUIT_GUARD_REJECTED")
                 continue
-            result["execution_timestamp"] = row_stamps[index + 1]
+            result["execution_timestamp"] = _stamp(rows[index + 1])
             result["expected_entry_open"] = str(next_open)
             result["previous_close"] = str(previous_close)
             result["circuit_guard"] = {
