@@ -31,6 +31,14 @@ from services.historical_replay_policy import (
     HISTORICAL_REGIME_SCORE_THRESHOLDS, HISTORICAL_SCORE_POLICY_LABEL,
     historical_score_threshold_for_regime,
     HISTORICAL_MINIMUM_ADX_15M,
+    HISTORICAL_INDEX_MINIMUM_ADX_5M, HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS,
+    HISTORICAL_INDEX_ATR_SMA_LOOKBACK, HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE,
+    HISTORICAL_INDEX_MINIMUM_ER10, HISTORICAL_INDEX_MAX_VWAP_CROSSES,
+    HISTORICAL_STOCK_MINIMUM_NATR_PCT, HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS,
+    HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE, HISTORICAL_STOCK_MINIMUM_RVOL20,
+    HISTORICAL_STOCK_MINIMUM_ADX_5M, HISTORICAL_STOCK_MINIMUM_ER10,
+    HISTORICAL_STOCK_ORB_BARS, HISTORICAL_CIRCUIT_PROTECTION_STATUS,
+    HISTORICAL_CIRCUIT_PROTECTION_REASON,
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
@@ -784,6 +792,33 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "weak_bearish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["WEAK_BEARISH"],
                 "regime_score_thresholds": dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
                 "score_policy_label": HISTORICAL_SCORE_POLICY_LABEL,
+                "adaptive_market_regime_stage2": {
+                    "index_vwap_directional_alignment": True,
+                    "index_ema20_vs_ema50_15m": "EMA20_ABOVE_EMA50_FOR_BULLISH_BELOW_FOR_BEARISH",
+                    "index_adx14_5m_minimum": str(HISTORICAL_INDEX_MINIMUM_ADX_5M),
+                    "index_atr14_5m_floor": (
+                        f"MAX({HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS}, "
+                        f"{HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE}*SMA_ATR14_{HISTORICAL_INDEX_ATR_SMA_LOOKBACK})"
+                    ),
+                    "index_er10_5m_minimum": str(HISTORICAL_INDEX_MINIMUM_ER10),
+                    "index_vwap_crosses_since_0945_maximum": HISTORICAL_INDEX_MAX_VWAP_CROSSES,
+                },
+                "adaptive_stock_regime_stage3": {
+                    "natr14_minimum_pct": str(HISTORICAL_STOCK_MINIMUM_NATR_PCT),
+                    "natr_adaptive_floor": (
+                        f"MAX({HISTORICAL_STOCK_MINIMUM_NATR_PCT}, "
+                        f"{HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE}*MEDIAN_NATR_{HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS}D)"
+                    ),
+                    "rvol20_minimum": str(HISTORICAL_STOCK_MINIMUM_RVOL20),
+                    "adx14_5m_minimum": str(HISTORICAL_STOCK_MINIMUM_ADX_5M),
+                    "er10_5m_minimum": str(HISTORICAL_STOCK_MINIMUM_ER10),
+                    "opening_range_bars": HISTORICAL_STOCK_ORB_BARS,
+                    "opening_range_window": "09:15-09:30",
+                    "directional_orb_breakout_required": True,
+                    "pullback_extreme_must_remain_on_correct_side_of_session_vwap": True,
+                    "circuit_protection_status": HISTORICAL_CIRCUIT_PROTECTION_STATUS,
+                    "circuit_protection_reason": HISTORICAL_CIRCUIT_PROTECTION_REASON,
+                },
             },
             "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
             "setup_status_counts": dict(diagnostics["setup_status_counts"]),
@@ -847,6 +882,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
                 "Directional alignment is enforced after the confirmed intraday regime is reconstructed: LONG candidates require STRONG_BULLISH or WEAK_BULLISH; SHORT candidates require STRONG_BEARISH or WEAK_BEARISH. The opposite direction is rejected before trigger scoring and independent decision validation.",
                 "The daily NIFTY proxy gates WEAK_BULLISH entries: bullish/sideways pass; bearish or unavailable fail closed; other intraday regimes are unaffected.",
+                "Stage 2 adaptive NIFTY regime gates require directional 5m VWAP alignment, 15m EMA20/EMA50 alignment, 5m ADX14 >= 20, ATR14 >= max(12.0, 0.85*SMA(ATR14,50)), ER10 >= 0.35, and no more than three VWAP crosses since 09:45; all prior market-quality and two-15m-bar confirmation gates remain active.",
+                "Stage 3 adaptive stock gates require NATR14 >= max(0.12%, 0.85*20-day median NATR14), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
+                "Historical circuit-limit data is unavailable. Under approved Option B, circuit-distance protection is not evaluated, is never estimated, and is explicitly recorded as CIRCUIT_PROTECTION_NOT_EVALUATED; it is not used as an entry rejection.",
             ],
             "entry_authorized": False,
             "live_orders_enabled": False,
@@ -1411,6 +1449,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
                 "The daily NIFTY proxy gates WEAK_BULLISH entries: bullish/sideways pass; bearish or unavailable fail closed; other intraday regimes are unaffected.",
+                "Stage 2 adaptive NIFTY regime gates require directional 5m VWAP alignment, 15m EMA20/EMA50 alignment, 5m ADX14 >= 20, ATR14 >= max(12.0, 0.85*SMA(ATR14,50)), ER10 >= 0.35, and no more than three VWAP crosses since 09:45; all prior market-quality and two-15m-bar confirmation gates remain active.",
+                "Stage 3 adaptive stock gates require NATR14 >= max(0.12%, 0.85*20-day median NATR14), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
+                "Historical circuit-limit data is unavailable. Under approved Option B, circuit-distance protection is not evaluated, is never estimated, and is explicitly recorded as CIRCUIT_PROTECTION_NOT_EVALUATED; it is not used as an entry rejection.",
             ],
             "entry_authorized": False, "live_orders_enabled": False}
 
