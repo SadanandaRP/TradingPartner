@@ -188,6 +188,16 @@ def persist_archive_rows(symbol, resolution, rows, *, source="FYERS_HISTORY",
             f"{type(exc).__name__}: {str(exc)[:180]}"
         ) from exc
 
+    return {
+        "status": "PERSISTED",
+        "symbol": canonical,
+        "resolution": str(resolution),
+        "observations_submitted": len(unique_batch),
+        "invalid_observations": rejected,
+        "archive_table": _TABLE,
+        "append_only": True,
+    }
+
 
 def persist_metadata_snapshot(kind, as_of_date, payload, *, source):
     """Persist exact non-candle inputs used by the historical strategy."""
@@ -296,12 +306,3 @@ def archive_inventory(expected_series=()):
         "series": records,
     }
 
-    return {
-        "status": "PERSISTED",
-        "symbol": canonical,
-        "resolution": str(resolution),
-        "observations_submitted": len(unique_batch),
-        "invalid_observations": rejected,
-        "archive_table": _TABLE,
-        "append_only": True,
-    }
