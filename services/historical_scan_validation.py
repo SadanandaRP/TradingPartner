@@ -309,29 +309,30 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         checks["trigger_candle"] = "PASS"
 
         # Independently reconstruct the adaptive stock-regime gates.
-        daily_atr = _series_atr(list(stock_daily or []), 14)
-        daily_natr = []
-        for daily_row, daily_atr_value in zip(stock_daily or [], daily_atr):
+        # Match the producer's point-in-time daily NATR rule: latest
+        # completed daily NATR versus the median of the preceding 20
+        # completed daily sessions; never use the in-progress session.
+        daily_rows = list(stock_daily or [])
+        daily_atr_values = _series_atr(daily_rows, 14)
+        daily_natr_values = []
+        for daily_row, daily_atr_value in zip(daily_rows, daily_atr_values):
             daily_close = _number(daily_row["close"], "DAILY_CLOSE_FOR_NATR")
             if daily_atr_value is not None and daily_close > 0:
-                daily_natr.append(daily_atr_value / daily_close * D(100))
-        recent_natr = daily_natr[-HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS:]
-        if len(recent_natr) != HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS:
-            raise ValueError("INDEPENDENT_STOCK_20DAY_MEDIAN_NATR_UNAVAILABLE")
-        ordered_natr = sorted(recent_natr)
+                daily_natr_values.append(daily_atr_value / daily_close * D(100))
+        if len(daily_natr_values) < HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS + 1:
+            raise ValueError("INDEPENDENT_STOCK_DAILY_NATR14_OR_PRIOR_20DAY_BASELINE_UNAVAILABLE")
+        stock_daily_natr = daily_natr_values[-1]
+        prior_20_daily_natr = daily_natr_values[-(HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS + 1):-1]
+        ordered_natr = sorted(prior_20_daily_natr)
         middle_natr = len(ordered_natr) // 2
         median_natr = (ordered_natr[middle_natr-1] + ordered_natr[middle_natr]) / D(2)
-        stock_atr_values = _series_atr(candles_5m, 14)
-        stock_atr = stock_atr_values[-1] if stock_atr_values else None
-        if stock_atr is None or close <= 0:
-            raise ValueError("INDEPENDENT_STOCK_NATR_UNAVAILABLE")
-        stock_natr = stock_atr / close * D(100)
+        stock_natr = stock_daily_natr
         stock_natr_floor = max(
             HISTORICAL_STOCK_MINIMUM_NATR_PCT,
             HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE * median_natr,
         )
         if stock_natr < stock_natr_floor:
-            raise ValueError("INDEPENDENT_STOCK_NATR_BELOW_ADAPTIVE_FLOOR")
+            raise ValueError("INDEPENDENT_STOCK_DAILY_NATR14_BELOW_ADAPTIVE_FLOOR")
         checks["stock_natr_adaptive_floor"] = "PASS"
 
         stock_rvol_values = _series_rvol(candles_5m, 20)
