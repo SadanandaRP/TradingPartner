@@ -2927,8 +2927,19 @@ function renderHistoricalMonthPicker(){
  historicalMonthSummary.textContent='Selected '+historicalSelectedMonths.size+' / '+limit+' month(s). '+(historicalMonthSelectionValid()?'Ready to replay.':'Choose '+(limit-historicalSelectedMonths.size)+' more month(s).');
  historicalMonthOptions.querySelectorAll('input[type="checkbox"]').forEach(input=>{
   input.addEventListener('change',()=>{
-   if(input.checked){if(historicalSelectedMonths.size>=limit){input.checked=false;return;}historicalSelectedMonths.add(input.value);}
-   else historicalSelectedMonths.delete(input.value);
+   if(input.checked){
+    // A new 1M choice replaces the prior month. For 3M, a fourth
+    // choice replaces the oldest selected month so the user can adjust
+    // the set without first unchecking a month.
+    if(historicalSelectedMonths.has(input.value))return;
+    while(historicalSelectedMonths.size>=limit){
+     const oldestSelected=historicalSelectedMonths.values().next().value;
+     historicalSelectedMonths.delete(oldestSelected);
+    }
+    historicalSelectedMonths.add(input.value);
+   }else{
+    historicalSelectedMonths.delete(input.value);
+   }
    renderHistoricalMonthPicker();
   });
  });
