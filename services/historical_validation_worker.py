@@ -1422,20 +1422,20 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             phase_processed = int(info.get("progress_processed", 0) or 0)
             phase_total = int(info.get("progress_total", 0) or 0)
             if progress_phase == "TIMELINE_INPUT_SCAN":
-                progress = 78 + int(min(1.0, phase_processed / max(1, phase_total)) * 1)
+                progress = 78.0 + min(1.0, phase_processed / max(1, phase_total))
                 detail = f"Preparing historical timeline inputs · {phase_processed:,}/{phase_total:,} rows"
             elif progress_phase == "TIMELINE_INPUT_VALIDATION":
-                progress = 79 + int(min(1.0, phase_processed / max(1, phase_total)) * 1)
+                progress = 79.0 + min(1.0, phase_processed / max(1, phase_total))
                 detail = f"Validating historical timeline inputs · {phase_processed:,}/{phase_total:,} rows"
             elif progress_phase == "TIMELINE_REGIME_BUILD":
-                progress = 80 + int(min(1.0, phase_processed / max(1, phase_total)) * 2)
+                progress = 80.0 + min(1.0, phase_processed / max(1, phase_total)) * 2.0
                 detail = f"Building historical market-regime timeline · {phase_processed:,}/{phase_total:,} timestamps"
             elif total_bars > 0:
-                progress = 82 + int(min(1.0, processed_bars / total_bars) * 3)
+                progress = 82.0 + min(1.0, processed_bars / total_bars) * 3.0
                 detail = info.get("detail") or "Replaying completed 5-minute candles"
                 detail += f" · {processed_bars:,}/{total_bars:,} evaluation candles"
             else:
-                progress = 82 + int(min(1.0, done / total) * 3)
+                progress = 82.0 + min(1.0, done / total) * 3.0
                 detail = info.get("detail") or "Replaying completed 5-minute candles"
             _update(stage="POINT_IN_TIME_REPLAY", progress=progress, detail=detail,
                     replay_symbol=info.get("symbol"), replay_symbols_completed=done,
