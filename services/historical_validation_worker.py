@@ -1418,13 +1418,25 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             total = max(1, int(info.get("symbols_total", len(symbols))))
             processed_bars = int(info.get("evaluation_bars_processed", 0) or 0)
             total_bars = int(info.get("evaluation_bars_total", 0) or 0)
-            if total_bars > 0:
-                progress = 78 + int(min(1.0, processed_bars / total_bars) * 7)
-            else:
-                progress = 78 + int(min(1.0, done / total) * 7)
-            detail = info.get("detail") or "Replaying completed 5-minute candles"
-            if total_bars > 0:
+            progress_phase = info.get("progress_phase")
+            phase_processed = int(info.get("progress_processed", 0) or 0)
+            phase_total = int(info.get("progress_total", 0) or 0)
+            if progress_phase == "TIMELINE_INPUT_SCAN":
+                progress = 78 + int(min(1.0, phase_processed / max(1, phase_total)) * 1)
+                detail = f"Preparing historical timeline inputs · {phase_processed:,}/{phase_total:,} rows"
+            elif progress_phase == "TIMELINE_INPUT_VALIDATION":
+                progress = 79 + int(min(1.0, phase_processed / max(1, phase_total)) * 1)
+                detail = f"Validating historical timeline inputs · {phase_processed:,}/{phase_total:,} rows"
+            elif progress_phase == "TIMELINE_REGIME_BUILD":
+                progress = 80 + int(min(1.0, phase_processed / max(1, phase_total)) * 2)
+                detail = f"Building historical market-regime timeline · {phase_processed:,}/{phase_total:,} timestamps"
+            elif total_bars > 0:
+                progress = 82 + int(min(1.0, processed_bars / total_bars) * 3)
+                detail = info.get("detail") or "Replaying completed 5-minute candles"
                 detail += f" · {processed_bars:,}/{total_bars:,} evaluation candles"
+            else:
+                progress = 82 + int(min(1.0, done / total) * 3)
+                detail = info.get("detail") or "Replaying completed 5-minute candles"
             _update(stage="POINT_IN_TIME_REPLAY", progress=progress, detail=detail,
                     replay_symbol=info.get("symbol"), replay_symbols_completed=done,
                     replay_symbols_total=total, replay_bars_evaluated=info.get("bars_evaluated", 0),
