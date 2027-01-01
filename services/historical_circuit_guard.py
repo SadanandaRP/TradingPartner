@@ -25,7 +25,7 @@ def historical_circuit_guard_policy():
 
 
 def evaluate_dynamic_band_distance(previous_close, price, side):
-    """Return whether price is safely buffered from both initial dynamic-band boundaries."""
+    """Return whether price is safely beyond the required buffer from its side's boundary."""
     try:
         base = Decimal(str(previous_close))
         current = Decimal(str(price))
