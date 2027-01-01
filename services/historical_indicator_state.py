@@ -68,6 +68,7 @@ class HistoricalIndicatorState:
         self.previous_close = self.session = None
         self.pv = self.volume = D(0)
         self.adx = _WilderADX(adx_period)
+        self.adx_5m = _WilderADX(adx_period)
         self.last_5m = self.last_15m = None
 
     def push_5m(self, candle):
@@ -76,6 +77,7 @@ class HistoricalIndicatorState:
         if self.last_5m is not None and stamp <= self.last_5m:
             raise ValueError("Historical indicator candles must be strictly ordered")
         self.last_5m = stamp
+        self.adx_5m.push(candle)
         self.count += 1
         self.previous_ema = self.ema
         if self.ema is None:
@@ -124,4 +126,5 @@ class HistoricalIndicatorState:
     def snapshot(self):
         return {"timestamp_5m": self.last_5m, "timestamp_15m": self.last_15m,
                 "ema20": self.ema, "atr14": self.atr, "vwap": self.vwap,
-                "relative_volume20": self.rvol, "adx14": self.adx.value}
+                "relative_volume20": self.rvol, "adx14": self.adx.value,
+                "adx14_5m": self.adx_5m.value}
