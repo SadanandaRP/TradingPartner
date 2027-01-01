@@ -1372,6 +1372,189 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 "details": recovery_details,
             }
 
+        elif resolution == "D":
+            # Daily history receives the same explicit gap-recovery treatment as
+            # 5m history. Recover each missing NSE session independently; never
+            # manufacture a daily candle or silently accept a partial chunk.
+            coverage_end = min(cursor_end, local_today - timedelta(days=1))
+            initial_coverage = _daily_coverage(
+                chunk_rows, start_date=chunk_start, end_date=coverage_end,
+                holidays=holidays, as_of_date=local_today,
+                special_sessions=special_sessions,
+            ) if coverage_end >= chunk_start else {
+                "status": "COMPLETE", "missing_sessions": 0,
+                "missing_date_samples": [],
+            }
+            initial_daily_status = initial_coverage["status"]
+            missing_days = [
+                date.fromisoformat(value)
+                for value in initial_coverage.get("missing_date_samples", [])
+            ]
+            # The public coverage payload is intentionally sample-bounded. Derive
+            # the complete missing-session set from the verified exchange calendar.
+            if initial_coverage.get("missing_sessions", 0) > len(missing_days):
+                expected_days = _nse_session_dates(
+                    chunk_start, coverage_end, holidays, special_sessions
+                )
+                observed_days = {
+                    datetime.fromtimestamp(int(item["timestamp"]), timezone.utc)
+                    .astimezone(IST).date()
+                    for item in chunk_rows
+                    if isinstance(item, dict) and item.get("timestamp") is not None
+                }
+                missing_days = [day for day in expected_days if day not in observed_days]
+
+            daily_recovery_details = []
+            recovered_daily_rows = []
+            for gap_day in missing_days:
+                _check_research_window()
+                day_rejection = {}
+
+                def daily_day_validator(candidate_rows, _day=gap_day):
+                    try:
+                        completed = _completed_nse_daily_rows(
+                            candidate_rows, as_of_date=local_today,
+                            holidays=holidays, special_sessions=special_sessions,
+                        )
+                        result = _daily_coverage(
+                            completed, start_date=_day, end_date=_day,
+                            holidays=holidays, as_of_date=local_today,
+                            special_sessions=special_sessions,
+                        )
+                        day_rejection.clear()
+                        if result["status"] != "COMPLETE":
+                            day_rejection.update(result)
+                            return False
+                        return True
+                    except Exception as exc:
+                        day_rejection.clear()
+                        day_rejection.update({
+                            "status": "COVERAGE_CHECK_ERROR",
+                            "error_type": type(exc).__name__,
+                        })
+                        return False
+
+                day_result, day_errors, day_error, day_attempts = (
+                    fetch_with_coverage_retry(
+                        validator=daily_day_validator,
+                        symbol=symbol, resolution="D", days=1,
+                        end_date=gap_day, use_cache=False,
+                        single_flight=False, cache_result=False,
+                        return_incomplete_for_replay=True,
+                        budget_wait_seconds=65,
+                        cache_validator=daily_day_validator,
+                        cancel_check=_check_research_window,
+                    )
+                )
+                day_rows = rows_in_range(day_result, gap_day, gap_day) if day_result else []
+                day_rows = _completed_nse_daily_rows(
+                    day_rows, as_of_date=local_today, holidays=holidays,
+                    special_sessions=special_sessions,
+                )
+                recovered_daily_rows.extend(day_rows)
+                day_coverage = _daily_coverage(
+                    day_rows, start_date=gap_day, end_date=gap_day,
+                    holidays=holidays, as_of_date=local_today,
+                    special_sessions=special_sessions,
+                )
+                daily_recovery_details.append({
+                    "session_date": gap_day.isoformat(),
+                    "status": (
+                        "COMPLETE" if day_coverage["status"] == "COMPLETE"
+                        and day_error is None else
+                        "PARTIAL_REQUEST_FAILED" if day_result is not None and day_error is not None
+                        else "REQUEST_FAILED" if day_result is None
+                        else day_coverage["status"]
+                    ),
+                    "missing_sessions": day_coverage["missing_sessions"],
+                    "request_errors": day_errors,
+                    "coverage_attempts": day_attempts,
+                    "error": str(day_error)[:240] if day_error else None,
+                    "error_type": type(day_error).__name__ if day_error else None,
+                    "coverage_rejection": dict(day_rejection),
+                })
+
+            # Merge daily recovery observations without hiding disagreements.
+            # Exact duplicate rows collapse; conflicting same-session OHLCV
+            # observations are quarantined and remain visible as a coverage gap.
+            daily_by_day = {}
+            daily_values_by_day = {}
+            daily_conflicts = set()
+            daily_duplicates = 0
+            daily_invalid_rows = 0
+            for item in chunk_rows + recovered_daily_rows:
+                try:
+                    stamp = int(item["timestamp"])
+                    day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(IST).date()
+                    values = numeric_ohlcv(item)
+                except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError, OSError):
+                    daily_invalid_rows += 1
+                    continue
+                if day in daily_conflicts:
+                    continue
+                previous_values = daily_values_by_day.get(day)
+                if previous_values is None:
+                    daily_by_day[day] = dict(item)
+                    daily_values_by_day[day] = values
+                elif previous_values == values:
+                    daily_duplicates += 1
+                else:
+                    daily_by_day.pop(day, None)
+                    daily_values_by_day.pop(day, None)
+                    daily_conflicts.add(day)
+
+            chunk_rows = sorted(
+                daily_by_day.values(), key=lambda item: int(item["timestamp"])
+            )
+            final_coverage = _daily_coverage(
+                chunk_rows, start_date=chunk_start, end_date=coverage_end,
+                holidays=holidays, as_of_date=local_today,
+                special_sessions=special_sessions,
+            ) if coverage_end >= chunk_start else {
+                "status": "COMPLETE", "missing_sessions": 0,
+                "expected_sessions": 0, "observed_sessions": 0,
+                "missing_date_samples": [],
+            }
+            if daily_conflicts or daily_invalid_rows:
+                final_coverage["status"] = "INVALID_ROWS"
+            diagnostic["coverage_validation"] = {
+                "status": (
+                    "RECOVERED" if final_coverage["status"] == "COMPLETE"
+                    and initial_daily_status != "COMPLETE"
+                    else "PASSED" if final_coverage["status"] == "COMPLETE"
+                    else "REJECTED"
+                ),
+                "initial_status": initial_daily_status,
+                "final_status": final_coverage["status"],
+                "initial_missing_sessions": initial_coverage.get("missing_sessions", 0),
+                "missing_sessions": final_coverage.get("missing_sessions", 0),
+                "duplicate_sessions": final_coverage.get("duplicate_sessions", 0),
+                "unexpected_sessions": final_coverage.get("unexpected_sessions", 0),
+                "invalid_rows": final_coverage.get("invalid_rows", 0) + daily_invalid_rows,
+                "conflicting_sessions_quarantined": len(daily_conflicts),
+                "exact_duplicates_collapsed": daily_duplicates,
+                "missing_date_samples": final_coverage.get("missing_date_samples", []),
+            }
+            diagnostic["coverage_recovery"] = {
+                "status": (
+                    "NOT_NEEDED" if initial_daily_status == "COMPLETE"
+                    else "COMPLETE" if final_coverage["status"] == "COMPLETE"
+                    and daily_recovery_details else
+                    "NO_RECOVERABLE_SESSION_GAPS" if not daily_recovery_details
+                    else "PARTIAL"
+                ),
+                "recovery_sessions_requested": len(daily_recovery_details),
+                "recovery_sessions_complete": sum(
+                    item.get("status") == "COMPLETE" for item in daily_recovery_details
+                ),
+                "recovery_sessions_failed": sum(
+                    item.get("status") in {"REQUEST_FAILED", "PARTIAL_REQUEST_FAILED"}
+                    for item in daily_recovery_details
+                ),
+                "conflicting_sessions_quarantined": len(daily_conflicts),
+                "details": daily_recovery_details,
+            }
+
         chunk_diagnostics.append(diagnostic)
         rows.extend(chunk_rows)
         cursor_end = chunk_start - timedelta(days=1)
