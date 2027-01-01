@@ -824,6 +824,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "ema20_slope_lookback_completed_5m_bars": HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS,
                     "ema20_slope_must_be_strictly_directional": True,
                     "choppy_stock_rejection_scope": "ALL_REMAINING_SIGNALS_FOR_SYMBOL_AND_NSE_SESSION",
+                    "later_stage_stock_choppiness_filters": [],
                     "choppy_stock_rejection_reason_codes": [
                         "STOCK_5M_ADX14_BELOW_22", "STOCK_5M_ER10_BELOW_0_35",
                         "STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3",
