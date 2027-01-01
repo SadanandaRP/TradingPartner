@@ -46,12 +46,6 @@ def _intraday():
 
 
 def _replay(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, **kwargs):
-    # These tests isolate symbol replay from market-regime reconstruction.
-    # Supply a known eligible context at each completed candle.
-    kwargs.setdefault("market_context_timeline", {
-        row["timestamp"]: {"regime": "STRONG_BULLISH", "entries_allowed": True}
-        for rows in candles_by_symbol.values() for row in rows
-    })
     kwargs.setdefault("evaluation_session_dates", {"2026-12-07"})
     kwargs.setdefault("holidays", set())
     kwargs.setdefault("special_sessions", {})
