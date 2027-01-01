@@ -1435,9 +1435,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         last_completed_session_date = _last_completed_session_end_date(
             local_date, now, nse_holidays, nse_special_sessions
         )
-        month_anchor_date = local_date if selected_months else last_completed_session_date
         selected_months = _normalize_selected_months(
-            period, selected_months, anchor_date=month_anchor_date
+            period, selected_months, anchor_date=local_date
         )
         if selected_months:
             first_month = datetime.strptime(selected_months[0], "%Y-%m").date().replace(day=1)
@@ -2909,10 +2908,8 @@ def start(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, *, months=None):
     period = str(period or DEFAULT_HISTORICAL_REPLAY_PERIOD).upper()
     if period not in HISTORICAL_REPLAY_PERIOD_MONTHS:
         raise ValueError("UNSUPPORTED_HISTORICAL_REPLAY_PERIOD")
-    normalized_months = (
-        _normalize_selected_months(
-            period, months, anchor_date=datetime.now(IST).date()
-        ) if months else []
+    normalized_months = _normalize_selected_months(
+        period, months, anchor_date=datetime.now(IST).date()
     )
     # Serialize operator requests across the period assignment and durable queue
     # publication. Otherwise two concurrent requests can overwrite requested_period
