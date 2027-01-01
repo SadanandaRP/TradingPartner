@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-strong-regime-score-75-policy-v49"
+HISTORICAL_POLICY_VERSION = "historical-replay-long-impulse-quality-policy-v50"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -186,7 +186,11 @@ HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
 HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM = Decimal("0.30")
 HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR = Decimal("2.20")
 HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR = Decimal("1.35")
-# SHORT-only trend-quality confirmation, used by historical replay only.
+# Direction-specific impulse-quality confirmation, used by historical replay only.
+HISTORICAL_LONG_IMPULSE_MIN_BULLISH_CANDLES = 2
+HISTORICAL_LONG_IMPULSE_MAX_COUNTER_BODY_RATIO = Decimal("0.50")
+HISTORICAL_LONG_IMPULSE_CLOSE_LOCATION_MINIMUM = Decimal("0.60")
+HISTORICAL_LONG_STRUCTURE_MINIMUM_HIGHER_TRANSITION_FRACTION = Decimal("0.50")
 HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES = 2
 HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO = Decimal("0.50")
 HISTORICAL_SHORT_IMPULSE_CLOSE_LOCATION_MAXIMUM = Decimal("0.40")
@@ -454,6 +458,12 @@ def historical_policy_snapshot():
             "trigger_short_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
             "short_trigger_maximum_range_atr": str(HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR),
+            "long_impulse_quality": {
+                "minimum_bullish_candles": HISTORICAL_LONG_IMPULSE_MIN_BULLISH_CANDLES,
+                "maximum_counter_body_ratio": str(HISTORICAL_LONG_IMPULSE_MAX_COUNTER_BODY_RATIO),
+                "minimum_final_close_location": str(HISTORICAL_LONG_IMPULSE_CLOSE_LOCATION_MINIMUM),
+                "minimum_higher_high_higher_low_transition_fraction": str(HISTORICAL_LONG_STRUCTURE_MINIMUM_HIGHER_TRANSITION_FRACTION),
+            },
             "short_impulse_quality": {
                 "minimum_bearish_candles": HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES,
                 "maximum_counter_body_ratio": str(HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO),
