@@ -440,7 +440,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     weekly_loss_warning_pct = position_risk_limits["weekly_loss_warning_pct"]
     weekly_loss_limit_pct = position_risk_limits["weekly_loss_limit_pct"]
     max_peak_drawdown_pct = position_risk_limits["max_peak_drawdown_pct"]
-    if (not gold_master_v2 and enforce_daily_loss_count and (
+    if (enforce_daily_loss_count and (
             isinstance(max_daily_losses,bool) or not isinstance(max_daily_losses,int)
             or not 1<=max_daily_losses<=current_max_daily_losses)):
         raise ValueError("daily-loss count limit must not exceed the configured paper policy")
