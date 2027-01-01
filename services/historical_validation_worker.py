@@ -301,7 +301,7 @@ def _publish_partial_result(section, **values):
             sections.append(section)
         partial["available_sections"] = sections
         partial["is_partial"] = True
-        partial.setdefault("created_at", datetime.now(timezone.utc).isoformat())
+        partial["updated_at"] = datetime.now(timezone.utc).isoformat()
         _STATE["result"] = partial
         _STATE["heartbeat_at"] = datetime.now(timezone.utc).isoformat()
 
@@ -349,13 +349,14 @@ def _valid_candle_prefix(rows, validation):
 
 
 def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
-                          special_sessions=None):
+                          special_sessions=None, session_dates=None):
     """Validate observed completed 5m bars against exact NSE session timestamps.
 
     Duplicate and unexpected in-window timestamps are integrity failures, not
     harmless extras: a set-only coverage count would otherwise hide duplicates
     and allow ambiguous rows into prefix calculations.
     """
+    allowed_session_dates = set(session_dates) if session_dates is not None else None
     observed_by_day = {}
     duplicate_timestamps = set()
     invalid_rows = 0
@@ -366,7 +367,8 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
             # This helper is called separately for evaluation and warm-up
             # windows over the same combined candle history. Only attribute
             # duplicates to the date range currently being measured.
-            if start_date <= local.date() <= end_date:
+            if (start_date <= local.date() <= end_date
+                    and (allowed_session_dates is None or local.date() in allowed_session_dates)):
                 day_rows = observed_by_day.setdefault(local.date(), set())
                 if stamp in day_rows:
                     duplicate_timestamps.add(stamp)
@@ -383,7 +385,7 @@ def _five_minute_coverage(rows, *, start_date, end_date, holidays, now,
     day = start_date
     while day <= end_date:
         schedule = nse_session_schedule(day, holidays, special_sessions)
-        if schedule:
+        if schedule and (allowed_session_dates is None or day in allowed_session_dates):
             session_open = datetime.combine(day, schedule["open_time"], tzinfo=IST)
             session_close = datetime.combine(day, schedule["close_time"], tzinfo=IST)
             session_stamps = []
@@ -573,9 +575,10 @@ def _running_code_provenance():
 
 
 def _daily_coverage(rows, *, start_date, end_date, holidays, as_of_date,
-                    special_sessions=None):
+                    special_sessions=None, session_dates=None):
     """Require one daily candle for every expected NSE session in a replay range."""
     from services.exchange_calendar import nse_session_schedule
+    allowed_session_dates = set(session_dates) if session_dates is not None else None
     observed = {}
     duplicate_days = set()
     invalid_rows = 0
@@ -583,7 +586,8 @@ def _daily_coverage(rows, *, start_date, end_date, holidays, as_of_date,
         try:
             stamp = int(row["timestamp"])
             day = datetime.fromtimestamp(stamp, timezone.utc).astimezone(IST).date()
-            if day < start_date or day > end_date or day >= as_of_date:
+            if (day < start_date or day > end_date or day >= as_of_date
+                    or (allowed_session_dates is not None and day not in allowed_session_dates)):
                 continue
             if day in observed:
                 duplicate_days.add(day)
@@ -593,7 +597,8 @@ def _daily_coverage(rows, *, start_date, end_date, holidays, as_of_date,
     expected = []
     day = start_date
     while day <= end_date and day < as_of_date:
-        if nse_session_schedule(day, holidays, special_sessions):
+        if (nse_session_schedule(day, holidays, special_sessions)
+                and (allowed_session_dates is None or day in allowed_session_dates)):
             expected.append(day)
         day += timedelta(days=1)
     expected_set = set(expected)
@@ -1482,6 +1487,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             )
         nse_holidays = calendar["holidays"]
         nse_special_sessions = calendar.get("special_sessions") or {}
+        # Build the exact evaluation-session set once. Non-consecutive selected
+        # months must not inherit coverage requirements from unselected months.
         requested_calendar_days = (evaluation_end_date - history_start_date).days + 1
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
@@ -1524,6 +1531,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     rows, start_date=history_start_date,
                     end_date=evaluation_end_date, holidays=nse_holidays,
                     as_of_date=local_date, special_sessions=nse_special_sessions,
+                    session_dates=evaluation_sessions,
                 )
                 prior_daily_rows = [
                     item for item in daily_by_symbol[symbol]
@@ -1684,6 +1692,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 start_date=history_start_date, end_date=evaluation_end_date,
                 holidays=nse_holidays, now=now,
                 special_sessions=nse_special_sessions,
+                session_dates=evaluation_sessions,
             )
             for symbol in symbols
         }
@@ -2812,9 +2821,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             },
             "entry_authorized": False, "live_orders_enabled": False,
             "research_warning": (
-                "Historical strategy decisions are being reconstructed from candle evidence; exact live execution and authority parity are not available from OHLC history. "
-                "Historical spread/depth and executable quote data are unavailable. Breadth is reconstructed from completed equity 5m OHLC versus prior daily closes; India VIX and the live pure regime calculation with two-bar confirmation use completed historical candles. Historical fill slippage "
-                "uses the configured HISTORICAL_SLIPPAGE_PER_SHARE assumption (default ₹0.05/share/side), not observed bid/ask data; actual execution friction may differ. "
+                "Historical strategy decisions are reconstructed from completed candle evidence; exact live execution and authority parity are unavailable from OHLC history. "
+                "Gold Master v2.0 market regime uses NIFTY VWAP, 15m EMA20/EMA50 alignment, 5m ADX/ATR/ER and VWAP-cross controls; VIX and breadth are not entry gates in this strategy. "
+                "Historical spread/depth and executable quote data are unavailable. Gold Master v2.0 disables the separate generic per-share slippage setting and applies its explicit ₹0.10/share execution buffer within the round-trip cost model, alongside statutory charges; actual execution friction may differ. "
                 "No live or paper orders are created by this workflow."
             ),
         }
@@ -2980,11 +2989,18 @@ def _start_now():
         period = str(_STATE.get("requested_period") or DEFAULT_HISTORICAL_REPLAY_PERIOD).upper()
         if period not in HISTORICAL_REPLAY_PERIOD_MONTHS:
             period = DEFAULT_HISTORICAL_REPLAY_PERIOD
-        _STATE.update(status="QUEUED", progress=0, stage="QUEUED",
-                      requested_period=period,
-                      started_at=datetime.now(timezone.utc).isoformat(),
-                      completed_at=None, symbols_loaded=0, last_error=None,
-                      result=None, entry_authorized=False, live_orders_enabled=False)
+        _STATE.update(
+            status="QUEUED", progress=0, stage="QUEUED",
+            requested_period=period,
+            started_at=datetime.now(timezone.utc).isoformat(),
+            completed_at=None, symbols_loaded=0, last_error=None,
+            failed_stage=None, failed_at=None, result=None,
+            detail="Historical replay queued for FYERS read-only authentication.",
+            history_progress=None, replay_progress=None,
+            discovery_progress=None, sensitivity_progress=None,
+            walk_forward_progress=None,
+            entry_authorized=False, live_orders_enabled=False,
+        )
         selected_months = list(_STATE.get("requested_months") or [])
         _THREAD = threading.Thread(
             target=_run, args=(period, selected_months), name="HistoricalValidation", daemon=True
