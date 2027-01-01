@@ -1576,36 +1576,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         # Validation remains per-symbol and all result publication stays in this thread.
         history_load_workers = min(3, len(symbols)) if symbols else 1
 
-        def publish_history_progress(stage, *, current_symbol=None, detail=None):
-            # Progress counts completed retrieval attempts, including isolated
-            # failures/empty responses. This avoids treating failed symbols as
-            # unfinished work and reaches 78% only after every history request.
-            completed = min(expected, max(0, completed_requests))
-            progress = int(78 * completed / max(1, expected))
-            progress_payload = {
-                "requests_completed": completed,
-                "requests_expected": expected,
-                "daily_symbols_completed": len(daily_by_symbol),
-                "daily_symbols_expected": len(symbols),
-                "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
-                "daily_symbols_failed": len(history_failures["daily"]),
-                "intraday_symbols_completed": len(candles_by_symbol),
-                "intraday_symbols_expected": len(symbols),
-                "intraday_symbols_loaded": sum(bool(value) for value in candles_by_symbol.values()),
-                "intraday_symbols_failed": len(history_failures["intraday_5m"]),
-                "workers": history_load_workers,
-                "current_symbol": current_symbol,
-            }
-            _update(
-                stage=stage,
-                progress=progress,
-                detail=detail or (
-                    f"Historical data requests {completed}/{expected} completed "
-                    f"· {progress}% overall"
-                ),
-                history_progress=progress_payload,
-            )
-
         def load_daily_symbol(symbol):
             try:
                 rows, range_diagnostics, range_errors = _fetch_history_range(
@@ -1713,9 +1683,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 )
 
         _check_research_window()
-        publish_history_progress(
-            "DAILY_HISTORY",
-            detail=f"Loading daily history for {len(symbols)} symbols · {history_load_workers} concurrent workers",
+        _update(
+            stage="DAILY_HISTORY",
+            progress=int(completed_requests / expected * 70),
+            detail=f"Loading daily history for {len(symbols)} symbols (up to {history_load_workers} concurrent requests)",
         )
         with ThreadPoolExecutor(
             max_workers=history_load_workers,
@@ -1732,10 +1703,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 if coverage:
                     daily_coverage_by_symbol[symbol] = coverage
                 completed_requests += 1
-                publish_history_progress(
-                    "DAILY_HISTORY",
-                    current_symbol=symbol,
-                    detail=f"Daily history completed for {symbol} · {len(daily_by_symbol)}/{len(symbols)} symbols · {completed_requests}/{expected} requests",
+                _update(
+                    progress=int(completed_requests / expected * 70),
+                    detail=f"Daily history completed for {symbol} ({len(daily_by_symbol)}/{len(symbols)})",
                 )
                 _publish_partial_result(
                     "history_loading",
@@ -1755,9 +1725,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 )
 
         _check_research_window()
-        publish_history_progress(
-            "INTRADAY_HISTORY",
-            detail=f"Loading 5-minute history for {len(symbols)} symbols · {history_load_workers} concurrent workers",
+        _update(
+            stage="INTRADAY_HISTORY",
+            progress=int(completed_requests / expected * 70),
+            detail=f"Loading 5-minute history for {len(symbols)} symbols (up to {history_load_workers} concurrent requests)",
         )
         with ThreadPoolExecutor(
             max_workers=history_load_workers,
@@ -1774,11 +1745,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 completed_requests += 1
                 _update(
                     symbols_loaded=sum(bool(value) for value in candles_by_symbol.values()),
-                )
-                publish_history_progress(
-                    "INTRADAY_HISTORY",
-                    current_symbol=symbol,
-                    detail=f"5-minute history completed for {symbol} · {len(candles_by_symbol)}/{len(symbols)} symbols · {completed_requests}/{expected} requests",
+                    progress=int(completed_requests / expected * 70),
+                    detail=f"5-minute history completed for {symbol} ({len(candles_by_symbol)}/{len(symbols)})",
                 )
                 _publish_partial_result(
                     "history_loading",
@@ -1967,12 +1935,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             intraday_session_filter=candle_session_diagnostics,
         )
         _check_research_window()
-        publish_history_progress(
-            "INDEX_CONTEXT",
-            detail=("Loading completed NIFTY daily context · excluded "
-                    f"{candle_session_diagnostics['excluded_non_session_candles']} "
-                    "non-session intraday candles"),
-        )
+        _update(stage="INDEX_CONTEXT", progress=72,
+                detail=("Loading completed NIFTY daily context · excluded "
+                        f"{candle_session_diagnostics['excluded_non_session_candles']} "
+                        "non-session intraday candles"))
         _check_research_window()
         index_daily_raw, index_daily_diagnostics, index_daily_errors = _fetch_history_range(
             "NSE:NIFTY50-INDEX", "D", start_date=daily_history_start_date,
@@ -2024,11 +1990,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 + str(index_daily_coverage)[:400]
             )
         completed_requests += 1
-        publish_history_progress(
-            "INDEX_CONTEXT",
-            current_symbol="NSE:NIFTY50-INDEX",
-            detail=f"NIFTY daily history completed · {completed_requests}/{expected} history requests",
-        )
         # Historical intraday index and India VIX are required for the same
         # market-regime calculation used by the live scanner. Missing series
         # are retained as explicit failures; replay must not fall back to the
@@ -2088,11 +2049,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 history_failures[failure_key][market_symbol] = str(exc)[:240]
             finally:
                 completed_requests += 1
-                publish_history_progress(
-                    "INDEX_CONTEXT",
-                    current_symbol=market_symbol,
-                    detail=f"{market_symbol} 5-minute context completed · {completed_requests}/{expected} history requests",
-                )
         index_intraday_integrity = validate_candles(
             index_intraday_5m, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS
         )
@@ -2239,11 +2195,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 sector_intraday_5m[sector_symbol] = []
             finally:
                 completed_requests += 1
-                publish_history_progress(
-                    "SECTOR_CONTEXT",
-                    current_symbol=sector_symbol,
-                    detail=f"{sector_symbol} sector history completed · {completed_requests}/{expected} history requests",
-                )
 
         _check_research_window()
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
