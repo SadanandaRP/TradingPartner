@@ -4,24 +4,40 @@ from datetime import time, datetime, date
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 from services.scan_validation import (_number, _reference_atr, _reference_vwap, _reference_adx, _independent_intraday_structure_evidence)
-from services.strategy_engine import atr as _series_atr, adx as _series_adx, relative_volume as _series_rvol
+from services.strategy_engine import (
+    atr as _series_atr, adx as _series_adx, ema as _series_ema,
+    relative_volume as _series_rvol,
+)
 from services.historical_replay_policy import (
     HISTORICAL_MINIMUM_STOP_DISTANCE_PCT, HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
     MINIMUM_15M_CONTEXT_BARS, HISTORICAL_IMPULSE_BAR_COUNTS,
     HISTORICAL_PULLBACK_BAR_COUNTS, HISTORICAL_MINIMUM_ADX_15M,
-    HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
+    HISTORICAL_ADX_CONFIRMATION_BARS,
+    HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT,
+    HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT,
+    HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE,
     HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
+    HISTORICAL_LONG_TRIGGER_MAXIMUM_RANGE_ATR,
     HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
+    HISTORICAL_LONG_IMPULSE_MIN_BULLISH_CANDLES,
+    HISTORICAL_LONG_IMPULSE_MAX_COUNTER_BODY_RATIO,
+    HISTORICAL_LONG_IMPULSE_CLOSE_LOCATION_MINIMUM,
+    HISTORICAL_LONG_STRUCTURE_MINIMUM_HIGHER_TRANSITION_FRACTION,
     HISTORICAL_SHORT_IMPULSE_MIN_BEARISH_CANDLES,
     HISTORICAL_SHORT_IMPULSE_MAX_COUNTER_BODY_RATIO,
     HISTORICAL_SHORT_IMPULSE_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_SHORT_STRUCTURE_MINIMUM_LOWER_TRANSITION_FRACTION,
     HISTORICAL_SHORT_PULLBACK_REJECTION_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_SHORT_PULLBACK_REJECTION_UPPER_WICK_BODY_MINIMUM,
+    HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM,
+    HISTORICAL_LONG_PULLBACK_REJECTION_LOWER_WICK_BODY_MINIMUM,
+    HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES,
+    HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES,
+    HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS,
     HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
     HISTORICAL_SCORE_WEIGHTS, HISTORICAL_SCORE_COMPONENT_MINIMUM,
     HISTORICAL_SCORE_COMPONENT_MAXIMUM, HISTORICAL_SCORE_VALIDATION_TOLERANCE,
@@ -40,7 +56,7 @@ from services.historical_replay_policy import (
     HISTORICAL_STOCK_ORB_BARS, HISTORICAL_CIRCUIT_PROTECTION_STATUS,
     HISTORICAL_CIRCUIT_PROTECTION_REASON,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
-    STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD,
+    STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD, STRATEGY_EMA_PERIOD,
     TIME_OF_DAY_RVOL_SESSIONS,
     RELATIVE_STRENGTH_LONG_LOOKBACK, RELATIVE_STRENGTH_SHORT_LOOKBACK,
     HISTORICAL_RELATIVE_STRENGTH_SCORE_BASE,
@@ -263,10 +279,15 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             raise ValueError("TRIGGER_INDICATORS_UNAVAILABLE")
         body = abs(close - o) / (high - low)
         location = (close - low) / (high - low)
-        if side == "SHORT":
-            short_trigger_range = high - low
+        trigger_range = high - low
+        if side == "LONG":
+            long_trigger_range_limit = HISTORICAL_LONG_TRIGGER_MAXIMUM_RANGE_ATR * atr_value
+            if trigger_range > long_trigger_range_limit:
+                raise ValueError("LONG_TRIGGER_RANGE_EXCEEDS_1_35_ATR")
+            checks["long_trigger_range_within_1_35_atr"] = "PASS"
+        else:
             short_trigger_range_limit = HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR * atr_value
-            if short_trigger_range > short_trigger_range_limit:
+            if trigger_range > short_trigger_range_limit:
                 raise ValueError("SHORT_TRIGGER_RANGE_EXCEEDS_1_35_ATR")
             checks["short_trigger_range_within_1_35_atr"] = "PASS"
         if abs(close - vwap_value) > HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR * atr_value:
@@ -459,6 +480,34 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                     raise ValueError("SHORT_IMPULSE_CLOSE_NOT_NEAR_LOW")
                 checks["short_impulse_structure"] = "PASS"
                 checks["short_impulse_directional_quality"] = "PASS"
+            else:
+                impulse_opens = [_number(row["open"], "LONG_IMPULSE_OPEN") for row in impulse]
+                impulse_highs = [_number(row["high"], "LONG_IMPULSE_HIGH") for row in impulse]
+                impulse_lows = [_number(row["low"], "LONG_IMPULSE_LOW") for row in impulse]
+                impulse_closes = [_number(row["close"], "LONG_IMPULSE_CLOSE") for row in impulse]
+                bullish_candle_count = sum(1 for opening, closing in zip(impulse_opens, impulse_closes) if closing > opening)
+                bullish_body_total = sum((closing-opening for opening,closing in zip(impulse_opens,impulse_closes) if closing>opening),D(0))
+                bearish_counter_body_total = sum((opening-closing for opening,closing in zip(impulse_opens,impulse_closes) if closing<opening),D(0))
+                counter_body_ratio = bearish_counter_body_total / bullish_body_total if bullish_body_total > 0 else None
+                impulse_close_location = (impulse_closes[-1] - impulse_low) / (impulse_high - impulse_low)
+                higher_structure_transitions = sum(
+                    1 for index in range(1,len(impulse))
+                    if impulse_highs[index] > impulse_highs[index-1] and impulse_lows[index] > impulse_lows[index-1]
+                )
+                minimum_higher_transitions = int((
+                    D(len(impulse)-1) * HISTORICAL_LONG_STRUCTURE_MINIMUM_HIGHER_TRANSITION_FRACTION
+                ).to_integral_value(rounding=ROUND_CEILING))
+                if not (impulse_highs[-1] > impulse_highs[0] and impulse_lows[-1] > impulse_lows[0]
+                        and higher_structure_transitions >= minimum_higher_transitions):
+                    raise ValueError("LONG_IMPULSE_STRUCTURE_NOT_HIGHER_HIGH_HIGHER_LOW")
+                if bullish_candle_count < HISTORICAL_LONG_IMPULSE_MIN_BULLISH_CANDLES:
+                    raise ValueError("LONG_IMPULSE_HAS_TOO_FEW_BULLISH_CANDLES")
+                if counter_body_ratio is None or counter_body_ratio > HISTORICAL_LONG_IMPULSE_MAX_COUNTER_BODY_RATIO:
+                    raise ValueError("LONG_IMPULSE_COUNTER_MOVEMENT_EXCESSIVE")
+                if impulse_close_location < HISTORICAL_LONG_IMPULSE_CLOSE_LOCATION_MINIMUM:
+                    raise ValueError("LONG_IMPULSE_CLOSE_NOT_NEAR_HIGH")
+                checks["long_impulse_structure"] = "PASS"
+                checks["long_impulse_directional_quality"] = "PASS"
             reconstructed_pullback_low = min(_number(row["low"], "PULLBACK_LOW") for row in pullback)
             reconstructed_pullback_high = max(_number(row["high"], "PULLBACK_HIGH") for row in pullback)
             if side == "LONG" and reconstructed_pullback_low <= vwap_value:
@@ -470,12 +519,50 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 retracement = (impulse_high - reconstructed_pullback_low) / (impulse_high - impulse_low)
             else:
                 retracement = (reconstructed_pullback_high - impulse_low) / (impulse_high - impulse_low)
-            if not HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT <= retracement <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT:
+            minimum_retracement = (
+                HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT
+                if side == "LONG" else HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT
+            )
+            if not minimum_retracement <= retracement <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT:
                 raise ValueError(
                     "INDEPENDENT_PULLBACK_RETRACEMENT_OUTSIDE_"
-                    f"{_historical_policy_reason_token(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, percentage=True)}_"
+                    f"{_historical_policy_reason_token(minimum_retracement, percentage=True)}_"
                     f"{_historical_policy_reason_token(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT, percentage=True)}_PERCENT"
                 )
+            checks["directional_pullback_retracement"] = "PASS"
+
+            # Independently recheck Stage 3 stock choppiness gates.
+            cross_sides = []
+            cross_rows = []
+            for row, row_vwap in zip(session_rows, session_vwaps):
+                local_time = datetime.fromtimestamp(normalize_epoch_seconds(row["timestamp"]), _IST)
+                minute_of_day = local_time.hour * 60 + local_time.minute
+                if minute_of_day >= HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES and row_vwap is not None:
+                    row_close = _number(row["close"], "STOCK_VWAP_CROSS_CLOSE")
+                    row_reference = _number(row_vwap, "STOCK_VWAP_CROSS_REFERENCE")
+                    cross_rows.append(row)
+                    cross_sides.append("ABOVE" if row_close > row_reference else "BELOW" if row_close < row_reference else "AT")
+            non_neutral_sides = [value for value in cross_sides if value != "AT"]
+            vwap_close_crosses = sum(1 for left,right in zip(non_neutral_sides,non_neutral_sides[1:]) if left != right)
+            if len(cross_rows) >= 2:
+                if vwap_close_crosses > HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES:
+                    raise ValueError("INDEPENDENT_STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3")
+                checks["stock_vwap_close_crossing_limit"] = "PASS"
+            else:
+                checks["stock_vwap_close_crossing_limit"] = "INSUFFICIENT_HISTORY_ALLOWED_BY_POLICY"
+
+            ema20_values = _series_ema(
+                [_number(row["close"], "STOCK_EMA20_CLOSE") for row in candles_5m],
+                STRATEGY_EMA_PERIOD,
+            )
+            slope_lookback = HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS
+            if (len(ema20_values) <= slope_lookback or ema20_values[-1] is None
+                    or ema20_values[-(slope_lookback+1)] is None):
+                raise ValueError("INDEPENDENT_STOCK_5M_EMA20_SLOPE_UNAVAILABLE")
+            ema20_slope = ema20_values[-1] - ema20_values[-(slope_lookback+1)]
+            if (side == "LONG" and ema20_slope <= 0) or (side == "SHORT" and ema20_slope >= 0):
+                raise ValueError("INDEPENDENT_STOCK_5M_EMA20_SLOPE_FLAT_OR_OPPOSING")
+            checks["stock_ema20_directional_slope"] = "PASS"
             if side == "SHORT":
                 final_pullback = pullback[-1]
                 rejection_open = _number(final_pullback["open"], "SHORT_PULLBACK_OPEN")
@@ -503,6 +590,25 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 ):
                     raise ValueError("SHORT_PULLBACK_UPPER_REJECTION_WICK_TOO_SMALL")
                 checks["short_pullback_rejection"] = "PASS"
+            else:
+                final_pullback = pullback[-1]
+                rejection_open = _number(final_pullback["open"], "LONG_PULLBACK_OPEN")
+                rejection_high = _number(final_pullback["high"], "LONG_PULLBACK_HIGH")
+                rejection_low = _number(final_pullback["low"], "LONG_PULLBACK_LOW")
+                rejection_close = _number(final_pullback["close"], "LONG_PULLBACK_CLOSE")
+                rejection_range = rejection_high - rejection_low
+                rejection_body = rejection_close - rejection_open
+                rejection_close_location = ((rejection_close-rejection_low)/rejection_range if rejection_range>0 else None)
+                rejection_lower_wick = min(rejection_open,rejection_close)-rejection_low
+                if rejection_close <= rejection_open:
+                    raise ValueError("LONG_PULLBACK_FINAL_CANDLE_NOT_BULLISH")
+                if (rejection_close_location is None
+                        or rejection_close_location < HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM):
+                    raise ValueError("LONG_PULLBACK_CLOSE_NOT_IN_UPPER_HALF")
+                if (rejection_body <= 0 or rejection_lower_wick
+                        < rejection_body * HISTORICAL_LONG_PULLBACK_REJECTION_LOWER_WICK_BODY_MINIMUM):
+                    raise ValueError("LONG_PULLBACK_LOWER_REJECTION_WICK_TOO_SMALL")
+                checks["long_pullback_rejection"] = "PASS"
             if candles_15m is None or len(candles_15m) < MINIMUM_15M_CONTEXT_BARS:
                 raise ValueError("INDEPENDENT_15M_ADX_INPUT_UNAVAILABLE")
             adx_value = (
@@ -514,6 +620,13 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 raise ValueError(
                     f"INDEPENDENT_15M_ADX_BELOW_{_historical_policy_reason_token(HISTORICAL_MINIMUM_ADX_15M)}"
                 )
+            independent_adx_values = _series_adx(candles_15m, STRATEGY_ADX_PERIOD)
+            required_adx_bars = HISTORICAL_ADX_CONFIRMATION_BARS
+            recent_adx_values = independent_adx_values[-required_adx_bars:]
+            if (len(recent_adx_values) != required_adx_bars
+                    or any(value is None or value < HISTORICAL_MINIMUM_ADX_15M for value in recent_adx_values)):
+                raise ValueError("INDEPENDENT_15M_ADX_PERSISTENCE_NOT_CONFIRMED")
+            checks["independent_15m_adx_persistence"] = "PASS"
 
             # Rebuild every historical score component from raw point-in-time
             # inputs and independently reconstructed candle/indicator evidence.
