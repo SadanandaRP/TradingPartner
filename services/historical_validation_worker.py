@@ -159,11 +159,6 @@ def _dashboard_trade_rows(
                 or trade.get("exit") is None):
             continue
         row = {key: trade.get(key) for key in fields}
-        # Gold Master v2.0 has no participation or cash-utilisation quantity cap.
-        # Do not expose the simulator's compatibility placeholders as applied limits.
-        row["participation_limited_quantity"] = None
-        row["participation_cap_pct"] = None
-        row["cash_utilization_cap_pct"] = None
         row["chart_candles"] = []
         row["chart_candles_status"] = "UNAVAILABLE"
         row["chart_candles_error"] = None
