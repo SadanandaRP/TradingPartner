@@ -23,7 +23,7 @@ from services.historical_validation import (
     compare_paper_to_backtest, filter_nse_session_candles,
 )
 from services.historical_gold_master_v2 import SECTOR_INDEX_SYMBOLS
-from services.historical_replay_simulator import simulate_trades
+from services.backtest import simulate_trades
 from services.historical_trade_discriminator import analyze_single_best_discriminator
 from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
