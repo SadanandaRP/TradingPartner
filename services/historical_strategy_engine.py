@@ -642,6 +642,10 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
             "pullback_bar_counts": list(HISTORICAL_PULLBACK_BAR_COUNTS),
         })
         thresholds.pop("minimum_runway_r", None)
+    result.setdefault("circuit_protection", {
+        "status": HISTORICAL_CIRCUIT_PROTECTION_STATUS,
+        "reason": HISTORICAL_CIRCUIT_PROTECTION_REASON,
+    })
     return result
 
 def build_structural_stop(side, entry, pullback, atr14, tick):
@@ -1020,9 +1024,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         candles_5m, session_rows, daily_candles,
         close=c["close"], vwap_value=current_session_vwap,
         relative_volume_value=rv_value,
-        side=allowed_side if "allowed_side" in locals() else (
-            "LONG" if str(market_regime or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"} else "SHORT"
-        ),
+        side=("LONG" if str(market_regime or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"} else "SHORT"),
     )
     diagnostics["adaptive_stock_regime_filter"] = stage3_evidence
     diagnostics["circuit_protection"] = {
