@@ -1200,7 +1200,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             previous_close = context.get("previous_close")
             signal_ts_for_circuit = normalize_epoch_seconds(trigger["timestamp"])
             next_candle = rows[i + 1] if i + 1 < len(rows) else None
-            diagnostics["circuit_guard"]["signals_checked"] += 1
             if (next_candle is None or not is_next_historical_bar(
                     signal_ts_for_circuit,
                     normalize_epoch_seconds(next_candle["timestamp"]),
@@ -1211,6 +1210,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     evaluate_dynamic_band_distance(previous_close, trigger["close"], signal_side),
                     evaluate_dynamic_band_distance(previous_close, next_candle["open"], signal_side),
                 )
+                diagnostics["circuit_guard"]["signals_checked"] += 1
                 circuit_rejection = next(
                     (item["reason"] for item in checks if item.get("passed") is not True),
                     None,
@@ -1219,9 +1219,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["circuit_guard"]["rejected"] += 1
                 reasons = diagnostics["circuit_guard"]["rejection_reasons"]
                 reasons[circuit_rejection] = reasons.get(circuit_rejection, 0) + 1
-                diagnostics["setup_failure_counts"][circuit_rejection] = (
-                    diagnostics["setup_failure_counts"].get(circuit_rejection, 0) + 1
-                )
+                reject_evaluation_bar(circuit_rejection)
                 continue
             from services.historical_indicator_parity import verify_historical_indicators
             independent_indicator_validation = verify_historical_indicators(
