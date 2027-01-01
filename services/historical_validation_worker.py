@@ -1421,8 +1421,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             progress_phase = info.get("progress_phase")
             phase_processed = int(info.get("progress_processed", 0) or 0)
             phase_total = int(info.get("progress_total", 0) or 0)
-            if progress_phase == "TIMELINE_INPUT_SCAN":
-                progress = 78.0 + min(1.0, phase_processed / max(1, phase_total))
+            if progress_phase == "REPLAY_CALENDAR_SCAN":
+                progress = 78.0 + min(1.0, phase_processed / max(1, phase_total)) * 0.5
+                detail = f"Preparing replay calendar coverage · {phase_processed:,}/{phase_total:,} rows"
+            elif progress_phase == "TIMELINE_INPUT_SCAN":
+                progress = 78.5 + min(1.0, phase_processed / max(1, phase_total)) * 0.5
                 detail = f"Preparing historical timeline inputs · {phase_processed:,}/{phase_total:,} rows"
             elif progress_phase == "TIMELINE_INPUT_VALIDATION":
                 progress = 79.0 + min(1.0, phase_processed / max(1, phase_total))
