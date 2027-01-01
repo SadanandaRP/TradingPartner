@@ -14,7 +14,7 @@ from services.historical_candle_continuity import is_next_historical_bar
 from services.historical_indicator_state import HistoricalIndicatorState
 from services.market_context import market_regime
 from services.scan_validation import validate_candles
-from services.strategy_engine import aggregate_15m, ema, adx, vwap
+from services.strategy_engine import aggregate_15m, ema, vwap
 from services.historical_replay_policy import (
     MINIMUM_BREADTH_OBSERVATIONS, HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT,
     HISTORICAL_MINIMUM_DI_DOMINANCE_PCT, FIFTEEN_MINUTE_INTERVAL_SECONDS,
@@ -90,8 +90,7 @@ def _index_stage2_evidence(index_5m_prefix, index_15m_prefix, index_5m_state):
     else:
         evidence["vwap_direction"] = "ABOVE"
 
-    adx_values = adx(index_5m_prefix, 14)
-    adx_value = adx_values[-1] if adx_values else None
+    adx_value = index_5m_state.adx_5m.value
     evidence["index_adx14_5m"] = str(adx_value) if adx_value is not None else None
     if adx_value is None:
         failures.append("NIFTY_5M_ADX14_UNAVAILABLE")
