@@ -287,6 +287,7 @@ def _failed_symbol_replay_result(symbol, exc):
             "adx_falling_sequences": 0,
             "adx_mixed_or_rising_sequences": 0,
             "adx_falling_steps_total": 0,
+            "by_regime": {},
         },
         "directional_setup_funnel": _empty_directional_setup_funnel(),
         "adx_gate_counts": {"passes": 0, "failures": 0},
@@ -510,6 +511,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "adx_falling_sequences": 0,
             "adx_mixed_or_rising_sequences": 0,
             "adx_falling_steps_total": 0,
+            "by_regime": {},
         },
                    "directional_setup_funnel": _empty_directional_setup_funnel(),
                    "historical_continuity_resets": 0,
@@ -674,6 +676,30 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             ).items():
                 distribution = total_chop["vwap_crossing_count_distribution"]
                 distribution[crossing_count] = distribution.get(crossing_count, 0) + int(count or 0)
+            for regime_name, regime_part in (part_chop.get("by_regime") or {}).items():
+                regime_total = total_chop["by_regime"].setdefault(regime_name, {
+                    "vwap_crossing_window_samples": 0,
+                    "vwap_crossing_window_unavailable": 0,
+                    "vwap_crossing_count_distribution": {},
+                    "adx_three_bar_samples": 0,
+                    "adx_falling_sequences": 0,
+                    "adx_mixed_or_rising_sequences": 0,
+                    "adx_falling_steps_total": 0,
+                })
+                for key in (
+                    "vwap_crossing_window_samples",
+                    "vwap_crossing_window_unavailable",
+                    "adx_three_bar_samples",
+                    "adx_falling_sequences",
+                    "adx_mixed_or_rising_sequences",
+                    "adx_falling_steps_total",
+                ):
+                    regime_total[key] += int(regime_part.get(key, 0) or 0)
+                for crossing_count, count in (
+                    regime_part.get("vwap_crossing_count_distribution") or {}
+                ).items():
+                    distribution = regime_total["vwap_crossing_count_distribution"]
+                    distribution[crossing_count] = distribution.get(crossing_count, 0) + int(count or 0)
             _merge_directional_setup_funnels(
                 diagnostics["directional_setup_funnel"],
                 diag.get("directional_setup_funnel") or {},
@@ -780,6 +806,17 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "vwap_crossing_count_distribution": dict(
                     diagnostics["chop_resilience_diagnostics"]["vwap_crossing_count_distribution"]
                 ),
+                "by_regime": {
+                    regime_name: {
+                        **regime_metrics,
+                        "vwap_crossing_count_distribution": dict(
+                            regime_metrics["vwap_crossing_count_distribution"]
+                        ),
+                    }
+                    for regime_name, regime_metrics in (
+                        diagnostics["chop_resilience_diagnostics"]["by_regime"]
+                    ).items()
+                },
                 "interpretation": (
                     "Measurement only. VWAP crossing counts and ADX deterioration do not reject "
                     "candidates, change scores, or alter execution."
@@ -1083,14 +1120,28 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
                 chop_diagnostics = diagnostics["chop_resilience_diagnostics"]
+                regime_name = str(stage_diagnostics.get("market_regime") or "UNKNOWN").upper()
+                regime_chop = chop_diagnostics["by_regime"].setdefault(regime_name, {
+                    "vwap_crossing_window_samples": 0,
+                    "vwap_crossing_window_unavailable": 0,
+                    "vwap_crossing_count_distribution": {},
+                    "adx_three_bar_samples": 0,
+                    "adx_falling_sequences": 0,
+                    "adx_mixed_or_rising_sequences": 0,
+                    "adx_falling_steps_total": 0,
+                })
                 vwap_crossing = stage_diagnostics.get("vwap_crossing_diagnostic") or {}
                 if vwap_crossing.get("status") == "AVAILABLE":
                     chop_diagnostics["vwap_crossing_window_samples"] += 1
                     crossing_count = str(int(vwap_crossing.get("crossings") or 0))
                     distribution = chop_diagnostics["vwap_crossing_count_distribution"]
                     distribution[crossing_count] = distribution.get(crossing_count, 0) + 1
+                    regime_chop["vwap_crossing_window_samples"] += 1
+                    regime_distribution = regime_chop["vwap_crossing_count_distribution"]
+                    regime_distribution[crossing_count] = regime_distribution.get(crossing_count, 0) + 1
                 elif vwap_crossing:
                     chop_diagnostics["vwap_crossing_window_unavailable"] += 1
+                    regime_chop["vwap_crossing_window_unavailable"] += 1
                 adx_trend = (
                     stage_diagnostics.get("adx_trend_diagnostic")
                     or (stage_diagnostics.get("indicator_values") or {}).get("adx14_15m_trend")
@@ -1101,10 +1152,16 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     chop_diagnostics["adx_falling_steps_total"] += int(
                         adx_trend.get("falling_steps") or 0
                     )
+                    regime_chop["adx_three_bar_samples"] += 1
+                    regime_chop["adx_falling_steps_total"] += int(
+                        adx_trend.get("falling_steps") or 0
+                    )
                     if adx_trend.get("consecutive_falling") is True:
                         chop_diagnostics["adx_falling_sequences"] += 1
+                        regime_chop["adx_falling_sequences"] += 1
                     else:
                         chop_diagnostics["adx_mixed_or_rising_sequences"] += 1
+                        regime_chop["adx_mixed_or_rising_sequences"] += 1
                 _accumulate_directional_setup_funnel(
                     diagnostics["directional_setup_funnel"], stage_diagnostics,
                     minimum_score_required,
