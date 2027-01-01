@@ -250,9 +250,14 @@ def build_historical_regime_timeline(
         for stamp, row in indexed_rows.items():
             breadth_rows_by_timestamp.setdefault(stamp, []).append((symbol, row))
             day = epoch_ist_date(stamp)
-            prior_open = symbol_session_opens.get(day)
-            if prior_open is None or stamp < prior_open[0]:
-                symbol_session_opens[day] = (stamp, Decimal(str(row["open"])))
+            schedule = schedules.get(day)
+            local_time = datetime.fromtimestamp(stamp, IST).time().replace(tzinfo=None)
+            # A later first-observed candle is not a substitute for the actual
+            # scheduled session-opening bar. Missing 09:15 data removes this
+            # constituent from both breadth samples and can fail the coverage gate.
+            if schedule is None or local_time != schedule["open_time"]:
+                continue
+            symbol_session_opens[day] = Decimal(str(row["open"]))
         session_open_by_symbol_date[symbol] = {
             day: value for day, (_stamp, value) in symbol_session_opens.items()
         }
