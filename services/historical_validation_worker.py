@@ -1479,13 +1479,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     if isinstance(item, dict) and item.get("timestamp") is not None
                 }
                 missing_days = [day for day in expected_days if day not in observed_days]
-            archive_conflict_days = {
-                datetime.fromtimestamp(stamp, IST).date()
-                for stamp in archive_conflicts
-            }
-            missing_days = [
-                day for day in missing_days if day not in archive_conflict_days
-            ]
 
             daily_recovery_details = []
             recovered_daily_rows = []
