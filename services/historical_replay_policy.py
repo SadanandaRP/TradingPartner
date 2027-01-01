@@ -509,5 +509,6 @@ def historical_policy_snapshot():
             "No archived broker 09:00 margin sync results or temporary symbol-level 4x MIS blocks.",
             "No effective-dated NIFTY 50 constituent membership archive in the current replay pipeline.",
             "Sector-index instrument symbols are mapped using the FYERS 2026-12-31 NSE cash-market master. Newer indices may have no historical candles before their official launch date; those sessions fail closed.",
+            "Sector-to-stock assignments are a 2026-12-31 mapping snapshot, not effective-dated historic sector classifications.",
         ],
     }

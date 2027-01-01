@@ -1214,6 +1214,7 @@ def generate_gold_master_v2_signals(
             "Historical sector-index OHLCV is fetched separately. Symbols without a defensible official sector-index mapping, or with missing sector history/VWAP, are rejected rather than assigned a synthetic sector proxy.",
             "Intraday_Alpha is operationalized as stock session percentage change minus NIFTY session percentage change; this gives the signed relative-performance measure used by the explicit +0.15%/-0.15% alignment rule.",
             "The maintained 50-symbol roster is the repository's 2026-12-08 NIFTY 50 snapshot, not an effective-dated historical constituent archive.",
+            "Stock-to-sector-index assignments use a 2026-12-31 instrument/classification snapshot, not effective-dated historical sector membership.",
             "Historical broker-specific 09:00 MIS margin sync outcomes and temporary per-symbol 4x restrictions are not present in FYERS OHLCV. Position sizing uses the specified theoretical 4x margin arithmetic and cannot replay undocumented broker blocks.",
             "Historical NSE intraday dynamic-band flex events are unavailable; the current conservative initial-band proximity guard remains in force.",
             "The implementation requires index OHLCV volumes to calculate index VWAP. If the provider supplies zero/missing index volume, that timestamp fails closed.",
