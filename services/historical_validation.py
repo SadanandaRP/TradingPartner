@@ -38,8 +38,8 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
     HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
     DAILY_REGIME_PROXY_CHANGE_PCT,
-    HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES,
-    HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY,
+    HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES,
+    HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY,
     REQUIRED_PRIOR_DAILY_SESSIONS,
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
     INDICATOR_WARMUP_5M_BARS, SESSION_WARMUP_5M_BARS,
@@ -291,7 +291,7 @@ def _failed_symbol_replay_result(symbol, exc):
         },
         "directional_setup_funnel": _empty_directional_setup_funnel(),
         "adx_gate_counts": {"passes": 0, "failures": 0},
-        "daily_regime_gate": {"weak_bullish_bars_checked": 0, "allowed_bullish_daily": 0, "allowed_sideways_daily": 0, "rejected_bearish_daily": 0, "rejected_unavailable": 0},
+        "daily_regime_gate": {"bullish_bars_checked": 0, "allowed_bullish_daily": 0, "allowed_sideways_daily": 0, "rejected_bearish_daily": 0, "rejected_unavailable": 0},
         "signals": 0,
         "symbols_skipped": {symbol: "UNEXPECTED_SYMBOL_REPLAY_ERROR"},
         "symbol_errors": {symbol: error},
@@ -517,10 +517,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "historical_continuity_resets": 0,
                    "symbol_errors": {},
                    "adx_gate_counts": {"passes": 0, "failures": 0},
-                   "daily_regime_gate": {"weak_bullish_bars_checked": 0, "allowed_bullish_daily": 0, "allowed_sideways_daily": 0, "rejected_bearish_daily": 0, "rejected_unavailable": 0},
+                   "daily_regime_gate": {"bullish_bars_checked": 0, "allowed_bullish_daily": 0, "allowed_sideways_daily": 0, "rejected_bearish_daily": 0, "rejected_unavailable": 0},
                    "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "HISTORICAL_INTRADAY_MARKET_REGIME",
-                   "regime_proxy_method": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_OHLC_BREADTH_AND_TWO_BAR_CONFIRMATION",
+                   "regime_proxy_method": "HISTORICAL_REPLAY_QUALITY_OVERLAY_ON_SHARED_PURE_REGIME_WITH_OHLC_BREADTH_AND_TWO_BAR_CONFIRMATION",
                    "historical_market_context": market_context_diagnostics}
     from services.market_data import WATCHLIST
     max_symbols = len(WATCHLIST)
@@ -825,7 +825,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             },
             "directional_setup_funnel": diagnostics["directional_setup_funnel"],
             "adx_gate_counts": diagnostics["adx_gate_counts"],
-            "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY},
+            "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY},
         }
         if progress_callback:
             progress_callback({
@@ -1048,17 +1048,17 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if context is False:
                 reject_evaluation_bar("DAILY_SESSION_CONTEXT_REJECTED")
                 continue
-            # Apply only to WEAK_BULLISH; use the existing completed-daily proxy.
-            # Missing or unrecognized proxy states fail closed.
-            if str(market_state.get("regime") or "").upper() == "WEAK_BULLISH":
+            # All bullish intraday regimes must be compatible with the
+            # completed-daily market proxy; missing or bearish context fails closed.
+            if str(market_state.get("regime") or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"}:
                 daily_proxy = str(context.get("regime_proxy") or "").upper()
                 if is_evaluation_bar:
-                    diagnostics["daily_regime_gate"]["weak_bullish_bars_checked"] += 1
-                if daily_proxy not in HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES:
+                    diagnostics["daily_regime_gate"]["bullish_bars_checked"] += 1
+                if daily_proxy not in HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES:
                     if is_evaluation_bar:
                         key = "rejected_bearish_daily" if daily_proxy == "BEARISH_DAILY_PROXY" else "rejected_unavailable"
                         diagnostics["daily_regime_gate"][key] += 1
-                    reject_evaluation_bar("WEAK_BULLISH_DAILY_REGIME_BEARISH" if daily_proxy == "BEARISH_DAILY_PROXY" else "WEAK_BULLISH_DAILY_REGIME_UNAVAILABLE")
+                    reject_evaluation_bar("BULLISH_DAILY_REGIME_BEARISH" if daily_proxy == "BEARISH_DAILY_PROXY" else "BULLISH_DAILY_REGIME_UNAVAILABLE")
                     continue
                 if is_evaluation_bar:
                     key = "allowed_bullish_daily" if daily_proxy == "BULLISH_DAILY_PROXY" else "allowed_sideways_daily"
@@ -1311,7 +1311,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "time_of_day_rvol": str(tod_rvol),
                     "market_regime": market_state.get("regime"),
                     "daily_regime_proxy": context.get("regime_proxy"),
-                    "daily_regime_gate": "PASS_BULLISH_OR_SIDEWAYS" if str(market_state.get("regime") or "").upper() == "WEAK_BULLISH" else "NOT_APPLICABLE",
+                    "daily_regime_gate": "PASS_BULLISH_OR_SIDEWAYS" if str(market_state.get("regime") or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"} else "NOT_APPLICABLE",
+                    "market_regime_evidence": dict(market_state),
                     "raw_market_regime": market_state.get("raw_regime"),
                     "regime_confirmations": market_state.get("confirmations"),
                     "required_regime_confirmations": market_state.get("required_confirmations"),
@@ -1343,6 +1344,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "tod_rvol": str(tod_rvol),
                 "india_vix": market_state.get("india_vix"),
                 "minimum_score_required": minimum_score_required,
+                "market_regime_evidence": dict(market_state),
                 "indicator_validation": independent_indicator_validation,
                 "decision_validation": independent_decision_validation,
                 "entry_parameter_snapshot": entry_parameter_snapshot,
@@ -1397,7 +1399,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "setup_stage_totals": dict(diagnostics["setup_stage_totals"]),
         "directional_setup_funnel": diagnostics["directional_setup_funnel"],
             "adx_gate_counts": diagnostics["adx_gate_counts"],
-            "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY},
+            "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY},
     }
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
