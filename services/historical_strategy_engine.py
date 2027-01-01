@@ -20,7 +20,6 @@ from services.historical_replay_policy import (
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE,
     HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
-    HISTORICAL_TRIGGER_MINIMUM_RANGE_ATR,
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM,
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
@@ -164,10 +163,6 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
         if atr14 is not None and dec(atr14) > 0 else None
     )
     trigger_range = high - low if valid else None
-    minimum_trigger_range = (
-        HISTORICAL_TRIGGER_MINIMUM_RANGE_ATR * dec(atr14)
-        if atr14 is not None and dec(atr14) > 0 else None
-    )
     short_trigger_range_limit = (
         HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR * dec(atr14)
         if atr14 is not None and dec(atr14) > 0 else None
@@ -186,11 +181,6 @@ def trigger_diagnostic(side, candle, previous, atr14, vwap_value, vwap_slope_ref
             else close < dec(previous["low"])
         ),
         "body_at_least_50pct": body is not None and body >= HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
-        "range_at_least_0_75_atr": (
-            trigger_range is not None
-            and minimum_trigger_range is not None
-            and trigger_range >= minimum_trigger_range
-        ),
         "close_location": (
             location is not None and (
                 location >= HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM
@@ -401,7 +391,6 @@ def _historical_setup_input_diagnostics(*args, **kwargs):
             "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
             "minimum_trigger_body_fraction": str(HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION),
-            "minimum_trigger_range_atr": str(HISTORICAL_TRIGGER_MINIMUM_RANGE_ATR),
             "long_trigger_close_location_minimum": str(HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM),
             "short_trigger_close_location_maximum": str(HISTORICAL_TRIGGER_SHORT_CLOSE_LOCATION_MAXIMUM),
             "trigger_maximum_vwap_distance_atr": str(HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR),
