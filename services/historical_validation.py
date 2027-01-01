@@ -1216,7 +1216,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # Independently verify the historical entry decision.
             independent_decision_validation = validate_historical_setup_decision(
                 result, prefix, minimum_score=decision_validation_score,
-                baseline_minimum_score=minimum_score_required,
                 tick_size=tick, candles_15m=prefix15,
                 relative_strength=context.get("relative_strength"),
                 time_of_day_rvol=tod_rvol,
@@ -1225,10 +1224,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 rvol_candles=rvol_prefix, expected_rvol_sessions=rvol_reference_sessions,
                 holidays=holidays, special_sessions=special_sessions,
             )
-            # Preserve the legacy field while making the candidate-generation
-            # floor explicit. Regime baseline eligibility is reported separately.
             independent_decision_validation["minimum_score_checked"] = decision_validation_score
-            independent_decision_validation["candidate_generation_score_floor_checked"] = decision_validation_score
             if independent_decision_validation.get("valid") is not True:
                 failure_reason = str(
                     independent_decision_validation.get("failure_reason")
