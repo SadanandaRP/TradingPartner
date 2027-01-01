@@ -777,6 +777,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 for threshold in SENSITIVITY_SCORE_THRESHOLDS
             },
             "candidate_generation_score_floor": int(minimum_score),
+            "signals_meeting_regime_specific_baseline_score_floor": sum(
+                1 for row in signals
+                if dec(row.get("score", 0)) >= Decimal(str(max(
+                    BASELINE_SCORE_THRESHOLD,
+                    int(row.get("minimum_score_required", BASELINE_SCORE_THRESHOLD)),
+                )))
+            ),
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
             "setup_policy": {
                 "pullback_retracement_long_minimum": str(HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT),
@@ -902,7 +909,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Directional alignment is enforced after the confirmed intraday regime is reconstructed: LONG candidates require STRONG_BULLISH or WEAK_BULLISH; SHORT candidates require STRONG_BEARISH or WEAK_BEARISH. The opposite direction is rejected before trigger scoring and independent decision validation.",
                 "The daily NIFTY proxy gates all bullish intraday regimes (STRONG_BULLISH and WEAK_BULLISH): bullish/sideways daily proxy states pass; bearish or unavailable states fail closed. Bearish intraday regimes are not subject to this bullish-only daily proxy gate.",
                 "Stage 2 adaptive NIFTY regime gates require directional 5m VWAP alignment, 15m EMA20/EMA50 alignment, 5m ADX14 >= 20, ATR14 >= max(12.0, 0.85*SMA(ATR14,50)), ER10 >= 0.35, and no more than three VWAP crosses since 09:45; all prior market-quality and two-15m-bar confirmation gates remain active.",
-                "Stage 3 adaptive stock gates require latest completed DAILY NATR14 >= max(0.12%, 0.85*median of the previous 20 completed DAILY NATR14 sessions), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, no more than three close-side VWAP crossings since 09:30 (neutral AT-VWAP closes ignored), a directionally aligned EMA20 slope versus three completed 5m bars earlier, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
+                "Stage 3 adaptive stock gates require latest completed DAILY NATR14 >= max(0.12%, 0.85*median of the previous 20 completed DAILY NATR14 sessions), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, no more than three close-side VWAP crossings since 09:30 (neutral AT-VWAP closes ignored), a directionally aligned EMA20 slope versus three completed 5m bars earlier, and session-long rejection after any Stage 3 choppiness failure, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
                 "Historical circuit-limit data is unavailable. Under approved Option B, circuit-distance protection is not evaluated, is never estimated, and is explicitly recorded as CIRCUIT_PROTECTION_NOT_EVALUATED; it is not used as an entry rejection.",
             ],
             "entry_authorized": False,
@@ -1453,6 +1460,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(threshold))
         ) for threshold in SENSITIVITY_SCORE_THRESHOLDS},
         "candidate_generation_score_floor": int(minimum_score),
+        "signals_meeting_regime_specific_baseline_score_floor": sum(
+            1 for row in signals
+            if dec(row.get("score", 0)) >= Decimal(str(max(
+                BASELINE_SCORE_THRESHOLD,
+                int(row.get("minimum_score_required", BASELINE_SCORE_THRESHOLD)),
+            )))
+        ),
         "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
         "setup_policy": {
             "pullback_retracement_long_minimum": str(HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT),
@@ -1498,7 +1512,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
                 "The daily NIFTY proxy gates all bullish intraday regimes (STRONG_BULLISH and WEAK_BULLISH): bullish/sideways daily proxy states pass; bearish or unavailable states fail closed. Bearish intraday regimes are not subject to this bullish-only daily proxy gate.",
                 "Stage 2 adaptive NIFTY regime gates require directional 5m VWAP alignment, 15m EMA20/EMA50 alignment, 5m ADX14 >= 20, ATR14 >= max(12.0, 0.85*SMA(ATR14,50)), ER10 >= 0.35, and no more than three VWAP crosses since 09:45; all prior market-quality and two-15m-bar confirmation gates remain active.",
-                "Stage 3 adaptive stock gates require latest completed DAILY NATR14 >= max(0.12%, 0.85*median of the previous 20 completed DAILY NATR14 sessions), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, no more than three close-side VWAP crossings since 09:30 (neutral AT-VWAP closes ignored), a directionally aligned EMA20 slope versus three completed 5m bars earlier, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
+                "Stage 3 adaptive stock gates require latest completed DAILY NATR14 >= max(0.12%, 0.85*median of the previous 20 completed DAILY NATR14 sessions), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, no more than three close-side VWAP crossings since 09:30 (neutral AT-VWAP closes ignored), a directionally aligned EMA20 slope versus three completed 5m bars earlier, and session-long rejection after any Stage 3 choppiness failure, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
                 "Historical circuit-limit data is unavailable. Under approved Option B, circuit-distance protection is not evaluated, is never estimated, and is explicitly recorded as CIRCUIT_PROTECTION_NOT_EVALUATED; it is not used as an entry rejection.",
             ],
             "entry_authorized": False, "live_orders_enabled": False}
