@@ -1599,9 +1599,33 @@ def _persist_research_scan_decisions(result: dict) -> dict:
 
 @router.get("/historical-validation/status")
 def historical_validation_status():
-    """Return worker status even when the independent scheduler status is unavailable."""
-    from services.historical_validation_worker import snapshot
-    worker_state = snapshot()
+    """Return worker status and surface isolated initialization errors as JSON."""
+    try:
+        from services.historical_validation_worker import snapshot
+        worker_state = snapshot()
+        if not isinstance(worker_state, dict):
+            raise TypeError("HISTORICAL_WORKER_STATUS_NOT_A_DICTIONARY")
+    except Exception as exc:
+        return {
+            "status": "ERROR",
+            "stage": "STATUS_INITIALIZATION",
+            "last_error": f"{type(exc).__name__}: {str(exc)[:500]}",
+            "result": None,
+            "requested_period": None,
+            "requested_months": [],
+            "research_scheduler": {
+                "status": "NOT_CHECKED",
+                "scheduler_running": None,
+                "queued_jobs": [],
+                "active_heavy_research_job": None,
+                "error": "Skipped because historical worker status could not be initialized.",
+                "entry_authorized": False,
+                "live_orders_enabled": False,
+            },
+            "entry_authorized": False,
+            "live_orders_enabled": False,
+        }
+
     try:
         from services.deferred_research_scheduler import queue_snapshot
         scheduler_state = queue_snapshot()
