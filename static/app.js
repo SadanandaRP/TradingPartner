@@ -2058,9 +2058,7 @@ function renderHistorical(payload){
   replayCoverage.daily_history_coverage_status
    ?'daily history '+String(replayCoverage.daily_history_coverage_status).replaceAll('_',' '):'daily coverage pending',
   replayCoverage.intraday_5m_coverage_status
-   ?'intraday '+String(replayCoverage.intraday_5m_coverage_status).replaceAll('_',' '):'',
-  replayCoverage.sector_intraday_5m_status
-   ?'sector 5M '+String(replayCoverage.sector_intraday_5m_symbols_loaded??'—')+'/'+String(replayCoverage.sector_intraday_5m_symbols_expected??'—')+' complete ('+String(replayCoverage.sector_intraday_5m_status).replaceAll('_',' ')+')':'sector 5M coverage not reported'
+   ?'intraday '+String(replayCoverage.intraday_5m_coverage_status).replaceAll('_',' '):''
  ].filter(Boolean).join(' · ');
  set('historical-period-summary',periodCoverageText);
  if(periodSelect)periodSelect.disabled=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(runStatus);
@@ -2071,8 +2069,6 @@ function renderHistorical(payload){
    +' (loaded '+(historyProgress.daily_symbols_loaded??0)+', failed '+(historyProgress.daily_symbols_failed??0)+')'
    +' · 5M '+(historyProgress.intraday_symbols_completed??0)+'/'+(historyProgress.intraday_symbols_expected??0)
    +' (loaded '+(historyProgress.intraday_symbols_loaded??0)+', failed '+(historyProgress.intraday_symbols_failed??0)+')'
-   +(historyProgress.sector_symbols_expected!==undefined
-    ?' · sectors '+(historyProgress.sector_symbols_completed??0)+'/'+historyProgress.sector_symbols_expected+' (loaded '+(historyProgress.sector_symbols_loaded??0)+', failed '+(historyProgress.sector_symbols_failed??0)+')':'')
    +' · workers '+(historyProgress.workers??'—')
    +(historyProgress.current_symbol?' · current '+historyProgress.current_symbol:'')
   :'';
@@ -2298,7 +2294,7 @@ function renderHistorical(payload){
   funnel.innerHTML=failureGroups.map(group=>{
    const count=group.keys.reduce((sum,key)=>sum+(firstFailures[key]||0),0);
    const details=group.keys.filter(key=>firstFailures[key]).map(key=>key.replaceAll('_',' ')+' · '+firstFailures[key]).join('; ');
-   return '<tr><td><b>'+esc(group.stage)+'</b></td><td>'+esc(group.rule)+'</td><td class="mono">'+esc(count)+'</td><td>'+(details?'<span class="historical-first-failure-reasons">'+esc(details)+'</span>':'—')+'</td></tr>';
+   return '<tr><td><b>'+esc(group.stage)+'</b></td><td>'+esc(group.rule)+'</td><td class="mono">'+esc(count)+'</td><td>'+(details?'<details><summary>Reason counts</summary>'+esc(details)+'</details>':'—')+'</td></tr>';
   }).join('')||'<tr><td colspan="4" class="empty-cell">No per-filter rejection diagnostics were published for this replay.</td></tr>';
   const summaryNode=$('historical-signal-funnel-summary');
   if(summaryNode)summaryNode.textContent='Gold Master v2.0 · '+evaluatedBars+' completed 5m evaluation bars · '+candidateCount+' candidates generated · '+firstFailureCount+' first-failure rejections'+(unclassified?' · '+unclassified+' evaluations without a published disposition':dispositionDelta<0?' · reconciliation over-count '+Math.abs(dispositionDelta):'')+'. Counts are first-failure reason counts, not cumulative funnel counts. '+(Object.keys(backendFirstFailures).length?'Using backend first_failure_diagnostics.by_reason.':'Using per-symbol diagnostic aggregation (legacy report).')+' Portfolio/execution rejections ('+rejectedRows.length+') are listed separately below.';
