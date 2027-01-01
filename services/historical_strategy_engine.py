@@ -16,7 +16,6 @@ from services.historical_replay_policy import (
     INDICATOR_WARMUP_5M_BARS, MINIMUM_15M_CONTEXT_BARS, SESSION_WARMUP_5M_BARS,
     HISTORICAL_IMPULSE_BAR_COUNTS, HISTORICAL_PULLBACK_BAR_COUNTS,
     HISTORICAL_MINIMUM_ADX_15M,
-    HISTORICAL_MINIMUM_TIME_OF_DAY_RVOL,
     HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE,
     HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
@@ -540,14 +539,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             minimum_score=minimum_score,
         )
         return {"symbol":symbol,"status":"NO_SIGNAL","reason":"TIME_OF_DAY_RVOL_UNAVAILABLE",
-                "setup_diagnostics":diagnostic}
-    if tod_rvol < HISTORICAL_MINIMUM_TIME_OF_DAY_RVOL:
-        diagnostic = _historical_setup_input_diagnostics(
-            candles_5m, candles_15m, session_rows, indicators=indicator_values,
-            failed_stage="RELATIVE_VOLUME", reason="TIME_OF_DAY_RVOL_BELOW_0_80",
-            minimum_score=minimum_score,
-        )
-        return {"symbol":symbol,"status":"NO_SIGNAL","reason":"TIME_OF_DAY_RVOL_BELOW_0_80",
                 "setup_diagnostics":diagnostic}
     if not session_rows:
         diagnostic = _historical_setup_input_diagnostics(
