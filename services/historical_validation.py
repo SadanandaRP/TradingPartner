@@ -15,6 +15,7 @@ from services.strategy_engine import (
     aggregate_15m, confirmed_intraday_structure, dec,
 )
 from services.historical_strategy_engine import evaluate_setup, historical_relative_strength_score
+from services.historical_circuit_guard import evaluate_dynamic_band_distance, historical_circuit_guard_policy
 from services.historical_candle_continuity import is_next_historical_bar
 from services.historical_indicator_state import HistoricalIndicatorState
 from services.market_context import (
@@ -613,6 +614,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "symbol_errors": {},
                    "adx_gate_counts": {"passes": 0, "failures": 0},
                    "daily_regime_gate": {"weak_bullish_bars_checked": 0, "allowed_bullish_daily": 0, "allowed_sideways_daily": 0, "rejected_bearish_daily": 0, "rejected_unavailable": 0},
+                   "circuit_guard": {**historical_circuit_guard_policy(), "signals_checked": 0, "rejected": 0, "rejection_reasons": {}},
                    "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "HISTORICAL_INTRADAY_MARKET_REGIME",
                    "regime_proxy_method": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_OHLC_BREADTH_AND_TWO_BAR_CONFIRMATION",
@@ -879,6 +881,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
                 "Directional alignment is enforced after the confirmed intraday regime is reconstructed: LONG candidates require STRONG_BULLISH or WEAK_BULLISH; SHORT candidates require STRONG_BEARISH or WEAK_BEARISH. The opposite direction is rejected before trigger scoring and independent decision validation.",
+                "Circuit proximity uses the conservative initial 10% NSE dynamic operating range for F&O underlyings. Because historical intraday flex events are not present in FYERS OHLCV, entries within 1.5% of that initial boundary or beyond it are rejected; the filter is checked at signal close and next-bar entry open.",
                 "The daily NIFTY proxy gates WEAK_BULLISH entries: bullish/sideways pass; bearish or unavailable fail closed; other intraday regimes are unaffected.",
             ],
             "entry_authorized": False,
@@ -1075,6 +1078,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "relative_strength": (rs20 + rs5) / Decimal(2),
                     "adr_pct": adr_pct, "average_turnover": avg_turnover,
                     "gap_pct": gap_pct,
+                    "previous_close": str(prior_close),
                     "regime_proxy": regime_proxy,
                 }
                 session_context[session_date] = context
@@ -1186,6 +1190,36 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "bars_evaluated": diagnostics["bars_evaluated"],
                     "detail": f"Replaying {symbol} ({symbol_index}/{total_symbols}) · {symbol_bars_evaluated} evaluated bars"})
             if result.get("status") != "SIGNAL":
+                continue
+            # Circuit proximity is checked at the completed signal close and at
+            # the actual next-bar opening price used by the historical simulator.
+            # For F&O underlyings NSE uses a dynamic 10% operating range that can
+            # flex intraday. Without archived flex events, the initial range is a
+            # conservative boundary: prices near it or beyond it fail closed.
+            signal_side = str(result.get("side") or "").upper()
+            previous_close = context.get("previous_close")
+            signal_ts_for_circuit = normalize_epoch_seconds(trigger["timestamp"])
+            next_candle = rows[i + 1] if i + 1 < len(rows) else None
+            if (next_candle is None or not is_next_historical_bar(
+                    signal_ts_for_circuit,
+                    normalize_epoch_seconds(next_candle["timestamp"]),
+                    holidays, special_sessions)):
+                circuit_rejection = "CIRCUIT_GUARD_NEXT_BAR_ENTRY_UNAVAILABLE"
+            else:
+                checks = (
+                    evaluate_dynamic_band_distance(previous_close, trigger["close"], signal_side),
+                    evaluate_dynamic_band_distance(previous_close, next_candle["open"], signal_side),
+                )
+                diagnostics["circuit_guard"]["signals_checked"] += 1
+                circuit_rejection = next(
+                    (item["reason"] for item in checks if item.get("passed") is not True),
+                    None,
+                )
+            if circuit_rejection:
+                diagnostics["circuit_guard"]["rejected"] += 1
+                reasons = diagnostics["circuit_guard"]["rejection_reasons"]
+                reasons[circuit_rejection] = reasons.get(circuit_rejection, 0) + 1
+                reject_evaluation_bar(circuit_rejection)
                 continue
             from services.historical_indicator_parity import verify_historical_indicators
             independent_indicator_validation = verify_historical_indicators(
