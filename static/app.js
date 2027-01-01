@@ -2430,7 +2430,7 @@ function renderHistorical(payload){
     ['Participation cap',row.participation_cap_pct==null?'—':pct(row.participation_cap_pct)],
     ['Daily loss limit',row.daily_loss_limit_pct_applied==null?'—':pct(row.daily_loss_limit_pct_applied)],
     ['MIS leverage',row.mis_leverage_factor==null?'—':compact(row.mis_leverage_factor)+'×'],
-    ['Cash utilisation cap',row.cash_utilization_cap_pct==null?'—':pct(row.cash_utilization_cap_pct)],
+    ['Legacy cash utilisation setting (not applied in v2.0)',row.cash_utilization_cap_pct==null?'—':pct(row.cash_utilization_cap_pct)],
     ['Margin budget',row.margin_budget==null?'—':money(row.margin_budget)],
     ['Committed margin before entry',row.committed_margin_before_entry==null?'—':money(row.committed_margin_before_entry)],
     ['Margin reserved for this entry',row.margin_reserved==null?'—':money(row.margin_reserved)],
@@ -2742,7 +2742,7 @@ function renderHistorical(payload){
   ?previousReportRetained
    ?'NEW REPLAY QUEUED · '+(periodNames[requestedPeriodKey]||requestedPeriodKey)+' is waiting to start. The metrics currently displayed belong to the previous '+(periodNames[displayedPeriodKey]||displayedPeriodKey)+' report and are not results of this run. '+(historyLabel?historyLabel+' · ':'')+'Research only; no execution authority.'
    :'LIVE PARTIAL REPORT · '+(historyLabel?historyLabel+' · ':'')+(available.length?'Available: '+available.join(' · '):'Waiting for the first completed section')+' · Remaining sections will appear as each stage finishes. Research only; no execution authority.'
-  :reportPrefix+time(result.created_at)+' · STARTED '+(reportStartedAt?time(reportStartedAt):'NOT RECORDED')+' · CODE '+codeRevision.slice(0,12)+' ('+codeTreeStatus+') · '+String(replay.method||'')+' · '+reportFailure+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
+  :reportPrefix+time(result.created_at)+' · STARTED '+(reportStartedAt?time(reportStartedAt):'NOT RECORDED')+' · CODE '+codeRevision.slice(0,12)+' ('+codeTreeStatus+') · '+String(replay.method||'')+' · '+reportFailure+(result.durable_persistence_status?' · DURABLE REPORT '+String(result.durable_persistence_status).replaceAll('_',' '):'')+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
 }
 let scannerProgressBusy=false;
 async function refreshScannerProgress(){
