@@ -1819,11 +1819,12 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             master = load_instrument_tick_sizes()
             if not master.get("valid"):
                 raise RuntimeError("VERIFIED_FYERS_INSTRUMENT_MASTER_UNAVAILABLE")
-            persist_metadata_snapshot(
+            tick_size_snapshot = persist_metadata_snapshot(
                 "fyers_tick_sizes", local_date.isoformat(),
                 master.get("tick_sizes") or {},
                 source=master.get("source") or "FYERS_OFFICIAL_DAILY_NSE_CM_JSON",
             )
+            master["archive_payload_hash"] = tick_size_snapshot.get("payload_hash")
         # Refresh the current CM calendar from NSE at most once per 24 hours.
         # If NSE is temporarily unavailable, a locally verified snapshot remains
         # usable; a missing current/replay year still fails closed below.
