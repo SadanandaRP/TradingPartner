@@ -550,36 +550,15 @@ def build_gold_master_market_timeline(index_5m, index_daily, holidays, special_s
             (close / previous_close - D(1)) * D(100)
             if previous_close is not None and previous_close > 0 else None
         )
-        # Preserve the exact v2.0 gate values, but expose the first failing
-        # market-context condition instead of collapsing every failure into one
-        # generic "macro filters" diagnostic.
-        market_failures = []
-        if session_vwap is None:
-            market_failures.append("NIFTY_SESSION_VWAP_UNAVAILABLE")
-        if atr_value is None:
-            market_failures.append("NIFTY_ATR14_5M_UNAVAILABLE")
-        if adx_value is None:
-            market_failures.append("NIFTY_ADX14_5M_UNAVAILABLE")
-        if not atr_sma_valid:
-            market_failures.append("NIFTY_ATR14_SMA50_UNAVAILABLE")
-        if er is None:
-            market_failures.append("NIFTY_ER10_UNAVAILABLE")
-        if ema20_value is None:
-            market_failures.append("NIFTY_EMA20_15M_UNAVAILABLE")
-        if ema50_value is None:
-            market_failures.append("NIFTY_EMA50_15M_UNAVAILABLE")
-        if previous_close is None or previous_close <= 0:
-            market_failures.append("NIFTY_PREVIOUS_SESSION_CLOSE_UNAVAILABLE")
-        if not market_failures:
-            if crosses > 3:
-                market_failures.append("NIFTY_VWAP_CROSSES_ABOVE_3")
-            elif adx_value < D(20):
-                market_failures.append("NIFTY_ADX14_BELOW_20")
-            elif atr_value < max(D(12), D("0.85") * atr_sma50):
-                market_failures.append("NIFTY_ATR14_BELOW_DYNAMIC_FLOOR")
-            elif er < D("0.35"):
-                market_failures.append("NIFTY_ER10_BELOW_0_35")
-        complete = not market_failures
+        complete = (
+            session_vwap is not None and atr_value is not None and adx_value is not None
+            and atr_sma_valid and er is not None and ema20_value is not None
+            and ema50_value is not None and previous_close is not None
+            and crosses <= 3
+            and adx_value >= D(20)
+            and atr_value >= max(D(12), D("0.85") * atr_sma50)
+            and er >= D("0.35")
+        )
         bullish = (
             complete and close > session_vwap and ema20_value > ema50_value
         )
@@ -587,16 +566,15 @@ def build_gold_master_market_timeline(index_5m, index_daily, holidays, special_s
             complete and close < session_vwap and ema20_value < ema50_value
         )
         regime = "BULLISH" if bullish else "BEARISH" if bearish else "ABNORMAL_MARKET"
-        reason = (
-            market_failures[0] if market_failures else
-            None if bullish or bearish else
-            "NIFTY_V2_MACRO_DIRECTION_NOT_ALIGNED"
-        )
+        reason = None
+        if not complete:
+            reason = "NIFTY_V2_MACRO_FILTERS_UNAVAILABLE_OR_FAILED"
+        elif not bullish and not bearish:
+            reason = "NIFTY_V2_MACRO_DIRECTION_NOT_ALIGNED"
         result[stamp] = {
             "regime": regime,
             "entries_allowed": bool(bullish or bearish),
             "reason": reason,
-            "filter_failures": market_failures,
             "nifty_close": str(close),
             "nifty_vwap": str(session_vwap) if session_vwap is not None else None,
             "ema20_15m": str(ema20_value) if ema20_value is not None else None,
@@ -1141,7 +1119,7 @@ def _replay_gold_master_symbol(task):
             if market.get("entries_allowed") is not True:
                 _increment(
                     diagnostics["failure_reasons"],
-                    market.get("reason") or "NIFTY_MARKET_REGIME_NOT_ELIGIBLE",
+                    "NIFTY_MARKET_REGIME_NOT_ELIGIBLE",
                 )
                 continue
             if index + 1 >= len(rows) or not is_next_historical_bar(
