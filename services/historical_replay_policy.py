@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-regime-quality-chop-and-pullback-policy-v55"
+HISTORICAL_POLICY_VERSION = "historical-replay-two-stage-adaptive-regime-orb-policy-v56"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -249,6 +249,24 @@ MINIMUM_BREADTH_OBSERVATIONS = 20
 HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT = Decimal("80.00")
 # Avoid accepting near-ties as directional control in the historical market regime.
 HISTORICAL_MINIMUM_DI_DOMINANCE_PCT = Decimal("5.00")
+
+# Two-stage adaptive market and stock regime filters (historical replay only).
+HISTORICAL_INDEX_MINIMUM_ADX_5M = Decimal("20")
+HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS = Decimal("12.0")
+HISTORICAL_INDEX_ATR_SMA_LOOKBACK = 50
+HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE = Decimal("0.85")
+HISTORICAL_INDEX_MINIMUM_ER10 = Decimal("0.35")
+HISTORICAL_INDEX_MAX_VWAP_CROSSES = 3
+HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES = 9 * 60 + 45
+HISTORICAL_STOCK_MINIMUM_NATR_PCT = Decimal("0.12")
+HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS = 20
+HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE = Decimal("0.85")
+HISTORICAL_STOCK_MINIMUM_RVOL20 = Decimal("1.25")
+HISTORICAL_STOCK_MINIMUM_ADX_5M = Decimal("22")
+HISTORICAL_STOCK_MINIMUM_ER10 = Decimal("0.35")
+HISTORICAL_STOCK_ORB_BARS = 3
+HISTORICAL_CIRCUIT_PROTECTION_STATUS = "NOT_EVALUATED"
+HISTORICAL_CIRCUIT_PROTECTION_REASON = "HISTORICAL_CIRCUIT_LIMIT_DATA_UNAVAILABLE"
 # Operator-selectable replay windows. Intraday requests stay below FYERS' 100-day
 # minute-resolution request cap; daily requests stay below its 366-day cap.
 DEFAULT_HISTORICAL_REPLAY_PERIOD = "12M"
