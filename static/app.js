@@ -2288,7 +2288,8 @@ function renderHistorical(payload){
   add('Daily regime proxy','WEAK_BULLISH only: BULLISH or SIDEWAYS; otherwise no daily gate','No separate weak-bearish daily confirmation gate');
   section('2 · STOCK DATA & INDICATOR READINESS');
   add('Historical data readiness','40 prior 5m warm-up bars; valid session history','40 prior 5m warm-up bars; valid session history');
-  add('Stock ADX14 · 15m','≥ '+minimumAdx,'≥ '+minimumAdx);
+  const adxBars=Number(setupPolicy.minimum_adx_confirmation_bars??2);
+  add('ADX14 persistence · 15m','≥ '+minimumAdx+' on both latest '+adxBars+' completed 15m candles','≥ '+minimumAdx+' on both latest '+adxBars+' completed 15m candles');
   add('EMA20 / ATR14 · 5m','EMA20 available; ATR14 available for distance and stop','EMA20 available; ATR14 available for distance and stop');
   add('VWAP / RVOL / relative strength','Required inputs available; directional VWAP checks at trigger','Required inputs available; directional VWAP checks at trigger');
   add('Time-of-day RVOL20','Valid and >0; contributes to score','Valid and >0; contributes to score');
