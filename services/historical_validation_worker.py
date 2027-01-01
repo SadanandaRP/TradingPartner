@@ -2823,7 +2823,20 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             },
             "point_in_time_replay": replay,
             "backtest": backtest,
-            "risk_configuration": historical_simulation_kwargs(),
+            "risk_configuration": {
+                **{
+                    key: value for key, value in historical_simulation_kwargs().items()
+                    if key not in {"slippage_per_share", "cash_utilization_cap", "max_participation_pct"}
+                },
+                "effective_execution_cost_model": "GOLD_MASTER_V2_ROUND_TRIP_COST_MODEL",
+                "generic_slippage_setting_applied": False,
+                "generic_cash_utilization_cap_applied": False,
+                "generic_participation_cap_applied": False,
+                "legacy_generic_settings_not_applied": {
+                    key: historical_simulation_kwargs()[key]
+                    for key in ("slippage_per_share", "cash_utilization_cap", "max_participation_pct")
+                },
+            },
             "historical_policy": historical_policy_snapshot(),
             "parity_assessment": {
                 "strategy_decisions": "RECONSTRUCTED_WITH_HISTORICAL_CANDLE_INPUTS_AND_INDEPENDENT_SETUP_VALIDATION",
