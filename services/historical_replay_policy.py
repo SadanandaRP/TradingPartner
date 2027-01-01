@@ -114,7 +114,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-long-impulse-quality-policy-v52"
+HISTORICAL_POLICY_VERSION = "historical-replay-chop-and-pullback-protection-policy-v53"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -176,6 +176,11 @@ HISTORICAL_IMPULSE_BAR_COUNTS = (3, 4, 5)
 HISTORICAL_PULLBACK_BAR_COUNTS = (1, 2, 3, 4)
 HISTORICAL_MINIMUM_ADX_15M = Decimal("25")
 HISTORICAL_ADX_CONFIRMATION_BARS = 2
+HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES = True
+HISTORICAL_VWAP_CHOP_LOOKBACK_BARS = 12
+HISTORICAL_VWAP_CHOP_MAX_CROSSINGS = 2
+HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM = Decimal("0.50")
+HISTORICAL_LONG_PULLBACK_REJECTION_LOWER_WICK_BODY_MINIMUM = Decimal("0.50")
 HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.37")
 HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.23")
 HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT = Decimal("0.50")
@@ -453,6 +458,17 @@ def historical_policy_snapshot():
             "pullback_bar_counts": list(HISTORICAL_PULLBACK_BAR_COUNTS),
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
             "minimum_adx_confirmation_bars": HISTORICAL_ADX_CONFIRMATION_BARS,
+            "reject_consecutive_adx_declines": HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES,
+            "vwap_chop_filter": {
+                "lookback_completed_5m_bars": HISTORICAL_VWAP_CHOP_LOOKBACK_BARS,
+                "maximum_crossings_allowed": HISTORICAL_VWAP_CHOP_MAX_CROSSINGS,
+                "reject_at_crossings": HISTORICAL_VWAP_CHOP_MAX_CROSSINGS + 1,
+            },
+            "long_pullback_rejection": {
+                "final_candle_must_be_bullish": True,
+                "minimum_close_location": str(HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM),
+                "minimum_lower_wick_to_body_ratio": str(HISTORICAL_LONG_PULLBACK_REJECTION_LOWER_WICK_BODY_MINIMUM),
+            },
             "pullback_retracement_long_minimum": str(HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_short_minimum": str(HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
