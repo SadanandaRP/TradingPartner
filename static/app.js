@@ -2291,13 +2291,13 @@ function renderHistorical(payload){
   section('2 · STOCK DATA & INDICATOR READINESS');
   add('Historical data readiness','40 prior 5m warm-up bars; valid session history','40 prior 5m warm-up bars; valid session history');
   const adxBars=Number(setupPolicy.minimum_adx_confirmation_bars??2);
-  add('ADX14 persistence · 15m','≥ '+minimumAdx+' on both latest '+adxBars+' completed 15m candles; reject if ADX falls on both steps across latest 3 completed candles','Same rule; deterioration rejections: '+stageCount('adx_deterioration_rejections'), '—', '—');
+  add('ADX14 persistence · 15m','≥ '+minimumAdx+' on both latest '+adxBars+' completed 15m candles; reject if ADX falls on both steps across latest 3 completed candles','Same rule','Rejections: '+stageCount('adx_deterioration_rejections'),'—');
   add('EMA20 / ATR14 · 5m','EMA20 available; ATR14 available for distance and stop','EMA20 available; ATR14 available for distance and stop');
   add('VWAP / RVOL / relative strength','Required inputs available; directional VWAP checks at trigger','Required inputs available; directional VWAP checks at trigger');
   const vwapFilter=setupPolicy.vwap_chop_filter||{};
   const vwapWindow=Number(vwapFilter.lookback_completed_5m_bars??12);
   const vwapReject=Number(vwapFilter.reject_at_crossings??3);
-  add('VWAP chop protection','Reject at '+vwapReject+'+ close-side crossings in latest '+vwapWindow+' completed 5m candles','Same rule; rejections: '+stageCount('vwap_chop_rejections'),'—','—');
+  add('VWAP chop protection','Reject at '+vwapReject+'+ close-side crossings in latest '+vwapWindow+' completed 5m candles','Same rule','Rejections: '+stageCount('vwap_chop_rejections'),'—');
   add('Time-of-day RVOL20','Valid and >0; contributes to score','Valid and >0; contributes to score');
   section('3 · IMPULSE & PULLBACK');
   add('Directional impulse opportunities','3–5 completed 5m candles; positive net bullish move','3–5 completed 5m candles; negative net bearish move',count('LONG','unique_trigger_opportunities'),count('SHORT','unique_trigger_opportunities'));
