@@ -331,9 +331,7 @@ def _vwap_by_timestamp(rows):
     return out
 
 
-def _consecutive_prior_daily_rows(
-    daily_rows, session_day, holidays, special_sessions, count=34, rows_by_date=None
-):
+def _consecutive_prior_daily_rows(daily_rows, session_day, holidays, special_sessions, count=34):
     """Return exactly the latest verified prior NSE sessions, or fail closed."""
     cursor = date.fromisoformat(str(session_day))
     expected_dates = []
@@ -343,12 +341,11 @@ def _consecutive_prior_daily_rows(
         )
         expected_dates.append(cursor.isoformat())
     expected_dates.reverse()
-    if rows_by_date is None:
-        rows_by_date = {}
-        for row in daily_rows or []:
-            row_day = epoch_ist_date(_stamp(row)).isoformat()
-            if row_day < str(session_day):
-                rows_by_date[row_day] = row
+    rows_by_date = {}
+    for row in daily_rows or []:
+        row_day = epoch_ist_date(_stamp(row)).isoformat()
+        if row_day < str(session_day):
+            rows_by_date[row_day] = row
     if any(day not in rows_by_date for day in expected_dates):
         return None
     return [rows_by_date[day] for day in expected_dates]
@@ -451,13 +448,7 @@ def build_gold_master_market_timeline(index_5m, index_daily, holidays, special_s
     previous_side = None
     cross_tracking_started = False
     previous_stamp = None
-    session_bar_count = 0
-    previous_session_cache = {}
-    atr_prefix_sum = [D(0)]
-    atr_prefix_valid = [0]
-    for value in five_atr:
-        atr_prefix_sum.append(atr_prefix_sum[-1] + (value if value is not None else D(0)))
-        atr_prefix_valid.append(atr_prefix_valid[-1] + (1 if value is not None else 0))
+    session_stamps = []
     continuity_resets = 0
 
     for index, row in enumerate(rows):
@@ -468,7 +459,6 @@ def build_gold_master_market_timeline(index_5m, index_daily, holidays, special_s
         ):
             continuity_resets += 1
             current_day = None
-            session_bar_count = 0
         if day != current_day:
             current_day = day
             session_numerator = session_denominator = D(0)
@@ -476,8 +466,8 @@ def build_gold_master_market_timeline(index_5m, index_daily, holidays, special_s
             crosses = 0
             previous_side = None
             cross_tracking_started = False
-            session_bar_count = 0
-        session_bar_count += 1
+            session_stamps = []
+        session_stamps.append(stamp)
         volume = _d(row.get("volume"))
         close = _d(row["close"])
         if volume is None or volume < 0:
@@ -498,13 +488,8 @@ def build_gold_master_market_timeline(index_5m, index_daily, holidays, special_s
         session_open_ts = int(datetime.combine(
             epoch_ist_date(stamp), time(9, 15), tzinfo=IST
         ).timestamp())
-        elapsed_from_open = stamp - session_open_ts
-        expected_session_bars = elapsed_from_open // FIVE_MINUTES + 1
-        session_prefix_complete = (
-            elapsed_from_open >= 0
-            and elapsed_from_open % FIVE_MINUTES == 0
-            and session_bar_count == expected_session_bars
-        )
+        expected_session_stamps = list(range(session_open_ts, stamp + FIVE_MINUTES, FIVE_MINUTES))
+        session_prefix_complete = session_stamps == expected_session_stamps
         if not session_prefix_complete:
             session_vwap = None
         side = (
@@ -525,27 +510,21 @@ def build_gold_master_market_timeline(index_5m, index_daily, holidays, special_s
         segment_start = market_segment_starts[max(0, segment_number)]
         atr_value = five_atr[index]
         adx_value = five_adx[index]
-        atr_window_start = max(segment_start, index - 49)
-        atr_window_count = index - atr_window_start + 1
-        atr_valid_count = atr_prefix_valid[index + 1] - atr_prefix_valid[atr_window_start]
-        atr_sma_valid = atr_window_count == 50 and atr_valid_count == 50
-        atr_sma50 = (
-            (atr_prefix_sum[index + 1] - atr_prefix_sum[atr_window_start]) / D(50)
-            if atr_sma_valid else D(0)
-        )
+        atr_history = [value for value in five_atr[max(segment_start, index - 49):index + 1] if value is not None]
+        atr_sma50 = D(0)
+        atr_sma_valid = len(atr_history) == 50
+        if atr_sma_valid:
+            atr_sma50 = sum(atr_history, D(0)) / D(50)
         er = _efficiency_ratio(rows, 10, index, segment_start)
         close_time = stamp + FIVE_MINUTES
         complete_15m_count = bisect_right(fifteen_ends, close_time)
         ema_index = complete_15m_count - 1
         ema20_value = ema20[ema_index] if ema_index >= 0 else None
         ema50_value = ema50[ema_index] if ema_index >= 0 else None
-        previous_close = previous_session_cache.get(day)
-        if day not in previous_session_cache:
-            previous_session = previous_nse_session(
-                date.fromisoformat(day), holidays or set(), special_sessions or {}
-            )
-            previous_close = daily_close_by_date.get(previous_session.isoformat())
-            previous_session_cache[day] = previous_close
+        previous_session = previous_nse_session(
+            date.fromisoformat(day), holidays or set(), special_sessions or {}
+        )
+        previous_close = daily_close_by_date.get(previous_session.isoformat())
         nifty_change = (
             (close / previous_close - D(1)) * D(100)
             if previous_close is not None and previous_close > 0 else None
@@ -713,7 +692,7 @@ def _find_impulse_pullback(session_rows, side, atr_value):
 def evaluate_gold_master_setup(
     symbol, session_rows, atr_value, adx_value, er_value, rvol_value,
     median_daily_natr, previous_close, market_state, sector_close, sector_vwap,
-    tick_size, *, stock_vwap_override=None, orb_override=None,
+    tick_size,
 ):
     """Apply every stock-side v2.0 filter to one completed 5m signal candle."""
     if not session_rows:
@@ -760,27 +739,22 @@ def evaluate_gold_master_setup(
         return None, "SECTOR_INDEX_NOT_ALIGNED_WITH_DIRECTION"
 
     # ORB is strictly the first three completed 5m bars: 09:15, 09:20 and 09:25.
-    if orb_override is None:
-        orb_rows = [
-            row for row in session_rows
-            if time(9, 15) <= _local_time(row) < time(9, 30)
-        ]
-        if len(orb_rows) != 3 or [
-            _local_time(row) for row in orb_rows
-        ] != [time(9, 15), time(9, 20), time(9, 25)]:
-            return None, "STOCK_ORB_0915_0930_UNAVAILABLE"
-        orb_high = max(_d(row["high"]) for row in orb_rows)
-        orb_low = min(_d(row["low"]) for row in orb_rows)
-    else:
-        orb_valid, orb_high, orb_low = orb_override
-        if not orb_valid:
-            return None, "STOCK_ORB_0915_0930_UNAVAILABLE"
+    orb_rows = [
+        row for row in session_rows
+        if time(9, 15) <= _local_time(row) < time(9, 30)
+    ]
+    if len(orb_rows) != 3 or [
+        _local_time(row) for row in orb_rows
+    ] != [time(9, 15), time(9, 20), time(9, 25)]:
+        return None, "STOCK_ORB_0915_0930_UNAVAILABLE"
+    orb_high = max(_d(row["high"]) for row in orb_rows)
+    orb_low = min(_d(row["low"]) for row in orb_rows)
     if (side == "LONG" and close <= orb_high) or (
         side == "SHORT" and close >= orb_low
     ):
         return None, "STOCK_ORB_BREAKOUT_NOT_CONFIRMED"
 
-    stock_vwap = stock_vwap_override if stock_vwap_override is not None else _vwap(session_rows)
+    stock_vwap = _vwap(session_rows)
     if stock_vwap is None:
         return None, "STOCK_SESSION_VWAP_UNAVAILABLE"
     setup = _find_impulse_pullback(session_rows, side, atr_value)
@@ -953,29 +927,21 @@ def _segment_indicators(rows, holidays, special_sessions):
         part = rows[left:right]
         atr_part = _atr_series(part, 14)
         adx_part = _adx_series(part, 14)
-        volume_prefix_sum = [D(0)]
-        volume_prefix_invalid = [0]
-        for row in part:
-            volume = _d(row.get("volume"))
-            volume_prefix_sum.append(
-                volume_prefix_sum[-1] + (volume if volume is not None and volume >= 0 else D(0))
-            )
-            volume_prefix_invalid.append(
-                volume_prefix_invalid[-1] + (1 if volume is None or volume < 0 else 0)
-            )
         for offset in range(len(part)):
             absolute = left + offset
             atr_values[absolute] = atr_part[offset]
             adx_values[absolute] = adx_part[offset]
             er_values[absolute] = _efficiency_ratio(part, 10, offset, 0)
             if offset >= 20:
+                previous_volumes = [
+                    _d(row.get("volume")) for row in part[offset - 20:offset]
+                ]
                 current_volume = _d(part[offset].get("volume"))
-                invalid_previous = (
-                    volume_prefix_invalid[offset] - volume_prefix_invalid[offset - 20]
-                )
                 average_volume = (
-                    (volume_prefix_sum[offset] - volume_prefix_sum[offset - 20]) / D(20)
-                    if current_volume is not None and invalid_previous == 0 else None
+                    sum(previous_volumes, D(0)) / D(20)
+                    if current_volume is not None
+                    and all(value is not None and value >= 0 for value in previous_volumes)
+                    else None
                 )
                 if average_volume is not None and average_volume > 0:
                     rvol_values[absolute] = current_volume / average_volume
@@ -994,10 +960,6 @@ def _replay_gold_master_symbol(task):
     try:
         rows = sorted(raw_rows or [], key=_stamp)
         daily = sorted(daily_rows or [], key=_stamp)
-        daily_by_date = {
-            epoch_ist_date(_stamp(daily_row)).isoformat(): daily_row
-            for daily_row in daily
-        }
         if not rows or not daily:
             diagnostics["status"] = "SKIPPED"
             diagnostics["reason"] = "MISSING_STOCK_INTRADAY_OR_DAILY_HISTORY"
@@ -1019,10 +981,6 @@ def _replay_gold_master_symbol(task):
         session_rows = []
         previous_timestamp = None
         daily_cache = {}
-        session_vwap_numerator = D(0)
-        session_vwap_denominator = D(0)
-        session_volume_valid = True
-        orb_rows = []
         signals = []
         for index, candle in enumerate(rows):
             stamp = _stamp(candle)
@@ -1034,19 +992,7 @@ def _replay_gold_master_symbol(task):
             if day != current_session:
                 current_session = day
                 session_rows = []
-                session_vwap_numerator = D(0)
-                session_vwap_denominator = D(0)
-                session_volume_valid = True
-                orb_rows = []
             session_rows.append(candle)
-            current_volume = _d(candle.get("volume"))
-            if current_volume is None or current_volume < 0:
-                session_volume_valid = False
-            elif session_volume_valid and current_volume > 0:
-                session_vwap_numerator += _typical(candle) * current_volume
-                session_vwap_denominator += current_volume
-            if time(9, 15) <= _local_time(candle) < time(9, 30):
-                orb_rows.append(candle)
             previous_timestamp = stamp
             if context["evaluation_dates"] is not None and day not in context["evaluation_dates"]:
                 continue
@@ -1065,8 +1011,7 @@ def _replay_gold_master_symbol(task):
             daily_context = daily_cache.get(day)
             if daily_context is None:
                 previous_daily = _consecutive_prior_daily_rows(
-                    daily, day, context["holidays"], context["special_sessions"], 34,
-                    rows_by_date=daily_by_date,
+                    daily, day, context["holidays"], context["special_sessions"], 34
                 )
                 if previous_daily:
                     daily_context = (
@@ -1092,17 +1037,6 @@ def _replay_gold_master_symbol(task):
                 symbol, session_rows, atr_values[index], adx_values[index],
                 er_values[index], rvol_values[index], median_natr,
                 previous_close, market, sector_close, sector_vwap, tick_size,
-                stock_vwap_override=(
-                    session_vwap_numerator / session_vwap_denominator
-                    if session_volume_valid and session_vwap_denominator > 0 else None
-                ),
-                orb_override=(
-                    len(orb_rows) == 3
-                    and [_local_time(item) for item in orb_rows]
-                    == [time(9, 15), time(9, 20), time(9, 25)],
-                    max((_d(item["high"]) for item in orb_rows), default=None),
-                    min((_d(item["low"]) for item in orb_rows), default=None),
-                ),
             )
             if result is None:
                 _increment(diagnostics["failure_reasons"], reason or "SETUP_REJECTED")
