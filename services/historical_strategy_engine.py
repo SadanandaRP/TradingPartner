@@ -16,7 +16,8 @@ from services.historical_replay_policy import (
     INDICATOR_WARMUP_5M_BARS, MINIMUM_15M_CONTEXT_BARS, SESSION_WARMUP_5M_BARS,
     HISTORICAL_IMPULSE_BAR_COUNTS, HISTORICAL_PULLBACK_BAR_COUNTS,
     HISTORICAL_MINIMUM_ADX_15M,
-    HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
+    HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT,
+    HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT,
     HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE,
     HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION,
     HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM,
@@ -671,14 +672,14 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             diagnostics["short_impulse_quality_passes"] += 1
         if bullish:
             retrace=pullback_retracement("LONG",imp_high,imp_low,pull)
-            in_band=retrace is not None and HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
+            in_band=retrace is not None and HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
             long_attempt={"side":"LONG","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
             window_record["attempts"].append(long_attempt)
             if not in_band:
                 long_attempt["rejection_stage"]="PULLBACK_RETRACEMENT"
                 long_attempt["rejection_reason"]=(
                     "PULLBACK_RETRACEMENT_OUTSIDE_"
-                    f"{_historical_policy_reason_token(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, percentage=True)}_"
+                    f"{_historical_policy_reason_token(HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT, percentage=True)}_"
                     f"{_historical_policy_reason_token(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT, percentage=True)}_PERCENT"
                 )
             if in_band:
@@ -701,14 +702,14 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                     long_attempt["rejection_reason"]="LATEST_CANDLE_NOT_BULLISH"
         if bearish:
             retrace=pullback_retracement("SHORT",imp_high,imp_low,pull)
-            in_band=retrace is not None and HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
+            in_band=retrace is not None and HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
             short_attempt={"side":"SHORT","retracement":str(retrace) if retrace is not None else None,"pullback_in_25_60_band":in_band}
             window_record["attempts"].append(short_attempt)
             if not in_band:
                 short_attempt["rejection_stage"]="PULLBACK_RETRACEMENT"
                 short_attempt["rejection_reason"]=(
                     "PULLBACK_RETRACEMENT_OUTSIDE_"
-                    f"{_historical_policy_reason_token(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT, percentage=True)}_"
+                    f"{_historical_policy_reason_token(HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT, percentage=True)}_"
                     f"{_historical_policy_reason_token(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT, percentage=True)}_PERCENT"
                 )
             if in_band:
