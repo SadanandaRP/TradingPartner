@@ -1817,6 +1817,23 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         _update(symbols_loaded=valid_intraday_symbols)
         # Define the chronological evaluation window before publishing coverage;
         # the coverage payload below reports these exact sessions and replay reuses them.
+        evaluation_sessions = [
+            day for day in _nse_session_dates(
+                history_start_date, evaluation_end_date, nse_holidays, nse_special_sessions
+            )
+            if not selected_months or day.strftime("%Y-%m") in set(selected_months)
+        ]
+        if not evaluation_sessions:
+            raise RuntimeError("NO_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD")
+        if selected_months:
+            evaluated_months = {day.strftime("%Y-%m") for day in evaluation_sessions}
+            missing_months = sorted(set(selected_months) - evaluated_months)
+            if missing_months:
+                raise ValueError(
+                    "Selected month(s) have no completed NSE sessions: "
+                    + ", ".join(missing_months)
+                )
+        evaluation_session_dates = {day.isoformat() for day in evaluation_sessions}
         # Keep warm-up candles in the indicator/research feature prefix, but
         # isolate the selected replay window for every portfolio simulation.
         # Otherwise flat pre-window bars inflate daily observations and can
