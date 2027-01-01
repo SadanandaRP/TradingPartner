@@ -599,8 +599,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             return False
         return any(token in message for token in (
             "timed out", "timeout", "429", "-360", "rate limit",
-            "too many requests", "no valid historical candles",
-            "connection reset", "connection aborted",
+            "too many requests", "connection reset", "connection aborted",
             "remote end closed", "temporarily unavailable",
             "temporarily exhausted", "code=500", "code=502",
             "code=503", "code=504",
@@ -886,13 +885,12 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 holidays=holidays, now=now, special_sessions=special_sessions,
             )
             initial_status = (
-                initial_rejection.get("status") or "REJECTED"
-                if initial_rejection else initial_coverage["status"]
+                "REJECTED" if initial_rejection else initial_coverage["status"]
             )
             final_status = final_coverage["status"]
             diagnostic["coverage_validation"] = {
                 "status": (
-                    "RECOVERED" if final_status == "COMPLETE" and recovery_details
+                    "RECOVERED" if final_status == "COMPLETE" and initial_rejection
                     else "PASSED" if final_status == "COMPLETE"
                     else "REJECTED"
                 ),
@@ -912,8 +910,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             diagnostic["coverage_recovery"] = {
                 "status": (
                     "NOT_NEEDED" if not initial_rejection
-                    else "COMPLETE" if final_status == "COMPLETE" and recovery_details
-                    else "NO_RECOVERABLE_SESSION_GAPS" if not recovery_details
+                    else "COMPLETE" if final_status == "COMPLETE"
                     else "PARTIAL"
                 ),
                 "recovery_windows_requested": len(recovery_details),
