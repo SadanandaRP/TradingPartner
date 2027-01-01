@@ -956,10 +956,13 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             "end_date": cursor_end,
             "use_cache": True,
             "single_flight": True,
-            "cache_result": True,
+            # Daily coverage is checked after retrieval so an incomplete but
+            # genuine response can be retained for targeted missing-session repair.
+            # Do not persist that partial response as a validated history cache.
+            "cache_result": resolution != "D",
             "return_incomplete_for_replay": resolution == "5",
             "budget_wait_seconds": 65,
-            "cache_validator": cache_validator,
+            "cache_validator": None if resolution == "D" else cache_validator,
             "cancel_check": _check_research_window,
         }
         if replay_cached is not None:
@@ -984,15 +987,19 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     if coverage_rejection else {}
                 ),
             }
-            if resolution != "5" or not retryable_history_error(final_request_error):
+            recoverable_daily_failure = (
+                resolution == "D" and retryable_history_error(final_request_error)
+            )
+            if (resolution not in {"5", "D"}
+                    or (not retryable_history_error(final_request_error)
+                        and not recoverable_daily_failure)):
                 chunk_errors.append(initial_request_failure)
                 # Do not fan out into many smaller provider calls for permanent
                 # failures such as exhausted daily quota or unsupported history.
                 cursor_end = chunk_start - timedelta(days=1)
                 continue
-            # Keep a recoverable failed 5m chunk in the normal coverage/recovery path.
-            # Empty initial observations make every eligible session explicit
-            # as a gap; bounded session recovery can still recover it.
+            # Recoverable 5m and daily request failures enter their respective
+            # bounded, calendar-aware recovery paths with an empty initial set.
             fetched = []
 
         diagnostic = history_diagnostics(
