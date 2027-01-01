@@ -572,7 +572,9 @@ def _find_impulse_pullback(session_rows, side, atr_value):
             if _stamp(peak_row) != _stamp(session_rows[peak_index]):
                 continue
             pullback = session_rows[peak_index + 1:last]
-            if not pullback or len(pullback) > 6:
+            # Zone entry may occur by bar six, while the trigger itself may
+            # complete as late as bar eight from the impulse peak.
+            if not pullback or len(pullback) > 7:
                 continue
             if side == "LONG":
                 deepest = min(_d(row["low"]) for row in pullback)
@@ -580,27 +582,32 @@ def _find_impulse_pullback(session_rows, side, atr_value):
                 zone_low, zone_high = high - D("0.50") * span, high - D("0.382") * span
                 invalidation = high - D("0.618") * span
                 invalid_close = any(_d(row["close"]) < invalidation for row in pullback)
-                zone_count = sum(
-                    1 for row in pullback
+                zone_indices = [
+                    index for index, row in enumerate(pullback)
                     if _d(row["low"]) <= zone_high and _d(row["high"]) >= zone_low
-                )
+                ]
+                zone_count = len(zone_indices)
             else:
                 deepest = max(_d(row["high"]) for row in pullback)
                 retracement = (deepest - low) / span
                 zone_low, zone_high = low + D("0.236") * span, low + D("0.50") * span
                 invalidation = low + D("0.618") * span
                 invalid_close = any(_d(row["close"]) > invalidation for row in pullback)
-                zone_count = sum(
-                    1 for row in pullback
+                zone_indices = [
+                    index for index, row in enumerate(pullback)
                     if _d(row["high"]) >= zone_low and _d(row["low"]) <= zone_high
-                )
+                ]
+                zone_count = len(zone_indices)
             lower, upper = (
                 (D("0.382"), D("0.50")) if side == "LONG"
                 else (D("0.236"), D("0.50"))
             )
             if invalid_close or not lower <= retracement <= upper:
                 continue
-            if zone_count < 1 or zone_count > 3:
+            if (
+                zone_count < 1 or zone_count > 3
+                or zone_indices[0] + 1 > 6
+            ):
                 continue
             candidates.append({
                 "side": side, "impulse_start_index": start,
@@ -608,6 +615,7 @@ def _find_impulse_pullback(session_rows, side, atr_value):
                 "pullback_bars": len(pullback), "impulse_high": high,
                 "impulse_low": low, "impulse_span": span,
                 "retracement": retracement, "zone_bars": zone_count,
+                "zone_entry_bars_after_peak": zone_indices[0] + 1,
                 "pullback": pullback,
                 "pullback_low": min(_d(row["low"]) for row in pullback),
                 "pullback_high": max(_d(row["high"]) for row in pullback),
