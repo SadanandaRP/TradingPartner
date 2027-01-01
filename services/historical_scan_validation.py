@@ -4,6 +4,7 @@ from datetime import time, datetime, date
 from zoneinfo import ZoneInfo
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date
 from services.scan_validation import (_number, _reference_atr, _reference_vwap, _reference_adx, _independent_intraday_structure_evidence)
+from services.strategy_engine import atr as _series_atr, adx as _series_adx, relative_volume as _series_rvol
 from services.historical_replay_policy import (
     HISTORICAL_MINIMUM_STOP_DISTANCE_PCT, HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT,
     MINIMUM_15M_CONTEXT_BARS, HISTORICAL_IMPULSE_BAR_COUNTS,
@@ -33,6 +34,11 @@ from services.historical_replay_policy import (
     HISTORICAL_CANDLE_BODY_SCORE_WEIGHT, HISTORICAL_CANDLE_CLOSE_SCORE_WEIGHT,
     HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT, HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE,
     HISTORICAL_SPREAD_SCORE_BASE,
+    HISTORICAL_STOCK_MINIMUM_NATR_PCT, HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS,
+    HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE, HISTORICAL_STOCK_MINIMUM_RVOL20,
+    HISTORICAL_STOCK_MINIMUM_ADX_5M, HISTORICAL_STOCK_MINIMUM_ER10,
+    HISTORICAL_STOCK_ORB_BARS, HISTORICAL_CIRCUIT_PROTECTION_STATUS,
+    HISTORICAL_CIRCUIT_PROTECTION_REASON,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
     STRATEGY_ATR_PERIOD, STRATEGY_ADX_PERIOD,
     TIME_OF_DAY_RVOL_SESSIONS,
@@ -302,6 +308,76 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             raise ValueError("TRIGGER_CANDLE_CONDITIONS_NOT_MET")
         checks["trigger_candle"] = "PASS"
 
+        # Independently reconstruct the adaptive stock-regime gates.
+        daily_atr = _series_atr(list(stock_daily or []), 14)
+        daily_natr = []
+        for daily_row, daily_atr_value in zip(stock_daily or [], daily_atr):
+            daily_close = _number(daily_row["close"], "DAILY_CLOSE_FOR_NATR")
+            if daily_atr_value is not None and daily_close > 0:
+                daily_natr.append(daily_atr_value / daily_close * D(100))
+        recent_natr = daily_natr[-HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS:]
+        if len(recent_natr) != HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS:
+            raise ValueError("INDEPENDENT_STOCK_20DAY_MEDIAN_NATR_UNAVAILABLE")
+        ordered_natr = sorted(recent_natr)
+        middle_natr = len(ordered_natr) // 2
+        median_natr = (ordered_natr[middle_natr-1] + ordered_natr[middle_natr]) / D(2)
+        stock_atr_values = _series_atr(candles_5m, 14)
+        stock_atr = stock_atr_values[-1] if stock_atr_values else None
+        if stock_atr is None or close <= 0:
+            raise ValueError("INDEPENDENT_STOCK_NATR_UNAVAILABLE")
+        stock_natr = stock_atr / close * D(100)
+        stock_natr_floor = max(
+            HISTORICAL_STOCK_MINIMUM_NATR_PCT,
+            HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE * median_natr,
+        )
+        if stock_natr < stock_natr_floor:
+            raise ValueError("INDEPENDENT_STOCK_NATR_BELOW_ADAPTIVE_FLOOR")
+        checks["stock_natr_adaptive_floor"] = "PASS"
+
+        stock_rvol_values = _series_rvol(candles_5m, 20)
+        stock_rvol = stock_rvol_values[-1] if stock_rvol_values else None
+        if stock_rvol is None or stock_rvol < HISTORICAL_STOCK_MINIMUM_RVOL20:
+            raise ValueError("INDEPENDENT_STOCK_RVOL20_BELOW_1_25_OR_UNAVAILABLE")
+        checks["stock_rvol20"] = "PASS"
+
+        stock_adx_values = _series_adx(candles_5m, 14)
+        stock_adx = stock_adx_values[-1] if stock_adx_values else None
+        if stock_adx is None or stock_adx < HISTORICAL_STOCK_MINIMUM_ADX_5M:
+            raise ValueError("INDEPENDENT_STOCK_5M_ADX14_BELOW_22_OR_UNAVAILABLE")
+        checks["stock_adx14_5m"] = "PASS"
+
+        er_rows = candles_5m[-11:]
+        if len(er_rows) != 11:
+            raise ValueError("INDEPENDENT_STOCK_ER10_UNAVAILABLE")
+        er_closes = [_number(row["close"], "STOCK_ER_CLOSE") for row in er_rows]
+        er_path = sum((abs(right-left) for left, right in zip(er_closes, er_closes[1:])), D(0))
+        stock_er = abs(er_closes[-1]-er_closes[0]) / er_path if er_path > 0 else D(0)
+        if stock_er < HISTORICAL_STOCK_MINIMUM_ER10:
+            raise ValueError("INDEPENDENT_STOCK_ER10_BELOW_0_35")
+        checks["stock_er10"] = "PASS"
+
+        orb_rows = session_rows[:HISTORICAL_STOCK_ORB_BARS]
+        expected_orb_times = ("09:15", "09:20", "09:25")
+        observed_orb_times = tuple(
+            datetime.fromtimestamp(normalize_epoch_seconds(row["timestamp"]), _IST).strftime("%H:%M")
+            for row in orb_rows
+        )
+        if len(orb_rows) != HISTORICAL_STOCK_ORB_BARS or observed_orb_times != expected_orb_times:
+            raise ValueError("INDEPENDENT_STOCK_0915_0930_ORB_UNAVAILABLE")
+        orb_high = max(_number(row["high"], "ORB_HIGH") for row in orb_rows)
+        orb_low = min(_number(row["low"], "ORB_LOW") for row in orb_rows)
+        if (side == "LONG" and close <= orb_high) or (side == "SHORT" and close >= orb_low):
+            raise ValueError("INDEPENDENT_STOCK_ORB_BREAKOUT_NOT_CONFIRMED")
+        checks["stock_0915_0930_orb_breakout"] = "PASS"
+
+        # Circuit-limit history is explicitly unavailable by approved Option B.
+        setup_diagnostics = result.get("setup_diagnostics") or {}
+        circuit_evidence = setup_diagnostics.get("circuit_protection") or {}
+        if (circuit_evidence.get("status") != HISTORICAL_CIRCUIT_PROTECTION_STATUS
+                or circuit_evidence.get("reason") != HISTORICAL_CIRCUIT_PROTECTION_REASON):
+            raise ValueError("CIRCUIT_PROTECTION_NOT_EVALUATED_EVIDENCE_MISSING")
+        checks["circuit_protection"] = "NOT_EVALUATED_APPROVED_DATA_LIMITATION"
+
         # Production scanner signals include setup_window and 15m candles.
         # Keep compatibility for older standalone callers that predate this contract.
         setup_window = result.get("setup_window")
@@ -384,6 +460,11 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 checks["short_impulse_directional_quality"] = "PASS"
             reconstructed_pullback_low = min(_number(row["low"], "PULLBACK_LOW") for row in pullback)
             reconstructed_pullback_high = max(_number(row["high"], "PULLBACK_HIGH") for row in pullback)
+            if side == "LONG" and reconstructed_pullback_low <= vwap_value:
+                raise ValueError("INDEPENDENT_LONG_PULLBACK_LOW_NOT_ABOVE_SESSION_VWAP")
+            if side == "SHORT" and reconstructed_pullback_high >= vwap_value:
+                raise ValueError("INDEPENDENT_SHORT_PULLBACK_HIGH_NOT_BELOW_SESSION_VWAP")
+            checks["stock_pullback_vwap_structure"] = "PASS"
             if side == "LONG":
                 retracement = (impulse_high - reconstructed_pullback_low) / (impulse_high - impulse_low)
             else:
