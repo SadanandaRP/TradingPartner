@@ -5,8 +5,11 @@ router = APIRouter()
 
 
 @router.post("/historical-validation/run")
-def start_historical_validation(period: str = Query(default="1M")):
-    """Queue the requested historical period without changing live scanner routes."""
+def start_historical_validation(
+    period: str = Query(default="1M"),
+    months: list[str] = Query(default=[]),
+):
+    """Queue the requested historical period and optional calendar-month selection."""
     from services.historical_validation_worker import start
 
     selected_period = str(period or "1M").upper()
@@ -15,4 +18,7 @@ def start_historical_validation(period: str = Query(default="1M")):
             status_code=422,
             detail="Unsupported replay period. Choose 1M, 3M, 6M or 1Y.",
         )
-    return start(selected_period)
+    try:
+        return start(selected_period, months=months)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

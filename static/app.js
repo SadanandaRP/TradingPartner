@@ -2090,10 +2090,11 @@ function renderHistorical(payload){
  ].filter(Boolean).join(' · ');
  set('historical-period-summary',periodCoverageText);
  if(periodSelect)periodSelect.disabled=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(runStatus);
+ if(historicalMonthOptions)historicalMonthOptions.querySelectorAll('input').forEach(input=>{input.disabled=replayActive;});
  const failedStage=payload?.failed_stage||'UNKNOWN';
  set('historical-detail',runStatus==='ERROR'?(payload?.detail||('Failed during '+String(failedStage).replaceAll('_',' ').toLowerCase()+': '+(payload?.last_error||'No exception detail was recorded.'))):(payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.'));
  const bar=$('historical-progress-bar');if(bar){bar.style.width=progressValue+'%';const track=bar.closest('[role="progressbar"]');if(track)track.setAttribute('aria-valuenow',String(progressValue));const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
- const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.historical_validation_allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Replay running…':windowBlocked?'Research unavailable':'Run historical replay ↗';historicalButton.title=windowBlocked?'The research service is currently unavailable.':'';}
+ const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.historical_validation_allowed===false;historicalButton.disabled=active||windowBlocked||(!active&&historicalMonthLimit()>0&&!historicalMonthSelectionValid());historicalButton.textContent=active?'Replay running…':windowBlocked?'Research unavailable':'Run historical replay ↗';historicalButton.title=windowBlocked?'The research service is currently unavailable.':'';}
  const result=payload?.result;
  renderHistoricalDiscriminator(result?.backtest?.trade_discriminator,runStatus);
  if(!result){
@@ -2884,12 +2885,68 @@ if(diagnosticsCopyButton&&!diagnosticsCopyButton.dataset.bound){
  });
 }
 const historicalButton=$('run-historical-validation');
+const historicalPeriodSelect=$('historical-period');
+const historicalMonthPicker=$('historical-month-picker');
+const historicalMonthOptions=$('historical-month-options');
+const historicalMonthSummary=$('historical-month-selection-summary');
+let historicalSelectedMonths=new Set();
+function historicalMonthChoices(){
+ const now=new Date();
+ const anchor=new Date(now.getFullYear(),now.getMonth(),1);
+ return Array.from({length:12},(_,index)=>{
+  const month=new Date(anchor.getFullYear(),anchor.getMonth()-index,1);
+  return {value:month.getFullYear()+'-'+String(month.getMonth()+1).padStart(2,'0'),
+   label:month.toLocaleDateString('en-IN',{month:'long',year:'numeric'})};
+ });
+}
+function historicalMonthLimit(){
+ const period=String(historicalPeriodSelect?.value||'1M').toUpperCase();
+ return period==='1M'?1:period==='3M'?3:0;
+}
+function historicalMonthSelectionValid(){
+ const limit=historicalMonthLimit();
+ return limit===0||historicalSelectedMonths.size===limit;
+}
+function renderHistoricalMonthPicker(){
+ if(!historicalMonthPicker||!historicalMonthOptions)return;
+ const limit=historicalMonthLimit();
+ historicalMonthPicker.hidden=limit===0;
+ if(limit===0)return;
+ const choices=historicalMonthChoices();
+ const allowed=new Set(choices.map(item=>item.value));
+ historicalSelectedMonths=new Set([...historicalSelectedMonths].filter(value=>allowed.has(value)).slice(0,limit));
+ if(!historicalSelectedMonths.size)historicalSelectedMonths.add(choices[0].value);
+ historicalMonthOptions.innerHTML=choices.map(item=>
+  '<label style="display:flex;align-items:center;gap:6px;padding:8px;border:1px solid var(--border-color);border-radius:8px"><input type="checkbox" value="'+item.value+'" '+(historicalSelectedMonths.has(item.value)?'checked':'')+'><span>'+item.label+'</span></label>'
+ ).join('');
+ historicalMonthSummary.textContent='Selected '+historicalSelectedMonths.size+' / '+limit+' month(s). '+(historicalMonthSelectionValid()?'Ready to replay.':'Choose '+(limit-historicalSelectedMonths.size)+' more month(s).');
+ historicalMonthOptions.querySelectorAll('input[type="checkbox"]').forEach(input=>{
+  input.addEventListener('change',()=>{
+   if(input.checked){if(historicalSelectedMonths.size>=limit){input.checked=false;return;}historicalSelectedMonths.add(input.value);}
+   else historicalSelectedMonths.delete(input.value);
+   renderHistoricalMonthPicker();
+  });
+ });
+ if(historicalButton&&!['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.historical?.status||'').toUpperCase())){
+  historicalButton.disabled=!historicalMonthSelectionValid()||state.historical?.research_scheduler?.market_window?.historical_validation_allowed===false;
+ }
+}
+if(historicalPeriodSelect)historicalPeriodSelect.addEventListener('change',()=>{
+ const limit=historicalMonthLimit();
+ if(limit&&historicalSelectedMonths.size>limit)historicalSelectedMonths=new Set([...historicalSelectedMonths].slice(0,limit));
+ if(limit&&historicalSelectedMonths.size===0)historicalSelectedMonths.add(historicalMonthChoices()[0].value);
+ renderHistoricalMonthPicker();
+});
+renderHistoricalMonthPicker();
 if(historicalButton)historicalButton.addEventListener('click',async()=>{
  historicalButton.disabled=true;
- const selectedPeriod=$('historical-period')?.value||'1M';
- try{const response=await api('/api/historical-validation/run?period='+encodeURIComponent(selectedPeriod),{method:'POST'},12000);toast(response.message||selectedPeriod+' historical replay queued.');await refreshHistorical();}
+ const selectedPeriod=historicalPeriodSelect?.value||'1M';
+ if(!historicalMonthSelectionValid()){toast('Select exactly '+historicalMonthLimit()+' month(s) before starting this replay.');renderHistoricalMonthPicker();return;}
+ const params=new URLSearchParams({period:selectedPeriod});
+ if(['1M','3M'].includes(selectedPeriod))[...historicalSelectedMonths].sort().forEach(month=>params.append('months',month));
+ try{const response=await api('/api/historical-validation/run?'+params.toString(),{method:'POST'},12000);toast(response.message||selectedPeriod+' historical replay queued.');await refreshHistorical();}
  catch(error){toast('Unable to start historical validation: '+error.message);}
- finally{try{await refreshHistorical();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.historical?.status||'').toUpperCase());const blocked=state.historical?.research_scheduler?.market_window?.historical_validation_allowed===false;const periodSelect=$('historical-period');if(periodSelect)periodSelect.disabled=active;historicalButton.disabled=active||blocked;historicalButton.textContent=active?'Replay running…':blocked?'Research unavailable':'Run historical replay ↗';}
+ finally{try{await refreshHistorical();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.historical?.status||'').toUpperCase());const blocked=state.historical?.research_scheduler?.market_window?.historical_validation_allowed===false;const periodSelect=$('historical-period');if(periodSelect)periodSelect.disabled=active;if(historicalMonthOptions)historicalMonthOptions.querySelectorAll('input').forEach(input=>{input.disabled=active;});historicalButton.disabled=active||blocked||!historicalMonthSelectionValid();historicalButton.textContent=active?'Replay running…':blocked?'Research unavailable':'Run historical replay ↗';}
 });
 let positionRefreshBusy=false,positionRefreshGeneration=0;
 async function refreshPositionSnapshot(){
