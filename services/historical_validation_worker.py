@@ -1540,6 +1540,23 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         nse_special_sessions = calendar.get("special_sessions") or {}
         # Build the exact evaluation-session set once. Non-consecutive selected
         # months must not inherit coverage requirements from unselected months.
+        evaluation_sessions = [
+            day for day in _nse_session_dates(
+                history_start_date, evaluation_end_date, nse_holidays, nse_special_sessions
+            )
+            if not selected_months or day.strftime("%Y-%m") in set(selected_months)
+        ]
+        if not evaluation_sessions:
+            raise RuntimeError("NO_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD")
+        if selected_months:
+            evaluated_months = {day.strftime("%Y-%m") for day in evaluation_sessions}
+            missing_months = sorted(set(selected_months) - evaluated_months)
+            if missing_months:
+                raise ValueError(
+                    "Selected month(s) have no completed NSE sessions: "
+                    + ", ".join(missing_months)
+                )
+        evaluation_session_dates = {day.isoformat() for day in evaluation_sessions}
         requested_calendar_days = (evaluation_end_date - history_start_date).days + 1
         symbols = list(WATCHLIST)
         daily_by_symbol, candles_by_symbol = {}, {}
