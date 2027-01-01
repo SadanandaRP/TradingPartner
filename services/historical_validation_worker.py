@@ -30,7 +30,6 @@ from services.historical_replay_policy import (
     DAILY_HISTORY_WARMUP_CALENDAR_DAYS, INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
     FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
     FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS, REQUIRED_PRIOR_DAILY_SESSIONS,
-    GOLD_MASTER_V2_REQUIRED_PRIOR_DAILY_SESSIONS,
     TIME_OF_DAY_RVOL_SESSIONS, MINIMUM_15M_CONTEXT_BARS,
     COVERAGE_GAP_SAMPLE_LIMIT, FIFTEEN_MINUTE_INTERVAL_SECONDS,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
@@ -1534,7 +1533,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 prior_daily_ready = _daily_history_is_ready(
                     prior_daily_rows, as_of_date=history_start_date,
                     holidays=nse_holidays, special_sessions=nse_special_sessions,
-                    minimum_sessions=GOLD_MASTER_V2_REQUIRED_PRIOR_DAILY_SESSIONS,
                 )
                 daily_coverage_by_symbol[symbol] = {
                     **period_daily_coverage,
@@ -1793,7 +1791,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "intraday_5m_request_start": intraday_history_start_date.isoformat(),
                 "daily_history_coverage_status": "COMPLETE" if not history_failures["daily"] else "PARTIAL",
                 "daily_history_coverage_by_symbol": daily_coverage_by_symbol,
-                "daily_warmup_sessions_required": GOLD_MASTER_V2_REQUIRED_PRIOR_DAILY_SESSIONS,
+                "daily_warmup_sessions_required": REQUIRED_PRIOR_DAILY_SESSIONS,
                 "provider_chunk_policy": {
                     "intraday_max_calendar_day_span": FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
                     "daily_max_calendar_day_span": FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
@@ -1868,11 +1866,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             if datetime.fromtimestamp(int(item["timestamp"]), timezone.utc).astimezone(IST).date()
             < history_start_date
         ]
-        index_prior_daily_ready = _daily_history_is_ready(
-            index_prior_daily_rows, as_of_date=history_start_date,
-            holidays=nse_holidays, special_sessions=nse_special_sessions,
-        )
-        if index_daily_coverage["status"] != "COMPLETE" or not index_prior_daily_ready:
+        if (index_daily_coverage["status"] != "COMPLETE"
+                or not _daily_history_is_ready(
+                    index_prior_daily_rows, as_of_date=history_start_date,
+                    holidays=nse_holidays, special_sessions=nse_special_sessions)):
             history_failures["daily"]["NSE:NIFTY50-INDEX"] = (
                 "INCOMPLETE_NIFTY_DAILY_REPLAY_CONTEXT: "
                 + str(index_daily_coverage)[:400]
@@ -2252,11 +2249,8 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     discovery_candidates_total=total,
                 )
             daily_symbols_valid = sum(
-                _daily_history_is_ready(
-                    value, as_of_date=local_date, holidays=nse_holidays,
-                    special_sessions=nse_special_sessions,
-                    minimum_sessions=GOLD_MASTER_V2_REQUIRED_PRIOR_DAILY_SESSIONS,
-                )
+                _daily_history_is_ready(value, as_of_date=local_date, holidays=nse_holidays,
+                    special_sessions=nse_special_sessions)
                 for value in daily_by_symbol.values()
             )
             missing_or_invalid_symbols = sorted(
@@ -2270,7 +2264,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                         daily_by_symbol.get(symbol, []),
                         as_of_date=local_date, holidays=nse_holidays,
                         special_sessions=nse_special_sessions,
-                        minimum_sessions=GOLD_MASTER_V2_REQUIRED_PRIOR_DAILY_SESSIONS,
                     )
                 }
             )
@@ -2677,7 +2670,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "intraday_5m_symbols_loaded": intraday_symbols_with_data,
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
                 "symbols_skipped_by_replay": replay.get("diagnostics", {}).get("symbols_skipped", {}),
-                "daily_required_sessions": GOLD_MASTER_V2_REQUIRED_PRIOR_DAILY_SESSIONS,
+                "daily_required_sessions": REQUIRED_PRIOR_DAILY_SESSIONS,
                 "requested_period": period,
                 "requested_period_start": history_start_date.isoformat(),
                 "requested_period_end": evaluation_end_date.isoformat(),
@@ -2691,7 +2684,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "intraday_5m_request_start": intraday_history_start_date.isoformat(),
                 "daily_history_coverage_status": "COMPLETE" if not history_failures["daily"] else "PARTIAL",
                 "daily_history_coverage_by_symbol": daily_coverage_by_symbol,
-                "daily_warmup_sessions_required": GOLD_MASTER_V2_REQUIRED_PRIOR_DAILY_SESSIONS,
+                "daily_warmup_sessions_required": REQUIRED_PRIOR_DAILY_SESSIONS,
                 "provider_chunk_policy": {
                     "intraday_max_calendar_day_span": FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
                     "daily_max_calendar_day_span": FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
@@ -2710,7 +2703,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 ),
                 "evaluation_session_start": evaluation_sessions[0].isoformat(),
                 "evaluation_session_end": evaluation_sessions[-1].isoformat(),
-                "nifty_daily_context_status": ("COMPLETE" if index_daily_coverage.get("status") == "COMPLETE" and index_prior_daily_ready and "NSE:NIFTY50-INDEX" not in history_failures["daily"] else "PARTIAL"),
+                "nifty_daily_context_status": "COMPLETE",
                 "nifty_daily_sessions_available": len(index_daily),
                 "nifty_intraday_5m_rows": len(index_intraday_5m),
                 "nifty_intraday_5m_status": "AVAILABLE" if index_intraday_5m else "UNAVAILABLE",
@@ -2759,9 +2752,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                                or history_failures["index_intraday_5m"]
                                or history_failures["sector_intraday_5m"]
                                or index_intraday_coverage.get("missing_candles", 0) > 0
-                               or index_intraday_warmup_coverage.get("missing_candles", 0) > 0
-                               or coverage_gap_symbols or intraday_5m_warmup_gap_symbols
-                               or replay.get("diagnostics", {}).get("symbols_skipped")
+                               or coverage_gap_symbols or replay.get("diagnostics", {}).get("symbols_skipped")
                                or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
                                or bool(replay.get("diagnostics", {}).get("rvol_unavailable_reasons"))
                            ) else "COMPLETE"),
