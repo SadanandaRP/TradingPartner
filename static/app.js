@@ -2052,6 +2052,7 @@ function renderHistoricalDiagnosticsPayload(payload){
 function renderHistorical(payload){
  state.historical=payload||{};
  const diagnosticsPanel=$('historical-diagnostics');
+ if(diagnosticsPanel?.open)renderHistoricalDiagnosticsPayload(state.historical);
  const reportCreated=payload?.result?.created_at;
  const reportCompleted=payload?.completed_at;
  const reportStarted=payload?.started_at;
@@ -2066,21 +2067,7 @@ function renderHistorical(payload){
  set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??'—'));
  set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
  const runStatus=String(payload?.status||'').toUpperCase();
- const replayActive=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(runStatus);
- const requestedPeriodKey=String(payload?.requested_period||'').toUpperCase();
- const candidateResult=payload?.result||null;
- const displayedPeriodKey=String(candidateResult?.replay_period?.key||candidateResult?.requested_period||'').toUpperCase();
- const resultCreatedMs=Date.parse(candidateResult?.created_at||'');
- const queuedAtMs=Date.parse(payload?.queued_at||'');
- const previousReportRetained=replayActive&&!!candidateResult&&(
-  (requestedPeriodKey&&displayedPeriodKey&&requestedPeriodKey!==displayedPeriodKey)
-  ||(Number.isFinite(resultCreatedMs)&&Number.isFinite(queuedAtMs)&&resultCreatedMs<queuedAtMs)
- );
- // Never leave a prior run's tables visible while a new replay is queued/running.
- // The diagnostic payload is also sanitized so the stale report is not presented as current.
- if(previousReportRetained)state.historical={...payload,result:null};
- if(diagnosticsPanel?.open)renderHistoricalDiagnosticsPayload(state.historical);
- const replayCoverage=previousReportRetained?{}:(payload?.result?.history_coverage||payload?.history_coverage||{});
+ const replayCoverage=payload?.result?.history_coverage||payload?.history_coverage||{};
  const replayPeriod=payload?.result?.replay_period||{};
  const periodSelect=$('historical-period');
  const replayHasPeriod=Boolean(replayPeriod.key||replayCoverage.requested_period_start);
@@ -2108,7 +2095,7 @@ function renderHistorical(payload){
  set('historical-detail',runStatus==='ERROR'?(payload?.detail||('Failed during '+String(failedStage).replaceAll('_',' ').toLowerCase()+': '+(payload?.last_error||'No exception detail was recorded.'))):(payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.'));
  const bar=$('historical-progress-bar');if(bar){bar.style.width=progressValue+'%';const track=bar.closest('[role="progressbar"]');if(track)track.setAttribute('aria-valuenow',String(progressValue));const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
  const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.historical_validation_allowed===false;historicalButton.disabled=active||windowBlocked||(!active&&historicalMonthLimit()>0&&!historicalMonthSelectionValid());historicalButton.textContent=active?'Replay running…':windowBlocked?'Research unavailable':'Run historical replay ↗';historicalButton.title=windowBlocked?'The research service is currently unavailable.':'';}
- const result=previousReportRetained?null:(payload?.result||null);
+ const result=payload?.result;
  renderHistoricalDiscriminator(result?.backtest?.trade_discriminator,runStatus);
  if(!result){
   stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
@@ -2144,11 +2131,9 @@ function renderHistorical(payload){
   const chartHost=$('historical-trade-chart');if(chartHost)chartHost.innerHTML='<div class="empty-cell">Run a historical replay to load individual trade charts.</div>';
   set('historical-trade-chart-title','Select a completed trade');set('historical-trade-chart-meta','Historical 5-minute candles will appear here.');set('historical-trade-chart-status','NO TRADE SELECTED');
   const limitations=$('historical-limitations');if(limitations)limitations.innerHTML='';
-  set('historical-warning',payload?.last_error||(previousReportRetained
-   ?'NEW REPLAY QUEUED · Previous-run tables and metrics have been cleared. Only data published for the current replay will be displayed.'
-   :replayActive
-    ?'A new validation run is in progress. Previous report values have been cleared.'
-    :'No completed historical validation report is available.'));
+  set('historical-warning',payload?.last_error||(['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase())
+   ?'A new validation run is in progress. Previous report values have been cleared.'
+   :'No completed historical validation report is available.'));
   return;
  }
  const replay=result.point_in_time_replay||{},bt=result.backtest||{},diag=replay.diagnostics||{};
@@ -2826,6 +2811,14 @@ function renderHistorical(payload){
  const codeProvenance=result.code_provenance||{};
  const codeRevision=String(codeProvenance.commit||'UNAVAILABLE');
  const codeTreeStatus=String(codeProvenance.working_tree_status||'UNKNOWN');
+ const requestedPeriodKey=String(payload?.requested_period||'').toUpperCase();
+ const displayedPeriodKey=String(result.replay_period?.key||result.requested_period||'').toUpperCase();
+ const resultCreatedMs=Date.parse(result.created_at||'');
+ const queuedAtMs=Date.parse(payload?.queued_at||'');
+ const previousReportRetained=runActive&&(
+  (requestedPeriodKey&&displayedPeriodKey&&requestedPeriodKey!==displayedPeriodKey)
+  ||(Number.isFinite(resultCreatedMs)&&Number.isFinite(queuedAtMs)&&resultCreatedMs<queuedAtMs)
+ );
  const periodNames={'1M':'1 month','3M':'3 months','6M':'6 months','1Y':'1 year'};
  set('historical-warning',runActive
   ?previousReportRetained
