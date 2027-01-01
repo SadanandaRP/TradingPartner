@@ -1904,16 +1904,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             },
             source="VALIDATED_LOCAL_NSE_EXCHANGE_CALENDAR",
         )
-        persist_metadata_snapshot(
-            "gold_master_v2_policy", evaluation_end_date.isoformat(),
-            historical_policy_snapshot(),
-            source="gold-master-v2.0-historical-only",
-        )
-        persist_metadata_snapshot(
-            "sector_index_mapping", SECTOR_INDEX_SOURCE,
-            SECTOR_INDEX_BY_SYMBOL,
-            source=SECTOR_INDEX_SOURCE,
-        )
         # Build the exact evaluation-session set once. Non-consecutive selected
         # months must not inherit coverage requirements from unselected months.
         evaluation_sessions = [
