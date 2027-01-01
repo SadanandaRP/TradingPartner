@@ -1683,7 +1683,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                         "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                         "exit_reason":"EOD_SQUARE_OFF"})
                     closed_by_session[day][int(bar_end.timestamp())].append(closed[-1])
-                closed_trade_revision += 1
+                    closed_trade_revision += 1
                     open_trades.remove(p)
             if p in open_trades:
                 buckets=p.setdefault("time_in_r_buckets",{})
