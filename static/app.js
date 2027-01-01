@@ -2299,7 +2299,6 @@ function renderHistorical(payload){
     .map(([key,count])=>key.slice(stage.length+1)+' × '+count);
   };
   const countCell=(side,stage,metric)=>{
-   if(stage==='short_pullback_rejection'&&side==='LONG')return 'N/A';
    const value=number(side,stage,metric);
    if(metric!=='rejected'||value==='—'||Number(value)===0)return esc(value);
    const detail=reasons(side,stage);
@@ -2339,8 +2338,7 @@ function renderHistorical(payload){
   add('Regime-side alignment','LONG only in bullish regimes','SHORT only in bearish regimes','regime_alignment');
   add('Trigger confirmation stage','Break, body, close location, VWAP side/slope/distance','Break, body, close location, VWAP side/slope/distance and range ≤ '+shortRange+' × ATR14','trigger_confirmation');
   add('Trigger candle body','≥ '+bodyMin+' of candle range','≥ '+bodyMin+' of candle range');
-  const longCloseUpper=pct(1-Number(setupPolicy.trigger_long_close_location_minimum??0.70),0.30);
-   add('Trigger close location','Close in upper '+longCloseUpper+' (≥ '+longClose+' from low)','Close in lower '+shortClose+' (≤ '+shortClose+' from low)');
+  add('Trigger close location','Upper '+longClose+' of candle range','Lower '+shortClose+' of candle range');
   add('VWAP position / slope','Above VWAP; rising over 3 completed 5m bars','Below VWAP; falling over 3 completed 5m bars');
   add('Maximum VWAP distance','≤ '+vwapDistance+' × ATR14','≤ '+vwapDistance+' × ATR14');
   add('Maximum trigger candle range','No separate maximum-range gate','≤ '+shortRange+' × ATR14');
@@ -2354,7 +2352,7 @@ function renderHistorical(payload){
   add('Independent indicator validation','Reconstructed indicators must match','Reconstructed indicators must match','indicator_validation');
   add('Independent setup decision validation','Independent LONG checks and stop reconstruction','Independent SHORT checks, including range and trend rules','decision_validation');
   add('Entry timing','09:45–14:45 IST; next completed 5m bar open','09:45–14:45 IST; next completed 5m bar open');
-  add('Execution / sizing limits','2% risk/trade; 20% minimum risk-budget utilisation; 3.5% trigger-bar participation','Same limits');
+  add('Execution / sizing limits','2% risk/trade; 20% minimum risk-budget utilisation; 2% trigger-bar participation','Same limits');
   add('Portfolio capacity','Configured position slots; aggregate active stop-risk cap','Same limits');
   add('Capital / margin constraints','98% cash utilisation cap; maximum 4× MIS','Same limits');
   if(!hasStageCounts){
