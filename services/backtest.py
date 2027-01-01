@@ -577,6 +577,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     max_observed_open_positions=0
     daily_losses=defaultdict(int);daily_net=defaultdict(lambda:Decimal(0))
     closed_by_session = defaultdict(lambda: defaultdict(list))
+    closed_trade_revision = 0
     daily_exit_governance_cache = {}
     daily_start_equity={};traded_symbols=defaultdict(set);equity_curve=[]
     sector_entries_per_15m = set()
@@ -666,7 +667,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             # Entries can trigger several governance refreshes on the same bar.
             # Exits are fully processed before the first Gold Master refresh, so
             # reuse the immutable same-bar realized-exit summary for later candidates.
-            cache_key = (session_date.isoformat(), timestamp)
+            cache_key = (session_date.isoformat(), timestamp, closed_trade_revision)
             cached_exit_summary = daily_exit_governance_cache.get(cache_key)
             if cached_exit_summary is None:
                 # Gold Master kill-switch is based on realized R, not INR-loss counts.
@@ -820,6 +821,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "exit_reason": pending_reason,
                 })
                 closed_by_session[day][ts].append(closed[-1])
+                closed_trade_revision += 1
                 open_trades.remove(position)
                 last_observed_mark_by_symbol[position["symbol"]] = exit_price
         if gold_master_v2:
@@ -881,6 +883,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "exit_reason": "STOP_GAP_AT_OPEN",
                 })
                 closed_by_session[day][ts].append(closed[-1])
+                closed_trade_revision += 1
                 open_trades.remove(position)
                 last_observed_mark_by_symbol[position["symbol"]] = exit_price
         governance = update_risk_governance(ts, bar_end)
@@ -1445,6 +1448,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "exit_execution_slippage_cost":str(execution_slippage_cost),
                     "charge_breakdown":charge_breakdown,"net_pnl":str(net),"exit_reason":"STOP"})
                 closed_by_session[day][int(bar_end.timestamp())].append(closed[-1])
+                closed_trade_revision += 1
                 open_trades.remove(p)
                 continue
 
@@ -1679,6 +1683,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                         "charge_breakdown":charge_breakdown,"net_pnl":str(net),
                         "exit_reason":"EOD_SQUARE_OFF"})
                     closed_by_session[day][int(bar_end.timestamp())].append(closed[-1])
+                closed_trade_revision += 1
                     open_trades.remove(p)
             if p in open_trades:
                 buckets=p.setdefault("time_in_r_buckets",{})
