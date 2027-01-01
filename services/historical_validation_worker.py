@@ -2211,7 +2211,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "daily_failures": history_failures["daily"],
                 "intraday_5m_failures": history_failures["intraday_5m"],
                 "integrity_diagnostics": history_integrity,
-                "intraday_5m_cache_policy": "VALIDATED_CACHE_READS_AND_SINGLE_FLIGHT; COMPLETE_5M_RESPONSES_CACHED; INCOMPLETE_5M_RESPONSES_NOT_CACHED; TARGETED_7_DAY_GAP_RECOVERY",
+                "intraday_5m_cache_policy": "REPLAY_BYPASSES_CACHE_READS_WRITES_AND_SINGLE_FLIGHT",
                 "duplicate_rows_collapsed": sum(
                     int(item.get("duplicate_rows_collapsed") or 0)
                     for group in history_integrity.values() for item in group.values()
