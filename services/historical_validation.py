@@ -959,6 +959,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         indicator_state = HistoricalIndicatorState()
         prefix_stamps = []
         rvol_sessions_by_date = {}
+        # Reference-session cumulative volume is immutable within a replay
+        # session. Cache its validated same-time average once per symbol/session;
+        # subsequent bars only need the current session's short prefix sum.
+        rvol_reference_average_by_date = {}
         prefix15 = []
         session_rows = []
         active_session = None
@@ -1144,14 +1148,93 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     session_date, holidays, special_sessions, count=TIME_OF_DAY_RVOL_SESSIONS
                 )
             rvol_reference_sessions = rvol_sessions_by_date[session_date]
-            first_reference = datetime.fromisoformat(rvol_reference_sessions[0]).replace(tzinfo=IST)
-            rvol_start = bisect_left(prefix_stamps, int(first_reference.timestamp()))
-            rvol_prefix = prefix[rvol_start:]
-            rvol_result = time_of_day_relative_volume_diagnostic(
-                rvol_prefix, lookback=TIME_OF_DAY_RVOL_SESSIONS, expected_sessions=rvol_reference_sessions,
-                special_sessions=special_sessions, holidays=holidays
-            )
-            tod_rvol = rvol_result.get("value")
+            cached_reference_average = rvol_reference_average_by_date.get(session_date)
+            if cached_reference_average is None:
+                first_reference = datetime.fromisoformat(rvol_reference_sessions[0]).replace(tzinfo=IST)
+                rvol_start = bisect_left(prefix_stamps, int(first_reference.timestamp()))
+                rvol_prefix = prefix[rvol_start:]
+                rvol_result = time_of_day_relative_volume_diagnostic(
+                    rvol_prefix, lookback=TIME_OF_DAY_RVOL_SESSIONS, expected_sessions=rvol_reference_sessions,
+                    special_sessions=special_sessions, holidays=holidays
+                )
+                tod_rvol = rvol_result.get("value")
+                if tod_rvol is not None:
+                    reference_average_raw = (
+                        (rvol_result.get("diagnostics") or {}).get("reference_volume_average")
+                    )
+                    try:
+                        cached_reference_average = Decimal(str(reference_average_raw))
+                        if cached_reference_average.is_finite() and cached_reference_average > 0:
+                            rvol_reference_average_by_date[session_date] = cached_reference_average
+                        else:
+                            cached_reference_average = None
+                    except (TypeError, ValueError, ArithmeticError):
+                        cached_reference_average = None
+                    if cached_reference_average is None:
+                        tod_rvol = None
+            else:
+                # The generic diagnostic validates and sorts the full 20-session
+                # history. That history cannot change during this replay session,
+                # so reuse its validated average and recompute only today's
+                # cumulative volume from the at-most-one-session prefix.
+                from services.exchange_calendar import nse_session_schedule
+                current_stamp = normalize_epoch_seconds(candle["timestamp"])
+                schedule = nse_session_schedule(session_date, holidays, special_sessions)
+                rvol_reason = None
+                current_volume = Decimal(0)
+                try:
+                    if schedule is None:
+                        rvol_reason = "CURRENT_DATE_IS_NOT_A_VERIFIED_NSE_SESSION"
+                    else:
+                        open_stamp = int(datetime.combine(
+                            session_date, schedule["open_time"], tzinfo=IST
+                        ).timestamp())
+                        expected_bars = (current_stamp - open_stamp) // FIVE_MINUTE_INTERVAL_SECONDS + 1
+                        session_stamps = [
+                            normalize_epoch_seconds(row["timestamp"]) for row in session_rows
+                        ]
+                        if current_stamp < open_stamp or (
+                            current_stamp - open_stamp
+                        ) % FIVE_MINUTE_INTERVAL_SECONDS:
+                            rvol_reason = "LATEST_CANDLE_NOT_ON_5M_SESSION_GRID"
+                        elif not session_stamps or session_stamps[0] != open_stamp:
+                            rvol_reason = "MISSING_SESSION_OPENING_BAR"
+                        elif len(session_stamps) != expected_bars:
+                            rvol_reason = (
+                                "INCOMPLETE_SESSION_PREFIX" if len(session_stamps) < expected_bars
+                                else "CURRENT_SESSION_CONTAINS_BARS_AFTER_POINT_IN_TIME_CUTOFF"
+                            )
+                        elif any(
+                            stamp != open_stamp + index * FIVE_MINUTE_INTERVAL_SECONDS
+                            for index, stamp in enumerate(session_stamps)
+                        ):
+                            rvol_reason = "GAP_IN_SESSION_PREFIX"
+                        else:
+                            for row in session_rows:
+                                raw_volume = row["volume"]
+                                if isinstance(raw_volume, bool):
+                                    rvol_reason = "INVALID_SESSION_VOLUME"
+                                    break
+                                volume = Decimal(str(raw_volume))
+                                if (not volume.is_finite() or volume < 0
+                                        or volume != volume.to_integral_value()):
+                                    rvol_reason = "INVALID_SESSION_VOLUME"
+                                    break
+                                current_volume += volume
+                            if rvol_reason is None and current_volume <= 0:
+                                rvol_reason = "NON_POSITIVE_CUMULATIVE_VOLUME"
+                except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
+                    rvol_reason = "INVALID_TIMESTAMP_OR_VOLUME"
+                tod_rvol = (
+                    current_volume / cached_reference_average
+                    if rvol_reason is None else None
+                )
+                rvol_result = {
+                    "value": tod_rvol,
+                    "diagnostics": {"reason": (
+                        "CURRENT_SESSION_" + rvol_reason if rvol_reason else None
+                    )},
+                }
             if tod_rvol is None:
                 rvol_reason = str((rvol_result.get("diagnostics") or {}).get("reason") or "UNKNOWN_RVOL_FAILURE")
                 diagnostics["rvol_unavailable_reasons"][rvol_reason] = (
