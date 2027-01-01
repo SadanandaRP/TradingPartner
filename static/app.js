@@ -2286,9 +2286,14 @@ function renderHistorical(payload){
   section('1 · MARKET CONTEXT & DIRECTION');
   add('Confirmed market regime','STRONG_BULLISH or WEAK_BULLISH','STRONG_BEARISH or WEAK_BEARISH');
   add('Regime confirmation','Same eligible regime on 2 completed 15m bars','Same eligible regime on 2 completed 15m bars');
-  add('Market context / volatility','Valid NIFTY, VIX and breadth; entry VIX <20','Valid NIFTY, VIX and breadth; entry VIX <20');
-  add('Market breadth','At least 20 valid breadth observations','At least 20 valid breadth observations');
-  add('Daily regime proxy','WEAK_BULLISH only: BULLISH or SIDEWAYS; otherwise no daily gate','No separate weak-bearish daily confirmation gate');
+  const regimeQuality=candidateFunnel.historical_market_context?.regime_quality_policy||{};
+  const breadthMin=Number(regimeQuality.minimum_breadth_observations??20);
+  const breadthCoverage=Number(regimeQuality.minimum_breadth_coverage_pct??80);
+  const diMin=Number(regimeQuality.minimum_di_dominance_pct??5);
+  add('Market context / volatility','NIFTY close above 15m EMA20 with strictly rising EMA20; index ADX deterioration blocked; VIX <20','NIFTY close below 15m EMA20 with strictly falling EMA20; index ADX deterioration blocked; VIX <20');
+  add('Market breadth','At least '+breadthMin+' observations and ≥'+breadthCoverage+'% constituent coverage; prior-close and session-open breadth must align','Same coverage and directional breadth requirement');
+  add('Directional DI separation','+DI dominates −DI by at least '+diMin+'% of combined DI','−DI dominates +DI by at least '+diMin+'% of combined DI');
+  add('Daily regime proxy','All bullish regimes require BULLISH or SIDEWAYS daily proxy; bearish/unavailable is rejected','No separate bearish daily confirmation gate');
   section('2 · STOCK DATA & INDICATOR READINESS');
   add('Historical data readiness','40 prior 5m warm-up bars; valid session history','40 prior 5m warm-up bars; valid session history');
   const adxBars=Number(setupPolicy.minimum_adx_confirmation_bars??2);
