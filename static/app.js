@@ -2060,6 +2060,7 @@ function renderHistorical(payload){
   ?(reportStatusForTimestamp==='ERROR'?'PARTIAL REPORT · RUN FAILED':'PARTIAL REPORT UPDATED')
   :reportCreated?'REPORT GENERATED':reportCompleted?(reportStatusForTimestamp==='ERROR'?'RUN FAILED':'RUN COMPLETED'):reportStarted?'RUN STARTED':'REPORT TIMESTAMP';
  const timestampValue=reportCreated||payload?.result?.updated_at||reportCompleted||reportStarted;
+ set('historical-report-timestamp',timestampLabel+' · '+formatReportTimestamp(timestampValue));
  set('historical-status',String(payload?.status||'NOT RUN').replaceAll('_',' '));
  const progressValue=Math.max(0,Math.min(100,Number(payload?.progress)||0));
  const progressStage=String(payload?.stage||'Waiting to start').replaceAll('_',' ').toUpperCase();
@@ -2165,6 +2166,7 @@ function renderHistorical(payload){
  set('historical-trades',haveBacktest?compact(bt.closed_trades??0):'—');
  const net=haveBacktest&&num(bt.ending_equity)!==null&&num(bt.starting_equity)!==null?num(bt.ending_equity)-num(bt.starting_equity):null;
  set('historical-pnl',haveBacktest?money(net):'—');set('historical-drawdown',haveBacktest?pct(bt.max_drawdown_pct):'—');
+ set('historical-journal',result.journal_persisted?'JOURNAL PERSISTED':(result.is_partial?'PENDING':'JOURNAL NOT CONFIRMED'));
  const outcome=$('historical-outcomes');
  if(outcome&&!haveBacktest){const terminal=runStatus==='ERROR';const message=terminal?('Trade simulation did not complete. Failed during '+String(failedStage).replaceAll('_',' ').toLowerCase()+': '+(payload?.last_error||'No exception detail was recorded.')):'Trade simulation is still running; metrics will appear when this section is published.';outcome.innerHTML='<tr><td colspan="2" class="empty-cell">'+esc(message)+'</td></tr>';}
  if(outcome&&haveBacktest){
@@ -2743,7 +2745,7 @@ function renderHistorical(payload){
   ?previousReportRetained
    ?'NEW REPLAY QUEUED · '+(periodNames[requestedPeriodKey]||requestedPeriodKey)+' is waiting to start. The metrics currently displayed belong to the previous '+(periodNames[displayedPeriodKey]||displayedPeriodKey)+' report and are not results of this run. '+(historyLabel?historyLabel+' · ':'')+'Research only; no execution authority.'
    :'LIVE PARTIAL REPORT · '+(historyLabel?historyLabel+' · ':'')+(available.length?'Available: '+available.join(' · '):'Waiting for the first completed section')+' · Remaining sections will appear as each stage finishes. Research only; no execution authority.'
-  :reportPrefix+time(result.created_at)+' · STARTED '+(reportStartedAt?time(reportStartedAt):'NOT RECORDED')+' · CODE '+codeRevision.slice(0,12)+' ('+codeTreeStatus+') · '+String(replay.method||'')+' · '+reportFailure++(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
+  :reportPrefix+time(result.created_at)+' · STARTED '+(reportStartedAt?time(reportStartedAt):'NOT RECORDED')+' · CODE '+codeRevision.slice(0,12)+' ('+codeTreeStatus+') · '+String(replay.method||'')+' · '+reportFailure+(result.durable_persistence_status?' · DURABLE REPORT '+String(result.durable_persistence_status).replaceAll('_',' '):'')+(rejectText?'Sizing / execution rejections: '+rejectText+' · ':'')+'Research only; not evidence of future profitability.');
 }
 let scannerProgressBusy=false;
 async function refreshScannerProgress(){
