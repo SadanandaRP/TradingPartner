@@ -2752,9 +2752,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 ),
                 "status": ("PARTIAL" if (
                                history_failures["daily"] or history_failures["intraday_5m"]
-                               or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"]
+                               or history_failures["index_intraday_5m"]
+                               or history_failures["sector_intraday_5m"]
                                or index_intraday_coverage.get("missing_candles", 0) > 0
-                               or vix_intraday_coverage.get("missing_candles", 0) > 0
                                or coverage_gap_symbols or replay.get("diagnostics", {}).get("symbols_skipped")
                                or replay.get("diagnostics", {}).get("symbols_valid", 0) != len(symbols)
                                or bool(replay.get("diagnostics", {}).get("rvol_unavailable_reasons"))
@@ -2766,9 +2766,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             "historical_policy": historical_policy_snapshot(),
             "parity_assessment": {
                 "strategy_decisions": "RECONSTRUCTED_WITH_HISTORICAL_CANDLE_INPUTS_AND_INDEPENDENT_SETUP_VALIDATION",
-                "market_regime": "LIVE_PURE_REGIME_CALCULATION_WITH_HISTORICAL_5M_VIX_AND_OHLC_BREADTH_PROXY",
-                "adaptive_score": HISTORICAL_SCORE_POLICY_LABEL,
-                "candidate_order": "LIVE_60_40_LIQUIDITY_ADR_THEN_RVOL_THEN_SYMBOL_AMONG_SIMULTANEOUS_SIGNALS",
+                "market_regime": "GOLD_MASTER_V2_NIFTY_VWAP_5M_ADX_ATR_ER_AND_COMPLETED_15M_EMA20_EMA50",
+                "adaptive_score": "NOT_APPLIED_FIXED_GOLD_MASTER_V2_RULES",
+                "candidate_order": "ABS_INTRADAY_ALPHA_TIMES_RVOL_THEN_SYMBOL",
                 "spread_score_basis": "UNKNOWN_SPREAD_NEUTRAL_SCORE; LIVE_OBSERVED_SPREAD_NOT_ARCHIVED",
                 "entry_authority": "NOT_RECONSTRUCTED",
                 "risk_governance_basis": "SIMULATED_FROM_CONFIGURED_STARTING_EQUITY_WITHIN_REPLAY_RANGE",
@@ -2925,7 +2925,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         result["research_warning"] += (
             " HISTORY COVERAGE IS PARTIAL: one or more FYERS symbol series failed validation or retrieval; "
             "those symbol or market-context series were excluded rather than repaired. Review history_coverage before interpreting metrics."
-            if (history_failures["daily"] or history_failures["intraday_5m"] or history_failures["index_intraday_5m"] or history_failures["vix_intraday_5m"] or index_intraday_coverage.get("missing_candles", 0) > 0 or vix_intraday_coverage.get("missing_candles", 0) > 0) else ""
+            if (history_failures["daily"] or history_failures["intraday_5m"] or history_failures["index_intraday_5m"] or history_failures["sector_intraday_5m"] or index_intraday_coverage.get("missing_candles", 0) > 0) else ""
         )
         if coverage_gap_symbols or intraday_5m_warmup_gap_symbols:
             result["research_warning"] += (

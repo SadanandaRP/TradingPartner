@@ -881,7 +881,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             by_time.get(ts, []),
             key=lambda row: (
                 -dec(row.get("priority_score") or row.get("candidate_composite_score") or 0),
-                -dec(row.get("rvol") or row.get("tod_rvol") or 0),
                 str(row.get("symbol", "")),
             ),
         ):
@@ -1833,16 +1832,21 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         if mark_value is not None:
             mark_price=dec(mark_value)
             mark_gross=(mark_price-entry_price)*quantity*(1 if side=="LONG" else -1)
-            mark_net=_historical_mark_net_pnl(position,mark_price,fixed,slippage)
+            mark_net=_historical_mark_net_pnl(
+                position, mark_price, fixed, slippage, gold_master_v2=gold_master_v2
+            )
             row["mark_to_market_gross_pnl"]=str(mark_gross)
             row["mark_to_market_estimated_exit_costs"]=str(mark_gross-mark_net)
             row["mark_to_market_net_pnl"]=str(mark_net)
-            row["mark_to_market_charge_breakdown"]=round_trip_cost(
-                entry_price,
-                _round_historical_protective_stop(
-                    mark_price-slippage if side=="LONG" else mark_price+slippage,
-                    position["tick_size"],side),
-                quantity,side,fixed,Decimal(0)
+            mark_exit_fill = _round_historical_protective_stop(
+                mark_price-slippage if side=="LONG" else mark_price+slippage,
+                position["tick_size"],side
+            )
+            mark_cost_function = (
+                _gold_master_v2_round_trip_cost if gold_master_v2 else round_trip_cost
+            )
+            row["mark_to_market_charge_breakdown"]=mark_cost_function(
+                entry_price, mark_exit_fill, quantity, side, fixed, Decimal(0)
             )[1]
             row["mark_status"]="MARKED_TO_LAST_OBSERVED_CLOSE"
         else:
