@@ -292,6 +292,7 @@ def _apply_historical_regime_quality_gates(
 def build_historical_regime_timeline(
     candles_by_symbol, daily_by_symbol, index_5m, vix_5m, *,
     holidays=None, special_sessions=None, calendar_years=None,
+    progress_callback=None,
 ):
     """Build regime and two-distinct-15m-bar confirmation at each 5m close.
 
@@ -306,12 +307,39 @@ def build_historical_regime_timeline(
         *(daily_by_symbol or {}).values(),
         index_5m or [], vix_5m or [],
     ]
+
+    def emit_progress(phase, processed, total):
+        if progress_callback and (processed == 1 or processed == total or processed % 500 == 0):
+            progress_callback({
+                "progress_phase": phase,
+                "progress_processed": processed,
+                "progress_total": total,
+            })
+
+    input_total = sum(len(rows or []) for rows in input_collections)
+    input_processed = 0
     for rows in input_collections:
         for row in rows or []:
+            input_processed += 1
             try:
                 input_calendar_years.add(epoch_ist_date(row["timestamp"]).year)
             except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
-                continue
+                pass
+            emit_progress("TIMELINE_INPUT_SCAN", input_processed, input_total)
+    if progress_callback and input_total == 0:
+        emit_progress("TIMELINE_INPUT_SCAN", 0, 0)
+
+    validation_total = (
+        len(index_5m or []) + len(vix_5m or [])
+        + sum(len(rows or []) for rows in (candles_by_symbol or {}).values())
+        + sum(len(rows or []) for rows in (daily_by_symbol or {}).values())
+    )
+    validation_processed = 0
+
+    def advance_validation():
+        nonlocal validation_processed
+        validation_processed += 1
+        emit_progress("TIMELINE_INPUT_VALIDATION", validation_processed, validation_total)
 
     if holidays is None and special_sessions is None and calendar_years is None:
         calendar = ensure_nse_calendar_years(input_calendar_years)
@@ -345,6 +373,7 @@ def build_historical_regime_timeline(
         timestamped = []
         rejected = 0
         for row in rows or []:
+            advance_validation()
             try:
                 stamp = normalize_epoch_seconds(row["timestamp"])
             except (KeyError, TypeError, ValueError, ArithmeticError):
@@ -409,6 +438,7 @@ def build_historical_regime_timeline(
     for symbol, rows in (daily_by_symbol or {}).items():
         by_day, seen_days = {}, set()
         for row in rows or []:
+            advance_validation()
             try:
                 day = epoch_ist_date(row["timestamp"])
             except (KeyError, TypeError, ValueError, ArithmeticError, OverflowError):
@@ -509,7 +539,11 @@ def build_historical_regime_timeline(
     index_15m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
     index_adx_history = deque(maxlen=3)
 
+    timeline_total = len(index_rows)
+    timeline_processed = 0
     for index_bar in index_rows:
+        timeline_processed += 1
+        emit_progress("TIMELINE_REGIME_BUILD", timeline_processed, timeline_total)
         timestamp = normalize_epoch_seconds(index_bar["timestamp"])
         session_date = epoch_ist_date(timestamp)
         if session_date != active_session:
