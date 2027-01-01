@@ -658,6 +658,22 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             ):
                 for label, count in (diag.get(key) or {}).items():
                     diagnostics[key][label] = diagnostics[key].get(label, 0) + count
+            part_chop = diag.get("chop_resilience_diagnostics") or {}
+            total_chop = diagnostics["chop_resilience_diagnostics"]
+            for key in (
+                "vwap_crossing_window_samples",
+                "vwap_crossing_window_unavailable",
+                "adx_three_bar_samples",
+                "adx_falling_sequences",
+                "adx_mixed_or_rising_sequences",
+                "adx_falling_steps_total",
+            ):
+                total_chop[key] += int(part_chop.get(key, 0) or 0)
+            for crossing_count, count in (
+                part_chop.get("vwap_crossing_count_distribution") or {}
+            ).items():
+                distribution = total_chop["vwap_crossing_count_distribution"]
+                distribution[crossing_count] = distribution.get(crossing_count, 0) + int(count or 0)
             _merge_directional_setup_funnels(
                 diagnostics["directional_setup_funnel"],
                 diag.get("directional_setup_funnel") or {},
@@ -1075,7 +1091,11 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     distribution[crossing_count] = distribution.get(crossing_count, 0) + 1
                 elif vwap_crossing:
                     chop_diagnostics["vwap_crossing_window_unavailable"] += 1
-                adx_trend = stage_diagnostics.get("adx_trend_diagnostic") or {}
+                adx_trend = (
+                    stage_diagnostics.get("adx_trend_diagnostic")
+                    or (stage_diagnostics.get("indicator_values") or {}).get("adx14_15m_trend")
+                    or {}
+                )
                 if adx_trend.get("status") == "AVAILABLE":
                     chop_diagnostics["adx_three_bar_samples"] += 1
                     chop_diagnostics["adx_falling_steps_total"] += int(
