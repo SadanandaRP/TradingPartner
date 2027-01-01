@@ -186,9 +186,16 @@ def _publish_queued_state(job):
     if job == "historical_validation":
         from services.historical_validation_worker import _update, snapshot
         if snapshot().get("status") not in {"RUNNING", "QUEUED"}:
-            _update(status="QUEUED", stage="WAITING_FOR_FYERS_AUTH",
-                    detail="Waiting for FYERS read-only REST authentication before historical requests are dispatched.",
-                    queued_at=now, entry_authorized=False, live_orders_enabled=False)
+            _update(
+                status="QUEUED", progress=0, stage="WAITING_FOR_FYERS_AUTH",
+                detail="Waiting for FYERS read-only REST authentication before historical requests are dispatched.",
+                queued_at=now, started_at=None, completed_at=None,
+                symbols_loaded=0, last_error=None, failed_stage=None, failed_at=None,
+                result=None, history_progress=None, replay_progress=None,
+                discovery_progress=None, sensitivity_progress=None,
+                walk_forward_progress=None,
+                entry_authorized=False, live_orders_enabled=False,
+            )
     else:
         from services.missed_trade_audit import _set_deferred
         _set_deferred(now)
