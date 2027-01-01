@@ -388,6 +388,44 @@ def build_historical_regime_timeline(
     if not verified_years:
         raise ValueError("HISTORICAL_CALENDAR_HAS_NO_VERIFIED_YEAR_COVERAGE")
 
+    # Reuse the shared historical regime timeline only when every source row,
+    # verified calendar input and regime-policy value matches the stored key.
+    from services.historical_regime_cache import (
+        build_regime_cache_key, load_regime_timeline, save_regime_timeline,
+    )
+    regime_policy_signature = {
+        "minimum_breadth_observations": MINIMUM_BREADTH_OBSERVATIONS,
+        "minimum_breadth_coverage_pct": str(HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT),
+        "minimum_di_dominance_pct": str(HISTORICAL_MINIMUM_DI_DOMINANCE_PCT),
+        "fifteen_minute_interval_seconds": FIFTEEN_MINUTE_INTERVAL_SECONDS,
+        "fifteen_minute_completion_offset_seconds": FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS,
+        "regime_confirmation_bars": REGIME_CONFIRMATION_BARS,
+        "index_minimum_adx_5m": str(HISTORICAL_INDEX_MINIMUM_ADX_5M),
+        "index_minimum_atr_5m_points": str(HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS),
+        "index_atr_sma_lookback": HISTORICAL_INDEX_ATR_SMA_LOOKBACK,
+        "index_atr_adaptive_multiple": str(HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE),
+        "index_minimum_er10": str(HISTORICAL_INDEX_MINIMUM_ER10),
+        "index_max_vwap_crosses": HISTORICAL_INDEX_MAX_VWAP_CROSSES,
+        "index_vwap_cross_start_minutes": HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES,
+    }
+    regime_cache_key = build_regime_cache_key(
+        candles_by_symbol, daily_by_symbol, index_5m, vix_5m,
+        holidays=holidays, special_sessions=special_sessions,
+        calendar_years=verified_years,
+        policy_signature=regime_policy_signature,
+    )
+    cached_regime = load_regime_timeline(regime_cache_key)
+    if cached_regime is not None:
+        cached_diagnostics = cached_regime["diagnostics"]
+        cached_diagnostics["cache"] = {
+            "status": "HIT",
+            "key_prefix": regime_cache_key[:12],
+            "timeline_rows": len(cached_regime["timeline"]),
+            "algorithm_version": "historical-market-regime-timeline-v1",
+        }
+        emit_progress("TIMELINE_CACHE_HIT", 1, 1)
+        return cached_regime["timeline"], cached_diagnostics
+
     observed_calendar_years = set()
 
     # Invalid intraday observations cannot contribute to indicators or breadth.
@@ -835,4 +873,12 @@ def build_historical_regime_timeline(
         diagnostics["status"] = "EMPTY_MARKET_TIMELINE"
     else:
         diagnostics["status"] = "BUILT_COVERAGE_VALIDATION_RECORDED_SEPARATELY"
+
+    cache_saved = save_regime_timeline(regime_cache_key, timeline, diagnostics)
+    diagnostics["cache"] = {
+        "status": "MISS_STORED" if cache_saved else "MISS_NOT_STORED",
+        "key_prefix": regime_cache_key[:12],
+        "timeline_rows": len(timeline),
+        "algorithm_version": "historical-market-regime-timeline-v1",
+    }
     return timeline, diagnostics
