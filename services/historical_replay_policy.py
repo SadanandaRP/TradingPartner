@@ -175,8 +175,11 @@ STRATEGY_RVOL_PERIOD = 20
 HISTORICAL_IMPULSE_BAR_COUNTS = (3, 4, 5)
 HISTORICAL_PULLBACK_BAR_COUNTS = (1, 2, 3, 4)
 HISTORICAL_MINIMUM_ADX_15M = Decimal("25")
-HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.37")
+HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.37")
+HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.23")
 HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT = Decimal("0.50")
+# Backward-compatible alias for the LONG minimum used by older diagnostics.
+HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT = HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT
 HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE = Decimal("0.85")
 HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION = Decimal("0.65")
 HISTORICAL_TRIGGER_LONG_CLOSE_LOCATION_MINIMUM = Decimal("0.70")
@@ -442,7 +445,8 @@ def historical_policy_snapshot():
             "impulse_bar_counts": list(HISTORICAL_IMPULSE_BAR_COUNTS),
             "pullback_bar_counts": list(HISTORICAL_PULLBACK_BAR_COUNTS),
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
-            "pullback_retracement_minimum": str(HISTORICAL_MINIMUM_PULLBACK_RETRACEMENT),
+            "pullback_retracement_long_minimum": str(HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT),
+            "pullback_retracement_short_minimum": str(HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT),
             "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
             "structural_stop_atr_buffer_multiple": str(HISTORICAL_STRUCTURAL_STOP_ATR_BUFFER_MULTIPLE),
             "trigger_minimum_body_fraction": str(HISTORICAL_TRIGGER_MINIMUM_BODY_FRACTION),
