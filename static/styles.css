@@ -1659,3 +1659,44 @@ td{color:#b8c4ce}
  .historical-signal-flow-table{min-width:760px}
  .historical-signal-flow-table th,.historical-signal-flow-table td{padding:5px 7px}
 }
+
+
+/* Final column sizing for the historical Signal Flow table. */
+.historical-signal-flow-scroll{width:100%;max-width:100%;overflow-x:auto}
+.historical-signal-flow-table{
+ width:100%;
+ min-width:0;
+ table-layout:fixed;
+ border-collapse:collapse;
+}
+.historical-signal-flow-table th,
+.historical-signal-flow-table td{
+ box-sizing:border-box;
+ padding:5px 6px;
+ white-space:normal;
+ overflow-wrap:anywhere;
+ word-break:normal;
+ vertical-align:top;
+}
+.historical-signal-flow-table th:nth-child(1),
+.historical-signal-flow-table td:nth-child(1){width:19%}
+.historical-signal-flow-table th:nth-child(2),
+.historical-signal-flow-table td:nth-child(2){width:27%}
+.historical-signal-flow-table th:nth-child(3),
+.historical-signal-flow-table td:nth-child(3){width:27%}
+.historical-signal-flow-table th:nth-child(4),
+.historical-signal-flow-table td:nth-child(4){width:13%;text-align:center}
+.historical-signal-flow-table th:nth-child(5),
+.historical-signal-flow-table td:nth-child(5){width:14%;text-align:center}
+.historical-signal-flow-table td:first-child{white-space:normal}
+.historical-signal-flow-table thead th:nth-child(n+4){white-space:normal;text-align:center}
+.historical-signal-flow-table .funnel-section-row th{
+ width:auto;
+ white-space:nowrap;
+ overflow-wrap:normal;
+}
+@media(max-width:760px){
+ .historical-signal-flow-table{min-width:680px;table-layout:fixed}
+ .historical-signal-flow-table th,
+ .historical-signal-flow-table td{padding:5px 6px}
+}
