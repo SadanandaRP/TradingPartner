@@ -2746,9 +2746,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     and history_integrity["index_intraday_5m"].get("NSE:NIFTY50-INDEX", {}).get(
                         "duplicate_rows_collapsed"
                     ) is not None
-                    and history_integrity["vix_intraday_5m"].get("NSE:INDIAVIX-INDEX", {}).get(
-                        "duplicate_rows_collapsed"
-                    ) is not None
                 ),
                 "status": ("PARTIAL" if (
                                history_failures["daily"] or history_failures["intraday_5m"]
@@ -2769,7 +2766,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "market_regime": "GOLD_MASTER_V2_NIFTY_VWAP_5M_ADX_ATR_ER_AND_COMPLETED_15M_EMA20_EMA50",
                 "adaptive_score": "NOT_APPLIED_FIXED_GOLD_MASTER_V2_RULES",
                 "candidate_order": "ABS_INTRADAY_ALPHA_TIMES_RVOL_THEN_SYMBOL",
-                "spread_score_basis": "UNKNOWN_SPREAD_NEUTRAL_SCORE; LIVE_OBSERVED_SPREAD_NOT_ARCHIVED",
+                "spread_score_basis": "NOT_APPLICABLE_NO_SPREAD_SCORE_IN_GOLD_MASTER_V2",
                 "entry_authority": "NOT_RECONSTRUCTED",
                 "risk_governance_basis": "SIMULATED_FROM_CONFIGURED_STARTING_EQUITY_WITHIN_REPLAY_RANGE",
                 "execution": "OHLC_SIMULATION_NOT_LIVE_QUOTE_EXECUTION",
