@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/styles.css?v=research-lab-trades-progress-20261229-r1">
+<link rel="stylesheet" href="/static/styles.css?v=historical-month-select-20270101-r1">
 </head>
 <body>
 <div class="app-shell">
@@ -341,8 +341,8 @@
     <p id="historical-discriminator-conclusion">Run a historical replay to automatically discover one validated indicator and threshold. Research only; no strategy rule is changed.</p>
    </div>
   </article>
-  <article class="panel"><div class="panel-header"><div><div class="section-kicker">HISTORICAL REPLAY</div><h3>Point-in-time replay and robustness</h3><small id="historical-report-timestamp">REPORT NOT GENERATED</small></div><div class="historical-run-controls"><div class="historical-month-control"><label>SELECT MONTHS · LATEST 12 MONTHS</label><div id="historical-month-options" class="historical-month-options" role="group" aria-label="Select historical replay months"><span class="historical-month-loading">Loading available months…</span></div><div class="historical-month-actions"><button type="button" class="text-action" id="historical-select-all">Select all</button><button type="button" class="text-action" id="historical-clear-months">Clear</button></div></div><button class="button button-primary" id="run-historical-validation">Run historical replay ↗</button></div></div>
-   <p id="historical-period-summary" class="scanner-panel-copy">Select one or more months from the latest 12 completed-session months. Indicator warm-up is fetched separately; only selected months generate entries.</p>
+  <article class="panel"><div class="panel-header"><div><div class="section-kicker">HISTORICAL REPLAY</div><h3>Point-in-time replay and robustness</h3><small id="historical-report-timestamp">REPORT NOT GENERATED</small></div><div class="historical-run-controls"><label for="historical-period">REPLAY PERIOD</label><select id="historical-period" aria-label="Historical replay period"><option value="1M" selected>1 month</option><option value="3M">3 months</option><option value="6M">6 months</option><option value="1Y">1 year</option></select><button class="button button-primary" id="run-historical-validation">Run historical replay ↗</button></div></div>
+   <p id="historical-period-summary" class="scanner-panel-copy">Select a replay period. Historical data will be fetched in provider-safe chunks and coverage will be reported explicitly.</p>
    <div class="historical-progress-panel" aria-label="Historical replay progress">
     <div class="historical-progress-heading"><span id="historical-progress-stage">WAITING TO START</span><strong id="historical-progress-label">0%</strong></div>
     <div class="scan-progress-track historical-progress-track" role="progressbar" aria-label="Historical replay completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="historical-progress-bar" class="scan-progress-fill"></div></div>
