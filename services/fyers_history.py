@@ -106,7 +106,7 @@ def _read_daily_disk_cache(key,start,end):
 
 def _write_daily_disk_cache(key,candles):
     if key[1] not in {"5","15","D"}:
-        return False
+        return
     path=_daily_cache_path(key)
     try:
         path.parent.mkdir(parents=True,exist_ok=True)
@@ -114,10 +114,9 @@ def _write_daily_disk_cache(key,candles):
         temporary=path.with_suffix(path.suffix+".tmp")
         temporary.write_text(json.dumps(payload,separators=(",",":")),encoding="utf-8")
         temporary.replace(path)
-        return True
-    except (OSError, TypeError, ValueError):
-        # Disk caching is an optimization; validated provider data remains usable.
-        return False
+    except OSError:
+        # Disk caching is an optimization; validated live provider data remains usable.
+        return
 # Provider history is a stable completed-session base. The startup preload
 # refreshes the required date windows; scanner reads use require_cached=True and
 # never dispatch provider requests. Current-session freshness is checked against
@@ -299,86 +298,6 @@ def persist_history_cache(symbol, resolution, days, end_date, candles):
             "HISTORY_CACHE_DATABASE_WRITE_FAILED: "
             f"{type(exc).__name__}: {str(exc)[:180]}"
         ) from exc
-
-
-def persist_recovered_replay_history(
-    symbol, resolution, days, end_date, candles, *, cache_validator
-):
-    """Cache recovered 5m replay history only after the caller proves full coverage.
-
-    The replay validator is authoritative for NSE session completeness. The
-    adapter independently validates timestamps and OHLCV before updating the
-    in-memory, disk and SQLite history caches.
-    """
-    if str(resolution) != "5":
-        raise ValueError("RECOVERED_REPLAY_CACHE_SUPPORTS_5M_ONLY")
-    if isinstance(days, bool) or not isinstance(days, int) or not 1 <= days <= 365:
-        raise ValueError("days must be a whole number between 1 and 365")
-    if isinstance(end_date, datetime) or not isinstance(end_date, date):
-        raise ValueError("end_date must be a date without a time component")
-    if not callable(cache_validator):
-        raise ValueError("A complete-history validator is required.")
-
-    key = (canonical_symbol(symbol), "5", days, end_date.isoformat())
-    request_start = end_date - timedelta(days=days * 2)
-    clean = _normalize_database_history_rows(
-        list(candles or []), "5", request_start, end_date
-    )
-    if clean is None:
-        raise MarketDataUnavailable(
-            "RECOVERED_REPLAY_HISTORY_FAILED_OHLCV_OR_TIMESTAMP_VALIDATION"
-        )
-    try:
-        coverage_valid = bool(cache_validator(clean))
-    except Exception as exc:
-        raise MarketDataUnavailable(
-            "RECOVERED_REPLAY_HISTORY_COVERAGE_VALIDATION_ERROR: "
-            f"{type(exc).__name__}: {str(exc)[:160]}"
-        ) from exc
-    if not coverage_valid:
-        raise MarketDataUnavailable(
-            "RECOVERED_REPLAY_HISTORY_NOT_COMPLETE; CACHE_WRITE_REFUSED"
-        )
-
-    with _CACHE_LOCK:
-        _CACHE[key] = (time.monotonic(), [dict(row) for row in clean])
-        _HISTORY_DIAGNOSTICS[key] = {
-            "source": "FYERS_REST_RECOVERED",
-            "cache_hit": False,
-            "cache_validation": "PASSED",
-            "coverage_validated": True,
-            "recovered_history_cached": True,
-            "requested_start_date": request_start.isoformat(),
-            "requested_end_date": end_date.isoformat(),
-            "provider_rows": len(candles or []),
-            "unique_candles": len(clean),
-            "duplicate_rows_collapsed": max(0, len(candles or []) - len(clean)),
-            "first_candle_timestamp": clean[0]["timestamp"],
-            "last_candle_timestamp": clean[-1]["timestamp"],
-        }
-
-    disk_persisted = _write_daily_disk_cache(key, clean)
-    sqlite_persisted = False
-    sqlite_error = None
-    try:
-        persist_history_cache(key[0], "5", days, end_date, clean)
-        sqlite_persisted = True
-    except MarketDataUnavailable as exc:
-        sqlite_error = str(exc)[:240]
-
-    result = {
-        "status": "CACHED",
-        "memory": True,
-        "disk": disk_persisted,
-        "sqlite": sqlite_persisted,
-        "sqlite_error": sqlite_error,
-        "candles": len(clean),
-    }
-    with _CACHE_LOCK:
-        current = dict(_HISTORY_DIAGNOSTICS.get(key) or {})
-        current["recovered_cache_persistence"] = result
-        _HISTORY_DIAGNOSTICS[key] = current
-    return result
 
 
 def prune_history_cache(keep_from_date, *, candles_keep_from_date=None):
