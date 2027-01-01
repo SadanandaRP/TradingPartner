@@ -1641,3 +1641,21 @@ td{color:#b8c4ce}
 .historical-month-actions button:disabled{opacity:.5;cursor:not-allowed}
 .historical-run-controls{align-items:flex-end}
 @media(max-width:760px){.historical-month-control{min-width:100%}.historical-month-options{grid-template-columns:repeat(3,minmax(76px,1fr))}.historical-run-controls{align-items:stretch}}
+
+
+/* Compact historical replay signal-flow table without removing filter detail. */
+.historical-signal-flow-header{margin:10px 0 5px}
+.historical-signal-flow-header h3{margin:0;font-size:13px;line-height:1.25}
+.historical-signal-flow-copy{margin:3px 0 7px;font-size:10px;line-height:1.4}
+.historical-signal-flow-scroll{max-height:560px;overflow:auto;border-radius:6px}
+.historical-signal-flow-table{font-size:10px;line-height:1.3}
+.historical-signal-flow-table th,
+.historical-signal-flow-table td{padding:5px 8px;line-height:1.3}
+.historical-signal-flow-table thead th{position:sticky;top:0;z-index:2;padding-top:7px;padding-bottom:7px;font-size:9px}
+.historical-signal-flow-table .funnel-section-row th{padding:6px 8px;font-size:9px;letter-spacing:.045em}
+.historical-signal-flow-table td:first-child{font-weight:600;white-space:nowrap}
+@media(max-width:760px){
+ .historical-signal-flow-scroll{max-height:480px}
+ .historical-signal-flow-table{min-width:760px}
+ .historical-signal-flow-table th,.historical-signal-flow-table td{padding:5px 7px}
+}
