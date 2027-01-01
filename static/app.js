@@ -2055,8 +2055,11 @@ function renderHistorical(payload){
  const reportCreated=payload?.result?.is_partial?null:payload?.result?.created_at;
  const reportCompleted=payload?.completed_at;
  const reportStarted=payload?.started_at;
- const timestampLabel=reportCreated?'REPORT GENERATED':reportCompleted?'RUN COMPLETED':reportStarted?'RUN STARTED':'REPORT TIMESTAMP';
- const timestampValue=reportCreated||reportCompleted||reportStarted;
+ const reportStatusForTimestamp=String(payload?.status||'').toUpperCase();
+ const timestampLabel=payload?.result?.is_partial
+  ?(reportStatusForTimestamp==='ERROR'?'PARTIAL REPORT · RUN FAILED':'PARTIAL REPORT UPDATED')
+  :reportCreated?'REPORT GENERATED':reportCompleted?(reportStatusForTimestamp==='ERROR'?'RUN FAILED':'RUN COMPLETED'):reportStarted?'RUN STARTED':'REPORT TIMESTAMP';
+ const timestampValue=reportCreated||payload?.result?.updated_at||reportCompleted||reportStarted;
  set('historical-report-timestamp',timestampLabel+' · '+formatReportTimestamp(timestampValue));
  set('historical-status',String(payload?.status||'NOT RUN').replaceAll('_',' '));
  const progressValue=Math.max(0,Math.min(100,Number(payload?.progress)||0));
