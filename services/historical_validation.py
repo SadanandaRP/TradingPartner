@@ -1690,7 +1690,7 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         dec(row.get("realised_r")) for row in baseline_closed_rows
         if row.get("realised_r") is not None
     ]
-    runs["baseline"] = {
+    baseline_result = {
         "signals": len(baseline_selected), "bars_evaluated": bars_evaluated,
         "symbols_valid": symbols_valid,
         "closed_trades": baseline_backtest.get("closed_trades", 0),
@@ -1702,11 +1702,22 @@ def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_
         "expectancy_net_per_trade": baseline_backtest.get("expectancy_net_per_trade") if baseline_closed_rows else None,
         "score_policy": HISTORICAL_SCORE_POLICY_LABEL,
         "selection_rule": "SCORE >= max(BASELINE_SCORE_THRESHOLD, SIGNAL.minimum_score_required)",
+        "cost_model": {
+            "type": "ITEMISED_EXCHANGE_CHARGES_PLUS_CONFIGURED_SLIPPAGE",
+            "fixed_cost_adjustment_rupees_per_round_trip_trade": str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE),
+            "fixed_cost_adjustment_is_additional_to_exchange_charges": True,
+            "itemised_brokerage_and_statutory_charges": True,
+            "configured_adverse_slippage_per_share_per_executed_side": str(
+                simulation_kwargs["slippage_per_share"]
+            ),
+            "historical_bid_ask_and_depth": "UNAVAILABLE_NOT_MODELED",
+        },
         "portfolio_path": "INDEPENDENT_BASELINE_SIMULATION_WITH_DIRECTIONAL_REGIME_SCORE_FLOORS",
     }
     return {
         "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
         "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
+        "baseline": baseline_result,
         "thresholds": runs,
         "replay_passes": 1,
         "signal_generation_passes": 1,
