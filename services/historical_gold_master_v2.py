@@ -10,14 +10,13 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from datetime import date, datetime, time
+from datetime import datetime, time
 from decimal import Decimal, ROUND_FLOOR, ROUND_CEILING
 from statistics import median
 from zoneinfo import ZoneInfo
 
 from core.time_utils import epoch_ist_date, normalize_epoch_seconds
 from services.historical_candle_continuity import is_next_historical_bar
-from services.exchange_calendar import previous_nse_session
 from services.historical_circuit_guard import (
     evaluate_dynamic_band_distance, historical_circuit_guard_policy,
 )
@@ -331,29 +330,8 @@ def _vwap_by_timestamp(rows):
     return out
 
 
-def _consecutive_prior_daily_rows(daily_rows, session_day, holidays, special_sessions, count=34):
-    """Return exactly the latest verified prior NSE sessions, or fail closed."""
-    cursor = date.fromisoformat(str(session_day))
-    expected_dates = []
-    for _ in range(count):
-        cursor = previous_nse_session(
-            cursor, holidays or set(), special_sessions or {}
-        )
-        expected_dates.append(cursor.isoformat())
-    expected_dates.reverse()
-    rows_by_date = {}
-    for row in daily_rows or []:
-        row_day = epoch_ist_date(_stamp(row)).isoformat()
-        if row_day < str(session_day):
-            rows_by_date[row_day] = row
-    if any(day not in rows_by_date for day in expected_dates):
-        return None
-    return [rows_by_date[day] for day in expected_dates]
-
-
 def _daily_natr_median(daily_rows):
-    """20-observation median NATR from 34 consecutive completed NSE sessions."""
-    if len(daily_rows) != 34:
+    if len(daily_rows) < 34:
         return None
     values = _atr_series(daily_rows, 14)
     natr = []
@@ -361,7 +339,7 @@ def _daily_natr_median(daily_rows):
         close = _d(row["close"])
         if atr_value is not None and close is not None and close > 0:
             natr.append(atr_value / close * D(100))
-    if len(natr) != 20:
+    if len(natr) < 20:
         return None
     return D(str(median(natr[-20:])))
 
@@ -491,10 +469,10 @@ def build_gold_master_market_timeline(index_5m, index_daily, holidays, special_s
         ema_index = complete_15m_count - 1
         ema20_value = ema20[ema_index] if ema_index >= 0 else None
         ema50_value = ema50[ema_index] if ema_index >= 0 else None
-        previous_session = previous_nse_session(
-            date.fromisoformat(day), holidays or set(), special_sessions or {}
-        )
-        previous_close = daily_close_by_date.get(previous_session.isoformat())
+        previous_close = None
+        prior_days = [key for key in daily_close_by_date if key < day]
+        if prior_days:
+            previous_close = daily_close_by_date[max(prior_days)]
         nifty_change = (
             (close / previous_close - D(1)) * D(100)
             if previous_close is not None and previous_close > 0 else None
@@ -603,10 +581,7 @@ def _find_impulse_pullback(session_rows, side, atr_value):
                 retracement = (high - deepest) / span
                 zone_low, zone_high = high - D("0.50") * span, high - D("0.382") * span
                 invalidation = high - D("0.618") * span
-                invalid_close = (
-                    any(_d(row["close"]) < invalidation for row in pullback)
-                    or _d(session_rows[last]["close"]) < invalidation
-                )
+                invalid_close = any(_d(row["close"]) < invalidation for row in pullback)
                 zone_indices = [
                     index for index, row in enumerate(pullback)
                     if _d(row["low"]) <= zone_high and _d(row["high"]) >= zone_low
@@ -617,10 +592,7 @@ def _find_impulse_pullback(session_rows, side, atr_value):
                 retracement = (deepest - low) / span
                 zone_low, zone_high = low + D("0.236") * span, low + D("0.50") * span
                 invalidation = low + D("0.618") * span
-                invalid_close = (
-                    any(_d(row["close"]) > invalidation for row in pullback)
-                    or _d(session_rows[last]["close"]) > invalidation
-                )
+                invalid_close = any(_d(row["close"]) > invalidation for row in pullback)
                 zone_indices = [
                     index for index, row in enumerate(pullback)
                     if _d(row["high"]) >= zone_low and _d(row["low"]) <= zone_high
@@ -980,9 +952,7 @@ def _replay_gold_master_symbol(task):
             next_open = _d(rows[index + 1].get("open"))
             daily_context = daily_cache.get(day)
             if daily_context is None:
-                previous_daily = _consecutive_prior_daily_rows(
-                    daily, day, context["holidays"], context["special_sessions"], 34
-                )
+                previous_daily = _previous_daily_rows(daily, day)
                 if previous_daily:
                     daily_context = (
                         previous_daily,
