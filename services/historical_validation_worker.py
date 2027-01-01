@@ -849,12 +849,10 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                     if coverage_rejection else {}
                 ),
             })
-            if resolution != "5" or not retryable_history_error(final_request_error):
-                # Do not fan out into many smaller provider calls for permanent
-                # failures such as exhausted daily quota or unsupported history.
+            if resolution != "5":
                 cursor_end = chunk_start - timedelta(days=1)
                 continue
-            # Keep a recoverable failed 5m chunk in the normal coverage/recovery path.
+            # Keep the failed 5m chunk in the normal coverage/recovery path.
             # Empty initial observations make every eligible session explicit
             # as a gap; bounded session recovery can still recover it.
             fetched = []
