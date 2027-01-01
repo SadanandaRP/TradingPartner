@@ -1043,6 +1043,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "adr_pct": adr_pct, "average_turnover": avg_turnover,
                     "gap_pct": gap_pct,
                     "regime_proxy": regime_proxy,
+                    "prior_daily": list(prior_daily),
                 }
                 session_context[session_date] = context
             if context is False:
@@ -1117,6 +1118,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 session_candles=session_rows, time_of_day_rvol=tod_rvol,
                 historical_indicators=indicator_state.snapshot(),
                 market_regime=market_state.get("regime"),
+                daily_candles=context.get("prior_daily"),
             )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
