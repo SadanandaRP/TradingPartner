@@ -2274,48 +2274,24 @@ function renderHistorical(payload){
   :'No unresolved positions at replay end.';
  const rejectedLedger=$('historical-rejected-ledger');
  if(rejectedLedger)rejectedLedger.innerHTML=rejectedRows.length?rejectedRows.map(row=>{
-  const details={...row};delete details.symbol;delete details.side;delete details.signal_timestamp;delete details.execution_timestamp;delete details.score;delete details.minimum_score_required;delete details.score_floor;delete details.market_regime;delete details.reason;
-  return '<tr><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.signal_timestamp))+'</td><td class="mono">'+esc(time(row.execution_timestamp))+'</td><td>'+esc(row.priority_score??row.score??'—')+'</td><td>'+esc(row.market_regime??'—')+'</td><td>'+esc(String(row.reason||'UNKNOWN').replaceAll('_',' '))+'</td><td><details><summary>Details</summary><pre class="mono">'+esc(JSON.stringify(details,null,2))+'</pre></details></td></tr>';
+  const details={...row};delete details.symbol;delete details.side;delete details.signal_timestamp;delete details.execution_timestamp;delete details.score;delete details.minimum_score_required;delete details.market_regime;delete details.reason;
+  return '<tr><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.signal_timestamp))+'</td><td class="mono">'+esc(time(row.execution_timestamp))+'</td><td>'+esc(row.score??'—')+'</td><td>'+'N/A · no score floor'+'</td><td>'+esc(row.market_regime??'—')+'</td><td>'+esc(String(row.reason||'UNKNOWN').replaceAll('_',' '))+'</td><td><details><summary>Details</summary><pre class="mono">'+esc(JSON.stringify(details,null,2))+'</pre></details></td></tr>';
  }).join('')
-  :'<tr><td colspan="8" class="empty-cell">'+(haveBacktest?'No rejected entry signals.':'Waiting for trade simulation.')+'</td></tr>';
+  :'<tr><td colspan="9" class="empty-cell">'+(haveBacktest?'No rejected entry signals.':'Waiting for trade simulation.')+'</td></tr>';
  const rejectedSummary=$('historical-rejected-summary');
  if(rejectedSummary)rejectedSummary.textContent=!haveBacktest?'Waiting for trade simulation to publish rejected-signal outcomes.':rejectedRows.length
-  ?rejectedRows.length+' rejected candidate(s) · priority is |Intraday Alpha| × RVOL20; Gold Master v2.0 does not use an absolute score floor.'
-  :'No generated candidate was rejected by the historical execution simulator.';
+  ?rejectedRows.length+' rejected signal(s) · every row retains its signal timestamp, score, regime, rejection reason and available execution-gate details.'
+  :'No generated signal was rejected by the historical execution simulator.';
  const funnel=$('historical-signal-funnel');
  if(funnel){
-  const policy=asObject(result.historical_policy);
-  const market=asObject(policy.market_regime),stock=asObject(policy.stock_regime);
-  const alignment=asObject(policy.alignment_and_priority),setup=asObject(policy.impulse_pullback_trigger);
-  const circuit=asObject(policy.circuit_guard),stop=asObject(policy.initial_stop),sizing=asObject(policy.sizing);
-  const perSymbolDiagnostics=Object.values(asObject(diag.per_symbol));
-  const firstFailures={};let evaluatedBars=0;
-  perSymbolDiagnostics.forEach(item=>{
-   evaluatedBars+=Number(item?.bars_evaluated||0);
-   Object.entries(asObject(item?.failure_reasons)).forEach(([reason,count])=>{firstFailures[reason]=(firstFailures[reason]||0)+Number(count||0);});
-  });
-  const failureGroups=[
-   {stage:'NIFTY market regime',keys:['NIFTY_MARKET_REGIME_NOT_ELIGIBLE','NIFTY_MARKET_REGIME_UNCLASSIFIED'],rule:market.long&&market.short?'LONG '+market.long+'; SHORT '+market.short+'; 5m ADX14 ≥'+(market.adx14_5m_minimum??'—')+'; ATR14 ≥'+(market.atr14_5m_minimum??'—')+'; ER10 ≥'+(market.er10_5m_minimum??'—')+'; VWAP crosses since 09:45 ≤'+(market.vwap_crosses_since_0945_maximum??'—')+'. 15m EMA20/EMA50 alignment.':'NIFTY regime policy metadata not published.'},
-   {stage:'Stock qualification',keys:['STOCK_ATR_OR_CLOSE_UNAVAILABLE','STOCK_ADX14_BELOW_22','STOCK_ER10_BELOW_0_35','STOCK_20D_MEDIAN_NATR_UNAVAILABLE','STOCK_NATR_BELOW_DYNAMIC_FLOOR','STOCK_RVOL20_BELOW_1_25','STOCK_PREVIOUS_CLOSE_UNAVAILABLE','NIFTY_INTRADAY_CHANGE_UNAVAILABLE','STOCK_RELATIVE_STRENGTH_BELOW_PLUS_0_15','STOCK_RELATIVE_STRENGTH_ABOVE_MINUS_0_15','HISTORICAL_SECTOR_INDEX_OR_VWAP_UNAVAILABLE','SECTOR_INDEX_NOT_ALIGNED_WITH_DIRECTION','STOCK_ORB_0915_0930_UNAVAILABLE','STOCK_ORB_BREAKOUT_NOT_CONFIRMED','STOCK_SESSION_VWAP_UNAVAILABLE','STOCK_VWAP_PULLBACK_ALIGNMENT_FAILED'],rule:'5m ADX14 ≥'+(stock.adx14_5m_minimum??'—')+'; ER10 ≥'+(stock.er10_5m_minimum??'—')+'; NATR '+(stock.natr_pct_minimum??'—')+'; RVOL20 ≥'+(stock.rvol20_minimum??'—')+'; ORB '+(stock.orb??'—')+'; VWAP '+(stock.vwap??'—')+'; relative strength '+(alignment.long_relative_strength_minimum??'—')+' / '+(alignment.short_relative_strength_maximum??'—')+'; sector '+(alignment.sector_alignment??'—')+'.'},
-   {stage:'Impulse & pullback',keys:['IMPULSE_PULLBACK_TIMING_OR_FIBONACCI_INVALID'],rule:'Impulse span ≥'+(setup.impulse_span_atr_minimum??'—')+'×ATR; expanding trend candles ≥'+(setup.expanding_trend_candles_minimum??'—')+'; LONG retracement '+(Array.isArray(setup.long_retracement)?setup.long_retracement.join('–'):'—')+'; SHORT '+(Array.isArray(setup.short_retracement)?setup.short_retracement.join('–'):'—')+'; invalidation '+(setup.long_invalidation_close_beyond??'—')+'; zone entry ≤'+(setup.zone_entry_maximum_bars??'—')+' bars; max '+(setup.maximum_bars_inside_zone??'—')+' zone bars; trigger ≤'+(setup.maximum_bars_to_trigger_from_peak??'—')+' bars from peak.'},
-   {stage:'Trigger confirmation',keys:['TRIGGER_RANGE_BELOW_0_75_ATR','TRIGGER_REAL_BODY_BELOW_50_PERCENT','LONG_TRIGGER_CLV_OR_DIRECTION_FAILED','SHORT_TRIGGER_CLV_OR_DIRECTION_FAILED'],rule:'Trigger range ≥'+(setup.trigger_range_atr_minimum??'—')+'×ATR; body ≥'+(Number(setup.trigger_body_fraction_minimum)*100||'—')+'%; LONG close location ≥'+(setup.long_close_location_minimum??'—')+'; SHORT ≤'+(setup.short_close_location_maximum??'—')+'.'},
-   {stage:'Historical inputs & circuit guard',keys:['NEXT_BAR_ENTRY_UNAVAILABLE','NIFTY_INTRADAY_CHANGE_UNAVAILABLE','VERIFIED_TICK_SIZE_MISSING','STRUCTURAL_STOP_DIRECTION_INVALID'],rule:'Entry '+(setup.entry_execution??'—')+'; circuit band '+(circuit.initial_dynamic_band_pct??'—')+'%, distance ≥'+(circuit.minimum_distance_pct_from_both_boundaries??'—')+'%; checks '+(Array.isArray(circuit.check_points)?circuit.check_points.join(' + '):'—')+'.'},
-  ];
-  const known=new Set(failureGroups.flatMap(group=>group.keys));
-  const otherReasons=Object.keys(firstFailures).filter(reason=>!known.has(reason));
-  if(otherReasons.length)failureGroups.push({stage:'Other engine guards',keys:otherReasons,rule:'Additional fail-closed engine or invariant checks; inspect the exact reason codes.'});
-  const candidateCount=Number(diag.signals??replay.signal_count??0);
-  const firstFailureCount=Object.values(firstFailures).reduce((sum,count)=>sum+count,0);
-  const unclassified=Math.max(0,evaluatedBars-firstFailureCount-candidateCount);
-  funnel.innerHTML=failureGroups.map(group=>{
-   const count=group.keys.reduce((sum,key)=>sum+(firstFailures[key]||0),0);
-   const details=group.keys.filter(key=>firstFailures[key]).map(key=>key.replaceAll('_',' ')+' · '+firstFailures[key]).join('; ');
-   return '<tr><td><b>'+esc(group.stage)+'</b></td><td>'+esc(group.rule)+'</td><td class="mono">'+esc(count)+'</td><td>'+(details?'<details><summary>Reason counts</summary>'+esc(details)+'</details>':'—')+'</td></tr>';
-  }).join('')||'<tr><td colspan="4" class="empty-cell">No per-filter rejection diagnostics were published for this replay.</td></tr>';
-  const summaryNode=$('historical-signal-funnel-summary');
-  if(summaryNode)summaryNode.textContent='Gold Master v2.0 · '+evaluatedBars+' completed 5m evaluation bars · '+candidateCount+' candidates generated · '+firstFailureCount+' first-failure rejections'+(unclassified?' · '+unclassified+' evaluations without a published disposition':'')+'. Counts are first-failure reason counts, not cumulative funnel counts. Portfolio/execution rejections ('+rejectedRows.length+') are listed separately below.';
-  const executionNode=$('historical-execution-policy-summary');
-  if(executionNode)executionNode.textContent='Entry window '+(Array.isArray(policy.entry_windows_ist)?policy.entry_windows_ist.map(window=>window.join('–')).join(', '):'—')+' IST; next 5m bar open; stop '+(stop.long??'—')+' / '+(stop.short??'—')+'; actual stop distance '+(stop.minimum_distance??'—')+' to '+(stop.maximum_distance??'—')+' ATR; risk '+(sizing.dynamic_risk_pct??'—')+'%; configured slots '+(sizing.max_open_positions_from_config??'—')+'; MIS '+(sizing.mis_leverage??'—')+'×; margin '+(sizing.margin_fraction??'—')+'.';
+  funnel.innerHTML='<tr><td colspan="9" class="empty-cell"><strong>GOLD MASTER V2.0 · HISTORICAL REPLAY ONLY</strong><br>'
+   +'Legacy directional funnel rules and score thresholds do not apply to this replay. '
+   +'Market regime: NIFTY VWAP + 15m EMA20/EMA50 alignment, 5m ADX14 ≥20, ATR expansion, ER10 ≥0.35 and VWAP-cross limit. '
+   +'Stock qualification: NATR expansion, RVOL ≥1.25, ORB close, stock VWAP, ADX14 ≥22, ER10 ≥0.35, circuit distance and sector/relative-strength alignment. '
+   +'Setup: impulse ≥2 ATR with at least 2 expanding trend candles; LONG retracement 38.2–50%, SHORT 23.6–50%, invalidation beyond 61.8%; trigger range ≥0.75 ATR, body ≥50%, LONG close-location ≥0.70 and SHORT ≤0.30. '
+   +'Execution: next-bar open, structural stop with 0.40 ATR buffer, 1.0–1.8 ATR actual stop distance, dynamic risk and 4× MIS margin controls. '
+   +'Entry window 09:30–15:00 IST. Priority is |Intraday Alpha| × RVOL; it is not a threshold-based setup score. '
+   +'Per-stage V2.0 counts are not emitted by the engine, so no counts are inferred.</td></tr>';
  }
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
