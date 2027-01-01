@@ -2320,10 +2320,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         # mapped symbols, not unrelated peers.
         sector_intraday_5m = {}
         sector_intraday_coverage = {}
-        sector_history_workers = min(3, len(SECTOR_INDEX_SYMBOLS)) if SECTOR_INDEX_SYMBOLS else 1
-
-        def load_sector_history(sector_symbol):
-            """Fetch and validate one independent sector series without shared-state writes."""
+        for sector_symbol in SECTOR_INDEX_SYMBOLS:
             _check_research_window()
             try:
                 raw_sector_rows, sector_range_diagnostics, sector_range_errors = _fetch_history_range(
@@ -2332,16 +2329,15 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     max_request_calendar_days=FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
                     now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
                 )
-                integrity_record = dict(sector_range_diagnostics)
-                failure = None
+                history_integrity["sector_intraday_5m"][sector_symbol] = sector_range_diagnostics
                 if sector_range_errors:
-                    failure = (
+                    history_failures["sector_intraday_5m"][sector_symbol] = (
                         "SECTOR_5M_HISTORY_CHUNK_FAILURE: " + str(sector_range_errors[:2])[:240]
                     )
                 raw_sector_integrity = validate_candles(raw_sector_rows)
-                integrity_record["ohlcv_validation"] = raw_sector_integrity
+                history_integrity["sector_intraday_5m"][sector_symbol]["ohlcv_validation"] = raw_sector_integrity
                 if not raw_sector_integrity["valid"]:
-                    failure = (
+                    history_failures["sector_intraday_5m"][sector_symbol] = (
                         "INVALID_RAW_SECTOR_5M_OHLCV_HISTORY: "
                         + str(raw_sector_integrity.get("errors") or [])[:260]
                     )
@@ -2358,88 +2354,48 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     or (sector_filter_diagnostics.get("misaligned_by_symbol") or {}).get(sector_symbol, 0)
                 )
                 if invalid_sector_timestamps:
-                    failure = (
-                        "INVALID_OR_MISALIGNED_SECTOR_5M_TIMESTAMP: "
-                        + str(sector_filter_diagnostics)
+                    history_failures["sector_intraday_5m"][sector_symbol] = (
+                        "INVALID_OR_MISALIGNED_SECTOR_5M_TIMESTAMP: " + str(sector_filter_diagnostics)
                     )
                     filtered_sector[sector_symbol] = []
                 rows = filtered_sector.get(sector_symbol, [])
-                sector_integrity = validate_candles(
-                    rows, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS
-                )
+                sector_integrity = validate_candles(rows, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS)
                 if not sector_integrity["valid"]:
-                    failure = (
-                        "INVALID_SECTOR_5M_OHLCV_HISTORY: "
-                        + str(sector_integrity.get("errors") or [])[:260]
+                    history_failures["sector_intraday_5m"][sector_symbol] = (
+                        "INVALID_SECTOR_5M_OHLCV_HISTORY: " + str(sector_integrity.get("errors") or [])[:260]
                     )
                     rows = []
+                sector_intraday_5m[sector_symbol] = rows
                 coverage = _five_minute_coverage(
                     rows, start_date=history_start_date, end_date=evaluation_end_date,
                     holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
                 )
+                sector_intraday_coverage[sector_symbol] = coverage
                 if not rows:
-                    failure = failure or "NO_VERIFIED_COMPLETED_SECTOR_INDEX_CANDLES"
-                elif coverage.get("status") != "COMPLETE":
-                    failure = failure or (
-                        "INCOMPLETE_SECTOR_5M_HISTORY: " + str(coverage)[:260]
+                    history_failures["sector_intraday_5m"].setdefault(
+                        sector_symbol, "NO_VERIFIED_COMPLETED_SECTOR_INDEX_CANDLES"
                     )
-                return sector_symbol, rows, coverage, integrity_record, failure
+                elif coverage.get("status") != "COMPLETE":
+                    history_failures["sector_intraday_5m"].setdefault(
+                        sector_symbol,
+                        "INCOMPLETE_SECTOR_5M_HISTORY: " + str(coverage)[:260],
+                    )
             except _ResearchWindowClosed:
                 raise
             except MarketDataUnavailable as exc:
-                return sector_symbol, [], {}, {}, str(exc)[:240]
+                history_failures["sector_intraday_5m"][sector_symbol] = str(exc)[:240]
+                sector_intraday_5m[sector_symbol] = []
             except Exception as exc:
-                return sector_symbol, [], {}, {}, (
+                history_failures["sector_intraday_5m"][sector_symbol] = (
                     f"UNEXPECTED_SECTOR_HISTORY_ERROR: {type(exc).__name__}: {str(exc)[:180]}"
                 )
-
-        publish_history_progress(
-            "SECTOR_CONTEXT",
-            detail=(
-                f"Loading {len(SECTOR_INDEX_SYMBOLS)} sector-index histories "
-                f"· {sector_history_workers} concurrent workers"
-            ),
-        )
-        with ThreadPoolExecutor(
-            max_workers=sector_history_workers,
-            thread_name_prefix="HistoricalReplaySector",
-        ) as pool:
-            futures = {
-                pool.submit(load_sector_history, sector_symbol): sector_symbol
-                for sector_symbol in SECTOR_INDEX_SYMBOLS
-            }
-            for future in as_completed(futures):
-                _check_research_window()
-                sector_symbol, rows, coverage, integrity_record, failure = future.result()
-                sector_intraday_5m[sector_symbol] = rows
-                sector_intraday_coverage[sector_symbol] = coverage
-                history_integrity["sector_intraday_5m"][sector_symbol] = integrity_record
-                if failure:
-                    history_failures["sector_intraday_5m"][sector_symbol] = failure
+                sector_intraday_5m[sector_symbol] = []
+            finally:
                 completed_requests += 1
                 publish_history_progress(
                     "SECTOR_CONTEXT",
                     current_symbol=sector_symbol,
-                    detail=(
-                        f"{sector_symbol} sector history completed · "
-                        f"{len(sector_intraday_5m)}/{len(SECTOR_INDEX_SYMBOLS)} sectors · "
-                        f"{completed_requests}/{expected} history requests"
-                    ),
-                )
-                _publish_partial_result(
-                    "history_loading",
-                    history_progress={
-                        "sector_symbols_completed": len(sector_intraday_5m),
-                        "sector_symbols_expected": len(SECTOR_INDEX_SYMBOLS),
-                        "sector_symbols_loaded": sum(bool(value) for value in sector_intraday_5m.values()),
-                        "sector_symbols_failed": len(history_failures["sector_intraday_5m"]),
-                        "sector_history_parallelism": {
-                            "enabled": sector_history_workers > 1,
-                            "workers": sector_history_workers,
-                            "completed_symbols": len(sector_intraday_5m),
-                        },
-                        "sector_failures": dict(history_failures["sector_intraday_5m"]),
-                    },
+                    detail=f"{sector_symbol} sector history completed · {completed_requests}/{expected} history requests",
                 )
 
         _check_research_window()
