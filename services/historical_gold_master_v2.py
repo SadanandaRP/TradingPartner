@@ -1376,6 +1376,12 @@ def generate_gold_master_v2_signals(
     for timestamp_group in _group_by_timestamp(signals):
         for rank, row in enumerate(timestamp_group, start=1):
             row["simultaneous_signal_rank"] = rank
+    first_failure_counts = defaultdict(int)
+    for symbol_diagnostics in per_symbol.values():
+        for reason, count in (symbol_diagnostics.get("failure_reasons") or {}).items():
+            first_failure_counts[str(reason)] += int(count or 0)
+    first_failure_reasons = dict(sorted(first_failure_counts.items()))
+
     diagnostics = {
         "symbols_requested": len(tasks),
         "symbols_valid": symbols_valid,
@@ -1389,7 +1395,24 @@ def generate_gold_master_v2_signals(
             "bars_seen": sum(row.get("bars_seen", 0) for row in per_symbol.values()),
             "setup_evaluations": sum(row.get("bars_evaluated", 0) for row in per_symbol.values()),
             "signals": len(signals),
+            "first_failure_total": sum(first_failure_counts.values()),
+            "first_failure_reasons": first_failure_reasons,
             "policy": "GOLD_MASTER_V2_FIXED_RULES_NO_SCORE_FLOOR",
+        },
+        "first_failure_diagnostics": {
+            "total": sum(first_failure_counts.values()),
+            "by_reason": first_failure_reasons,
+            "by_symbol": {
+                symbol: dict(sorted(
+                    (diag.get("failure_reasons") or {}).items()
+                ))
+                for symbol, diag in sorted(per_symbol.items())
+                if diag.get("failure_reasons")
+            },
+            "semantics": (
+                "One earliest rejection reason is recorded per evaluated bar; "
+                "counts are diagnostic only and do not alter strategy decisions."
+            ),
         },
         "bars_seen": sum(row.get("bars_seen", 0) for row in per_symbol.values()),
         "bars_evaluated": sum(row.get("bars_evaluated", 0) for row in per_symbol.values()),
