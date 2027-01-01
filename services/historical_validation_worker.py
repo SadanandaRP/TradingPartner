@@ -2653,43 +2653,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "nifty_intraday_5m_status": "AVAILABLE" if index_intraday_5m else "UNAVAILABLE",
                 "nifty_intraday_5m_coverage": index_intraday_coverage,
                 "nifty_intraday_5m_warmup_coverage": index_intraday_warmup_coverage,
-                "sector_intraday_5m_symbols_expected": len(SECTOR_INDEX_SYMBOLS),
-                "sector_intraday_5m_symbols_loaded": sum(
-                    coverage.get("status") == "COMPLETE"
-                    for coverage in sector_intraday_coverage.values()
-                ),
-                "sector_intraday_5m_symbols_with_rows": sum(
-                    bool(rows) for rows in sector_intraday_5m.values()
-                ),
-                "sector_intraday_5m_symbols_failed": len(
-                    history_failures["sector_intraday_5m"]
-                ),
-                "sector_intraday_5m_expected_candles": sum(
-                    int(coverage.get("expected_candles", 0) or 0)
-                    for coverage in sector_intraday_coverage.values()
-                ),
-                "sector_intraday_5m_observed_candles": sum(
-                    int(coverage.get("observed_candles", 0) or 0)
-                    for coverage in sector_intraday_coverage.values()
-                ),
-                "sector_intraday_5m_missing_candles": sum(
-                    int(coverage.get("missing_candles", 0) or 0)
-                    for coverage in sector_intraday_coverage.values()
-                ),
-                "sector_intraday_5m_coverage_by_symbol": sector_intraday_coverage,
-                "sector_intraday_5m_failures": dict(
-                    history_failures["sector_intraday_5m"]
-                ),
-                "sector_intraday_5m_status": (
-                    "COMPLETE"
-                    if len(sector_intraday_coverage) == len(SECTOR_INDEX_SYMBOLS)
-                    and all(
-                        coverage.get("status") == "COMPLETE"
-                        for coverage in sector_intraday_coverage.values()
-                    )
-                    and not history_failures["sector_intraday_5m"]
-                    else "PARTIAL"
-                ),
                 "historical_market_context": replay.get("diagnostics", {}).get("historical_market_context"),
                 "index_intraday_5m_failures": history_failures["index_intraday_5m"],
                 "intraday_5m_by_symbol": intraday_5m_coverage,
