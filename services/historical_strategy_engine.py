@@ -61,6 +61,8 @@ from services.historical_replay_policy import (
     HISTORICAL_STOCK_MINIMUM_NATR_PCT, HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS,
     HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE, HISTORICAL_STOCK_MINIMUM_RVOL20,
     HISTORICAL_STOCK_MINIMUM_ADX_5M, HISTORICAL_STOCK_MINIMUM_ER10,
+    HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES, HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES,
+    HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS,
     HISTORICAL_STOCK_ORB_BARS, HISTORICAL_CIRCUIT_PROTECTION_STATUS,
     HISTORICAL_CIRCUIT_PROTECTION_REASON,
 )
@@ -688,6 +690,8 @@ def _historical_stock_regime_evidence(candles_5m, session_rows, daily_candles,
         "natr_daily_pct": None, "natr_previous_20day_median_pct": None,
         "natr_required_floor_pct": None, "rvol20": str(relative_volume_value) if relative_volume_value is not None else None,
         "adx14_5m": None, "er10_5m": None,
+        "vwap_close_crosses_since_0930": None, "vwap_close_cross_status": "UNAVAILABLE",
+        "ema20_slope_value": None, "ema20_slope_status": "UNAVAILABLE",
         "orb_high": None, "orb_low": None, "orb_status": "UNAVAILABLE",
         "circuit_protection_status": HISTORICAL_CIRCUIT_PROTECTION_STATUS,
         "circuit_protection_reason": HISTORICAL_CIRCUIT_PROTECTION_REASON,
@@ -767,6 +771,55 @@ def _historical_stock_regime_evidence(candles_5m, session_rows, daily_candles,
             failures.append("STOCK_CLOSE_NOT_ABOVE_0915_0930_ORB_HIGH")
         elif side == "SHORT" and current_close >= orb_low:
             failures.append("STOCK_CLOSE_NOT_BELOW_0915_0930_ORB_LOW")
+    # Session-level choppiness checks use completed 5m candles only.
+    # Count close-side changes against each completed candle's own session VWAP,
+    # beginning with the 09:30 candle; exact VWAP closes are neutral.
+    session_vwap_values = vwap(session_rows) if session_rows else []
+    cross_rows = []
+    for row, row_vwap in zip(session_rows, session_vwap_values):
+        local_time = datetime.fromtimestamp(normalize_epoch_seconds(row["timestamp"]), IST)
+        minute_of_day = local_time.hour * 60 + local_time.minute
+        if minute_of_day >= HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES and row_vwap is not None:
+            row_close = dec(row["close"])
+            row_reference = dec(row_vwap)
+            cross_rows.append("ABOVE" if row_close > row_reference else "BELOW" if row_close < row_reference else "AT")
+    non_neutral_sides = [value for value in cross_rows if value != "AT"]
+    vwap_close_crosses = sum(
+        1 for left, right in zip(non_neutral_sides, non_neutral_sides[1:])
+        if left != right
+    )
+    evidence["vwap_close_crosses_since_0930"] = vwap_close_crosses
+    evidence["vwap_close_cross_start"] = "09:30"
+    evidence["vwap_close_cross_maximum"] = HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES
+    if len(cross_rows) < 2:
+        evidence["vwap_close_cross_status"] = "INSUFFICIENT_HISTORY"
+    else:
+        evidence["vwap_close_cross_status"] = "AVAILABLE"
+        if vwap_close_crosses > HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES:
+            failures.append("STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3")
+
+    # Compare EMA20 now with its value three completed 5m bars earlier.
+    # The required slope follows the Stage 2 directional market regime.
+    close_series = [dec(row["close"]) for row in candles_5m]
+    ema20_series = ema(close_series, STRATEGY_EMA_PERIOD)
+    slope_lookback = HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS
+    ema20_now = ema20_series[-1] if ema20_series else None
+    ema20_reference = ema20_series[-(slope_lookback + 1)] if len(ema20_series) > slope_lookback else None
+    evidence["ema20_slope_lookback_bars"] = slope_lookback
+    evidence["ema20_slope_value"] = (
+        str(ema20_now - ema20_reference)
+        if ema20_now is not None and ema20_reference is not None else None
+    )
+    if ema20_now is None or ema20_reference is None:
+        evidence["ema20_slope_status"] = "INSUFFICIENT_HISTORY"
+        failures.append("STOCK_5M_EMA20_SLOPE_UNAVAILABLE")
+    else:
+        slope = ema20_now - ema20_reference
+        evidence["ema20_slope_status"] = "AVAILABLE"
+        evidence["ema20_slope_direction"] = "RISING" if slope > 0 else "FALLING" if slope < 0 else "FLAT"
+        if (side == "LONG" and slope <= 0) or (side == "SHORT" and slope >= 0):
+            failures.append("STOCK_5M_EMA20_SLOPE_FLAT_OR_OPPOSING")
+
     if vwap_value is None:
         failures.append("STOCK_SESSION_VWAP_UNAVAILABLE")
     evidence["status"] = "PASS" if not failures else "BLOCKED"
@@ -1045,31 +1098,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         return {"symbol": symbol, "status": "NO_SIGNAL",
                 "reason": "ADAPTIVE_STOCK_REGIME_FILTER_BLOCKED",
                 "setup_diagnostics": diagnostics}
-    if (
-        HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW
-        and vwap_crossing_diagnostic.get("status") != "AVAILABLE"
-    ):
-        diagnostics["vwap_chop_rejections"] = 1
-        diagnostics["vwap_chop_history_unavailable_rejections"] = 1
-        diagnostics["failed_stage"] = "VWAP_CHOP"
-        diagnostics["failure_reason"] = "VWAP_CHOP_FILTER_DATA_UNAVAILABLE"
-        return {
-            "symbol": symbol, "status": "NO_SIGNAL",
-            "reason": "VWAP_CHOP_FILTER_DATA_UNAVAILABLE",
-            "setup_diagnostics": diagnostics,
-        }
-    if (
-        int(vwap_crossing_diagnostic.get("crossings") or 0)
-        >= int(vwap_crossing_diagnostic.get("reject_at_crossings") or 1)
-    ):
-        diagnostics["vwap_chop_rejections"] = 1
-        diagnostics["failed_stage"] = "VWAP_CHOP"
-        diagnostics["failure_reason"] = "VWAP_CHOP_CROSSINGS_3_OR_MORE"
-        return {
-            "symbol": symbol, "status": "NO_SIGNAL",
-            "reason": "VWAP_CHOP_CROSSINGS_3_OR_MORE",
-            "setup_diagnostics": diagnostics,
-        }
     results=[]
     normalized_regime = str(market_regime or "").upper()
     allowed_side = {
