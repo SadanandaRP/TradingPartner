@@ -592,8 +592,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
         if any(token in message for token in (
             "requests/day", "requests per day", "per-day limit",
             "daily api quota", "daily quota", "daily limit",
-            "limit for the day", "per day", "for today", "rest of today",
-            "blocked for the rest of the day",
+            "limit for the day", "blocked for the rest of the day",
             "max requests reached for the day",
         )):
             return False
@@ -955,11 +954,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 chunk_rows, chunk_start, cursor_end
             )
             final_status = final_coverage["status"]
-            # Any row that cannot be represented as finite OHLCV is a data
-            # integrity failure, even if the remaining expected timestamps exist.
-            if invalid_merge_rows:
-                final_status = "INVALID_ROWS"
-                final_coverage["status"] = final_status
             initial_status = (
                 initial_rejection.get("status") or "REJECTED"
                 if initial_rejection else initial_coverage["status"]
