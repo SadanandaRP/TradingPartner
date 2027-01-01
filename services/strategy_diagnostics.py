@@ -46,45 +46,28 @@ def run_strategy_diagnostics(candles_by_symbol, signals, *, baseline_result,
             candles_by_symbol, signals, starting_equity=capital,
             atr_candles_by_symbol=atr_candles_by_symbol, **policy_kwargs
         ))
-    gold_master_v2 = bool(policy_kwargs.get("gold_master_v2"))
-    if gold_master_v2:
-        entry_window_sensitivity = {
-            "status": "NOT_APPLICABLE_GOLD_MASTER_V2_FIXED_ENTRY_WINDOW",
-            "baseline_windows_ist": [["09:30", "15:00"]],
-            "counterfactual_window_ist": None,
-            "baseline": _summary(baseline_result),
-            "counterfactual": None,
-            "warning": "Gold Master v2.0 has a fixed 09:30–15:00 IST entry window. Legacy 09:45–11:30 counterfactuals are not applicable and were not run.",
-        }
-    else:
-        counterfactual = simulate_trades(
-            candles_by_symbol, signals, starting_equity=baseline_capital,
-            entry_windows=ENTRY_WINDOW_COUNTERFACTUAL,
-            atr_candles_by_symbol=atr_candles_by_symbol, **policy_kwargs
-        )
-        entry_window_sensitivity = {
-            "baseline_windows_ist": [[a.strftime("%H:%M"), b.strftime("%H:%M")] for a, b in ENTRY_WINDOWS],
-            "counterfactual_window_ist": [[a.strftime("%H:%M"), b.strftime("%H:%M")] for a, b in ENTRY_WINDOW_COUNTERFACTUAL],
-            "baseline": _summary(baseline_result),
-            "counterfactual": _summary(counterfactual),
-            "warning": "Morning-only 09:45–11:30 counterfactual versus the 09:45–14:45 baseline; same signals, capital, risk and costs. End time is exclusive. Research only.",
-        }
+    counterfactual = simulate_trades(
+        candles_by_symbol, signals, starting_equity=baseline_capital,
+        entry_windows=ENTRY_WINDOW_COUNTERFACTUAL,
+        atr_candles_by_symbol=atr_candles_by_symbol, **policy_kwargs
+    )
     return {
         "status": "RESEARCH_ONLY",
         "capital_sensitivity": {
             "scenarios": capital_scenarios,
             "risk_pct_unchanged": policy_kwargs["risk_pct"],
-            "warning": (
-                "Hypothetical capital scenarios vary starting capital only; statutory costs and the Gold Master v2.0 execution-cost buffer remain fixed. "
-                "The separate generic per-share slippage setting is disabled for v2.0. Not forecasts or funding recommendations."
-                if gold_master_v2 else
-                "Hypothetical capital scenarios vary starting capital only; configured paper risk limits, statutory costs and slippage remain fixed. Not forecasts or funding recommendations."
-            ),
+            "warning": "Hypothetical capital scenarios vary starting capital only; configured paper risk limits, statutory costs and slippage remain fixed. Not forecasts or funding recommendations.",
         },
-        "entry_window_sensitivity": entry_window_sensitivity,
+        "entry_window_sensitivity": {
+            "baseline_windows_ist": [[a.strftime("%H:%M"), b.strftime("%H:%M")] for a, b in ENTRY_WINDOWS],
+            "counterfactual_window_ist": [[a.strftime("%H:%M"), b.strftime("%H:%M")] for a, b in ENTRY_WINDOW_COUNTERFACTUAL],
+            "baseline": _summary(baseline_result),
+            "counterfactual": _summary(counterfactual),
+            "warning": "Morning-only 09:45–11:30 counterfactual versus the 09:45–14:45 baseline; same signals, capital, risk and costs. End time is exclusive. Research only.",
+        },
         "controls_held_constant": {
             **policy_kwargs, "starting_equity": baseline_capital,
-            "score_threshold": "NOT_APPLICABLE_FIXED_PRIORITY_RANKING" if gold_master_v2 else "ADAPTIVE_75_STRONG_82_WEAK",
+            "score_threshold": "ADAPTIVE_75_STRONG_82_WEAK",
             "live_orders_enabled": False, "entry_authorized": False,
         },
     }
