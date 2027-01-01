@@ -744,7 +744,7 @@ def _find_impulse_pullback(session_rows, side, atr_value):
 def evaluate_gold_master_setup(
     symbol, session_rows, atr_value, adx_value, er_value, rvol_value,
     median_daily_natr, previous_close, market_state, sector_close, sector_vwap,
-    tick_size, *, stock_vwap_override=None, stock_vwap_override_supplied=False, orb_override=None,
+    tick_size, *, stock_vwap_override=None, orb_override=None,
 ):
     """Apply every stock-side v2.0 filter to one completed 5m signal candle."""
     if not session_rows:
@@ -811,7 +811,7 @@ def evaluate_gold_master_setup(
     ):
         return None, "STOCK_ORB_BREAKOUT_NOT_CONFIRMED"
 
-    stock_vwap = stock_vwap_override if stock_vwap_override_supplied else _vwap(session_rows)
+    stock_vwap = stock_vwap_override if stock_vwap_override is not None else _vwap(session_rows)
     if stock_vwap is None:
         return None, "STOCK_SESSION_VWAP_UNAVAILABLE"
     setup = _find_impulse_pullback(session_rows, side, atr_value)
@@ -1127,7 +1127,6 @@ def _replay_gold_master_symbol(task):
                     session_vwap_numerator / session_vwap_denominator
                     if session_volume_valid and session_vwap_denominator > 0 else None
                 ),
-                stock_vwap_override_supplied=True,
                 orb_override=(
                     len(orb_rows) == 3
                     and [_local_time(item) for item in orb_rows]
