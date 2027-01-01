@@ -2072,8 +2072,8 @@ function renderHistorical(payload){
  const monthOptions=$('historical-month-options');
  const replayHasPeriod=Boolean(replayPeriod.key||replayCoverage.requested_period_start);
  const replayActive=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(runStatus);
- const reportMonths=Array.isArray(replayPeriod.months)?replayPeriod.months:(Array.isArray(payload?.requested_months)?payload.requested_months:[]);
  const monthLabel=value=>{const option=(historicalMonthOptions||[]).find(item=>item.value===value);return option?.label||value;};
+ const reportMonths=replayHasPeriod?(Array.isArray(replayPeriod.months)?replayPeriod.months:(Array.isArray(payload?.requested_months)?payload.requested_months:[])):(replayActive&&Array.isArray(payload?.requested_months)?payload.requested_months:selectedHistoricalMonths());
  const selectedLabel=reportMonths.map(monthLabel).join(', ');
  const periodStart=replayPeriod.start_date||replayCoverage.requested_period_start;
  const periodEnd=replayPeriod.end_date||replayCoverage.requested_period_end;
@@ -2839,6 +2839,10 @@ if(diagnosticsCopyButton&&!diagnosticsCopyButton.dataset.bound){
 }
 let historicalMonthOptions=[];
 function selectedHistoricalMonths(){return Array.from(document.querySelectorAll('#historical-month-options input[type="checkbox"]:checked')).map(input=>input.value);}
+function updateHistoricalMonthSummary(){
+ const labels=selectedHistoricalMonths().map(value=>historicalMonthOptions.find(item=>item.value===value)?.label||value);
+ set('historical-period-summary','Selected months: '+(labels.join(', ')||'None selected')+'. Indicator warm-up is fetched separately; only selected months generate entries.');
+}
 function renderHistoricalMonthOptions(){
  const host=$('historical-month-options');if(!host)return;
  if(!historicalMonthOptions.length){host.innerHTML='<span class="historical-month-loading">No month options available.</span>';return;}
@@ -2850,9 +2854,11 @@ async function loadHistoricalMonthOptions(){
  catch(error){host.innerHTML='<span class="historical-month-loading">Month options unavailable: '+esc(error.message||error)+'</span>';}
 }
 const historicalSelectAll=$('historical-select-all');
-if(historicalSelectAll)historicalSelectAll.addEventListener('click',()=>document.querySelectorAll('#historical-month-options input[type="checkbox"]').forEach(input=>{input.checked=true;}));
+if(historicalSelectAll)historicalSelectAll.addEventListener('click',()=>{document.querySelectorAll('#historical-month-options input[type="checkbox"]').forEach(input=>{input.checked=true;});updateHistoricalMonthSummary();});
 const historicalClearMonths=$('historical-clear-months');
-if(historicalClearMonths)historicalClearMonths.addEventListener('click',()=>document.querySelectorAll('#historical-month-options input[type="checkbox"]').forEach(input=>{input.checked=false;}));
+if(historicalClearMonths)historicalClearMonths.addEventListener('click',()=>{document.querySelectorAll('#historical-month-options input[type="checkbox"]').forEach(input=>{input.checked=false;});updateHistoricalMonthSummary();});
+const historicalMonthHost=$('historical-month-options');
+if(historicalMonthHost)historicalMonthHost.addEventListener('change',updateHistoricalMonthSummary);
 const historicalButton=$('run-historical-validation');
 if(historicalButton)historicalButton.addEventListener('click',async()=>{
  historicalButton.disabled=true;
