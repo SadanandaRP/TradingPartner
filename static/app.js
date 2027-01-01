@@ -2271,7 +2271,8 @@ function renderHistorical(payload){
   const value=(key,fallback)=>String(setupPolicy[key]??fallback);
   const count=(side,key)=>{const n=sideFunnel?.[side]?.[key];return Number.isInteger(n)&&n>=0?n.toLocaleString('en-IN'):'—';};
   const minimumAdx=value('minimum_adx_15m',candidateFunnel.minimum_adx_15m??25);
-  const pullbackMin=pct(setupPolicy.pullback_retracement_minimum,0.37);
+  const longPullbackMin=pct(setupPolicy.pullback_retracement_long_minimum,0.37);
+  const shortPullbackMin=pct(setupPolicy.pullback_retracement_short_minimum,0.23);
   const pullbackMax=pct(setupPolicy.pullback_retracement_maximum,0.50);
   const bodyMin=pct(setupPolicy.trigger_minimum_body_fraction,0.50);
   const longClose=pct(setupPolicy.trigger_long_close_location_minimum,0.70);
@@ -2301,9 +2302,9 @@ function renderHistorical(payload){
   add('Time-of-day RVOL20','Valid and >0; contributes to score','Valid and >0; contributes to score');
   section('3 · IMPULSE & PULLBACK');
   add('Directional impulse opportunities','3–5 completed 5m candles; positive net bullish move','3–5 completed 5m candles; negative net bearish move',count('LONG','unique_trigger_opportunities'),count('SHORT','unique_trigger_opportunities'));
-  add('Impulse structure / quality','No additional candle-by-candle structure gate','Lower-high/lower-low structure; ≥50% transitions; ≥2 bearish candles; counter-body ≤50%; final close in lower 40%');
+  add('Impulse structure / quality','Higher-high/higher-low structure; ≥50% transitions; ≥2 bullish candles; counter-body ≤50%; final close in upper 40%','Lower-high/lower-low structure; ≥50% transitions; ≥2 bearish candles; counter-body ≤50%; final close in lower 40%');
   add('Pullback window','1–4 completed 5m candles','1–4 completed 5m candles');
-  add('Pullback retracement',pullbackMin+'–'+pullbackMax,pullbackMin+'–'+pullbackMax,count('LONG','unique_pullback_passes'),count('SHORT','unique_pullback_passes'));
+  add('Pullback retracement',longPullbackMin+'–'+pullbackMax,shortPullbackMin+'–'+pullbackMax,count('LONG','unique_pullback_passes'),count('SHORT','unique_pullback_passes'));
   add('Final pullback rejection','Bullish final candle; close in upper half; lower wick ≥50% of body','Bearish final candle; close in lower half; upper wick ≥50% of body',
    'Passes / rejects: '+stageCount('long_pullback_rejection_passes')+' / '+stageCount('long_pullback_rejection_rejections'),'Passes / rejects: '+stageCount('short_pullback_rejection_passes')+' / '+stageCount('short_pullback_rejection_rejections'));
   section('4 · TRIGGER CONFIRMATION');
@@ -2313,7 +2314,8 @@ function renderHistorical(payload){
   add('Trigger close location','Upper '+longClose+' of candle range','Lower '+shortClose+' of candle range',count('LONG','unique_close_location_passes'),count('SHORT','unique_close_location_passes'));
   add('VWAP position / slope','Close above VWAP; rising over 3 completed 5m bars','Close below VWAP; falling over 3 completed 5m bars');
   add('Maximum VWAP distance','≤ '+vwapDistance+' × ATR14','≤ '+vwapDistance+' × ATR14',count('LONG','unique_vwap_distance_passes'),count('SHORT','unique_vwap_distance_passes'));
-  add('Maximum trigger candle range','No separate maximum-range gate','≤ '+shortRange+' × ATR14');
+  const longRange=value('long_trigger_maximum_range_atr','1.35');
+  add('Maximum trigger candle range','≤ '+longRange+' × ATR14','≤ '+shortRange+' × ATR14');
   add('Complete trigger confirmation','All applicable direction, break, body, close-location and VWAP checks passed','All applicable direction, break, body, close-location, VWAP and range checks passed',count('LONG','unique_trigger_confirmation_passes'),count('SHORT','unique_trigger_confirmation_passes'));
   section('5 · SCORE, STOP & VALIDATION');
   add('Minimum composite score','Strong bullish ≥ '+score('strong_bullish_score_threshold',75)+'; weak bullish ≥ '+score('weak_regime_score_threshold',82),'Strong bearish ≥ '+score('strong_bearish_score_threshold',75)+'; weak bearish ≥ '+score('weak_bearish_score_threshold',82),count('LONG','unique_score_passes'),count('SHORT','unique_score_passes'));
