@@ -754,7 +754,16 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 chunk_start, cursor_end, coverage_rejection
             )
 
-        # Use identical retry behavior for initial requests and recovery requests.
+        fetched, request_attempt_errors, final_request_error = fetch_with_bounded_retry(
+            symbol, resolution, request_days, end_date=cursor_end,
+            use_cache=True, single_flight=True, cache_result=True,
+            return_incomplete_for_replay=(resolution == "5"),
+            budget_wait_seconds=65, cache_validator=cache_validator,
+            cancel_check=_check_research_window,
+        ) if False else (None, [], None)
+
+        # Keep the first positional arguments explicit while using the same
+        # retry wrapper for both initial and recovery calls.
         initial_kwargs = {
             "symbol": symbol,
             "resolution": resolution,
