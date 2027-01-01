@@ -54,6 +54,7 @@ _STATE = {
     "started_at": None, "completed_at": None, "symbols_loaded": 0,
     "symbols_expected": len(WATCHLIST), "last_error": None,
     "result": None, "requested_period": DEFAULT_HISTORICAL_REPLAY_PERIOD,
+    "requested_months": [],
     "entry_authorized": False, "live_orders_enabled": False,
 }
 
@@ -802,12 +803,13 @@ def _check_research_window():
         raise _ResearchWindowClosed("APPLICATION_SHUTDOWN")
 
 
-def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
+def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
     period = str(period or DEFAULT_HISTORICAL_REPLAY_PERIOD).upper()
     if period not in HISTORICAL_REPLAY_PERIOD_MONTHS:
         raise ValueError("UNSUPPORTED_HISTORICAL_REPLAY_PERIOD")
     _update(status="RUNNING", stage="STARTING", progress=1, requested_period=period,
-            detail=f"Preparing {period} historical replay and verified FYERS history")
+            requested_months=list(selected_months or []),
+            detail="Preparing selected monthly replay windows and verified FYERS history")
     try:
         now = datetime.now(timezone.utc)
         local_date = now.astimezone(IST).date()
@@ -835,10 +837,35 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
             )
         nse_holidays = calendar["holidays"]
         nse_special_sessions = calendar.get("special_sessions") or {}
-        evaluation_end_date = _last_completed_session_end_date(
+        latest_completed_session = _last_completed_session_end_date(
             local_date, now, nse_holidays, nse_special_sessions
         )
-        history_start_date = _period_start_date(evaluation_end_date, period)
+        latest_month_index = latest_completed_session.year * 12 + latest_completed_session.month - 1
+        available_month_keys = []
+        for offset in range(11, -1, -1):
+            month_index = latest_month_index - offset
+            year, month_zero = divmod(month_index, 12)
+            available_month_keys.append(f"{year:04d}-{month_zero + 1:02d}")
+        if selected_months is None:
+            selected_month_keys = list(available_month_keys)
+        else:
+            selected_month_keys = sorted(set(str(value).strip() for value in selected_months))
+            if not selected_month_keys or len(selected_month_keys) > 12:
+                raise ValueError("SELECT_AT_LEAST_ONE_AND_AT_MOST_TWELVE_MONTHS")
+            if any(value not in available_month_keys for value in selected_month_keys):
+                raise ValueError("SELECTED_MONTH_OUTSIDE_LATEST_12_MONTH_WINDOW")
+        selected_month_dates = [date.fromisoformat(value + "-01") for value in selected_month_keys]
+        history_start_date = min(selected_month_dates)
+        last_selected_month = max(selected_month_dates)
+        selected_month_end = last_selected_month.replace(
+            day=monthrange(last_selected_month.year, last_selected_month.month)[1]
+        )
+        evaluation_end_date = min(latest_completed_session, selected_month_end)
+        if evaluation_end_date < history_start_date:
+            raise RuntimeError("SELECTED_MONTHS_HAVE_NO_COMPLETED_NSE_SESSIONS")
+        _update(requested_months=selected_month_keys,
+                detail="Selected months: " + ", ".join(selected_month_keys)
+                       + " · loading history and required indicator warm-up")
         daily_history_start_date = history_start_date - timedelta(
             days=DAILY_HISTORY_WARMUP_CALENDAR_DAYS
         )
@@ -1123,20 +1150,24 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
         _update(symbols_loaded=valid_intraday_symbols)
         # Define the chronological evaluation window before publishing coverage;
         # the coverage payload below reports these exact sessions and replay reuses them.
-        evaluation_sessions = _nse_session_dates(
+        all_window_sessions = _nse_session_dates(
             history_start_date, evaluation_end_date, nse_holidays, nse_special_sessions
         )
+        selected_month_set = set(selected_month_keys)
+        evaluation_sessions = [
+            day for day in all_window_sessions if day.strftime("%Y-%m") in selected_month_set
+        ]
         if not evaluation_sessions:
-            raise RuntimeError("NO_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD")
+            raise RuntimeError("NO_NSE_SESSIONS_IN_SELECTED_REPLAY_MONTHS")
         evaluation_session_dates = {day.isoformat() for day in evaluation_sessions}
-        # Keep warm-up candles in the indicator/research feature prefix, but
-        # isolate the selected replay window for every portfolio simulation.
-        # Otherwise flat pre-window bars inflate daily observations and can
-        # distort Sharpe/Sortino and other period-level accounting.
+        # Signals/entries are authorized only on selected calendar months.
+        # Real candles in unselected months between the first and last selected
+        # month remain available solely to manage any position already opened;
+        # they are not synthetic gaps and cannot create new entry signals.
         evaluation_candles_by_symbol = {
             symbol: [
                 row for row in rows
-                if epoch_ist_date(row["timestamp"]).isoformat() in evaluation_session_dates
+                if history_start_date <= epoch_ist_date(row["timestamp"]) <= evaluation_end_date
             ]
             for symbol, rows in candles_by_symbol.items()
         }
@@ -1154,6 +1185,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "intraday_5m_symbols_loaded": intraday_symbols_with_data,
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
                 "requested_period": period,
+                "requested_months": selected_month_keys,
                 "requested_period_start": history_start_date.isoformat(),
                 "requested_period_end": evaluation_end_date.isoformat(),
                 "requested_calendar_days": requested_calendar_days,
@@ -1178,7 +1210,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
                 "intraday_5m_coverage_end": evaluation_end_date.isoformat(),
                 "evaluation_session_days": len(evaluation_sessions),
-                "evaluation_session_policy": "ALL_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD",
+                "evaluation_session_policy": "NSE_SESSIONS_IN_EXPLICITLY_SELECTED_MONTHS_ONLY",
+                "simulation_context_policy": "REAL_5M_CANDLES_IN_ENVELOPE_MANAGE_OPEN_POSITIONS_DURING_UNSELECTED_MONTHS",
+                "selected_months": selected_month_keys,
+                "available_months": available_month_keys,
+                "simulation_context_session_days": len(all_window_sessions),
                 "evaluation_session_start": evaluation_sessions[0].isoformat(),
                 "evaluation_session_end": evaluation_sessions[-1].isoformat(),
                 "intraday_5m_by_symbol": intraday_5m_coverage,
@@ -1924,9 +1960,13 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "coverage_end": evaluation_end_date.isoformat(),
             },
             "requested_period": period,
+            "requested_months": selected_month_keys,
             "replay_period": {
                 "key": period,
-                "label": {"1M": "1 month", "3M": "3 months", "6M": "6 months", "1Y": "1 year"}[period],
+                "label": "Selected months (" + str(len(selected_month_keys)) + "/12)",
+                "months": selected_month_keys,
+                "available_months": available_month_keys,
+                "selection_semantics": "ENTRIES_ONLY_IN_SELECTED_MONTHS; REAL_INTERVENING_CANDLES_MANAGE_OPEN_POSITIONS",
                 "start_date": history_start_date.isoformat(),
                 "end_date": evaluation_end_date.isoformat(),
                 "requested_calendar_days": requested_calendar_days,
@@ -1977,7 +2017,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 "intraday_5m_coverage_start": history_start_date.isoformat(),
                 "intraday_5m_coverage_end": evaluation_end_date.isoformat(),
                 "evaluation_session_days": len(evaluation_sessions),
-                "evaluation_session_policy": "ALL_NSE_SESSIONS_IN_SELECTED_REPLAY_PERIOD",
+                "evaluation_session_policy": "NSE_SESSIONS_IN_EXPLICITLY_SELECTED_MONTHS_ONLY",
                 "evaluation_session_start": evaluation_sessions[0].isoformat(),
                 "evaluation_session_end": evaluation_sessions[-1].isoformat(),
                 "nifty_daily_context_status": "COMPLETE",
@@ -2251,26 +2291,41 @@ def _start_now():
         period = str(_STATE.get("requested_period") or DEFAULT_HISTORICAL_REPLAY_PERIOD).upper()
         if period not in HISTORICAL_REPLAY_PERIOD_MONTHS:
             period = DEFAULT_HISTORICAL_REPLAY_PERIOD
+        selected_months = list(_STATE.get("requested_months") or [])
         _STATE.update(status="QUEUED", progress=0, stage="QUEUED",
                       requested_period=period,
                       started_at=datetime.now(timezone.utc).isoformat(),
                       completed_at=None, symbols_loaded=0, last_error=None,
                       result=None, entry_authorized=False, live_orders_enabled=False)
         _THREAD = threading.Thread(
-            target=_run, args=(period,), name="HistoricalValidation", daemon=True
+            target=_run, args=(period, selected_months or None), name="HistoricalValidation", daemon=True
         )
         _THREAD.start()
         return {
             "status": "QUEUED", "requested_period": period,
-            "message": f"{period} historical replay started using chunked FYERS history requests and the shared REST quota limiter.",
+            "requested_months": selected_months,
+            "message": "Historical replay queued for selected months: " + (", ".join(selected_months) if selected_months else "latest 12 months") + ".",
         }
 
 
-def start(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
-    """Queue isolated historical validation; it never bypasses shared REST quota controls."""
-    period = str(period or DEFAULT_HISTORICAL_REPLAY_PERIOD).upper()
-    if period not in HISTORICAL_REPLAY_PERIOD_MONTHS:
-        raise ValueError("UNSUPPORTED_HISTORICAL_REPLAY_PERIOD")
+def start(months=None):
+    """Queue an isolated replay for selected months in the latest 12-month window."""
+    if months is None:
+        selected_months = []
+    elif isinstance(months, str):
+        selected_months = [value.strip() for value in months.split(",") if value.strip()]
+    else:
+        selected_months = [str(value).strip() for value in months if str(value).strip()]
+    if len(selected_months) > 12 or len(selected_months) != len(set(selected_months)):
+        raise ValueError("INVALID_HISTORICAL_REPLAY_MONTH_SELECTION")
+    for value in selected_months:
+        try:
+            parsed = date.fromisoformat(value + "-01")
+        except ValueError as exc:
+            raise ValueError("INVALID_HISTORICAL_REPLAY_MONTH_FORMAT") from exc
+        if parsed.strftime("%Y-%m") != value:
+            raise ValueError("INVALID_HISTORICAL_REPLAY_MONTH_FORMAT")
+    period = DEFAULT_HISTORICAL_REPLAY_PERIOD
     # Serialize operator requests across the period assignment and durable queue
     # publication. Otherwise two concurrent requests can overwrite requested_period
     # before the scheduler snapshots it, so the first caller may run the second
@@ -2286,12 +2341,14 @@ def start(period=DEFAULT_HISTORICAL_REPLAY_PERIOD):
                 return {
                     "status": current_status,
                     "requested_period": _STATE.get("requested_period"),
+                    "requested_months": _STATE.get("requested_months", []),
                     "message": (
                         "A historical replay is already queued or running; "
                         "wait for it to finish before selecting another period."
                     ),
                 }
             _STATE["requested_period"] = period
+            _STATE["requested_months"] = selected_months
         from services.deferred_research_scheduler import request
         result = request("historical_validation")
-        return {**result, "requested_period": period}
+        return {**result, "requested_period": period, "requested_months": selected_months}

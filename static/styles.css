@@ -1628,3 +1628,16 @@ td{color:#b8c4ce}
  #historical-trade-chart-panel .historical-chart-controls .mini-badge{margin-left:0}
 }
 
+
+/* Selectable month grid for historical replay */
+.historical-month-control{display:flex;flex-direction:column;gap:7px;min-width:min(560px,100%)}
+.historical-month-options{display:grid;grid-template-columns:repeat(6,minmax(78px,1fr));gap:6px}
+.historical-month-option{display:flex;align-items:center;gap:6px;min-height:31px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface2);color:var(--text);font:10px var(--mono);cursor:pointer;white-space:nowrap}
+.historical-month-option input{accent-color:var(--accent);margin:0}
+.historical-month-option:has(input:checked){border-color:var(--accent);background:var(--surface3)}
+.historical-month-option input:disabled{opacity:.55}
+.historical-month-loading{color:var(--muted);font:10px var(--mono)}
+.historical-month-actions{display:flex;gap:14px}
+.historical-month-actions button:disabled{opacity:.5;cursor:not-allowed}
+.historical-run-controls{align-items:flex-end}
+@media(max-width:760px){.historical-month-control{min-width:100%}.historical-month-options{grid-template-columns:repeat(3,minmax(76px,1fr))}.historical-run-controls{align-items:stretch}}

@@ -2069,18 +2069,16 @@ function renderHistorical(payload){
  const runStatus=String(payload?.status||'').toUpperCase();
  const replayCoverage=payload?.result?.history_coverage||payload?.history_coverage||{};
  const replayPeriod=payload?.result?.replay_period||{};
- const periodSelect=$('historical-period');
+ const monthOptions=$('historical-month-options');
  const replayHasPeriod=Boolean(replayPeriod.key||replayCoverage.requested_period_start);
  const replayActive=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(runStatus);
- const selectedPeriod=String(periodSelect?.value||'1M').toUpperCase();
- const periodKey=String(replayHasPeriod?(replayPeriod.key||replayCoverage.requested_period):replayActive?(payload?.requested_period||selectedPeriod):selectedPeriod).toUpperCase();
- const periodLabel=replayPeriod.label||({'1M':'1 month','3M':'3 months','6M':'6 months','1Y':'1 year'}[periodKey]||periodKey);
+ const reportMonths=Array.isArray(replayPeriod.months)?replayPeriod.months:(Array.isArray(payload?.requested_months)?payload.requested_months:[]);
+ const monthLabel=value=>{const option=(historicalMonthOptions||[]).find(item=>item.value===value);return option?.label||value;};
+ const selectedLabel=reportMonths.map(monthLabel).join(', ');
  const periodStart=replayPeriod.start_date||replayCoverage.requested_period_start;
  const periodEnd=replayPeriod.end_date||replayCoverage.requested_period_end;
  const periodCoverageText=[
-  (replayHasPeriod?'Report: ':'Selected: ')+periodLabel+(periodStart&&periodEnd?' · '+periodStart+' → '+periodEnd:''),
-  replayHasPeriod&&!replayActive&&selectedPeriod!==periodKey
-   ?'Next run: '+({'1M':'1 month','3M':'3 months','6M':'6 months','1Y':'1 year'}[selectedPeriod]||selectedPeriod):'',
+  (replayHasPeriod?'Report months: ':'Selected months: ')+(selectedLabel||'None selected')+(periodStart&&periodEnd?' · '+periodStart+' → '+periodEnd:''),
   replayCoverage.intraday_5m_symbols_replay_eligible!==undefined
    ?'5m symbols '+replayCoverage.intraday_5m_symbols_replay_eligible+'/'+(replayCoverage.symbols_expected??'—'):'5m coverage pending',
   replayCoverage.daily_history_coverage_status
@@ -2089,7 +2087,9 @@ function renderHistorical(payload){
    ?'intraday '+String(replayCoverage.intraday_5m_coverage_status).replaceAll('_',' '):''
  ].filter(Boolean).join(' · ');
  set('historical-period-summary',periodCoverageText);
- if(periodSelect)periodSelect.disabled=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(runStatus);
+ if(monthOptions)monthOptions.querySelectorAll('input[type="checkbox"]').forEach(input=>{input.disabled=replayActive;});
+ const selectAll=$('historical-select-all');if(selectAll)selectAll.disabled=replayActive;
+ const clearMonths=$('historical-clear-months');if(clearMonths)clearMonths.disabled=replayActive;
  const failedStage=payload?.failed_stage||'UNKNOWN';
  set('historical-detail',runStatus==='ERROR'?(payload?.detail||('Failed during '+String(failedStage).replaceAll('_',' ').toLowerCase()+': '+(payload?.last_error||'No exception detail was recorded.'))):(payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.'));
  const bar=$('historical-progress-bar');if(bar){bar.style.width=progressValue+'%';const track=bar.closest('[role="progressbar"]');if(track)track.setAttribute('aria-valuenow',String(progressValue));const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
@@ -2837,14 +2837,32 @@ if(diagnosticsCopyButton&&!diagnosticsCopyButton.dataset.bound){
   }
  });
 }
+let historicalMonthOptions=[];
+function selectedHistoricalMonths(){return Array.from(document.querySelectorAll('#historical-month-options input[type="checkbox"]:checked')).map(input=>input.value);}
+function renderHistoricalMonthOptions(){
+ const host=$('historical-month-options');if(!host)return;
+ if(!historicalMonthOptions.length){host.innerHTML='<span class="historical-month-loading">No month options available.</span>';return;}
+ host.innerHTML=historicalMonthOptions.map(item=>'<label class="historical-month-option"><input type="checkbox" value="'+esc(item.value)+'" checked><span>'+esc(item.label)+'</span></label>').join('');
+}
+async function loadHistoricalMonthOptions(){
+ const host=$('historical-month-options');if(!host)return;
+ try{const payload=await api('/api/historical-validation/month-options',{},10000);historicalMonthOptions=Array.isArray(payload?.months)?payload.months:[];renderHistoricalMonthOptions();}
+ catch(error){host.innerHTML='<span class="historical-month-loading">Month options unavailable: '+esc(error.message||error)+'</span>';}
+}
+const historicalSelectAll=$('historical-select-all');
+if(historicalSelectAll)historicalSelectAll.addEventListener('click',()=>document.querySelectorAll('#historical-month-options input[type="checkbox"]').forEach(input=>{input.checked=true;}));
+const historicalClearMonths=$('historical-clear-months');
+if(historicalClearMonths)historicalClearMonths.addEventListener('click',()=>document.querySelectorAll('#historical-month-options input[type="checkbox"]').forEach(input=>{input.checked=false;}));
 const historicalButton=$('run-historical-validation');
 if(historicalButton)historicalButton.addEventListener('click',async()=>{
  historicalButton.disabled=true;
- const selectedPeriod=$('historical-period')?.value||'1M';
- try{const response=await api('/api/historical-validation/run?period='+encodeURIComponent(selectedPeriod),{method:'POST'},12000);toast(response.message||selectedPeriod+' historical replay queued.');await refreshHistorical();}
+ const selectedMonths=selectedHistoricalMonths();
+ if(!selectedMonths.length){toast('Select at least one replay month.');historicalButton.disabled=false;return;}
+ try{const response=await api('/api/historical-validation/run?months='+encodeURIComponent(selectedMonths.join(',')),{method:'POST'},12000);toast(response.message||'Selected-month historical replay queued.');await refreshHistorical();}
  catch(error){toast('Unable to start historical validation: '+error.message);}
- finally{try{await refreshHistorical();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.historical?.status||'').toUpperCase());const blocked=state.historical?.research_scheduler?.market_window?.historical_validation_allowed===false;const periodSelect=$('historical-period');if(periodSelect)periodSelect.disabled=active;historicalButton.disabled=active||blocked;historicalButton.textContent=active?'Replay running…':blocked?'Research unavailable':'Run historical replay ↗';}
+ finally{try{await refreshHistorical();}catch(_error){}const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(state.historical?.status||'').toUpperCase());const blocked=state.historical?.research_scheduler?.market_window?.historical_validation_allowed===false;const host=$('historical-month-options');if(host)host.querySelectorAll('input[type="checkbox"]').forEach(input=>{input.disabled=active;});if(historicalSelectAll)historicalSelectAll.disabled=active;if(historicalClearMonths)historicalClearMonths.disabled=active;historicalButton.disabled=active||blocked;historicalButton.textContent=active?'Replay running…':blocked?'Research unavailable':'Run historical replay ↗';}
 });
+loadHistoricalMonthOptions();
 let positionRefreshBusy=false,positionRefreshGeneration=0;
 async function refreshPositionSnapshot(){
  if(positionRefreshBusy||state.busy||document.hidden)return;
