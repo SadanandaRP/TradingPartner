@@ -2428,7 +2428,7 @@ function renderHistorical(payload){
     ['Stop distance %',row.stop_distance_pct==null?'—':pct(row.stop_distance_pct)],
     ['Trigger-bar volume',row.trigger_bar_volume==null?'—':compact(row.trigger_bar_volume)],
     ['Participation cap',row.participation_cap_pct==null?'—':pct(row.participation_cap_pct)],
-    ['Legacy daily loss % setting (not applied in v2.0)',row.daily_loss_limit_pct_applied==null?'—':pct(row.daily_loss_limit_pct_applied)],
+    ['Daily loss limit',row.daily_loss_limit_pct_applied==null?'—':pct(row.daily_loss_limit_pct_applied)],
     ['MIS leverage',row.mis_leverage_factor==null?'—':compact(row.mis_leverage_factor)+'×'],
     ['Legacy cash utilisation setting (not applied in v2.0)',row.cash_utilization_cap_pct==null?'—':pct(row.cash_utilization_cap_pct)],
     ['Margin budget',row.margin_budget==null?'—':money(row.margin_budget)],
