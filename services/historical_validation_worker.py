@@ -653,10 +653,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             errors.extend(request_errors)
             if result is None:
                 last_error = error
-                attempts.append({
-                    "attempt": attempt, "status": "REQUEST_FAILED",
-                    "request_attempts": len(request_errors),
-                })
+                attempts.append({"attempt": attempt, "status": "REQUEST_FAILED"})
                 break
             last_result = result
             rejection = {}
@@ -667,7 +664,6 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                 rejection = {"status": "COVERAGE_CHECK_ERROR", "error_type": type(exc).__name__}
             attempts.append({
                 "attempt": attempt, "status": "COMPLETE" if complete else "INCOMPLETE",
-                "request_attempts": len(request_errors) + 1,
                 "rejection": rejection,
             })
             if complete:
@@ -968,10 +964,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                             "session_date": gap_day.isoformat(),
                             "status": day_coverage["status"] if day_result else "REQUEST_FAILED",
                             "missing_candles": day_coverage.get("missing_candles"),
-                            "request_attempts": sum(
-                                int(item.get("request_attempts", 0))
-                                for item in day_attempts
-                            ),
+                            "request_attempts": len(day_attempts) + len(day_errors),
                             "request_errors": day_errors,
                             "coverage_attempts": day_attempts,
                             "error": str(day_error)[:200] if day_error else None,
@@ -985,10 +978,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                         "status": "REQUEST_FAILED",
                         "error": str(recovery_error)[:240],
                         "error_type": type(recovery_error).__name__,
-                        "request_attempts": sum(
-                            int(item.get("request_attempts", 0))
-                            for item in coverage_attempts
-                        ),
+                        "request_attempts": len(coverage_attempts) + len(recovery_attempt_errors),
                         "attempt_errors": recovery_attempt_errors,
                         "coverage_rejection": dict(block_rejection),
                         "coverage_attempts": coverage_attempts,
@@ -1015,10 +1005,7 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                         item["session_date"] for item in block_coverage.get("sessions", [])
                         if item.get("missing_candles", 0) > 0
                     ],
-                    "request_attempts": sum(
-                        int(item.get("request_attempts", 0))
-                        for item in coverage_attempts
-                    ),
+                    "request_attempts": len(coverage_attempts) + len(recovery_attempt_errors),
                     "attempt_errors": recovery_attempt_errors,
                     "coverage_attempts": coverage_attempts,
                     "split_recovery": split_recovery_details,
