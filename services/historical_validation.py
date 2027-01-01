@@ -1179,7 +1179,9 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                               "vwap_side_rejections", "vwap_slope_rejections",
                               "vwap_chop_rejections", "adx_deterioration_rejections",
                               "long_pullback_rejection_passes",
-                              "long_pullback_rejection_rejections"):
+                              "long_pullback_rejection_rejections",
+                              "short_pullback_rejection_passes",
+                              "short_pullback_rejection_rejections"):
                     value = int(stage_diagnostics.get(stage, 0) or 0)
                     diagnostics["setup_stage_totals"][stage] = diagnostics["setup_stage_totals"].get(stage, 0) + value
                 status = str(result.get("status") or "UNKNOWN")
