@@ -880,6 +880,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "long_pullback_rejection_passes": 0,
         "long_pullback_rejection_rejections": 0,
         "vwap_chop_rejections": 0,
+        "vwap_chop_history_unavailable_rejections": 0,
         "adx_deterioration_rejections": 0,
         "stop_distance_failures": 0,
         "level_validation_failures": 0,
@@ -893,10 +894,19 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "vwap_crossing_diagnostic": vwap_crossing_diagnostic,
         "adx_trend_diagnostic": adx_trend_diagnostic,
     }
+    if vwap_crossing_diagnostic.get("status") != "AVAILABLE":
+        diagnostics["vwap_chop_rejections"] = 1
+        diagnostics["vwap_chop_history_unavailable_rejections"] = 1
+        diagnostics["failed_stage"] = "VWAP_CHOP"
+        diagnostics["failure_reason"] = "VWAP_CHOP_FILTER_DATA_UNAVAILABLE"
+        return {
+            "symbol": symbol, "status": "NO_SIGNAL",
+            "reason": "VWAP_CHOP_FILTER_DATA_UNAVAILABLE",
+            "setup_diagnostics": diagnostics,
+        }
     if (
-        vwap_crossing_diagnostic.get("status") == "AVAILABLE"
-        and int(vwap_crossing_diagnostic.get("crossings") or 0)
-            > HISTORICAL_VWAP_CHOP_MAX_CROSSINGS
+        int(vwap_crossing_diagnostic.get("crossings") or 0)
+        > HISTORICAL_VWAP_CHOP_MAX_CROSSINGS
     ):
         diagnostics["vwap_chop_rejections"] = 1
         diagnostics["failed_stage"] = "VWAP_CHOP"
