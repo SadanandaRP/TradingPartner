@@ -1084,6 +1084,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         "symbol": symbol,
                         "symbol_evaluation_bars_processed": symbol_evaluation_bars_processed,
                         "symbol_evaluation_bars_total": symbol_evaluation_bars_total,
+                        "evaluation_bars_processed": symbol_evaluation_bars_processed,
+                        "evaluation_bars_total": symbol_evaluation_bars_total,
+                        "symbols_completed": symbol_index - 1,
+                        "symbols_total": total_symbols,
                         "detail": (
                             f"Replaying {symbol} ({symbol_index}/{total_symbols}) · "
                             f"{symbol_evaluation_bars_processed}/{symbol_evaluation_bars_total} evaluation candles"
