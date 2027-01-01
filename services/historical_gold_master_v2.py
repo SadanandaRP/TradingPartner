@@ -1110,8 +1110,17 @@ def _replay_gold_master_symbol(task):
                 continue
             diagnostics["bars_evaluated"] += 1
             market = context["market_timeline"].get(stamp)
-            if market is None or market.get("entries_allowed") is not True:
-                _increment(diagnostics["failure_reasons"], "NIFTY_MARKET_REGIME_NOT_ELIGIBLE")
+            if market is None:
+                _increment(
+                    diagnostics["failure_reasons"],
+                    "NIFTY_MARKET_TIMELINE_TIMESTAMP_MISSING",
+                )
+                continue
+            if market.get("entries_allowed") is not True:
+                _increment(
+                    diagnostics["failure_reasons"],
+                    "NIFTY_MARKET_REGIME_NOT_ELIGIBLE",
+                )
                 continue
             if index + 1 >= len(rows) or not is_next_historical_bar(
                 stamp, row_stamps[index + 1],
