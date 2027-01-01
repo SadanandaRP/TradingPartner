@@ -620,7 +620,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "evaluation_bars_total": total_evaluation_bars,
                     "symbol_evaluation_bars_processed": progress_by_symbol[symbol],
                     "symbol_evaluation_bars_total": expected,
-                    "detail": info.get("detail") or f"Replaying {symbol}",
+                    "detail": (
+                        f"Replaying {symbol} · "
+                        f"{progress_by_symbol[symbol]:,}/{expected:,} evaluation candles"
+                    ),
                 })
 
         def drain_progress_queue():
@@ -688,6 +691,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                             next_task_index += 1
         except Exception as exc:
             if progress_callback_error is not None:
+                manager.shutdown()
                 raise progress_callback_error
             if type(exc).__name__ == "_ResearchWindowClosed":
                 raise
