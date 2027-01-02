@@ -1322,6 +1322,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                 "dual_relative_strength":str(dual_rs_score),"time_of_day_rvol":str(rvol_score),
                 "golden_retracement":str(pull_score),"candle_conviction_spread":str(candle_score)}
             results.append({"symbol":symbol,"side":side,"status":"SIGNAL","score":str(score),
+                "candidate_id":attempt.get("candidate_id"),
+                "window_id":window_id,
                 "market_regime": normalized_regime,
                 # Execution contract needs the same tick size used by strategy level construction.
                 "tick_size":str(dec(tick_size)),
