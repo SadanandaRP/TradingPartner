@@ -21,7 +21,8 @@ from services.historical_replay_policy import (
     DEFAULT_HISTORICAL_REPLAY_PERIOD, HISTORICAL_REPLAY_PERIOD_MONTHS,
     DAILY_HISTORY_WARMUP_CALENDAR_DAYS,
     EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
-    MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+    NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+    VIX_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
     FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
     FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS, REQUIRED_PRIOR_DAILY_SESSIONS,
     TIME_OF_DAY_RVOL_SESSIONS, MINIMUM_15M_CONTEXT_BARS,
@@ -783,15 +784,19 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         daily_history_start_date = history_start_date - timedelta(
             days=DAILY_HISTORY_WARMUP_CALENDAR_DAYS
         )
-        # Match scanner_history_preload.py: equities use 23 request-days
-        # (46 calendar days); NIFTY and India VIX use 20 request-days
-        # (40 calendar days). Daily history matches its 35 request-day preload
-        # (70 calendar days). Every series stops at the selected evaluation end.
+        # Match scanner_history_preload.py: equities and NIFTY use 23
+        # request-days (46 calendar days). VIX is a point-in-time input with
+        # no rolling indicator seed, so load it only from evaluation start.
+        # Daily history matches its 35 request-day preload (70 calendar days).
+        # Every series stops at the selected evaluation end.
         equity_intraday_history_start_date = history_start_date - timedelta(
             days=EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS
         )
-        market_intraday_history_start_date = history_start_date - timedelta(
-            days=MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS
+        nifty_intraday_history_start_date = history_start_date - timedelta(
+            days=NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS
+        )
+        vix_intraday_history_start_date = history_start_date - timedelta(
+            days=VIX_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS
         )
         daily_coverage_end_date = min(
             evaluation_end_date, local_date - timedelta(days=1)
@@ -799,7 +804,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         required_calendar_start_date = min(
             daily_history_start_date,
             equity_intraday_history_start_date,
-            market_intraday_history_start_date,
+            nifty_intraday_history_start_date,
         )
         required_calendar_years = set(range(
             required_calendar_start_date.year, evaluation_end_date.year + 1
@@ -1117,12 +1122,12 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "daily_warmup_calendar_days": DAILY_HISTORY_WARMUP_CALENDAR_DAYS,
                 "equity_intraday_5m_warmup_start": equity_intraday_history_start_date.isoformat(),
                 "equity_intraday_5m_warmup_calendar_days": EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
-                "market_intraday_5m_warmup_start": market_intraday_history_start_date.isoformat(),
-                "market_intraday_5m_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
-                "nifty_intraday_5m_warmup_start": market_intraday_history_start_date.isoformat(),
-                "nifty_intraday_5m_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
-                "india_vix_intraday_5m_warmup_start": market_intraday_history_start_date.isoformat(),
-                "india_vix_intraday_5m_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                "market_intraday_5m_warmup_start": nifty_intraday_history_start_date.isoformat(),
+                "market_intraday_5m_warmup_calendar_days": NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                "nifty_intraday_5m_warmup_start": nifty_intraday_history_start_date.isoformat(),
+                "nifty_intraday_5m_warmup_calendar_days": NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                "india_vix_intraday_5m_warmup_start": vix_intraday_history_start_date.isoformat(),
+                "india_vix_intraday_5m_warmup_calendar_days": VIX_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
                 # Compatibility aliases refer to the equity 5m warm-up window.
                 "intraday_5m_warmup_start": equity_intraday_history_start_date.isoformat(),
                 "intraday_5m_warmup_end": (history_start_date - timedelta(days=1)).isoformat(),
@@ -1131,7 +1136,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "minimum_nifty_15m_context_bars": MINIMUM_15M_CONTEXT_BARS,
                 "intraday_5m_request_start": equity_intraday_history_start_date.isoformat(),
                 "equity_intraday_5m_request_start": equity_intraday_history_start_date.isoformat(),
-                "market_intraday_5m_request_start": market_intraday_history_start_date.isoformat(),
+                "market_intraday_5m_request_start": nifty_intraday_history_start_date.isoformat(),
+                "nifty_intraday_5m_request_start": nifty_intraday_history_start_date.isoformat(),
+                "india_vix_intraday_5m_request_start": vix_intraday_history_start_date.isoformat(),
                 "daily_history_coverage_status": "COMPLETE" if not history_failures["daily"] else "PARTIAL",
                 "daily_history_coverage_by_symbol": daily_coverage_by_symbol,
                 "daily_warmup_sessions_required": REQUIRED_PRIOR_DAILY_SESSIONS,
@@ -1141,7 +1148,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     "intraday_resolution": "5m",
                     "daily_warmup_calendar_days": DAILY_HISTORY_WARMUP_CALENDAR_DAYS,
                     "equity_intraday_warmup_calendar_days": EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
-                    "market_intraday_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                    "market_intraday_warmup_calendar_days": NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                    "nifty_intraday_warmup_calendar_days": NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                    "vix_intraday_warmup_calendar_days": VIX_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
                     "intraday_warmup_calendar_days": EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
                     "cache_policy": (
                         "VALIDATED_CACHE_READ; QUOTA_LIMITED_REST_ON_MISS; "
@@ -1234,14 +1243,16 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         # former daily-only regime proxy for entry authorization.
         index_intraday_5m = []
         vix_intraday_5m = []
-        for market_symbol, failure_key, integrity_key in (
-            ("NSE:NIFTY50-INDEX", "index_intraday_5m", "index_intraday_5m"),
-            ("NSE:INDIAVIX-INDEX", "vix_intraday_5m", "vix_intraday_5m"),
+        for market_symbol, failure_key, integrity_key, market_history_start_date in (
+            ("NSE:NIFTY50-INDEX", "index_intraday_5m", "index_intraday_5m",
+             nifty_intraday_history_start_date),
+            ("NSE:INDIAVIX-INDEX", "vix_intraday_5m", "vix_intraday_5m",
+             vix_intraday_history_start_date),
         ):
             _check_research_window()
             try:
                 raw_market_rows, market_range_diagnostics, market_range_errors = _fetch_history_range(
-                    market_symbol, "5", start_date=market_intraday_history_start_date, end_date=evaluation_end_date,
+                    market_symbol, "5", start_date=market_history_start_date, end_date=evaluation_end_date,
                     max_request_calendar_days=FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
                     now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
                 )
@@ -1313,9 +1324,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         # seed EMA/ADX/ATR used by every later market-regime decision; checking
         # only the selected evaluation window can silently admit a corrupted
         # indicator prefix when an earlier session contains missing candles.
+        # VIX has no rolling seed; its exact evaluation-window coverage is
+        # validated below and no earlier VIX observations are requested.
         index_intraday_warmup_coverage = _five_minute_coverage(
             index_intraday_5m,
-            start_date=market_intraday_history_start_date,
+            start_date=nifty_intraday_history_start_date,
             end_date=history_start_date - timedelta(days=1),
             holidays=nse_holidays, now=now, special_sessions=nse_special_sessions,
         )
@@ -1531,12 +1544,12 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "daily_warmup_calendar_days": DAILY_HISTORY_WARMUP_CALENDAR_DAYS,
                 "equity_intraday_5m_warmup_start": equity_intraday_history_start_date.isoformat(),
                 "equity_intraday_5m_warmup_calendar_days": EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
-                "market_intraday_5m_warmup_start": market_intraday_history_start_date.isoformat(),
-                "market_intraday_5m_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
-                "nifty_intraday_5m_warmup_start": market_intraday_history_start_date.isoformat(),
-                "nifty_intraday_5m_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
-                "india_vix_intraday_5m_warmup_start": market_intraday_history_start_date.isoformat(),
-                "india_vix_intraday_5m_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                "market_intraday_5m_warmup_start": nifty_intraday_history_start_date.isoformat(),
+                "market_intraday_5m_warmup_calendar_days": NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                "nifty_intraday_5m_warmup_start": nifty_intraday_history_start_date.isoformat(),
+                "nifty_intraday_5m_warmup_calendar_days": NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                "india_vix_intraday_5m_warmup_start": vix_intraday_history_start_date.isoformat(),
+                "india_vix_intraday_5m_warmup_calendar_days": VIX_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
                 # Compatibility aliases refer to the equity 5m warm-up window.
                 "intraday_5m_warmup_start": equity_intraday_history_start_date.isoformat(),
                 "intraday_5m_warmup_end": (history_start_date - timedelta(days=1)).isoformat(),
@@ -1545,7 +1558,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "minimum_nifty_15m_context_bars": MINIMUM_15M_CONTEXT_BARS,
                 "intraday_5m_request_start": equity_intraday_history_start_date.isoformat(),
                 "equity_intraday_5m_request_start": equity_intraday_history_start_date.isoformat(),
-                "market_intraday_5m_request_start": market_intraday_history_start_date.isoformat(),
+                "market_intraday_5m_request_start": nifty_intraday_history_start_date.isoformat(),
+                "nifty_intraday_5m_request_start": nifty_intraday_history_start_date.isoformat(),
+                "india_vix_intraday_5m_request_start": vix_intraday_history_start_date.isoformat(),
             },
             "universe": symbols,
             "intraday_session_filter": candle_session_diagnostics,
@@ -1569,12 +1584,12 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "daily_warmup_calendar_days": DAILY_HISTORY_WARMUP_CALENDAR_DAYS,
                 "equity_intraday_5m_warmup_start": equity_intraday_history_start_date.isoformat(),
                 "equity_intraday_5m_warmup_calendar_days": EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
-                "market_intraday_5m_warmup_start": market_intraday_history_start_date.isoformat(),
-                "market_intraday_5m_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
-                "nifty_intraday_5m_warmup_start": market_intraday_history_start_date.isoformat(),
-                "nifty_intraday_5m_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
-                "india_vix_intraday_5m_warmup_start": market_intraday_history_start_date.isoformat(),
-                "india_vix_intraday_5m_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                "market_intraday_5m_warmup_start": nifty_intraday_history_start_date.isoformat(),
+                "market_intraday_5m_warmup_calendar_days": NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                "nifty_intraday_5m_warmup_start": nifty_intraday_history_start_date.isoformat(),
+                "nifty_intraday_5m_warmup_calendar_days": NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                "india_vix_intraday_5m_warmup_start": vix_intraday_history_start_date.isoformat(),
+                "india_vix_intraday_5m_warmup_calendar_days": VIX_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
                 # Compatibility aliases refer to the equity 5m warm-up window.
                 "intraday_5m_warmup_start": equity_intraday_history_start_date.isoformat(),
                 "intraday_5m_warmup_end": (history_start_date - timedelta(days=1)).isoformat(),
@@ -1583,7 +1598,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "minimum_nifty_15m_context_bars": MINIMUM_15M_CONTEXT_BARS,
                 "intraday_5m_request_start": equity_intraday_history_start_date.isoformat(),
                 "equity_intraday_5m_request_start": equity_intraday_history_start_date.isoformat(),
-                "market_intraday_5m_request_start": market_intraday_history_start_date.isoformat(),
+                "market_intraday_5m_request_start": nifty_intraday_history_start_date.isoformat(),
+                "nifty_intraday_5m_request_start": nifty_intraday_history_start_date.isoformat(),
+                "india_vix_intraday_5m_request_start": vix_intraday_history_start_date.isoformat(),
                 "daily_history_coverage_status": "COMPLETE" if not history_failures["daily"] else "PARTIAL",
                 "daily_history_coverage_by_symbol": daily_coverage_by_symbol,
                 "daily_warmup_sessions_required": REQUIRED_PRIOR_DAILY_SESSIONS,
@@ -1593,7 +1610,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     "intraday_resolution": "5m",
                     "daily_warmup_calendar_days": DAILY_HISTORY_WARMUP_CALENDAR_DAYS,
                     "equity_intraday_warmup_calendar_days": EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
-                    "market_intraday_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                    "market_intraday_warmup_calendar_days": NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                    "nifty_intraday_warmup_calendar_days": NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+                    "vix_intraday_warmup_calendar_days": VIX_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
                     "intraday_warmup_calendar_days": EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
                     "cache_policy": (
                         "VALIDATED_CACHE_READ; QUOTA_LIMITED_REST_ON_MISS; "
