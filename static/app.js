@@ -2334,21 +2334,23 @@ function renderHistorical(payload){
     addUncountedCondition('04A4','NIFTY VWAP crossing limit','Close-side VWAP crossings since '+stage2Value('index_vwap_crosses_since')+' ≤ '+stage2Value('index_vwap_crosses_since_0945_maximum')+'.');
     addUncountedCondition('04A5','NIFTY 15m EMA20 / EMA50 alignment','15m EMA20 '+stage2Value('index_ema20_vs_ema50_15m')+'.');
     addUncountedCondition('04A6','NIFTY VWAP directional alignment','LONG requires NIFTY close above session VWAP; SHORT requires NIFTY close below session VWAP.');
+    addUncountedCondition('04A7','NIFTY 15m EMA20 position and slope','Bullish regime requires NIFTY close above 15m EMA20; bearish regime requires close below it; EMA20 slope must be strictly directional.');
     addComponent('04B','Stage 2 · Directional regime + 15m confirmation',2,'Per-symbol 5m bars with market context','Active side must match the directional regime after '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' completed 15m confirmations.');
     addUncountedCondition('04B1','Directional regime state','LONG candidates require bullish intraday regime; SHORT candidates require bearish intraday regime.');
     addUncountedCondition('04B2','Two completed 15m confirmations','Require '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' distinct completed 15m confirmations before accepting the regime.');
-    addUncountedCondition('04B3','Consecutive 15m ADX decline rejection','Reject consecutive declines in completed 15m ADX14.');
+    addUncountedCondition('04B3','Consecutive 15m ADX decline rejection','Reject consecutive 15m ADX14 declines across the latest three completed 15m bars.');
     addComponent('04C','Stage 2 · Breadth coverage',3,'Active-regime-side per-symbol 5m bars','Breadth ≥ '+String(breadthMinimum)+' observations and ≥ '+String(breadthCoverage)+'% coverage.');
     addUncountedCondition('04C1','Minimum breadth observations','At least '+String(breadthMinimum)+' valid breadth observations.');
     addUncountedCondition('04C2','Minimum breadth coverage','Breadth coverage ≥ '+String(breadthCoverage)+'% of the configured equity universe.');
-    addComponent('04D','Stage 2 · DI dominance',4,'Active-regime-side per-symbol 5m bars','Directional DI dominance ≥ '+String(diMinimum)+'%.');
+    addUncountedCondition('04C3','Breadth constituent alignment','Breadth observations require prior-close and current-session-open alignment.');
+    addComponent('04D','Stage 2 · DI dominance',4,'Active-regime-side per-symbol 5m bars','Directional DI dominance ≥ '+String(diMinimum)+'% of the +DI / −DI sum.');
    }else if(group.number==='05'){
     addUncountedCondition('05A','Stock daily-context availability','The stock must have valid completed daily price/volume context for point-in-time calculations.');
     addUncountedCondition('05B','NIFTY daily-context availability','NIFTY completed daily context must be available for the daily regime proxy.');
     addUncountedCondition('05C','Relative-strength input availability','Required point-in-time relative-strength inputs must be available.');
     addUncountedCondition('05D','Daily-session context integrity','Daily session context must pass the replay session-integrity check.');
    }else if(group.number==='06'){
-    add('06A','Daily NIFTY regime proxy component',componentOutcome(5,'LONG'),'N/A · no separate bearish daily-proxy gate','Bullish-regime per-symbol 5m bars','Bullish intraday regimes pass only with an allowed bullish or sideways daily proxy.','component');
+    add('06A','Daily NIFTY regime proxy component',componentOutcome(5,'LONG'),'N/A · no separate bearish daily-proxy gate','Bullish-regime per-symbol 5m bars','Daily NIFTY proxy uses 20 completed NSE sessions close-to-close; proxy regime boundary is ±1.50%. Bullish intraday regimes allow BULLISH_DAILY_PROXY or SIDEWAYS_DAILY_PROXY; bearish or unavailable proxy fails closed.','component');
    }else if(group.number==='08'){
     addComponent('08A','Time-of-day RVOL readiness component',9,'Per-symbol 5m bars with daily context','Cumulative time-of-day RVOL20 must be available and greater than zero.');
    }
@@ -2412,13 +2414,13 @@ function renderHistorical(payload){
    stageFlowOutcome('LONG','impulse_quality'),
    stageFlowOutcome('SHORT','impulse_quality'),
    'Direction-matched windows',
-   'LONG: '+published('long_impulse_minimum_bullish_candles')+' bullish impulse candles minimum; counter-body ratio ≤ '+published('long_impulse_maximum_counter_body_ratio')+'; close location ≥ '+published('long_impulse_close_location_minimum')+'; higher-transition fraction ≥ '+published('long_structure_minimum_higher_transition_fraction')+'. SHORT: '+published('short_impulse_minimum_bearish_candles')+' bearish candles minimum; counter-body ratio ≤ '+published('short_impulse_maximum_counter_body_ratio')+'; close location ≤ '+published('short_impulse_close_location_maximum')+'; lower-transition fraction ≥ '+published('short_structure_minimum_lower_transition_fraction')+'.',
+   'Impulse window: '+published('impulse_bar_counts')+' completed 5m bars. LONG: '+published('long_impulse_minimum_bullish_candles')+' bullish candles minimum; counter-body ratio ≤ '+published('long_impulse_maximum_counter_body_ratio')+'; close location ≥ '+published('long_impulse_close_location_minimum')+'; higher-transition fraction ≥ '+published('long_structure_minimum_higher_transition_fraction')+'. SHORT: '+published('short_impulse_minimum_bearish_candles')+' bearish candles minimum; counter-body ratio ≤ '+published('short_impulse_maximum_counter_body_ratio')+'; close location ≤ '+published('short_impulse_close_location_maximum')+'; lower-transition fraction ≥ '+published('short_structure_minimum_lower_transition_fraction')+'.',
    'sequential');
   add('26','Pullback retracement',
    stageFlowOutcome('LONG','pullback_retracement'),
    stageFlowOutcome('SHORT','pullback_retracement'),
    'Impulse-qualified candidates',
-   'LONG '+longPullback+'%; SHORT '+shortPullback+'% retracement.',
+   'LONG '+longPullback+'%; SHORT '+shortPullback+'% retracement; pullback window '+published('pullback_bar_counts')+' completed 5m bars.',
    'sequential');
   add('27','Final pullback rejection candle',
    stageFlowOutcome('LONG','pullback_rejection'),
@@ -2473,7 +2475,7 @@ function renderHistorical(payload){
    sidePassReject('LONG','trigger_vwap_slope_passes','trigger_vwap_slope_rejections'),
    sidePassReject('SHORT','trigger_vwap_slope_passes','trigger_vwap_slope_rejections'),
    'Trigger component evaluations with sufficient slope history',
-   'Session VWAP slope must align directionally; unavailable slope history is not counted as an evaluated rejection.',
+   'Session VWAP slope must align directionally versus '+published('trigger_vwap_slope_lookback_bars')+' completed 5m bars; unavailable slope history is not counted as an evaluated rejection.',
    'component');
   add('35','Maximum trigger VWAP distance',
    sidePassReject('LONG','vwap_distance_passes','vwap_distance_rejections'),
@@ -2503,7 +2505,7 @@ function renderHistorical(payload){
    stageFlowOutcome('LONG','structural_stop'),
    stageFlowOutcome('SHORT','structural_stop'),
    'Score-qualified candidates',
-   'Structural swing stop with '+published('structural_stop_atr_buffer_multiple')+' × ATR14 buffer; minimum distance MAX(1.00 × ATR14, 0.30% of entry); maximum distance 1.50% of entry; prices rounded/validated to tick size.',
+   'LONG stop = pullback low − '+published('structural_stop_atr_buffer_multiple')+' × ATR14; SHORT stop = pullback high + '+published('structural_stop_atr_buffer_multiple')+' × ATR14. Minimum distance = MAX('+published('minimum_stop_distance_atr_multiple')+' × ATR14, 0.30% of entry); maximum = 1.50% of entry; stop rounded outward and entry/stop tick-size validated.',
    'sequential');
   add('40','Independent indicator validation',
    sidePassReject('LONG','indicator_validation_passes','indicator_validation_failures'),
