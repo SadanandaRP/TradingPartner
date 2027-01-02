@@ -2226,6 +2226,7 @@ function renderHistorical(payload){
    const evaluated=integerCount(row.evaluated),passed=integerCount(row.passed),rejected=integerCount(row.rejected);
    if(evaluated===null||passed===null||rejected===null)return 'N/A';
    if(evaluated!==passed+rejected)return 'ACCOUNTING ERROR';
+   if(evaluated===0)return 'Not evaluated';
    return 'Eval '+evaluated+' · Pass '+passed+' · Reject '+rejected;
   };
   const componentPair=(filterNumber)=>({
@@ -2245,6 +2246,7 @@ function renderHistorical(payload){
    const row=sideFunnel?.[side]||{};
    const passed=integerCount(row[passKey]),rejected=integerCount(row[rejectKey]);
    if(passed===null||rejected===null)return 'N/A';
+   if(passed+rejected===0)return 'Not evaluated';
    return 'Eval '+(passed+rejected)+' · Pass '+passed+' · Reject '+rejected;
   };
   const prefilterRejects=diag.prefilter_rejections||{};
