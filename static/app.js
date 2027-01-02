@@ -2462,11 +2462,17 @@ function renderHistorical(payload){
    'Regime-aligned trigger component evaluations',
    'LONG close location ≥ '+fractionPctPolicy('trigger_long_close_location_minimum')+'; SHORT ≤ '+fractionPctPolicy('trigger_short_close_location_maximum')+'.',
    'component');
-  add('34','Trigger VWAP side and slope',
-   'VWAP side: '+sidePassReject('LONG','trigger_vwap_side_passes','trigger_vwap_side_rejections')+' · Slope: '+sidePassReject('LONG','trigger_vwap_slope_passes','trigger_vwap_slope_rejections'),
-   'VWAP side: '+sidePassReject('SHORT','trigger_vwap_side_passes','trigger_vwap_side_rejections')+' · Slope: '+sidePassReject('SHORT','trigger_vwap_slope_passes','trigger_vwap_slope_rejections'),
-   'Trigger components; slope uses available-history evaluations',
-   'Close on the correct VWAP side and VWAP slope aligned where required.',
+  add('34A','Trigger VWAP side',
+   sidePassReject('LONG','trigger_vwap_side_passes','trigger_vwap_side_rejections'),
+   sidePassReject('SHORT','trigger_vwap_side_passes','trigger_vwap_side_rejections'),
+   'Trigger component evaluations',
+   'Trigger close must be on the correct side of session VWAP.',
+   'component');
+  add('34B','Trigger VWAP slope',
+   sidePassReject('LONG','trigger_vwap_slope_passes','trigger_vwap_slope_rejections'),
+   sidePassReject('SHORT','trigger_vwap_slope_passes','trigger_vwap_slope_rejections'),
+   'Trigger component evaluations with sufficient slope history',
+   'Session VWAP slope must align directionally; unavailable slope history is not counted as an evaluated rejection.',
    'component');
   add('35','Maximum trigger VWAP distance',
    sidePassReject('LONG','vwap_distance_passes','vwap_distance_rejections'),
