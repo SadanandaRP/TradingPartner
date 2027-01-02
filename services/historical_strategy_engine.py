@@ -1099,7 +1099,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             "impulse_high":str(imp_high),"impulse_low":str(imp_low),
             "impulse_candles":[{k:x.get(k) for k in ("timestamp","open","high","low","close","volume")} for x in impulse],
             "pullback_candles":[{k:x.get(k) for k in ("timestamp","open","high","low","close","volume")} for x in pull],
-            "trigger_candle_timestamp":c.get("timestamp"),
+            "trigger_candle_timestamp":trigger_ts,
             "trigger_candle":{k:c.get(k) for k in ("timestamp","open","high","low","close","volume")},"attempts":[]}
         window_stamps=[normalize_epoch_seconds(x["timestamp"]) for x in impulse+pull+[c]]
         if any(b - a != FIVE_MINUTE_INTERVAL_SECONDS for a, b in zip(window_stamps, window_stamps[1:])):
