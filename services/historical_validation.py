@@ -1537,9 +1537,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     _record_signal_flow_filter(filter_counts, 10, "LONG", True)
                     _record_signal_flow_filter(filter_counts, 10, "SHORT", True)
                 regime_for_filter = str(stage_diagnostics.get("market_regime") or "").upper()
-                for side in ("LONG", "SHORT"):
-                    side_allowed = regime_for_filter in ({"STRONG_BULLISH", "WEAK_BULLISH"} if side == "LONG" else {"STRONG_BEARISH", "WEAK_BEARISH"})
-                    _record_signal_flow_filter(filter_counts, 18, side, side_allowed if regime_for_filter else None)
                 stock_regime_evidence = stage_diagnostics.get("adaptive_stock_regime_filter") or {}
                 stock_failures = set(stock_regime_evidence.get("failures") or [])
                 stock_filter_failures = {
@@ -1557,6 +1554,11 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         if filter_number == 16 and stock_regime_evidence.get("vwap_close_cross_status") != "AVAILABLE":
                             continue
                         _record_signal_flow_filter(filter_counts, filter_number, aligned_side, not any(code in stock_failures for code in failure_codes))
+                # Regime direction is reached only after the stock Stage 3 gates pass.
+                if stock_regime_evidence and not stock_failures:
+                    for side in ("LONG", "SHORT"):
+                        side_allowed = regime_for_filter in ({"STRONG_BULLISH", "WEAK_BULLISH"} if side == "LONG" else {"STRONG_BEARISH", "WEAK_BEARISH"})
+                        _record_signal_flow_filter(filter_counts, 18, side, side_allowed)
                 for window_record in stage_diagnostics.get("window_records") or []:
                     window_side = str(window_record.get("impulse_direction") or "").upper()
                     if window_side in {"LONG", "SHORT"}:
