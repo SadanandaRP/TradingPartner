@@ -1348,10 +1348,20 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 _record_signal_flow_filter(filter_counts, 2, side, bool(side_regime and market_state.get("confirmed") is True) if quality_gate == "PASS" else None)
                 breadth_seen = market_state.get("breadth_observations") is not None
                 breadth_failed = any("BREADTH" in str(reason) for reason in quality_failures)
-                _record_signal_flow_filter(filter_counts, 3, side, (not breadth_failed and side_regime) if breadth_seen else None)
+                # Breadth and DI are directional market checks. The side opposite
+                # the active base regime is NOT_APPLICABLE, not a rejection.
+                if side_regime:
+                    _record_signal_flow_filter(
+                        filter_counts, 3, side,
+                        (not breadth_failed) if breadth_seen else None,
+                    )
                 di_seen = market_state.get("directional_di_dominance_pct") is not None
                 di_failed = any("DI_" in str(reason) for reason in quality_failures)
-                _record_signal_flow_filter(filter_counts, 4, side, (not di_failed and side_regime) if di_seen else None)
+                if side_regime:
+                    _record_signal_flow_filter(
+                        filter_counts, 4, side,
+                        (not di_failed) if di_seen else None,
+                    )
             if market_state.get("entries_allowed") is not True:
                 regime_label = str(market_state.get("regime") or "UNKNOWN")
                 reject_evaluation_bar("HISTORICAL_MARKET_REGIME_BLOCKED:" + regime_label)
@@ -1655,13 +1665,17 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     13: ("STOCK_5M_ADX14_UNAVAILABLE", "STOCK_5M_ADX14_BELOW_22"),
                     14: ("STOCK_5M_ER10_UNAVAILABLE", "STOCK_5M_ER10_BELOW_0_35"),
                     15: ("STOCK_0915_0930_ORB_HISTORY_UNAVAILABLE", "STOCK_CLOSE_NOT_ABOVE_0915_0930_ORB_HIGH", "STOCK_CLOSE_NOT_BELOW_0915_0930_ORB_LOW"),
-                    16: ("STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3",),
+                    16: ("STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3", "STOCK_SESSION_VWAP_UNAVAILABLE"),
                     17: ("STOCK_5M_EMA20_SLOPE_UNAVAILABLE", "STOCK_5M_EMA20_SLOPE_FLAT_OR_OPPOSING"),
                 }
                 aligned_side = "LONG" if regime_for_filter in {"STRONG_BULLISH", "WEAK_BULLISH"} else "SHORT" if regime_for_filter in {"STRONG_BEARISH", "WEAK_BEARISH"} else None
                 if stock_regime_evidence and aligned_side:
                     for filter_number, failure_codes in stock_filter_failures.items():
-                        if filter_number == 16 and stock_regime_evidence.get("vwap_close_cross_status") != "AVAILABLE":
+                        if (
+                            filter_number == 16
+                            and stock_regime_evidence.get("vwap_close_cross_status") != "AVAILABLE"
+                            and "STOCK_SESSION_VWAP_UNAVAILABLE" not in stock_failures
+                        ):
                             continue
                         _record_signal_flow_filter(filter_counts, filter_number, aligned_side, not any(code in stock_failures for code in failure_codes))
                 # Regime direction is reached only after the stock Stage 3 gates pass.
