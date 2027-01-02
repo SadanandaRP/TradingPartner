@@ -2203,9 +2203,9 @@ function renderHistorical(payload){
   };
   const stageFlowOutcome=(side,key,unit='attempts')=>{
    const row=sideFunnel?.[side]?.stage_flow?.[key];
-   if(!row||!Number.isInteger(row.evaluated)||!Number.isInteger(row.passed)||!Number.isInteger(row.rejected))return 'Stage accounting unavailable';
-   if(row.evaluated!==row.passed+row.rejected)return 'ACCOUNTING ERROR · '+row.evaluated+' evaluated, '+row.passed+' passed, '+row.rejected+' rejected';
-   return 'Evaluated '+row.evaluated+' '+unit+' · Passed '+row.passed+' · Rejected '+row.rejected;
+   if(!row||!['eligible','evaluated','passed','rejected','missing'].every(k=>Number.isInteger(row[k])))return 'Stage accounting unavailable';
+   if(row.eligible!==row.evaluated+row.missing||row.evaluated!==row.passed+row.rejected)return 'ACCOUNTING ERROR · eligible '+row.eligible+' · evaluated '+row.evaluated+' · passed '+row.passed+' · rejected '+row.rejected+' · missing '+row.missing;
+   return (row.missing?'INCOMPLETE · ':'')+'Eligible '+row.eligible+' '+unit+' · Evaluated '+row.evaluated+' · Passed '+row.passed+' · Rejected '+row.rejected+' · Missing '+row.missing;
   };
   const stageTotals=candidateFunnel.setup_stage_totals||{};
   const marketContext=diag.historical_market_context||{};
@@ -2382,7 +2382,7 @@ function renderHistorical(payload){
   add('37 · Validated replay signals',
    sidePassReject('LONG','validated_signals','validated_signal_rejections','decision-validated candidates'),
    sidePassReject('SHORT','validated_signals','validated_signal_rejections','decision-validated candidates'));
-  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">Rows 1–18 are independent market/symbol gate diagnostics, not a cumulative funnel. Rows 19–21 count directional hypotheses over every setup window (each window is tested as both LONG and SHORT). Rows 22–25 follow stable per-window candidate IDs and count only candidates eligible for each successive stage. Rows 26–31 are separate component evaluations performed together; row 32 is their combined trigger result. Row 33 evaluates trigger-confirmed candidates; row 34 evaluates score-qualified candidates. Each sequential stage reconciles: evaluated = passed + rejected. Candidate IDs bind symbol, session, trigger time, window bounds and side.</caption><thead><tr><th>FILTER · APPLIED ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
+  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">Rows 1–18 are independent market/symbol gate diagnostics, not a cumulative funnel. Rows 19–21 count directional hypotheses over every setup window (each window is tested as both LONG and SHORT). Rows 22–25 follow stable per-window candidate IDs and count only candidates eligible for each successive stage. Rows 26–31 are separate component evaluations performed together; row 32 is their combined trigger result. Row 33 evaluates trigger-confirmed candidates; row 34 evaluates score-qualified candidates. Each sequential stage reconciles: eligible = evaluated + missing; evaluated = passed + rejected. Missing outcomes are explicitly flagged as INCOMPLETE. Candidate IDs bind symbol, session, trigger time, window bounds and side.</caption><thead><tr><th>FILTER · APPLIED ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
  }
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
