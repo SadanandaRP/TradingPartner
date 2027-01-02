@@ -2291,6 +2291,13 @@ function renderHistorical(payload){
    addReason(String(row.stage||'Setup stage'),String(row.symbol||'—'),String(row.side||'—'),
     String(row.reason||''),1,asObject(row.evidence),row.timestamp??null);
   });
+  const validationSamples=Array.isArray(replay.independent_validation_failure_samples)?replay.independent_validation_failure_samples:[];
+  validationSamples.forEach(sample=>{
+   const row=asObject(sample);
+   const evidence={validator_checks:asObject(row.validator_checks),entry_reference:row.entry_reference??null,stop_loss:row.stop_loss??null};
+   addReason('Stage 6 · Independent validation',String(row.symbol||'—'),String(row.side||'—'),
+    String(row.failure_reason||'INDEPENDENT_VALIDATION_FAILED'),1,evidence,row.trigger_timestamp??null);
+  });
   detailRows.sort((a,b)=>Number(Boolean(b.evidence))-Number(Boolean(a.evidence))||b.count-a.count||a.stage.localeCompare(b.stage)||a.symbol.localeCompare(b.symbol));
   const maxRows=200;
   const evidenceHtml=row=>row.evidence&&Object.keys(row.evidence).length
