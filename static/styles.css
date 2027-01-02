@@ -1752,3 +1752,23 @@ td{color:#b8c4ce}
 @media(max-width:700px){.historical-signal-flow-scroll{max-height:520px}.historical-signal-flow-table{min-width:1900px}}
 
 .historical-signal-flow-table tr.signal-flow-section td{background:#172a3a;color:#d9e9f7;font-weight:700;border-top:2px solid #45627b}
+
+/* Compact Signal Flow: keep the full filter inventory visible without a 2,050px forced canvas. */
+.historical-signal-flow-scroll{width:100%;max-width:100%;max-height:72vh;overflow:auto}
+.historical-signal-flow-table{width:100%;min-width:0!important;table-layout:fixed;font-size:10px;line-height:1.18}
+.historical-signal-flow-table th,.historical-signal-flow-table td{padding:3px 4px!important;vertical-align:top;line-height:1.2}
+.historical-signal-flow-table thead th{position:sticky;top:0;z-index:4;padding:5px 4px!important;font-size:9px;white-space:normal}
+.historical-signal-flow-table th:nth-child(1),.historical-signal-flow-table td:nth-child(1){width:4%;min-width:30px}
+.historical-signal-flow-table th:nth-child(2),.historical-signal-flow-table td:nth-child(2){width:17%;min-width:0}
+.historical-signal-flow-table th:nth-child(3),.historical-signal-flow-table td:nth-child(3){width:39%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.historical-signal-flow-table th:nth-child(4),.historical-signal-flow-table td:nth-child(4),.historical-signal-flow-table th:nth-child(5),.historical-signal-flow-table td:nth-child(5){width:14%;min-width:0;text-align:center}
+.historical-signal-flow-table th:nth-child(6),.historical-signal-flow-table td:nth-child(6){width:12%;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.historical-signal-flow-table td.signal-flow-count{font:500 8px/1.45 var(--mono);font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere}
+.historical-signal-flow-table td.signal-flow-rule,.historical-signal-flow-table td.signal-flow-status{font-size:9px;line-height:1.2;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:900px){
+ .historical-signal-flow-table{font-size:9px}
+ .historical-signal-flow-table th,.historical-signal-flow-table td{padding:3px 2px!important}
+ .historical-signal-flow-table td.signal-flow-count{font-size:7px}
+ .historical-signal-flow-table th:nth-child(2),.historical-signal-flow-table td:nth-child(2){width:18%}
+ .historical-signal-flow-table th:nth-child(3),.historical-signal-flow-table td:nth-child(3){width:36%}
+}
