@@ -2196,6 +2196,13 @@ function renderHistorical(payload){
  if(funnel){
   const policy=candidateFunnel.setup_policy||{};
   const sideFunnel=candidateFunnel.directional_setup_funnel||diag.directional_setup_funnel||{};
+  const signalFlowCounts=candidateFunnel.signal_flow_filter_counts||diag.signal_flow_filter_counts||{};
+  const filterOutcome=(filterNumber,side)=>{
+   const row=signalFlowCounts[String(filterNumber)]?.[side];
+   if(filterNumber===5&&side==='SHORT')return 'N/A · no separate bearish daily-proxy gate';
+   if(!row||!Number.isInteger(row.evaluated)||row.evaluated===0)return 'Not reached / no eligible evaluation';
+   return 'Evaluated '+row.evaluated+' · Passed '+row.passed+' · Rejected '+row.rejected;
+  };
   const stageTotals=candidateFunnel.setup_stage_totals||{};
   const marketContext=diag.historical_market_context||{};
   const regimeQuality=marketContext.regime_quality_policy||{};
@@ -2225,7 +2232,15 @@ function renderHistorical(payload){
   const longPullback=fractionPctPolicy('pullback_retracement_long_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
   const shortPullback=fractionPctPolicy('pullback_retracement_short_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
   const rows=[];
-  const add=(filter,longRule,shortRule)=>rows.push('<tr><td>'+esc(filter)+'</td><td>'+esc(longRule)+'</td><td>'+esc(shortRule)+'</td></tr>');
+  let filterRowNumber=0;
+  const add=(filter,longRule,shortRule)=>{
+   filterRowNumber+=1;
+   if(filterRowNumber<=19){
+    longRule+=' · '+filterOutcome(filterRowNumber,'LONG');
+    shortRule+=' · '+filterOutcome(filterRowNumber,'SHORT');
+   }
+   rows.push('<tr><td>'+esc(filter)+'</td><td>'+esc(longRule)+'</td><td>'+esc(shortRule)+'</td></tr>');
+  };
   const atrLookback=stage2.index_atr_sma_lookback;
   const indexAtrFloor=stage2Value('index_atr14_5m_floor').replace('SMA_ATR14_'+String(atrLookback),'SMA(ATR14,'+String(atrLookback)+')');
   const confirmationBars=marketContext.hysteresis_required_distinct_15m_bars??'Not published';
