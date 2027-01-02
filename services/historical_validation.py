@@ -404,12 +404,12 @@ def _failed_symbol_replay_result(symbol, exc):
 
 
 def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_score_required):
-    """Count window attempts and de-duplicated trigger opportunities separately.
+    """Accumulate deduplicated, identity-linked sequential replay diagnostics.
 
-    The replay calls this once per symbol/trigger bar. Multiple impulse/pullback
-    windows can therefore contribute to attempt counters, but each direction
-    contributes at most one directional impulse-side candidate for that bar.
-    Structural-stop validity is counted independently of later setup stages.
+    Every stable setup-window ID is tested against both directional hypotheses.
+    Downstream candidate stages are counted only from the matching side's
+    stable candidate ID and only after the preceding stage passed. Unique
+    trigger-opportunity summaries remain separate from overlapping windows.
     """
     unique = {}
     seen_window_ids = set()
