@@ -1664,7 +1664,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     "SINGLE_FLIGHT_ENABLED; COMPLETE_COVERAGE_REQUIRED_FOR_CACHE_WRITE"
                 ),
                 "history_timeframe_contract": (
-                    "EQUITY_5M_AND_NIFTY_VIX_5M_SOURCE; "
+                    "EQUITY_5M_AND_NIFTY_5M_SOURCE; VIX_5M_EVALUATION_WINDOW_ONLY; "
                     "15M_DERIVED_FROM_EXACT_THREE_COMPLETED_5M_CANDLES; "
                     "NO_1M_OR_15M_REST_HISTORY"
                 ),
