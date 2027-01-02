@@ -271,8 +271,8 @@ def _empty_directional_setup_funnel():
                 for name in (
                     "window_continuity", "directional_impulse", "impulse_quality",
                     "pullback_retracement", "pullback_rejection", "pullback_vwap",
-                    "trigger_direction", "trigger_confirmation", "composite_score",
-                    "structural_stop",
+                    "trigger_direction", "regime_alignment", "trigger_confirmation",
+                    "composite_score", "structural_stop",
                 )
             },
         }
@@ -514,12 +514,19 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 counts["vwap_distance_passes" if checks.get("vwap_distance_within_2_2_atr") is True else "vwap_distance_rejections"] += 1
             direction_passed = attempt.get("trigger_candle_direction_match") is True
             if direction_passed:
-                trigger_passed = trigger.get("passed")
-                record_stage(counts, "trigger_confirmation", trigger_passed)
-                if trigger_passed is True:
-                    counts["trigger_confirmation_passes"] += 1
-                elif trigger_passed is False:
-                    counts["trigger_confirmation_rejections"] += 1
+                # The evaluator checks directional market-regime alignment after
+                # trigger-candle direction and before running the trigger bundle.
+                # A wrong-side candidate is a real alignment rejection, not a
+                # missing trigger-confirmation observation.
+                regime_aligned = attempt.get("rejection_stage") != "REGIME_ALIGNMENT"
+                record_stage(counts, "regime_alignment", regime_aligned)
+                if regime_aligned:
+                    trigger_passed = trigger.get("passed")
+                    record_stage(counts, "trigger_confirmation", trigger_passed)
+                    if trigger_passed is True:
+                        counts["trigger_confirmation_passes"] += 1
+                    elif trigger_passed is False:
+                        counts["trigger_confirmation_rejections"] += 1
             try:
                 score = Decimal(str(attempt.get("score")))
                 minimum = Decimal(str(minimum_score_required))
