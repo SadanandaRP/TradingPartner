@@ -1330,6 +1330,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 }
                 session_context[session_date] = context
             if context is False:
+                if str(market_state.get("regime") or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"}:
+                    _record_signal_flow_filter(diagnostics["signal_flow_filter_counts"], 5, "LONG", False)
                 reject_evaluation_bar("DAILY_SESSION_CONTEXT_REJECTED")
                 continue
             # All bullish intraday regimes must be compatible with the
@@ -1511,9 +1513,12 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     _record_signal_flow_filter(filter_counts, 8, "SHORT", persistence_pass)
                 failed_stage = str(stage_diagnostics.get("failed_stage") or "")
                 session_integrity_pass = failed_stage not in {"SAME_SESSION_CANDLES", "SAME_SESSION_SETUP"}
-                if failed_stage in {"SAME_SESSION_CANDLES", "SAME_SESSION_SETUP"} or stage_diagnostics.get("session_bars") is not None:
-                    _record_signal_flow_filter(filter_counts, 10, "LONG", session_integrity_pass)
-                    _record_signal_flow_filter(filter_counts, 10, "SHORT", session_integrity_pass)
+                if failed_stage in {"SAME_SESSION_CANDLES", "SAME_SESSION_SETUP"}:
+                    _record_signal_flow_filter(filter_counts, 10, "LONG", False)
+                    _record_signal_flow_filter(filter_counts, 10, "SHORT", False)
+                elif stage_diagnostics.get("latest_5m_timestamp") is not None:
+                    _record_signal_flow_filter(filter_counts, 10, "LONG", True)
+                    _record_signal_flow_filter(filter_counts, 10, "SHORT", True)
                 regime_for_filter = str(stage_diagnostics.get("market_regime") or "").upper()
                 for side in ("LONG", "SHORT"):
                     side_allowed = regime_for_filter in ({"STRONG_BULLISH", "WEAK_BULLISH"} if side == "LONG" else {"STRONG_BEARISH", "WEAK_BEARISH"})
