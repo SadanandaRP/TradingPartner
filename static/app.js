@@ -2338,35 +2338,35 @@ function renderHistorical(payload){
    (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range above session VWAP':'Directional VWAP-side condition not published')+' · '+sidePassReject('LONG','pullback_vwap_side_passes','pullback_vwap_side_rejections','windows'),
    (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range below session VWAP':'Directional VWAP-side condition not published')+' · '+sidePassReject('SHORT','pullback_vwap_side_passes','pullback_vwap_side_rejections','windows'));
   add('25 · Trigger candle direction',
-   'Bullish trigger candle · '+sidePassReject('LONG','trigger_direction_passes','trigger_direction_rejections'),
-   'Bearish trigger candle · '+sidePassReject('SHORT','trigger_direction_passes','trigger_direction_rejections'));
+   'Bullish trigger candle · '+sidePassReject('LONG','trigger_direction_passes','trigger_direction_rejections','setup attempts'),
+   'Bearish trigger candle · '+sidePassReject('SHORT','trigger_direction_passes','trigger_direction_rejections','setup attempts'));
   add('26 · Previous-candle breakout',
-   'Close above previous candle high · '+sidePassReject('LONG','previous_bar_break_passes','previous_bar_break_rejections'),
-   'Close below previous candle low · '+sidePassReject('SHORT','previous_bar_break_passes','previous_bar_break_rejections'));
+   'Close above previous candle high · '+sidePassReject('LONG','previous_bar_break_passes','previous_bar_break_rejections','trigger attempts'),
+   'Close below previous candle low · '+sidePassReject('SHORT','previous_bar_break_passes','previous_bar_break_rejections','trigger attempts'));
   add('27 · Trigger candle body',
-   'Body ≥ '+fractionPctPolicy('trigger_minimum_body_fraction')+' · '+sidePassReject('LONG','body_passes','body_rejections'),
-   'Body ≥ '+fractionPctPolicy('trigger_minimum_body_fraction')+' · '+sidePassReject('SHORT','body_passes','body_rejections'));
+   'Body ≥ '+fractionPctPolicy('trigger_minimum_body_fraction')+' · '+sidePassReject('LONG','body_passes','body_rejections','trigger attempts'),
+   'Body ≥ '+fractionPctPolicy('trigger_minimum_body_fraction')+' · '+sidePassReject('SHORT','body_passes','body_rejections','trigger attempts'));
   add('28 · Trigger close location',
-   'Close location ≥ '+fractionPctPolicy('trigger_long_close_location_minimum')+' · '+sidePassReject('LONG','close_location_passes','close_location_rejections'),
-   'Close location ≤ '+fractionPctPolicy('trigger_short_close_location_maximum')+' · '+sidePassReject('SHORT','close_location_passes','close_location_rejections'));
+   'Close location ≥ '+fractionPctPolicy('trigger_long_close_location_minimum')+' · '+sidePassReject('LONG','close_location_passes','close_location_rejections','trigger attempts'),
+   'Close location ≤ '+fractionPctPolicy('trigger_short_close_location_maximum')+' · '+sidePassReject('SHORT','close_location_passes','close_location_rejections','trigger attempts'));
   add('29 · Trigger VWAP position and slope',
    (policy.trigger_vwap_side_required===true?'Close above VWAP required':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP rising over '+published('trigger_vwap_slope_lookback_bars')+' completed bars required':'VWAP slope not required')+' · '+sidePassReject('LONG','trigger_vwap_side_passes','trigger_vwap_side_rejections','trigger attempts')+' · slope '+sidePassReject('LONG','trigger_vwap_slope_passes','trigger_vwap_slope_rejections','trigger attempts'),
    (policy.trigger_vwap_side_required===true?'Close below VWAP required':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP falling over '+published('trigger_vwap_slope_lookback_bars')+' completed bars required':'VWAP slope not required')+' · '+sidePassReject('SHORT','trigger_vwap_side_passes','trigger_vwap_side_rejections','trigger attempts')+' · slope '+sidePassReject('SHORT','trigger_vwap_slope_passes','trigger_vwap_slope_rejections','trigger attempts'));
   add('30 · Maximum trigger VWAP distance',
-   '≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14 · '+sidePassReject('LONG','vwap_distance_passes','vwap_distance_rejections'),
-   '≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14 · '+sidePassReject('SHORT','vwap_distance_passes','vwap_distance_rejections'));
+   '≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14 · '+sidePassReject('LONG','vwap_distance_passes','vwap_distance_rejections','trigger attempts'),
+   '≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14 · '+sidePassReject('SHORT','vwap_distance_passes','vwap_distance_rejections','trigger attempts'));
   add('31 · Maximum trigger candle range',
    '≤ '+published('long_trigger_maximum_range_atr')+' × ATR14 · '+sidePassReject('LONG','trigger_range_passes','trigger_range_rejections','trigger attempts'),
    '≤ '+published('short_trigger_maximum_range_atr')+' × ATR14 · '+sidePassReject('SHORT','trigger_range_passes','trigger_range_rejections','trigger attempts'));
   add('32 · Complete trigger confirmation',
-   'All applicable trigger checks pass · '+sidePassReject('LONG','trigger_confirmation_passes','trigger_confirmation_rejections'),
-   'All applicable trigger checks pass · '+sidePassReject('SHORT','trigger_confirmation_passes','trigger_confirmation_rejections'));
+   'All applicable trigger checks pass · '+sidePassReject('LONG','trigger_confirmation_passes','trigger_confirmation_rejections','trigger attempts'),
+   'All applicable trigger checks pass · '+sidePassReject('SHORT','trigger_confirmation_passes','trigger_confirmation_rejections','trigger attempts'));
   add('33 · Regime-specific composite score',
-   longScore+' · '+sidePassReject('LONG','score_passes','score_rejections'),
-   shortScore+' · '+sidePassReject('SHORT','score_passes','score_rejections'));
+   longScore+' · '+sidePassReject('LONG','score_passes','score_rejections','scored trigger attempts'),
+   shortScore+' · '+sidePassReject('SHORT','score_passes','score_rejections','scored trigger attempts'));
   add('34 · Structural stop construction and validation',
-   'Pullback low − '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+sidePassReject('LONG','stop_valid_passes','stop_valid_rejections'),
-   'Pullback high + '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+sidePassReject('SHORT','stop_valid_passes','stop_valid_rejections'));
+   'Pullback low − '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+sidePassReject('LONG','stop_valid_passes','stop_valid_rejections','stop evaluations'),
+   'Pullback high + '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+sidePassReject('SHORT','stop_valid_passes','stop_valid_rejections','stop evaluations'));
   add('35 · Independent indicator validation',
    sidePassReject('LONG','indicator_validation_passes','indicator_validation_failures','signal candidates'),
    sidePassReject('SHORT','indicator_validation_passes','indicator_validation_failures','signal candidates'));
