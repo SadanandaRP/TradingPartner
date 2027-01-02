@@ -1053,7 +1053,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 ),
             },
             "directional_setup_funnel": diagnostics["directional_setup_funnel"],
-        "signal_flow_filter_counts": diagnostics["signal_flow_filter_counts"],
             "signal_flow_filter_counts": diagnostics["signal_flow_filter_counts"],
             "adx_gate_counts": diagnostics["adx_gate_counts"],
             "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY},
@@ -1234,7 +1233,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             filter_counts = diagnostics["signal_flow_filter_counts"]
             raw_regime = str(market_state.get("raw_regime") or market_state.get("regime") or "").upper()
             quality_gate = str(market_state.get("market_regime_quality_gate") or "").upper()
-            quality_failures = list(market_state.get("market_regime_quality_failures") or [])
+            quality_failures = list(market_state.get("market_regime_quality_failures") or []) + list(market_state.get("classification_reasons") or [])
             for side in ("LONG", "SHORT"):
                 _record_signal_flow_filter(filter_counts, 1, side, quality_gate == "PASS" if quality_gate in {"PASS", "BLOCKED"} else None)
                 side_regime = raw_regime in ({"STRONG_BULLISH", "WEAK_BULLISH"} if side == "LONG" else {"STRONG_BEARISH", "WEAK_BEARISH"})
