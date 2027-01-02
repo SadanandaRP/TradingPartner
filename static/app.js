@@ -2247,8 +2247,14 @@ function renderHistorical(payload){
    return Number.isInteger(n)&&n>=0?String(n):'Not published';
   };
   const withCount=(rule,side,key)=>rule+' · '+sideCount(side,key);
-  const longScore=published('strong_bullish_score_threshold')+' strong / '+published('weak_regime_score_threshold')+' weak';
-  const shortScore=published('strong_bearish_score_threshold')+' strong / '+published('weak_bearish_score_threshold')+' weak';
+  const baselineScoreFloor=num(candidateFunnel.candidate_generation_score_floor??policy.baseline_score_threshold);
+  const effectiveScoreFloor=(key)=>{
+   const regimeFloor=num(policy[key]);
+   if(regimeFloor===null)return 'Not published';
+   return String(baselineScoreFloor===null?regimeFloor:Math.max(baselineScoreFloor,regimeFloor));
+  };
+  const longScore=effectiveScoreFloor('strong_bullish_score_threshold')+' strong / '+effectiveScoreFloor('weak_regime_score_threshold')+' weak';
+  const shortScore=effectiveScoreFloor('strong_bearish_score_threshold')+' strong / '+effectiveScoreFloor('weak_bearish_score_threshold')+' weak';
   const breadthMin=regimeQuality.minimum_breadth_observations;
   const breadthPct=regimeQuality.minimum_breadth_coverage_pct;
   const diMin=regimeQuality.minimum_di_dominance_pct;
@@ -2412,8 +2418,8 @@ function renderHistorical(payload){
    'All applicable trigger checks pass · '+stageFlowOutcome('LONG','trigger_confirmation','regime-aligned candidates'),
    'All applicable trigger checks pass · '+stageFlowOutcome('SHORT','trigger_confirmation','regime-aligned candidates'));
   add('37 · Baseline composite score (actual setup gate)',
-   'Baseline threshold '+published('minimum_score')+' · '+stageFlowOutcome('LONG','composite_score','trigger-confirmed candidates'),
-   'Baseline threshold '+published('minimum_score')+' · '+stageFlowOutcome('SHORT','composite_score','trigger-confirmed candidates'));
+   'Baseline threshold '+(baselineScoreFloor===null?'Not published':String(baselineScoreFloor))+' · '+stageFlowOutcome('LONG','composite_score','trigger-confirmed candidates'),
+   'Baseline threshold '+(baselineScoreFloor===null?'Not published':String(baselineScoreFloor))+' · '+stageFlowOutcome('SHORT','composite_score','trigger-confirmed candidates'));
   add('38 · Structural stop construction and validation',
    'Pullback low − '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+stageFlowOutcome('LONG','structural_stop','score-qualified candidates'),
    'Pullback high + '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+stageFlowOutcome('SHORT','structural_stop','score-qualified candidates'));
