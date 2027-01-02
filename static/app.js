@@ -2227,11 +2227,12 @@ function renderHistorical(payload){
   const indexAtrFloor=stage2Value('index_atr14_5m_floor').replaceAll('SMA_ATR14_50','SMA(ATR14,50)');
   const confirmationBars=marketContext.hysteresis_required_distinct_15m_bars??'Not published';
   add('01 · Stage 2 — NIFTY market regime quality',
-   '5m ADX14 ≥'+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥'+stage2Value('index_er10_5m_minimum')+'; VWAP crosses since 09:45 ≤'+stage2Value('index_vwap_crosses_since_0945_maximum')+'; reject consecutive NIFTY 15m ADX declines',
+   '5m ADX14 ≥'+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥'+stage2Value('index_er10_5m_minimum')+'; VWAP crosses since 09:45 ≤'+stage2Value('index_vwap_crosses_since_0945_maximum')+'; '+(regimeQuality.index_adx_consecutive_decline_rejected?'consecutive NIFTY 15m ADX declines rejected':'no NIFTY 15m ADX decline rejection published'),
    'Same shared NIFTY market-regime gate');
+  const indexAlignment=stage2Value('index_ema20_vs_ema50_15m');
   add('02 · Stage 2 — NIFTY 15m trend alignment',
-   'EMA20 above EMA50; close above session VWAP; '+String(confirmationBars)+' distinct completed 15m regime confirmations',
-   'EMA20 below EMA50; close below session VWAP; '+String(confirmationBars)+' distinct completed 15m regime confirmations');
+   String(indexAlignment)+'; close above session VWAP; '+String(confirmationBars)+' distinct completed 15m regime confirmations',
+   String(indexAlignment)+'; close below session VWAP; '+String(confirmationBars)+' distinct completed 15m regime confirmations');
   add('03 · Stage 2 — market breadth',
    '≥ '+String(breadthMin??'Not published')+' observations; coverage ≥ '+String(breadthPct??'Not published')+'%; bullish breadth alignment',
    '≥ '+String(breadthMin??'Not published')+' observations; coverage ≥ '+String(breadthPct??'Not published')+'%; bearish breadth alignment');
@@ -2269,8 +2270,8 @@ function renderHistorical(payload){
    '5m ER10 ≥'+stage3Value('er10_5m_minimum'),
    '5m ER10 ≥'+stage3Value('er10_5m_minimum'));
   add('15 · Stage 3 — opening-range breakout',
-   'Close above 09:15–09:30 opening-range high',
-   'Close below 09:15–09:30 opening-range low');
+   'Close above '+stage3Value('opening_range_window')+' opening-range high ('+stage3Value('opening_range_bars')+' completed 5m bars)',
+   'Close below '+stage3Value('opening_range_window')+' opening-range low ('+stage3Value('opening_range_bars')+' completed 5m bars)');
   add('16 · Stage 3 — stock VWAP choppiness',
    '≤'+stage3Value('vwap_close_crosses_maximum')+' close-side VWAP crosses since '+stage3Value('vwap_close_crosses')+'; neutral AT-VWAP closes ignored',
    'Same VWAP-crossing limit');
