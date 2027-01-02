@@ -258,13 +258,18 @@ HISTORICAL_CIRCUIT_PROTECTION_REASON = "HISTORICAL_CIRCUIT_LIMIT_DATA_UNAVAILABL
 # minute-resolution request cap; daily requests stay below its 366-day cap.
 DEFAULT_HISTORICAL_REPLAY_PERIOD = "12M"
 HISTORICAL_REPLAY_PERIOD_MONTHS = {"12M": 12}
-DAILY_HISTORY_WARMUP_CALENDAR_DAYS = 60
-INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS = 60
-FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS = 98
-FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS = 364
+# Match the authenticated data-feed history preload request sizes. fetch_history
+# expands its request-day argument to a two-times-calendar-day date window.
+DAILY_HISTORY_PROVIDER_DAYS = 35
+EQUITY_INTRADAY_HISTORY_PROVIDER_DAYS = 23
+MARKET_INTRADAY_HISTORY_PROVIDER_DAYS = 20
+DAILY_HISTORY_WARMUP_CALENDAR_DAYS = DAILY_HISTORY_PROVIDER_DAYS * 2
+EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS = EQUITY_INTRADAY_HISTORY_PROVIDER_DAYS * 2
+MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS = MARKET_INTRADAY_HISTORY_PROVIDER_DAYS * 2
+# Backward-compatible names retained for existing report readers / older callers.
+INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS = EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS
 HISTORY_REQUEST_CALENDAR_DAYS = 72  # legacy default-window compatibility
 EVALUATION_SESSION_COUNT = 20
-DAILY_HISTORY_PROVIDER_DAYS = 35  # legacy default-window compatibility
 INTRADAY_HISTORY_PROVIDER_DAYS = 36  # legacy default-window compatibility
 FIVE_MINUTE_BARS_PER_15M = 3
 FIVE_MINUTE_INTERVAL_MINUTES = 5
@@ -528,6 +533,8 @@ def historical_policy_snapshot():
         "default_historical_replay_period": DEFAULT_HISTORICAL_REPLAY_PERIOD,
         "historical_replay_period_months": dict(HISTORICAL_REPLAY_PERIOD_MONTHS),
         "daily_history_warmup_calendar_days": DAILY_HISTORY_WARMUP_CALENDAR_DAYS,
+        "equity_intraday_history_warmup_calendar_days": EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+        "market_intraday_history_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
         "intraday_history_warmup_calendar_days": INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
         "fyers_intraday_request_max_calendar_days": FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
         "fyers_daily_request_max_calendar_days": FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,

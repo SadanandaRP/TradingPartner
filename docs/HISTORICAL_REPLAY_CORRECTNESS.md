@@ -2,7 +2,7 @@
 
 Last updated: 2027-01-02 (IST)
 Repository branch reviewed: `main`
-Pre-change `main` HEAD: `426c7b4fca08bb6e5b5f0a93f7b9d06705f0c055` (historical replay policy v57)
+Pre-alignment `main` HEAD: `e7bece5cf709eb7ee23ac4107255b395235f52f3` (historical replay policy v58)
 
 ## Purpose and status
 
@@ -47,7 +47,9 @@ The replay filter engine evaluates only the six stages below. It reads validated
 
 **Candle and indicator inputs**
 
-- Historical 5m candles are fetched through the independent historical preload. Historical 15m candles are derived only from exact contiguous triples of completed 5m candles. Historical 1m candles are not supplied by this preload.
+- Historical replay loads completed 5m equity candles and completed 5m NIFTY/India VIX candles. Daily stock and NIFTY history is retained for prior-close breadth, relative strength, ADR and turnover ranking.
+- Replay warm-up now matches the authenticated feed preload windows: daily 35 request-days / 70 calendar days; equities 23 request-days / 46 calendar days; NIFTY and India VIX 20 request-days / 40 calendar days. All fetched series stop at the selected replay's evaluation end date; later candles are not loaded into the replay.
+- Historical 15m candles are derived only from exact contiguous triples of completed 5m candles through the same `aggregate_15m` helper used by the history preloader. No separate 1m or 15m REST history is loaded. Live socket construction remains untouched.
 - Live 5m construction uses five completed 1m candles; live 15m construction uses three committed completed 5m candles. Missing intervals remain unresolved; synthetic bars are prohibited.
 - Existing rolling-indicator outputs are 5m EMA20, ATR14, session VWAP and RVOL20, plus 15m ADX14. Replay may derive additional calculations such as 5m ADX14 and 15m EMA50 from the point-in-time completed candle prefix.
 - The existing rolling-indicator worker requires 84 completed 5m and 28 completed 15m historical seed bars with continuity and publication readiness. The shared market-regime classifier separately requires at least 60 completed 5m and 30 completed 15m bars, plus its own warm-up evidence. The historical replay policy waits for 84 completed 5m bars and 30 completed 15m context bars before candidate evaluation. These are separate requirements; none guarantees that every instrument's preload will satisfy them.
@@ -175,7 +177,9 @@ This structure is consistent with deterministic aggregation at source level. **P
 
 ## Current active historical replay policy — 2027-01-02
 
-The active historical signal policy is the six-stage candle-derived policy v58 described above. Historical acquisition and candle/indicator preparation precede replay evaluation. No filter initiates REST calls or touches protected live transport or candle-construction code.
+The active historical signal policy is the six-stage candle-derived policy v58 described above. Historical acquisition and candle/indicator preparation precede replay evaluation. Daily/5m history windows match the feed preload, 15m rows are derived from exact completed 5m triples, and all retrieval ends at the selected evaluation cutoff. Validated cache entries are reused only when their completeness validator passes; cache misses use quota-limited REST, and incomplete 5m chunks are not cached. No filter initiates REST calls or touches protected live transport or candle-construction code.
+
+The feed-alignment source update is recorded on 2027-01-02. No tests, syntax checks, application runs or replay runs were performed for this update; runtime correctness remains uncertified.
 
 
 ## Required evidence from the next replay
