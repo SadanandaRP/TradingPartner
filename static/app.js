@@ -2297,7 +2297,7 @@ function renderHistorical(payload){
    'Same session and candle requirements');
   const natrFloor=stage3.natr_adaptive_floor===undefined||stage3.natr_adaptive_floor===null
    ?'Not published'
-   :'MAX('+String(stage3.natr14_minimum_pct??'0.12')+'%, '+String(HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE??'0.85')+' × median of previous '+String(HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS??20)+' completed daily NATR14 readings)';
+   :'MAX('+String(stage3.natr14_minimum_pct??'0.12')+'%, 0.85 × median of previous 20 completed daily NATR14 readings)';
   add('11 · Stage 3 — daily NATR14',
    'Latest completed daily NATR14 ≥ '+natrFloor,
    'Same daily volatility floor');
