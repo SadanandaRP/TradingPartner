@@ -729,7 +729,7 @@ function renderScannerDeepDiagnostics(s){
   if(Array.isArray(v))return v.length?v.map(x=>typeof x==="object"?Object.entries(x||{}).map(([k,val])=>human(k)+": "+scalar(val)).join(", "):scalar(x)).join("; "):"None";
   if(typeof v==="object")return Object.entries(v).map(([k,val])=>human(k)+": "+scalar(val)).join("; ");
   if(typeof v==="number"&&v>1000000000&&v<100000000000)return new Date(v*1000).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"});
-  if(typeof v==="string"&&/^\\d{10}$/.test(v))return new Date(Number(v)*1000).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"});
+  if(typeof v==="string"&&/^\d{10}$/.test(v))return new Date(Number(v)*1000).toLocaleString("en-IN",{timeZone:"Asia/Kolkata"});
   return String(v);
  };
  const fact=(label,value)=>'<div class="ledger-fact"><span>'+esc(label)+'</span><b>'+esc(scalar(value))+'</b></div>';
@@ -2219,9 +2219,9 @@ function renderHistorical(payload){
   const rows=[];
   const outcomeColumns=(raw)=>{
    const value=String(raw??'N/A');
-   let match=value.match(/Eligible (\\d+) · Eval (\\d+) · Pass (\\d+) · Reject (\\d+) · Missing (\\d+)/);
+   let match=value.match(/Eligible (\d+) · Eval (\d+) · Pass (\d+) · Reject (\d+) · Missing (\d+)/);
    if(match)return match.slice(1).map(Number);
-   match=value.match(/Eval (\\d+) · Pass (\\d+) · Reject (\\d+)/);
+   match=value.match(/Eval (\d+) · Pass (\d+) · Reject (\d+)/);
    if(match)return [null,...match.slice(1).map(Number),null];
    if(value==='Not evaluated')return [null,0,0,0,null];
    return [null,null,null,null,null];
