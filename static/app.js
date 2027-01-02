@@ -2270,15 +2270,15 @@ function renderHistorical(payload){
   const prefilterTotal=integerCount(diag.evaluation_bars_seen);
   const setupReached=integerCount(diag.evaluation_setup_evaluations);
   const prefilterGroups=[
-   {number:'01',stage:'Historical 5m indicator warm-up',keys:['INDICATOR_WARMUP'],rule:'Required completed 5m indicator history.'},
-   {number:'02',stage:'Same-session warm-up',keys:['SESSION_WARMUP'],rule:'Required minimum completed 5m bars in the session.'},
+   {number:'01',stage:'Historical 5m indicator warm-up',keys:['INDICATOR_WARMUP'],rule:'At least 40 completed 5m bars for the replay EMA20 / ATR14 / ADX14 / RVOL20 indicator warm-up.'},
+   {number:'02',stage:'Same-session warm-up',keys:['SESSION_WARMUP'],rule:'At least 5 completed 5m bars in the current session before setup evaluation.'},
    {number:'03',stage:'Historical market-context availability',keys:['HISTORICAL_MARKET_CONTEXT_UNAVAILABLE'],rule:'Point-in-time NIFTY and VIX context must be available.'},
    {number:'04',stage:'Stage 2 · NIFTY market-regime gate',keys:['HISTORICAL_MARKET_REGIME_BLOCKED:*'],rule:'Combined NIFTY market-quality gate and two completed 15m regime confirmations.'},
    {number:'05',stage:'Daily historical context readiness',keys:['DAILY_CONTEXT_UNAVAILABLE','INDEX_DAILY_CONTEXT_UNAVAILABLE','RELATIVE_STRENGTH_UNAVAILABLE','DAILY_SESSION_CONTEXT_REJECTED'],rule:'Stock/index completed daily context and relative-strength inputs must be available.'},
    {number:'06',stage:'Daily regime proxy',keys:['BULLISH_DAILY_REGIME_BEARISH','BULLISH_DAILY_REGIME_UNAVAILABLE'],rule:'Bullish intraday regimes require an allowed bullish/sideways daily NIFTY proxy; no separate bearish daily gate.'},
-   {number:'07',stage:'15m historical context warm-up',keys:['15M_CONTEXT_WARMUP'],rule:'Required completed 15m context history.'},
-   {number:'08',stage:'Time-of-day RVOL history',keys:['TIME_OF_DAY_RVOL_UNAVAILABLE'],rule:'Validated 20-session time-of-day volume reference must be available.'},
-   {number:'09',stage:'ADR score readiness',keys:['ADR_SCORE_UNAVAILABLE'],rule:'Historical ADR ranking input must be available.'},
+   {number:'07',stage:'15m historical context warm-up',keys:['15M_CONTEXT_WARMUP'],rule:'At least 30 completed 15m context bars must be available.'},
+   {number:'08',stage:'Time-of-day RVOL history',keys:['TIME_OF_DAY_RVOL_UNAVAILABLE'],rule:'A validated 20-session time-of-day volume reference must be available and produce a positive cumulative time-of-day RVOL.'},
+   {number:'09',stage:'ADR score readiness',keys:['ADR_SCORE_UNAVAILABLE'],rule:'The 14-session historical ADR ranking input must be available.'},
    {number:'10',stage:'Session choppiness latch',keys:['STOCK_CHOP_REJECTED_FOR_SESSION'],rule:'A prior Stage 3 choppiness failure blocks later bars in that session.'}
   ];
   const validReasonCounts=Object.entries(prefilterRejects).every(([,value])=>integerCount(value)!==null);
@@ -2333,6 +2333,7 @@ function renderHistorical(payload){
     addUncountedCondition('04A3','NIFTY 5m ER10 minimum','NIFTY completed 5m ER10 ≥ '+stage2Value('index_er10_5m_minimum')+'.');
     addUncountedCondition('04A4','NIFTY VWAP crossing limit','Close-side VWAP crossings since '+stage2Value('index_vwap_crosses_since')+' ≤ '+stage2Value('index_vwap_crosses_since_0945_maximum')+'.');
     addUncountedCondition('04A5','NIFTY 15m EMA20 / EMA50 alignment','15m EMA20 '+stage2Value('index_ema20_vs_ema50_15m')+'.');
+    addUncountedCondition('04A6','NIFTY VWAP directional alignment','LONG requires NIFTY close above session VWAP; SHORT requires NIFTY close below session VWAP.');
     addComponent('04B','Stage 2 · Directional regime + 15m confirmation',2,'Per-symbol 5m bars with market context','Active side must match the directional regime after '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' completed 15m confirmations.');
     addUncountedCondition('04B1','Directional regime state','LONG candidates require bullish intraday regime; SHORT candidates require bearish intraday regime.');
     addUncountedCondition('04B2','Two completed 15m confirmations','Require '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' distinct completed 15m confirmations before accepting the regime.');
