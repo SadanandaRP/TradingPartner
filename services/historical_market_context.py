@@ -733,19 +733,29 @@ def build_historical_regime_timeline(
                         restore_session_indicator_history(session_state_snapshot)
                         skip_aggregated_session_rows(active_session)
 
-            # Do not carry indicators across a missing whole NSE session.
-            if (active_session is not None
-                    and previous_nse_session(
-                        session_date, holidays, special_sessions
-                    ) != active_session):
-                reset_index_indicator_history()
-                while index_15m_cursor < len(index_15m_all):
-                    stamp = normalize_epoch_seconds(
-                        index_15m_all[index_15m_cursor]["timestamp"]
+            # One wholly missing NSE session is isolated like an affected
+            # session: retain the last valid indicator history and resume at
+            # the next observed valid opening. A longer missing-session gap
+            # is treated as a wider history discontinuity and re-warms state.
+            if active_session is not None:
+                immediately_prior_session = previous_nse_session(
+                    session_date, holidays, special_sessions
+                )
+                if immediately_prior_session != active_session:
+                    prior_to_missing_session = (
+                        previous_nse_session(
+                            immediately_prior_session, holidays, special_sessions
+                        ) if immediately_prior_session is not None else None
                     )
-                    if epoch_ist_date(stamp) >= session_date:
-                        break
-                    index_15m_cursor += 1
+                    if prior_to_missing_session != active_session:
+                        reset_index_indicator_history()
+                    while index_15m_cursor < len(index_15m_all):
+                        stamp = normalize_epoch_seconds(
+                            index_15m_all[index_15m_cursor]["timestamp"]
+                        )
+                        if epoch_ist_date(stamp) >= session_date:
+                            break
+                        index_15m_cursor += 1
 
             active_session = session_date
             candidate_regime = None
