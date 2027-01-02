@@ -2284,6 +2284,10 @@ function renderHistorical(payload){
    prefilterTotal!==null&&setupReached!==null&&setupReached<=prefilterTotal&&
    validReasonCounts&&expectedRejected===knownRejected&&groupedRejections===knownRejected
   );
+  const addComponent=(number,label,filterNumber,basis,rule,shortOverride=null)=>{
+   const outcome=componentPair(filterNumber);
+   add(number,label,outcome.long,shortOverride??outcome.short,basis,rule,'component');
+  };
   let prefilterEligible=prefilterTotal??0;
   for(const group of prefilterGroups){
    const rejected=rejectionCountFor(group.keys);
@@ -2302,10 +2306,6 @@ function renderHistorical(payload){
    if(validRow)prefilterEligible=passed;
   }
   if(prefilterReconciled&&prefilterEligible!==setupReached)prefilterReconciled=false;
-  const addComponent=(number,label,filterNumber,basis,rule,shortOverride=null)=>{
-   const outcome=componentPair(filterNumber);
-   add(number,label,outcome.long,shortOverride??outcome.short,basis,rule,'component');
-  };
   addComponent('04A','Stage 2 · NIFTY market-quality component',1,'Market-context evaluations','5m ADX14 ≥ '+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥ '+stage2Value('index_er10_5m_minimum')+'; VWAP-cross limit and 15m EMA alignment.');
   addComponent('04B','Stage 2 · Directional regime + 15m confirmation',2,'Market-context evaluations','Active side must match the directional regime after '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' completed 15m confirmations.');
   addComponent('04C','Stage 2 · Breadth coverage',3,'Active-regime-side evaluations','Breadth ≥ '+String(breadthMinimum)+' observations and ≥ '+String(breadthCoverage)+'% coverage.');
