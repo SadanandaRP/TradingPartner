@@ -461,8 +461,10 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             record_stage(counts, "pullback_retracement", attempt.get("pullback_in_directional_band"))
             if attempt.get("pullback_in_directional_band") is True:
                 rejection = attempt.get("pullback_rejection") or {}
-                if isinstance(rejection.get("passed"), bool):
-                    record_stage(counts, "pullback_rejection", rejection["passed"])
+                record_stage(
+                    counts, "pullback_rejection",
+                    rejection.get("passed") if isinstance(rejection, dict) else None,
+                )
             pullback_vwap_key = "stock_pullback_above_vwap" if side == "LONG" else "stock_pullback_below_vwap"
             pullback_vwap_result = attempt.get(pullback_vwap_key)
             if (attempt.get("pullback_rejection") or {}).get("passed") is True:
