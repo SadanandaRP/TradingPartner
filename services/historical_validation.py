@@ -1629,13 +1629,23 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         _record_signal_flow_filter(filter_counts, 8, "LONG", persistence_pass)
                         _record_signal_flow_filter(filter_counts, 8, "SHORT", persistence_pass)
                 failed_stage = str(stage_diagnostics.get("failed_stage") or "")
-                session_integrity_pass = failed_stage not in {"SAME_SESSION_CANDLES", "SAME_SESSION_SETUP"}
-                if failed_stage in {"SAME_SESSION_CANDLES", "SAME_SESSION_SETUP"}:
-                    _record_signal_flow_filter(filter_counts, 10, "LONG", False)
-                    _record_signal_flow_filter(filter_counts, 10, "SHORT", False)
-                elif stage_diagnostics.get("latest_5m_timestamp") is not None:
-                    _record_signal_flow_filter(filter_counts, 10, "LONG", True)
-                    _record_signal_flow_filter(filter_counts, 10, "SHORT", True)
+                # Same-session integrity is reached only after complete indicator
+                # readiness, latest ADX minimum, ADX persistence, and time-of-day
+                # RVOL have passed in evaluate_setup(). Never infer a pass merely
+                # from the presence of a latest-candle timestamp.
+                adx_gate_reached = input_ready and adx_pass
+                persistence_gate_reached = (
+                    adx_gate_reached
+                    and previous_adx_for_filter is not None
+                    and dec(previous_adx_for_filter) >= HISTORICAL_MINIMUM_ADX_15M
+                ) if adx_gate_reached else False
+                if persistence_gate_reached:
+                    if failed_stage in {"SAME_SESSION_CANDLES", "SAME_SESSION_SETUP"}:
+                        _record_signal_flow_filter(filter_counts, 10, "LONG", False)
+                        _record_signal_flow_filter(filter_counts, 10, "SHORT", False)
+                    elif stage_diagnostics.get("adaptive_stock_regime_filter") is not None:
+                        _record_signal_flow_filter(filter_counts, 10, "LONG", True)
+                        _record_signal_flow_filter(filter_counts, 10, "SHORT", True)
                 regime_for_filter = str(stage_diagnostics.get("market_regime") or "").upper()
                 stock_regime_evidence = stage_diagnostics.get("adaptive_stock_regime_filter") or {}
                 stock_failures = set(stock_regime_evidence.get("failures") or [])
@@ -1732,7 +1742,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         regime_chop["adx_mixed_or_rising_sequences"] += 1
                 _accumulate_directional_setup_funnel(
                     diagnostics["directional_setup_funnel"], stage_diagnostics,
-                    minimum_score_required,
+                    minimum_score,
                 )
                 adx_value = (stage_diagnostics.get("indicator_values") or {}).get("adx14_15m")
                 if adx_value is not None:
