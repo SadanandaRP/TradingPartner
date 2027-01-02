@@ -907,6 +907,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             )
             symbol = str(info.get("symbol") or "market series")
             resolution = str(info.get("resolution") or "?")
+            resolution_label = "daily" if resolution == "D" else "5-minute"
             if symbol in symbols:
                 stage = "DAILY_HISTORY" if resolution == "D" else "INTRADAY_HISTORY"
             else:
@@ -917,7 +918,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 history_chunks_completed=history_chunks_completed,
                 history_chunks_total=history_chunks_total,
                 detail=(
-                    f"Processed {resolution}-minute history chunk "
+                    f"Processed {resolution_label} history chunk "
                     f"{info.get('chunk_completed', 0)}/{info.get('chunks_total', 0)} "
                     f"for {symbol} · overall {history_chunks_completed}/{history_chunks_total} chunks"
                 ),
