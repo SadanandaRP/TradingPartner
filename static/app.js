@@ -2198,8 +2198,11 @@ function renderHistorical(payload){
   const sideFunnel=candidateFunnel.directional_setup_funnel||diag.directional_setup_funnel||{};
   const signalFlowCounts=candidateFunnel.signal_flow_filter_counts||diag.signal_flow_filter_counts||{};
   const filterOutcome=(filterNumber,side)=>{
-   if(filterNumber===5&&side==='SHORT')return 'N/A · no separate bearish daily-proxy gate';
-   return 'Count withheld · independent gate population, not a sequential candidate stage';
+   const row=signalFlowCounts?.[String(filterNumber)]?.[side];
+   if(!row||!['evaluated','passed','rejected'].every(key=>Number.isInteger(row[key])))return 'Component counts not published';
+   if(row.evaluated!==row.passed+row.rejected)return 'ACCOUNTING ERROR · evaluated '+row.evaluated+' · passed '+row.passed+' · rejected '+row.rejected;
+   if(row.evaluated===0)return 'Not evaluated';
+   return 'Evaluated '+row.evaluated+' · Passed '+row.passed+' · Rejected '+row.rejected;
   };
   const stageFlowOutcome=(side,key,unit='attempts')=>{
    const row=sideFunnel?.[side]?.stage_flow?.[key];
@@ -2252,137 +2255,180 @@ function renderHistorical(payload){
   const longPullback=fractionPctPolicy('pullback_retracement_long_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
   const shortPullback=fractionPctPolicy('pullback_retracement_short_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
   const rows=[];
-  let filterRowNumber=0;
   const add=(filter,longRule,shortRule)=>{
-   filterRowNumber+=1;
-   if(filterRowNumber<=18){
-    longRule+=' · '+filterOutcome(filterRowNumber,'LONG');
-    shortRule+=' · '+filterOutcome(filterRowNumber,'SHORT');
-   }
    rows.push('<tr><td>'+esc(filter)+'</td><td>'+esc(longRule)+'</td><td>'+esc(shortRule)+'</td></tr>');
   };
-  const atrLookback=stage2.index_atr_sma_lookback;
-  const indexAtrFloor=stage2Value('index_atr14_5m_floor').replace('SMA_ATR14_'+String(atrLookback),'SMA(ATR14,'+String(atrLookback)+')');
-  const confirmationBars=marketContext.hysteresis_required_distinct_15m_bars??'Not published';
-  add('01 · Stage 2 — NIFTY market regime quality',
-   '5m ADX14 ≥'+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥'+stage2Value('index_er10_5m_minimum')+'; VWAP crosses since '+stage2Value('index_vwap_crosses_since')+' ≤'+stage2Value('index_vwap_crosses_since_0945_maximum')+'; '+(regimeQuality.index_adx_consecutive_decline_rejected?'consecutive NIFTY 15m ADX declines rejected':'no NIFTY 15m ADX decline rejection published'),
-   'Same shared NIFTY market-regime gate');
-  const indexAlignment=stage2Value('index_ema20_vs_ema50_15m');
-  const indexLongAlignment=indexAlignment.includes('ABOVE')?'EMA20 above EMA50':indexAlignment;
-  const indexShortAlignment=indexAlignment.includes('BELOW')?'EMA20 below EMA50':indexAlignment;
-  const indexVwapAlignment=stage2.index_vwap_directional_alignment===true;
-  add('02 · Stage 2 — NIFTY 15m trend alignment',
-   indexLongAlignment+'; '+(indexVwapAlignment?'close above session VWAP required':'session VWAP direction not required')+'; '+String(confirmationBars)+' distinct completed 15m regime confirmations',
-   indexShortAlignment+'; '+(indexVwapAlignment?'close below session VWAP required':'session VWAP direction not required')+'; '+String(confirmationBars)+' distinct completed 15m regime confirmations');
-  add('03 · Stage 2 — market breadth',
-   '≥ '+String(breadthMin??'Not published')+' observations; coverage ≥ '+String(breadthPct??'Not published')+'%; bullish breadth alignment',
-   '≥ '+String(breadthMin??'Not published')+' observations; coverage ≥ '+String(breadthPct??'Not published')+'%; bearish breadth alignment');
-  add('04 · Stage 2 — directional DI dominance',
-   '+DI dominance ≥ '+String(diMin??'Not published')+'%',
-   '−DI dominance ≥ '+String(diMin??'Not published')+'%');
-  add('05 · Stage 2 — daily regime proxy',
-   'Allowed bullish daily regimes: '+String(policy.bullish_allowed_daily_regimes??'Not published'),
-   'No separate bearish daily proxy gate');
-  add('06 · Historical input and indicator readiness',
-   'Required completed 5m/15m history and EMA20, ATR14, VWAP, per-bar RVOL20 and 15m ADX14 available',
-   'Same readiness requirements');
-  add('07 · 15m ADX14 minimum',
-   'ADX14 ≥ '+String(candidateFunnel.minimum_adx_15m??'Not published'),
-   'ADX14 ≥ '+String(candidateFunnel.minimum_adx_15m??'Not published'));
-  add('08 · 15m ADX14 persistence',
-   'Latest '+String(policy.minimum_adx_confirmation_bars??'Not published')+' completed 15m bars each meet the 15m ADX14 minimum; no stock ADX-decline rejection',
-   'Latest '+String(policy.minimum_adx_confirmation_bars??'Not published')+' completed 15m bars each meet the 15m ADX14 minimum; stock ADX trend is diagnostic only');
-  add('09 · Time-of-day RVOL',
-   'Valid cumulative time-of-day RVOL20 >0',
-   'Valid cumulative time-of-day RVOL20 >0');
-  add('10 · Same-session candle integrity and warm-up',
-   'Single ordered session; contiguous setup candles; minimum session warm-up',
-   'Same session and candle requirements');
+  const prefilterRejects=diag.prefilter_rejections||{};
+  const prefilterTotal=Math.max(0,Number(diag.evaluation_bars_seen)||0);
+  let prefilterRejectedBefore=0;
+  const prefilterOutcome=(keys)=>{
+   const eligible=Math.max(0,prefilterTotal-prefilterRejectedBefore);
+   const rejected=keys.reduce((sum,key)=>{
+    if(key==='HISTORICAL_MARKET_REGIME_BLOCKED:*'){
+     return sum+Object.entries(prefilterRejects).reduce((n,[reason,count])=>n+(reason.startsWith('HISTORICAL_MARKET_REGIME_BLOCKED:')?(Number(count)||0):0),0);
+    }
+    return sum+(Number(prefilterRejects[key])||0);
+   },0);
+   const passed=Math.max(0,eligible-rejected);
+   prefilterRejectedBefore+=rejected;
+   return 'Eligible '+eligible+' bars · Passed '+passed+' · Rejected '+rejected;
+  };
+  const component=(number,side)=>filterOutcome(number,side);
+  const bothSides=(number)=>'LONG '+component(number,'LONG')+' · SHORT '+component(number,'SHORT');
+  const stage2Components=(side)=>'Quality: '+component(1,side)+'; trend / confirmation: '+component(2,side)+'; breadth: '+component(3,side)+'; DI: '+component(4,side);
+  const stage3Components=(side)=>'NATR: '+component(11,side)+'; RVOL20: '+component(12,side)+'; 5m ADX: '+component(13,side)+'; ER10: '+component(14,side)+'; ORB: '+component(15,side)+'; VWAP chop: '+component(16,side)+'; EMA20 slope: '+component(17,side);
   const natrFloor=stage3.natr_adaptive_floor===undefined||stage3.natr_adaptive_floor===null
    ?'Not published'
    :'MAX('+String(stage3.natr14_minimum_pct??'0.12')+'%, 0.85 × median of previous 20 completed daily NATR14 readings)';
-  add('11 · Stage 3 — daily NATR14',
-   'Latest completed daily NATR14 ≥ '+natrFloor,
-   'Same daily volatility floor');
-  add('12 · Stage 3 — stock RVOL20',
-   '5m RVOL20 ≥'+stage3Value('rvol20_minimum'),
-   '5m RVOL20 ≥'+stage3Value('rvol20_minimum'));
-  add('13 · Stage 3 — stock 5m ADX14',
-   '5m ADX14 ≥'+stage3Value('adx14_5m_minimum'),
-   '5m ADX14 ≥'+stage3Value('adx14_5m_minimum'));
-  add('14 · Stage 3 — stock 5m ER10',
-   '5m ER10 ≥'+stage3Value('er10_5m_minimum'),
-   '5m ER10 ≥'+stage3Value('er10_5m_minimum'));
-  add('15 · Stage 3 — opening-range breakout',
-   'Close above '+stage3Value('opening_range_window')+' opening-range high ('+stage3Value('opening_range_bars')+' completed 5m bars)',
-   'Close below '+stage3Value('opening_range_window')+' opening-range low ('+stage3Value('opening_range_bars')+' completed 5m bars)');
-  add('16 · Stage 3 — stock VWAP choppiness',
-   '≤'+stage3Value('vwap_close_crosses_maximum')+' close-side VWAP crosses since '+stage3Value('vwap_close_crosses_since')+'; neutral AT-VWAP closes ignored',
-   'Same VWAP-crossing limit');
-  add('17 · Stage 3 — stock EMA20 slope',
-   'EMA20 strictly rising versus '+stage3Value('ema20_slope_lookback_completed_5m_bars')+' completed 5m bars earlier',
-   'EMA20 strictly falling versus '+stage3Value('ema20_slope_lookback_completed_5m_bars')+' completed 5m bars earlier');
-  add('18 · Market-regime direction alignment',
-   'Only STRONG_BULLISH / WEAK_BULLISH regimes',
-   'Only STRONG_BEARISH / WEAK_BEARISH regimes');
-  add('19 · Setup-window continuity',
-   String(policy.impulse_bar_counts??'Not published')+' impulse bars + '+String(policy.pullback_bar_counts??'Not published')+' pullback bars; contiguous completed 5m candles · '+stageFlowOutcome('LONG','window_continuity','all setup windows'),
-   'Same window lengths and continuity · '+stageFlowOutcome('SHORT','window_continuity','all setup windows'));
-  add('20 · Directional impulse',
-   stageFlowOutcome('LONG','directional_impulse','continuous setup windows'),
-   stageFlowOutcome('SHORT','directional_impulse','continuous setup windows'));
-  add('21 · Impulse structure and quality',
+  const atrLookback=stage2.index_atr_sma_lookback;
+  const indexAtrFloor=stage2Value('index_atr14_5m_floor').replace('SMA_ATR14_'+String(atrLookback),'SMA(ATR14,'+String(atrLookback)+')');
+  const confirmationBars=marketContext.hysteresis_required_distinct_15m_bars??'Not published';
+  const breadthMin=regimeQuality.minimum_breadth_observations;
+  const breadthPct=regimeQuality.minimum_breadth_coverage_pct;
+  const diMin=regimeQuality.minimum_di_dominance_pct;
+  const longPullback=fractionPctPolicy('pullback_retracement_long_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
+  const shortPullback=fractionPctPolicy('pullback_retracement_short_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
+
+  // Replay-level prefilters: these are short-circuit gates. Each row's
+  // eligible population is exactly the preceding row's passed population.
+  add('01 · Historical 5m indicator warm-up',
+   'Required completed 5m indicator history · '+prefilterOutcome(['INDICATOR_WARMUP']),
+   'Shared replay prefilter · same eligible population');
+  add('02 · Same-session warm-up',
+   'Minimum completed 5m bars in current session · '+prefilterOutcome(['SESSION_WARMUP']),
+   'Shared replay prefilter · same eligible population');
+  add('03 · Historical market-context availability',
+   'Point-in-time NIFTY / VIX regime evidence must be available · '+prefilterOutcome(['HISTORICAL_MARKET_CONTEXT_UNAVAILABLE']),
+   'Shared replay prefilter · same eligible population');
+  add('04 · Stage 2 — NIFTY market-regime gate',
+   '5m ADX14 ≥'+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥'+stage2Value('index_er10_5m_minimum')+'; VWAP crosses since '+stage2Value('index_vwap_crosses_since')+' ≤'+stage2Value('index_vwap_crosses_since_0945_maximum')+'; breadth ≥'+String(breadthMin??'Not published')+' observations / '+String(breadthPct??'Not published')+'% coverage; +DI dominance ≥'+String(diMin??'Not published')+'%; 15m EMA20/EMA50 alignment, VWAP direction and '+String(confirmationBars)+' completed 15m confirmations · '+prefilterOutcome(['HISTORICAL_MARKET_REGIME_BLOCKED:*'])+' · '+stage2Components('LONG'),
+   'Same shared market gate · '+stage2Components('SHORT'));
+  add('05 · Daily historical context readiness',
+   'Stock and NIFTY completed daily history plus relative-strength inputs available · '+prefilterOutcome(['DAILY_CONTEXT_UNAVAILABLE','INDEX_DAILY_CONTEXT_UNAVAILABLE','RELATIVE_STRENGTH_UNAVAILABLE','DAILY_SESSION_CONTEXT_REJECTED']),
+   'Shared replay prefilter · same eligible population');
+  add('06 · Daily regime proxy',
+   'Bullish intraday regimes require an allowed completed-daily bullish / sideways proxy · '+prefilterOutcome(['BULLISH_DAILY_REGIME_BEARISH','BULLISH_DAILY_REGIME_UNAVAILABLE']),
+   'No separate bearish daily-proxy check; SHORT entries follow bearish intraday regime');
+  add('07 · 15m historical context warm-up',
+   'Minimum completed 15m context bars · '+prefilterOutcome(['15M_CONTEXT_WARMUP']),
+   'Shared replay prefilter · same eligible population');
+  add('08 · Time-of-day RVOL readiness',
+   'Validated cumulative time-of-day RVOL20 >0 · '+prefilterOutcome(['TIME_OF_DAY_RVOL_UNAVAILABLE']),
+   'Shared replay prefilter · same eligible population');
+  add('09 · ADR score readiness',
+   'Historical ADR score must be available · '+prefilterOutcome(['ADR_SCORE_UNAVAILABLE']),
+   'Shared replay prefilter · same eligible population');
+  add('10 · Session choppiness latch',
+   'A previously latched Stage 3 choppiness failure blocks later evaluation bars · '+prefilterOutcome(['STOCK_CHOP_REJECTED_FOR_SESSION']),
+   'Shared session latch · same eligible population');
+
+  // evaluate_setup() short-circuit order begins after replay-level prefilters.
+  add('11 · Historical setup indicator readiness',
+   'EMA20, ATR14, VWAP, per-bar RVOL20 and 15m ADX14 all available · '+component(6,'LONG'),
+   'Same indicator readiness · '+component(6,'SHORT'));
+  add('12 · Stock 15m ADX14 minimum',
+   'ADX14 ≥ '+String(candidateFunnel.minimum_adx_15m??'Not published')+' · '+component(7,'LONG'),
+   'ADX14 ≥ '+String(candidateFunnel.minimum_adx_15m??'Not published')+' · '+component(7,'SHORT'));
+  add('13 · Stock 15m ADX14 persistence',
+   'Latest '+String(policy.minimum_adx_confirmation_bars??'Not published')+' completed 15m bars meet the ADX14 minimum · '+component(8,'LONG'),
+   'Latest '+String(policy.minimum_adx_confirmation_bars??'Not published')+' completed 15m bars meet the ADX14 minimum · '+component(8,'SHORT'));
+  add('14 · Same-session candle integrity',
+   'One session; timestamps ordered and unique · '+component(10,'LONG'),
+   'Same candle integrity requirements · '+component(10,'SHORT'));
+  add('15 · Same-session setup warm-up',
+   'Minimum completed 5m setup bars in current session; included in same-session readiness accounting',
+   'Same setup warm-up requirement');
+
+  // Stage 3 is one combined gate. Its component checks are evaluated in
+  // parallel against the same entrants; they are not chained one after another.
+  add('16 · Stage 3 — stock daily NATR14',
+   'Latest completed daily NATR14 ≥ '+natrFloor+' · '+component(11,'LONG'),
+   'Same daily volatility floor · '+component(11,'SHORT'));
+  add('17 · Stage 3 — stock RVOL20',
+   '5m RVOL20 ≥'+stage3Value('rvol20_minimum')+' · '+component(12,'LONG'),
+   '5m RVOL20 ≥'+stage3Value('rvol20_minimum')+' · '+component(12,'SHORT'));
+  add('18 · Stage 3 — stock 5m ADX14',
+   '5m ADX14 ≥'+stage3Value('adx14_5m_minimum')+' · '+component(13,'LONG'),
+   '5m ADX14 ≥'+stage3Value('adx14_5m_minimum')+' · '+component(13,'SHORT'));
+  add('19 · Stage 3 — stock 5m ER10',
+   '5m ER10 ≥'+stage3Value('er10_minimum')+' · '+component(14,'LONG'),
+   '5m ER10 ≥'+stage3Value('er10_minimum')+' · '+component(14,'SHORT'));
+  add('20 · Stage 3 — opening-range breakout',
+   'Close above '+stage3Value('opening_range_window')+' opening-range high ('+stage3Value('opening_range_bars')+' completed 5m bars) · '+component(15,'LONG'),
+   'Close below '+stage3Value('opening_range_window')+' opening-range low · '+component(15,'SHORT'));
+  add('21 · Stage 3 — stock VWAP choppiness',
+   '≤'+stage3Value('vwap_close_crosses_maximum')+' close-side VWAP crosses since '+stage3Value('vwap_close_crosses_since')+'; neutral AT-VWAP closes ignored · '+component(16,'LONG'),
+   'Same VWAP-crossing limit · '+component(16,'SHORT'));
+  add('22 · Stage 3 — stock EMA20 slope',
+   'EMA20 strictly rising versus '+stage3Value('ema20_slope_lookback_completed_5m_bars')+' completed 5m bars earlier · '+component(17,'LONG'),
+   'EMA20 strictly falling versus '+stage3Value('ema20_slope_lookback_completed_5m_bars')+' completed 5m bars earlier · '+component(17,'SHORT'));
+
+  // Directional setup funnel: every downstream row consumes only candidates
+  // that passed the immediately preceding candidate stage.
+  add('23 · Setup-window continuity',
+   String(policy.impulse_bar_counts??'Not published')+' impulse bars + '+String(policy.pullback_bar_counts??'Not published')+' pullback bars; contiguous completed 5m candles · '+stageFlowOutcome('LONG','window_continuity','setup windows'),
+   'Same window lengths and continuity · '+stageFlowOutcome('SHORT','window_continuity','setup windows'));
+  add('24 · Directional impulse',
+   stageFlowOutcome('LONG','directional_impulse','continuous windows'),
+   stageFlowOutcome('SHORT','directional_impulse','continuous windows'));
+  add('25 · Impulse structure and quality',
    'HH/HL; ≥'+fractionPctPolicy('long_structure_minimum_higher_transition_fraction')+' transitions; ≥'+published('long_impulse_minimum_bullish_candles')+' bullish candles; counter-body ≤'+published('long_impulse_maximum_counter_body_ratio')+'; close location ≥'+fractionPctPolicy('long_impulse_close_location_minimum')+' · '+stageFlowOutcome('LONG','impulse_quality','direction-matched windows'),
    'LH/LL; ≥'+fractionPctPolicy('short_structure_minimum_lower_transition_fraction')+' transitions; ≥'+published('short_impulse_minimum_bearish_candles')+' bearish candles; counter-body ≤'+published('short_impulse_maximum_counter_body_ratio')+'; close location ≤'+fractionPctPolicy('short_impulse_close_location_maximum')+' · '+stageFlowOutcome('SHORT','impulse_quality','direction-matched windows'));
-  add('22 · Pullback retracement',
-   longPullback+' · '+stageFlowOutcome('LONG','pullback_retracement','impulse-qualified windows'),
-   shortPullback+' · '+stageFlowOutcome('SHORT','pullback_retracement','impulse-qualified windows'));
-  add('23 · Final pullback rejection candle',
-   'Bullish; close location ≥'+fractionPctPolicy('pullback_rejection_long_close_location_minimum')+'; lower wick ≥'+published('pullback_rejection_long_lower_wick_body_minimum')+' × body · '+stageFlowOutcome('LONG','pullback_rejection','in-range pullback candidates'),
-   'Bearish; close location ≤'+fractionPctPolicy('pullback_rejection_short_close_location_maximum')+'; upper wick ≥'+published('pullback_rejection_short_upper_wick_body_minimum')+' × body · '+stageFlowOutcome('SHORT','pullback_rejection','in-range pullback candidates'));
-  add('24 · Pullback position relative to VWAP',
+  add('26 · Pullback retracement',
+   longPullback+' · '+stageFlowOutcome('LONG','pullback_retracement','impulse-qualified candidates'),
+   shortPullback+' · '+stageFlowOutcome('SHORT','pullback_retracement','impulse-qualified candidates'));
+  add('27 · Final pullback rejection candle',
+   'Bullish; close location ≥'+fractionPctPolicy('pullback_rejection_long_close_location_minimum')+'; lower wick ≥'+published('pullback_rejection_long_lower_wick_body_minimum')+' × body · '+stageFlowOutcome('LONG','pullback_rejection','in-range candidates'),
+   'Bearish; close location ≤'+fractionPctPolicy('pullback_rejection_short_close_location_maximum')+'; upper wick ≥'+published('pullback_rejection_short_upper_wick_body_minimum')+' × body · '+stageFlowOutcome('SHORT','pullback_rejection','in-range candidates'));
+  add('28 · Pullback position relative to VWAP',
    (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range above session VWAP':'Directional VWAP-side condition not published')+' · '+stageFlowOutcome('LONG','pullback_vwap','rejection-qualified candidates'),
    (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range below session VWAP':'Directional VWAP-side condition not published')+' · '+stageFlowOutcome('SHORT','pullback_vwap','rejection-qualified candidates'));
-  add('25 · Trigger candle direction',
+  add('29 · Trigger candle direction',
    'Bullish trigger candle · '+stageFlowOutcome('LONG','trigger_direction','VWAP-qualified candidates'),
    'Bearish trigger candle · '+stageFlowOutcome('SHORT','trigger_direction','VWAP-qualified candidates'));
-  add('26 · Previous-candle breakout',
+  add('30 · Market-regime directional alignment',
+   'LONG candidates must match STRONG_BULLISH / WEAK_BULLISH regime · '+stageFlowOutcome('LONG','regime_alignment','direction-confirmed candidates'),
+   'SHORT candidates must match STRONG_BEARISH / WEAK_BEARISH regime · '+stageFlowOutcome('SHORT','regime_alignment','direction-confirmed candidates'));
+
+  // Trigger components run together on regime-aligned, direction-confirmed
+  // candidates. The combined trigger result is the next sequential stage.
+  add('31 · Previous-candle breakout',
    'Close above previous candle high · '+sidePassReject('LONG','previous_bar_break_passes','previous_bar_break_rejections','component evaluations'),
    'Close below previous candle low · '+sidePassReject('SHORT','previous_bar_break_passes','previous_bar_break_rejections','component evaluations'));
-  add('27 · Trigger candle body',
+  add('32 · Trigger candle body',
    'Body ≥ '+fractionPctPolicy('trigger_minimum_body_fraction')+' · '+sidePassReject('LONG','body_passes','body_rejections','component evaluations'),
    'Body ≥ '+fractionPctPolicy('trigger_minimum_body_fraction')+' · '+sidePassReject('SHORT','body_passes','body_rejections','component evaluations'));
-  add('28 · Trigger close location',
+  add('33 · Trigger close location',
    'Close location ≥ '+fractionPctPolicy('trigger_long_close_location_minimum')+' · '+sidePassReject('LONG','close_location_passes','close_location_rejections','component evaluations'),
    'Close location ≤ '+fractionPctPolicy('trigger_short_close_location_maximum')+' · '+sidePassReject('SHORT','close_location_passes','close_location_rejections','component evaluations'));
-  add('29 · Trigger VWAP position and slope',
-   (policy.trigger_vwap_side_required===true?'Close above VWAP required':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP rising over '+published('trigger_vwap_slope_lookback_bars')+' completed bars required':'VWAP slope not required')+' · '+sidePassReject('LONG','trigger_vwap_side_passes','trigger_vwap_side_rejections','component evaluations')+' · slope '+sidePassReject('LONG','trigger_vwap_slope_passes','trigger_vwap_slope_rejections','component evaluations'),
-   (policy.trigger_vwap_side_required===true?'Close below VWAP required':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP falling over '+published('trigger_vwap_slope_lookback_bars')+' completed bars required':'VWAP slope not required')+' · '+sidePassReject('SHORT','trigger_vwap_side_passes','trigger_vwap_side_rejections','component evaluations')+' · slope '+sidePassReject('SHORT','trigger_vwap_slope_passes','trigger_vwap_slope_rejections','component evaluations'));
-  add('30 · Maximum trigger VWAP distance',
+  add('34 · Trigger VWAP side and slope',
+   (policy.trigger_vwap_side_required===true?'Close on correct VWAP side':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP slope aligned over '+published('trigger_vwap_slope_lookback_bars')+' completed bars':'VWAP slope not required')+' · side '+sidePassReject('LONG','trigger_vwap_side_passes','trigger_vwap_side_rejections','component evaluations')+' · slope '+sidePassReject('LONG','trigger_vwap_slope_passes','trigger_vwap_slope_rejections','available-history evaluations'),
+   (policy.trigger_vwap_side_required===true?'Close on correct VWAP side':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP slope aligned over '+published('trigger_vwap_slope_lookback_bars')+' completed bars':'VWAP slope not required')+' · side '+sidePassReject('SHORT','trigger_vwap_side_passes','trigger_vwap_side_rejections','component evaluations')+' · slope '+sidePassReject('SHORT','trigger_vwap_slope_passes','trigger_vwap_slope_rejections','available-history evaluations'));
+  add('35 · Maximum trigger VWAP distance',
    '≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14 · '+sidePassReject('LONG','vwap_distance_passes','vwap_distance_rejections','component evaluations'),
    '≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14 · '+sidePassReject('SHORT','vwap_distance_passes','vwap_distance_rejections','component evaluations'));
-  add('31 · Maximum trigger candle range',
+  add('36 · Maximum trigger candle range',
    '≤ '+published('long_trigger_maximum_range_atr')+' × ATR14 · '+sidePassReject('LONG','trigger_range_passes','trigger_range_rejections','component evaluations'),
    '≤ '+published('short_trigger_maximum_range_atr')+' × ATR14 · '+sidePassReject('SHORT','trigger_range_passes','trigger_range_rejections','component evaluations'));
-  add('32 · Complete trigger confirmation',
-   'All applicable trigger checks pass · '+stageFlowOutcome('LONG','trigger_confirmation','trigger attempts'),
-   'All applicable trigger checks pass · '+stageFlowOutcome('SHORT','trigger_confirmation','trigger attempts'));
-  add('33 · Regime-specific composite score',
+  add('37 · Complete trigger confirmation',
+   'All applicable trigger checks pass · '+stageFlowOutcome('LONG','trigger_confirmation','regime-aligned candidates'),
+   'All applicable trigger checks pass · '+stageFlowOutcome('SHORT','trigger_confirmation','regime-aligned candidates'));
+  add('38 · Regime-specific composite score',
    longScore+' · '+stageFlowOutcome('LONG','composite_score','trigger-confirmed candidates'),
    shortScore+' · '+stageFlowOutcome('SHORT','composite_score','trigger-confirmed candidates'));
-  add('34 · Structural stop construction and validation',
+  add('39 · Structural stop construction and validation',
    'Pullback low − '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+stageFlowOutcome('LONG','structural_stop','score-qualified candidates'),
    'Pullback high + '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+stageFlowOutcome('SHORT','structural_stop','score-qualified candidates'));
-  add('35 · Independent indicator validation',
+  add('40 · Independent indicator validation',
    sidePassReject('LONG','indicator_validation_passes','indicator_validation_failures','signal candidates'),
    sidePassReject('SHORT','indicator_validation_passes','indicator_validation_failures','signal candidates'));
-  add('36 · Independent setup and decision validation',
-   sidePassReject('LONG','decision_validation_passes','decision_validation_failures','signal candidates'),
-   sidePassReject('SHORT','decision_validation_passes','decision_validation_failures','signal candidates'));
-  add('37 · Validated replay signals',
+  add('41 · Independent setup and decision validation',
+   sidePassReject('LONG','decision_validation_passes','decision_validation_failures','indicator-validated candidates'),
+   sidePassReject('SHORT','decision_validation_passes','decision_validation_failures','indicator-validated candidates'));
+  add('42 · Validated replay signals',
    sidePassReject('LONG','validated_signals','validated_signal_rejections','decision-validated candidates'),
    sidePassReject('SHORT','validated_signals','validated_signal_rejections','decision-validated candidates'));
-  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">Rows 1–18 are independent market/symbol gate diagnostics, not a cumulative funnel. Rows 19–21 count directional hypotheses over every setup window (each window is tested as both LONG and SHORT). Rows 22–25 follow stable per-window candidate IDs and count only candidates eligible for each successive stage. Rows 26–31 are separate component evaluations performed together; row 32 is their combined trigger result. Row 33 evaluates trigger-confirmed candidates; row 34 evaluates score-qualified candidates. Each sequential stage reconciles: eligible = evaluated + missing; evaluated = passed + rejected. Missing outcomes are explicitly flagged as INCOMPLETE. Candidate IDs bind symbol, session, trigger time, window bounds and side.</caption><thead><tr><th>FILTER · APPLIED ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
+  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">Rows 1–10 are replay-level short-circuit prefilters in actual application order; each row uses the preceding row’s passed evaluation bars. Rows 11–15 are evaluate_setup() readiness checks in execution order. Rows 16–22 are Stage 3 component diagnostics: all seven checks are evaluated together against the same Stage 3 entrants and are not a sequential component-to-component funnel. Rows 23–30 are identity-linked candidate stages; each stage is eligible only after the preceding stage passes. Market-regime directional alignment is explicitly counted after trigger-candle direction and before trigger confirmation. Rows 31–36 are parallel trigger-component checks on regime-aligned candidates; row 37 is the combined trigger result. Score follows trigger confirmation, stop follows score, and the independent validators run in sequence. Candidate IDs bind symbol, session, trigger time, window bounds and side.</caption><thead><tr><th>FILTER · ACTUAL APPLICATION ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
  }
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
