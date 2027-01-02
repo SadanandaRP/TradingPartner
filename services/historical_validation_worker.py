@@ -1101,9 +1101,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         )
         for symbol in symbols:
             candles_by_symbol.setdefault(symbol, [])
-        if valid_intraday_symbols == 0:
-            raise RuntimeError("NO_REPLAY_ELIGIBLE_INTRADAY_HISTORY: " + str(history_failures["intraday_5m"])[:500])
-        _update(symbols_loaded=valid_intraday_symbols)
+        if intraday_symbols_with_data == 0:
+            raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
+        # Progress reports symbols with observed data; eligibility is reported
+        # separately and requires complete evaluation plus warm-up coverage.
+        _update(symbols_loaded=intraday_symbols_with_data)
         # Define the chronological evaluation window before publishing coverage;
         # the coverage payload below reports these exact sessions and replay reuses them.
         all_window_sessions = _nse_session_dates(
