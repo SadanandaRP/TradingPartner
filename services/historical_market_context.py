@@ -471,7 +471,7 @@ def build_historical_regime_timeline(
     # observations never silently become authoritative.
     schedules = {}
 
-    def validated_rows(rows, label):
+    def validated_rows(rows, label, *, isolate_duplicate_timestamps=False):
         timestamped = []
         rejected = 0
         for row in rows or []:
@@ -483,7 +483,32 @@ def build_historical_regime_timeline(
                 continue
             timestamped.append(row)
             observed_calendar_years.add(datetime.fromtimestamp(stamp, IST).year)
-        _assert_unique_timestamps(timestamped, label)
+        if isolate_duplicate_timestamps:
+            # A constituent's duplicate timestamp is ambiguous only for that
+            # constituent. Reject every row at the duplicated timestamp, but
+            # retain its other valid bars so the remaining universe can still
+            # satisfy the shared breadth-coverage requirement.
+            timestamp_counts = {}
+            for row in timestamped:
+                stamp = normalize_epoch_seconds(row["timestamp"])
+                timestamp_counts[stamp] = timestamp_counts.get(stamp, 0) + 1
+            duplicate_timestamps = {
+                stamp for stamp, count in timestamp_counts.items() if count > 1
+            }
+            if duplicate_timestamps:
+                duplicate_rows = sum(
+                    1 for row in timestamped
+                    if normalize_epoch_seconds(row["timestamp"]) in duplicate_timestamps
+                )
+                rejected += duplicate_rows
+                timestamped = [
+                    row for row in timestamped
+                    if normalize_epoch_seconds(row["timestamp"]) not in duplicate_timestamps
+                ]
+        else:
+            # Shared index/VIX inputs remain fail-closed: duplicate timestamps
+            # make the market-wide regime timeline ambiguous.
+            _assert_unique_timestamps(timestamped, label)
         valid = []
         for row in timestamped:
             stamp = normalize_epoch_seconds(row["timestamp"])
@@ -513,7 +538,9 @@ def build_historical_regime_timeline(
     session_open_by_symbol_date = {}
     breadth_rejected = {}
     for symbol, rows in (candles_by_symbol or {}).items():
-        valid, rejected = validated_rows(rows, f"{symbol}_5M")
+        valid, rejected = validated_rows(
+            rows, f"{symbol}_5M", isolate_duplicate_timestamps=True
+        )
         indexed_rows = {
             normalize_epoch_seconds(row["timestamp"]): row for row in valid
         }
