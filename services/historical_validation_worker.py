@@ -1000,8 +1000,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     f"UNEXPECTED_DAILY_SYMBOL_ERROR: {type(exc).__name__}: {str(exc)[:180]}"
                 )
                 daily_by_symbol[symbol] = []
-            completed_requests += 1
-            _publish_partial_result(
+                _publish_partial_result(
                 "history_loading",
                 history_progress={
                     "daily_symbols_loaded": sum(bool(value) for value in daily_by_symbol.values()),
@@ -1057,8 +1056,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     f"UNEXPECTED_INTRADAY_SYMBOL_ERROR: {type(exc).__name__}: {str(exc)[:180]}"
                 )
                 candles_by_symbol[symbol] = []
-            completed_requests += 1
-            _update(symbols_loaded=sum(bool(value) for value in candles_by_symbol.values()))
+                _update(symbols_loaded=sum(bool(value) for value in candles_by_symbol.values()))
             _publish_partial_result(
                 "history_loading",
                 history_progress={
@@ -1351,7 +1349,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "INCOMPLETE_NIFTY_DAILY_REPLAY_CONTEXT: "
                 + str(index_daily_coverage)[:400]
             )
-        completed_requests += 1
         # Historical intraday index and India VIX are required for the same
         # market-regime calculation used by the live scanner. Missing series
         # are retained as explicit failures; replay must not fall back to the
@@ -1413,8 +1410,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             except MarketDataUnavailable as exc:
                 history_failures[failure_key][market_symbol] = str(exc)[:240]
             finally:
-                completed_requests += 1
-        index_intraday_integrity = validate_candles(
+                index_intraday_integrity = validate_candles(
             index_intraday_5m, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS
         )
         if not index_intraday_integrity["valid"]:
