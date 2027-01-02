@@ -2337,7 +2337,7 @@ function renderHistorical(payload){
     addUncountedCondition('04A7','NIFTY 15m EMA20 position and slope','Bullish regime requires NIFTY close above 15m EMA20; bearish regime requires close below it; EMA20 slope must be strictly directional.');
     addComponent('04B','Stage 2 · Directional regime + 15m confirmation',2,'Per-symbol 5m bars with market context','Active side must match the directional regime after '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' completed 15m confirmations.');
     addUncountedCondition('04B1','Directional regime state','LONG candidates require bullish intraday regime; SHORT candidates require bearish intraday regime.');
-    addUncountedCondition('04B2','Two completed 15m confirmations','Require '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' distinct completed 15m confirmations before accepting the regime.');
+    addUncountedCondition('04B2','Two completed 15m confirmations','Require '+published('minimum_adx_confirmation_bars')+' distinct completed 15m confirmations before accepting the regime.');
     addUncountedCondition('04B3','Consecutive 15m ADX decline rejection','Reject consecutive 15m ADX14 declines across the latest three completed 15m bars.');
     addComponent('04C','Stage 2 · Breadth coverage',3,'Active-regime-side per-symbol 5m bars','Breadth ≥ '+String(breadthMinimum)+' observations and ≥ '+String(breadthCoverage)+'% coverage.');
     addUncountedCondition('04C1','Minimum breadth observations','At least '+String(breadthMinimum)+' valid breadth observations.');
