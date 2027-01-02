@@ -2268,9 +2268,9 @@ function renderHistorical(payload){
  }
  if(stageRejections){
   const detailRows=[];
-  const addReason=(stage,symbol,side,reason,count)=>{
+  const addReason=(stage,symbol,side,reason,count,evidence=null,timestamp=null)=>{
    const amount=Number(count)||0;
-   if(amount>0&&reason)detailRows.push({stage,symbol,side,reason,count:amount});
+   if(amount>0&&reason)detailRows.push({stage,symbol,side,reason,count:amount,evidence,timestamp});
   };
   const reasonGroups=[
    ['Stage 1–2 · Market regime',asObject(replay.market_regime_block_reasons),'NIFTY'],
@@ -2285,15 +2285,24 @@ function renderHistorical(payload){
    Object.entries(asObject(item.prefilter_rejections)).forEach(([reason,count])=>addReason('Stage 3 · Stock prefilter',symbol,'—',reason,count));
    Object.entries(asObject(item.rvol_unavailable_reasons)).forEach(([reason,count])=>addReason('Stage 3 · RVOL readiness',symbol,'—',reason,count));
   });
-  detailRows.sort((a,b)=>b.count-a.count||a.stage.localeCompare(b.stage)||a.symbol.localeCompare(b.symbol));
+  const samples=Array.isArray(replay.stage_rejection_samples)?replay.stage_rejection_samples:[];
+  samples.forEach(sample=>{
+   const row=asObject(sample);
+   addReason(String(row.stage||'Setup stage'),String(row.symbol||'—'),String(row.side||'—'),
+    String(row.reason||''),1,asObject(row.evidence),row.timestamp??null);
+  });
+  detailRows.sort((a,b)=>Number(Boolean(b.evidence))-Number(Boolean(a.evidence))||b.count-a.count||a.stage.localeCompare(b.stage)||a.symbol.localeCompare(b.symbol));
   const maxRows=200;
-  stageRejections.innerHTML='<thead><tr><th>STAGE</th><th>SYMBOL</th><th>SIDE</th><th>REJECTION REASON</th><th>COUNT</th></tr></thead><tbody>'+
-   (detailRows.length?detailRows.slice(0,maxRows).map(row=>'<tr><td>'+esc(row.stage)+'</td><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td>'+esc(row.reason)+'</td><td>'+countText(row.count)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No recorded rejection reason counts for this replay.</td></tr>')+'</tbody>';
+  const evidenceHtml=row=>row.evidence&&Object.keys(row.evidence).length
+   ?'<details><summary>View recorded evidence</summary><pre>'+esc(JSON.stringify(row.evidence,null,2))+'</pre></details>'
+   :'—';
+  const timeLabel=stamp=>stamp==null?'—':new Date(Number(stamp)*1000).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'});
+  stageRejections.innerHTML='<thead><tr><th>STAGE</th><th>SYMBOL</th><th>SIDE</th><th>TRIGGER TIME</th><th>REJECTION REASON</th><th>COUNT</th><th>EVIDENCE</th></tr></thead><tbody>'+
+   (detailRows.length?detailRows.slice(0,maxRows).map(row=>'<tr><td>'+esc(row.stage)+'</td><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td>'+esc(timeLabel(row.timestamp))+'</td><td>'+esc(row.reason)+'</td><td>'+countText(row.count)+'</td><td>'+evidenceHtml(row)+'</td></tr>').join(''):'<tr><td colspan="7" class="empty-cell">No recorded rejection reason counts or samples for this replay.</td></tr>')+'</tbody>';
   if(stageRejectionSummary)stageRejectionSummary.textContent=detailRows.length
-   ?'Showing '+Math.min(detailRows.length,maxRows)+' of '+detailRows.length+' recorded reason-count rows. Reasons are aggregated diagnostics; no measured value or threshold is inferred when the source did not retain it.'
+   ?'Showing '+Math.min(detailRows.length,maxRows)+' of '+detailRows.length+' recorded reason rows (maximum 500 detailed setup samples retained by the replay). Expand “View recorded evidence” for captured measurements/checks; values and thresholds are not inferred.'
    :'No rejection-reason aggregates were recorded. This does not mean no candidates were rejected.';
  }
-
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
  const copyTradesButton=$('copy-historical-trades');
