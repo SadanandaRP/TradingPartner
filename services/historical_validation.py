@@ -1478,13 +1478,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 _record_signal_flow_filter(filter_counts, 6, "LONG", input_ready)
                 _record_signal_flow_filter(filter_counts, 6, "SHORT", input_ready)
                 adx_value_for_filter = indicator_values.get("adx14_15m")
-                if adx_value_for_filter is not None:
-                    adx_pass = dec(adx_value_for_filter) >= HISTORICAL_MINIMUM_ADX_15M
+                if "adx14_15m" in indicator_values:
+                    adx_pass = adx_value_for_filter is not None and dec(adx_value_for_filter) >= HISTORICAL_MINIMUM_ADX_15M
                     _record_signal_flow_filter(filter_counts, 7, "LONG", adx_pass)
                     _record_signal_flow_filter(filter_counts, 7, "SHORT", adx_pass)
                 previous_adx_for_filter = indicator_values.get("adx14_15m_previous")
-                if previous_adx_for_filter is not None:
-                    persistence_pass = dec(previous_adx_for_filter) >= HISTORICAL_MINIMUM_ADX_15M
+                if "adx14_15m_previous" in indicator_values:
+                    persistence_pass = previous_adx_for_filter is not None and dec(previous_adx_for_filter) >= HISTORICAL_MINIMUM_ADX_15M
                     _record_signal_flow_filter(filter_counts, 8, "LONG", persistence_pass)
                     _record_signal_flow_filter(filter_counts, 8, "SHORT", persistence_pass)
                 failed_stage = str(stage_diagnostics.get("failed_stage") or "")
