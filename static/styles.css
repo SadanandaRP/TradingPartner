@@ -1700,3 +1700,19 @@ td{color:#b8c4ce}
  .historical-signal-flow-table th,
  .historical-signal-flow-table td{padding:5px 6px}
 }
+
+/* Historical Signal Flow numerical diagnostics */
+.historical-signal-flow-table{min-width:1280px}
+.historical-signal-flow-table th:nth-child(1){width:48px}
+.historical-signal-flow-table th:nth-child(2){min-width:205px}
+.historical-signal-flow-table th:nth-child(3),.historical-signal-flow-table th:nth-child(4){min-width:225px}
+.historical-signal-flow-table th:nth-child(5){min-width:165px}
+.historical-signal-flow-table th:nth-child(6){min-width:285px}
+.historical-signal-flow-table td.signal-flow-number{font:500 9px var(--mono);color:#83a9c6;white-space:nowrap}
+.historical-signal-flow-table td.signal-flow-stage{min-width:205px;color:#dce7f0;font-weight:650}
+.historical-signal-flow-table td.signal-flow-result{min-width:225px;font:500 9px/1.6 var(--mono);white-space:normal;color:#cfe1f0;font-variant-numeric:tabular-nums}
+.historical-signal-flow-table td.signal-flow-basis,.historical-signal-flow-table td.signal-flow-rule{min-width:165px;white-space:normal;line-height:1.45}
+.historical-signal-flow-table td.signal-flow-rule{min-width:285px;color:#91a5b8}
+.historical-signal-flow-table tr.signal-flow-prefilter td{background:#111f2b}
+.historical-signal-flow-table tr.signal-flow-sequential td.signal-flow-result{color:#d8e9f7}
+.historical-signal-flow-table tr.signal-flow-validation td.signal-flow-result{color:#b7d7c9}
