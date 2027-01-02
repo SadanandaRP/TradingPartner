@@ -2225,16 +2225,19 @@ function renderHistorical(payload){
   const shortPullback=pctPolicy('pullback_retracement_short_minimum')+'–'+pctPolicy('pullback_retracement_maximum');
   const rows=[];
   const add=(filter,longRule,shortRule)=>rows.push('<tr><td>'+esc(filter)+'</td><td>'+esc(longRule)+'</td><td>'+esc(shortRule)+'</td></tr>');
-  const indexAtrFloor=stage2Value('index_atr14_5m_floor').replace(/SMA_ATR14_(\\d+)/g,'SMA(ATR14,$1)');
+  const atrLookback=stage2.index_atr_sma_lookback;
+  const indexAtrFloor=stage2Value('index_atr14_5m_floor').replace('SMA_ATR14_'+String(atrLookback),'SMA(ATR14,'+String(atrLookback)+')');
   const confirmationBars=marketContext.hysteresis_required_distinct_15m_bars??'Not published';
   add('01 · Stage 2 — NIFTY market regime quality',
    '5m ADX14 ≥'+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥'+stage2Value('index_er10_5m_minimum')+'; VWAP crosses since 09:45 ≤'+stage2Value('index_vwap_crosses_since_0945_maximum')+'; '+(regimeQuality.index_adx_consecutive_decline_rejected?'consecutive NIFTY 15m ADX declines rejected':'no NIFTY 15m ADX decline rejection published'),
    'Same shared NIFTY market-regime gate');
-  const indexAlignment=stage2Value('index_ema20_vs_ema50_15m').replaceAll('_',' ').toLowerCase();
+  const indexAlignment=stage2Value('index_ema20_vs_ema50_15m');
+  const indexLongAlignment=indexAlignment.includes('ABOVE')?'EMA20 above EMA50':indexAlignment;
+  const indexShortAlignment=indexAlignment.includes('BELOW')?'EMA20 below EMA50':indexAlignment;
   const indexVwapAlignment=stage2.index_vwap_directional_alignment===true;
   add('02 · Stage 2 — NIFTY 15m trend alignment',
-   indexAlignment+'; '+(indexVwapAlignment?'close above session VWAP required':'session VWAP direction not required')+'; '+String(confirmationBars)+' distinct completed 15m regime confirmations',
-   indexAlignment+'; '+(indexVwapAlignment?'close below session VWAP required':'session VWAP direction not required')+'; '+String(confirmationBars)+' distinct completed 15m regime confirmations');
+   indexLongAlignment+'; '+(indexVwapAlignment?'close above session VWAP required':'session VWAP direction not required')+'; '+String(confirmationBars)+' distinct completed 15m regime confirmations',
+   indexShortAlignment+'; '+(indexVwapAlignment?'close below session VWAP required':'session VWAP direction not required')+'; '+String(confirmationBars)+' distinct completed 15m regime confirmations');
   add('03 · Stage 2 — market breadth',
    '≥ '+String(breadthMin??'Not published')+' observations; coverage ≥ '+String(breadthPct??'Not published')+'%; bullish breadth alignment',
    '≥ '+String(breadthMin??'Not published')+' observations; coverage ≥ '+String(breadthPct??'Not published')+'%; bearish breadth alignment');
