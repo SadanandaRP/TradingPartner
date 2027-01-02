@@ -336,6 +336,134 @@ def _merge_directional_setup_funnels(target, source):
 
 
 
+
+def _build_six_stage_signal_funnel(diagnostics, market_context_timeline):
+    """Publish six-stage counts without mixing candidate units or inventing outcomes.
+
+    Market stages use point-in-time NIFTY timestamps; stock filters use actual
+    per-side filter checks; setup stages use identity-deduplicated setup-stage
+    checks. The unit is included because these denominators are intentionally
+    not interchangeable.
+    """
+    def blank(unit):
+        return {
+            "unit": unit,
+            "evaluated": 0, "passed": 0, "rejected": 0, "missing": 0,
+            "not_reached": None,
+            "by_side": {
+                side: {"evaluated": 0, "passed": 0, "rejected": 0, "missing": 0}
+                for side in ("LONG", "SHORT")
+            },
+        }
+
+    result = {
+        "version": "six-stage-funnel-v1",
+        "denominator_note": (
+            "Counts are stage-specific observations, not a single population: "
+            "Stages 1-2 are NIFTY timestamps; Stage 3 is stock filter checks; "
+            "Stages 4-6 are deduplicated setup-stage checks. Not-reached is "
+            "not inferred where no common eligible-candidate denominator exists."
+        ),
+        "stages": {},
+    }
+    stage1 = blank("NIFTY market timestamps")
+    stage2 = blank("Directional NIFTY market-quality timestamps")
+    for state in (market_context_timeline or {}).values():
+        base = str(state.get("base_classifier_regime") or "").upper()
+        side = (
+            "LONG" if base in {"STRONG_BULLISH", "WEAK_BULLISH"}
+            else "SHORT" if base in {"STRONG_BEARISH", "WEAK_BEARISH"}
+            else None
+        )
+        stage1["evaluated"] += 1
+        if side is None:
+            stage1["rejected"] += 1
+            continue
+        stage1_side = stage1["by_side"][side]
+        stage1_side["evaluated"] += 1
+        confirmed = state.get("confirmed") is True
+        if confirmed:
+            stage1["passed"] += 1
+            stage1_side["passed"] += 1
+        else:
+            stage1["rejected"] += 1
+            stage1_side["rejected"] += 1
+
+        quality = str(state.get("market_regime_quality_gate") or "").upper()
+        stage2["evaluated"] += 1
+        side_counts = stage2["by_side"][side]
+        side_counts["evaluated"] += 1
+        if quality == "PASS":
+            stage2["passed"] += 1
+            side_counts["passed"] += 1
+        elif quality == "BLOCKED":
+            stage2["rejected"] += 1
+            side_counts["rejected"] += 1
+        else:
+            stage2["missing"] += 1
+            side_counts["missing"] += 1
+
+    result["stages"]["1"] = stage1
+    result["stages"]["2"] = stage2
+
+    filter_counts = diagnostics.get("signal_flow_filter_counts") or {}
+    def add_filter_group(stage, filter_numbers):
+        for number in filter_numbers:
+            for side in ("LONG", "SHORT"):
+                counts = ((filter_counts.get(str(number)) or {}).get(side) or {})
+                target = stage["by_side"][side]
+                for field in ("evaluated", "passed", "rejected"):
+                    amount = int(counts.get(field) or 0)
+                    target[field] += amount
+                    stage[field] += amount
+
+    stage3 = blank("Per-side stock filter checks")
+    add_filter_group(stage3, range(6, 11))
+    result["stages"]["3"] = stage3
+
+    funnel = diagnostics.get("directional_setup_funnel") or {}
+    def add_setup_group(stage, stage_names, include_validation=False):
+        for side in ("LONG", "SHORT"):
+            target = stage["by_side"][side]
+            side_funnel = funnel.get(side) or {}
+            for stage_name in stage_names:
+                item = ((side_funnel.get("stage_flow") or {}).get(stage_name) or {})
+                for field in ("evaluated", "passed", "rejected", "missing"):
+                    amount = int(item.get(field) or 0)
+                    target[field] += amount
+                    stage[field] += amount
+            if include_validation:
+                validation_pairs = (
+                    ("indicator_validation_passes", "indicator_validation_failures"),
+                    ("decision_validation_passes", "decision_validation_failures"),
+                )
+                for passed_key, rejected_key in validation_pairs:
+                    passed = int(side_funnel.get(passed_key) or 0)
+                    rejected = int(side_funnel.get(rejected_key) or 0)
+                    target["evaluated"] += passed + rejected
+                    target["passed"] += passed
+                    target["rejected"] += rejected
+                    stage["evaluated"] += passed + rejected
+                    stage["passed"] += passed
+                    stage["rejected"] += rejected
+
+    stage4 = blank("Deduplicated setup-stage checks")
+    add_setup_group(stage4, (
+        "window_continuity", "directional_impulse", "impulse_quality",
+        "pullback_retracement", "pullback_rejection", "pullback_vwap",
+        "trigger_direction",
+    ))
+    result["stages"]["4"] = stage4
+
+    stage5 = blank("Deduplicated trigger-confirmation checks")
+    add_setup_group(stage5, ("trigger_confirmation",))
+    result["stages"]["5"] = stage5
+
+    stage6 = blank("Score, stop and independent-validation checks")
+    add_setup_group(stage6, ("composite_score", "structural_stop"), include_validation=True)
+    result["stages"]["6"] = stage6
+    return result
+
 def _failed_symbol_replay_result(symbol, exc):
     """Return a schema-compatible isolated failure for one symbol's replay."""
     error = f"{type(exc).__name__}: {str(exc)[:240]}"
@@ -1119,6 +1247,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 ),
             },
             "directional_setup_funnel": diagnostics["directional_setup_funnel"],
+            "six_stage_signal_funnel": _build_six_stage_signal_funnel(diagnostics, market_context_timeline),
             "signal_flow_filter_counts": diagnostics["signal_flow_filter_counts"],
             "adx_gate_counts": diagnostics["adx_gate_counts"],
         }
