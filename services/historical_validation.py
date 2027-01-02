@@ -1346,7 +1346,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 _record_signal_flow_filter(filter_counts, 1, side, quality_gate == "PASS" if quality_gate in {"PASS", "BLOCKED"} else None)
                 side_regime = base_regime in ({"STRONG_BULLISH", "WEAK_BULLISH"} if side == "LONG" else {"STRONG_BEARISH", "WEAK_BEARISH"})
                 _record_signal_flow_filter(filter_counts, 2, side, bool(side_regime and market_state.get("confirmed") is True) if quality_gate == "PASS" else None)
-                breadth_seen = market_state.get("breadth_observations") is not None
+                breadth_seen = market_state.get("session_breadth_observations") is not None
                 breadth_failed = any("BREADTH" in str(reason) for reason in quality_failures)
                 # Breadth and DI are directional market checks. The side opposite
                 # the active base regime is NOT_APPLICABLE, not a rejection.
