@@ -2341,6 +2341,11 @@ function renderHistorical(payload){
     addUncountedCondition('04C1','Minimum breadth observations','At least '+String(breadthMinimum)+' valid breadth observations.');
     addUncountedCondition('04C2','Minimum breadth coverage','Breadth coverage ≥ '+String(breadthCoverage)+'% of the configured equity universe.');
     addComponent('04D','Stage 2 · DI dominance',4,'Active-regime-side per-symbol 5m bars','Directional DI dominance ≥ '+String(diMinimum)+'%.');
+   }else if(group.number==='05'){
+    addUncountedCondition('05A','Stock daily-context availability','The stock must have valid completed daily price/volume context for point-in-time calculations.');
+    addUncountedCondition('05B','NIFTY daily-context availability','NIFTY completed daily context must be available for the daily regime proxy.');
+    addUncountedCondition('05C','Relative-strength input availability','Required point-in-time relative-strength inputs must be available.');
+    addUncountedCondition('05D','Daily-session context integrity','Daily session context must pass the replay session-integrity check.');
    }else if(group.number==='06'){
     add('06A','Daily NIFTY regime proxy component',componentOutcome(5,'LONG'),'N/A · no separate bearish daily-proxy gate','Bullish-regime per-symbol 5m bars','Bullish intraday regimes pass only with an allowed bullish or sideways daily proxy.','component');
    }else if(group.number==='08'){
@@ -2348,9 +2353,17 @@ function renderHistorical(payload){
    }
   }
   addComponent('11','Historical setup indicator readiness',6,'Per-symbol 5m evaluations','EMA20, ATR14, VWAP, per-bar RVOL20 and 15m ADX14 must all be available.');
+  addUncountedCondition('11A','EMA20 availability','Completed 5m EMA20 value must be available.');
+  addUncountedCondition('11B','ATR14 availability','Completed 5m ATR14 value must be available.');
+  addUncountedCondition('11C','Session VWAP availability','Current session VWAP must be available.');
+  addUncountedCondition('11D','Per-bar RVOL20 availability','Per-bar 5m RVOL20 input must be available.');
+  addUncountedCondition('11E','15m ADX14 availability','Completed 15m ADX14 value must be available.');
   addComponent('12','Stock 15m ADX14 minimum',7,'Indicator-ready 5m evaluations','15m ADX14 must meet the configured minimum of '+String(candidateFunnel.minimum_adx_15m??'—')+'.');
   addComponent('13','Stock 15m ADX14 persistence',8,'ADX-minimum-passing evaluations','The required completed 15m ADX readings must meet the minimum.');
   addComponent('14','Same-session candle integrity and setup warm-up',10,'ADX-persistence-passing evaluations','One contiguous session, ordered unique timestamps and sufficient completed 5m setup bars.');
+  addUncountedCondition('14A','Same-session candle continuity','All candles in the evaluated setup window must belong to one valid NSE session.');
+  addUncountedCondition('14B','Chronological unique candle timestamps','Completed 5m candle timestamps must be strictly ordered and unique.');
+  addUncountedCondition('14C','Minimum setup-window history','Sufficient completed 5m candles must exist for the impulse, pullback and trigger window.');
 
   const stage3Components=[
    ['15','Stage 3 · Stock daily NATR14',11,'Active-regime-side setup evaluations','Latest completed daily NATR14 ≥ '+(stage3.natr_adaptive_floor===undefined||stage3.natr_adaptive_floor===null?'—':'MAX('+String(stage3.natr14_minimum_pct??'0.12')+'%, 0.85 × median of previous 20 completed daily NATR14 readings).')],
@@ -2368,6 +2381,7 @@ function renderHistorical(payload){
   addUncountedCondition('21D','Choppiness latch · VWAP crossings','Latch when close-side VWAP crossings since '+stage3Value('vwap_close_crosses_since')+' exceed '+stage3Value('vwap_close_crosses_maximum')+'; neutral AT-VWAP closes are ignored.');
   addUncountedCondition('21E','Choppiness latch · EMA20 slope','Latch when EMA20 slope is flat or opposing versus '+stage3Value('ema20_slope_lookback_completed_5m_bars')+' completed 5m bars earlier.');
   addUncountedCondition('21F','EMA20 slope unavailable handling','If the required EMA20 slope history is unavailable, block the setup; do not latch the symbol.');
+  addUncountedCondition('21G','Historical circuit-limit protection','NOT EVALUATED: historical circuit-limit data is unavailable; approved Option B. This is not an entry rejection.','Policy limitation · no replay counter applies.');
   addComponent('22A','Engine diagnostic · Directional setup-window continuity',19,'Directional impulse windows','Raw engine count: gap-free impulse/pullback/trigger window; the identity-linked window funnel below is the canonical candidate-stage count.');
 
   const longPullback=fractionPctPolicy('pullback_retracement_long_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
