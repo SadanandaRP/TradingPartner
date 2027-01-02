@@ -2304,21 +2304,18 @@ function renderHistorical(payload){
     'prefilter'
    );
    if(validRow)prefilterEligible=passed;
+   if(group.number==='04'){
+    addComponent('04A','Stage 2 · NIFTY market-quality component',1,'Market-context evaluations','5m ADX14 ≥ '+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥ '+stage2Value('index_er10_5m_minimum')+'; VWAP-cross limit and 15m EMA alignment.');
+    addComponent('04B','Stage 2 · Directional regime + 15m confirmation',2,'Market-context evaluations','Active side must match the directional regime after '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' completed 15m confirmations.');
+    addComponent('04C','Stage 2 · Breadth coverage',3,'Active-regime-side evaluations','Breadth ≥ '+String(breadthMinimum)+' observations and ≥ '+String(breadthCoverage)+'% coverage.');
+    addComponent('04D','Stage 2 · DI dominance',4,'Active-regime-side evaluations','Directional DI dominance ≥ '+String(diMinimum)+'%.');
+   }else if(group.number==='06'){
+    add('06A','Daily NIFTY regime proxy component',componentOutcome(5,'LONG'),'N/A · no separate bearish daily-proxy gate','Bullish-regime evaluations','Bullish intraday regimes pass only with an allowed bullish or sideways daily proxy.','component');
+   }else if(group.number==='08'){
+    addComponent('08A','Time-of-day RVOL readiness component',9,'Per-symbol 5m evaluations','Cumulative time-of-day RVOL20 must be available and greater than zero.');
+   }
   }
   if(prefilterReconciled&&prefilterEligible!==setupReached)prefilterReconciled=false;
-  addComponent('04A','Stage 2 · NIFTY market-quality component',1,'Market-context evaluations','5m ADX14 ≥ '+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥ '+stage2Value('index_er10_5m_minimum')+'; VWAP-cross limit and 15m EMA alignment.');
-  addComponent('04B','Stage 2 · Directional regime + 15m confirmation',2,'Market-context evaluations','Active side must match the directional regime after '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' completed 15m confirmations.');
-  addComponent('04C','Stage 2 · Breadth coverage',3,'Active-regime-side evaluations','Breadth ≥ '+String(breadthMinimum)+' observations and ≥ '+String(breadthCoverage)+'% coverage.');
-  addComponent('04D','Stage 2 · DI dominance',4,'Active-regime-side evaluations','Directional DI dominance ≥ '+String(diMinimum)+'%.');
-  add(
-   '06A','Daily NIFTY regime proxy component',
-   componentOutcome(5,'LONG'),
-   'N/A · no separate bearish daily-proxy gate',
-   'Bullish-regime evaluations',
-   'Bullish intraday regimes pass only with an allowed bullish or sideways daily proxy.',
-   'component'
-  );
-  addComponent('08A','Time-of-day RVOL readiness component',9,'Per-symbol 5m evaluations','Cumulative time-of-day RVOL20 must be available and greater than zero.');
   addComponent('11','Historical setup indicator readiness',6,'Per-symbol 5m evaluations','EMA20, ATR14, VWAP, per-bar RVOL20 and 15m ADX14 must all be available.');
   addComponent('12','Stock 15m ADX14 minimum',7,'Indicator-ready 5m evaluations','15m ADX14 must meet the configured minimum of '+String(candidateFunnel.minimum_adx_15m??'—')+'.');
   addComponent('13','Stock 15m ADX14 persistence',8,'ADX-minimum-passing evaluations','The required completed 15m ADX readings must meet the minimum.');
