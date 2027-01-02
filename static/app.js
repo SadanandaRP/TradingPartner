@@ -2201,7 +2201,7 @@ function renderHistorical(payload){
    const row=signalFlowCounts[String(filterNumber)]?.[side];
    if(filterNumber===5&&side==='SHORT')return 'N/A · no separate bearish daily-proxy gate';
    if(!row||!Number.isInteger(row.evaluated)||row.evaluated===0)return 'Not reached / no eligible evaluation';
-   const unit=filterNumber===19?'setup windows':filterNumber<=5?'symbol/bar evaluations':filterNumber===9?'pre-setup bar evaluations':'setup evaluations';
+   const unit=filterNumber===19?'setup windows':filterNumber<=5?'market-context evaluations':filterNumber===9?'pre-setup bar evaluations':filterNumber===6||filterNumber===10?'symbol/bar evaluations':'setup evaluations';
    return 'Evaluated '+row.evaluated+' '+unit+' · Passed '+row.passed+' · Rejected '+row.rejected;
   };
   const stageTotals=candidateFunnel.setup_stage_totals||{};
@@ -2295,8 +2295,11 @@ function renderHistorical(payload){
   add('10 · Same-session candle integrity and warm-up',
    'Single ordered session; contiguous setup candles; minimum session warm-up',
    'Same session and candle requirements');
+  const natrFloor=stage3.natr_adaptive_floor===undefined||stage3.natr_adaptive_floor===null
+   ?'Not published'
+   :'MAX('+String(stage3.natr14_minimum_pct??'0.12')+'%, '+String(HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE??'0.85')+' × median of previous '+String(HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS??20)+' completed daily NATR14 readings)';
   add('11 · Stage 3 — daily NATR14',
-   'Latest completed daily NATR14 ≥ '+stage3Value('natr_adaptive_floor'),
+   'Latest completed daily NATR14 ≥ '+natrFloor,
    'Same daily volatility floor');
   add('12 · Stage 3 — stock RVOL20',
    '5m RVOL20 ≥'+stage3Value('rvol20_minimum'),
@@ -2592,14 +2595,21 @@ function renderHistorical(payload){
   const foldRows=Array.isArray(wf.folds)?wf.folds:[];
   const renderWfRow=(label,period,count,metrics,embargo)=>'<tr><td>'+esc(label)+'</td><td>'+esc(period)+'</td><td>'+esc(count??'—')+'</td><td>'+esc(metrics?.expectancy_r==null?'—':Number(metrics.expectancy_r).toFixed(3)+'R')+'</td><td>'+esc(metrics?.win_rate_pct==null?'—':pct(metrics.win_rate_pct))+'</td><td>'+esc(formatProfitFactor(metrics?.profit_factor))+'</td><td>'+esc(Array.isArray(metrics?.bootstrap_expectancy_95pct)?metrics.bootstrap_expectancy_95pct.map(x=>Number(x).toFixed(3)).join(' to ')+'R':'—')+'</td><td>'+esc(embargo??'—')+'</td></tr>';
   const rows=foldRows.map(row=>renderWfRow('FOLD '+row.fold,String(row.validation_start||'—')+' → '+String(row.validation_end||'—'),row.validation_trades,row.metrics,String(row.embargo_trades_applied??0)+' trades / '+String(row.embargo_timestamp_groups??0)+' groups'));
+  const minimumTrades=Number(wf.minimum_trades_required??150);
+  const availableTrades=Number(wf.total_trades??wf.trades_available??0);
+  const insufficientSample=wfReady&&availableTrades<minimumTrades;
+  if(!rows.length&&insufficientSample){
+   for(let fold=1;fold<=3;fold++)rows.push(renderWfRow('DEVELOPMENT FOLD '+fold,'Not evaluated',0,null,'Not applied'));
+  }
   if(wf.locked_holdout)rows.push(renderWfRow('LOCKED HOLDOUT',String(wf.holdout_start||'—')+' → '+String(wf.holdout_end||'—'),wf.locked_holdout_trades,wf.locked_holdout,'NONE'));
+  else if(insufficientSample)rows.push(renderWfRow('LOCKED HOLDOUT','Not evaluated',0,null,'Not applied'));
   wfBody.innerHTML=rows.length?rows.join(''):'<tr><td colspan="8" class="empty-cell">'+esc(!wfReady?'Waiting for final coverage and walk-forward calculation.':wf.reason||wf.warning||('No fold results: '+wfStatus))+'</td></tr>';
  }
  if(wfNote){
   const methodNote=wf.status==='CHRONOLOGICAL_RESEARCH_ONLY'
    ?'Fixed strategy evaluated on chronological exit-time slices; no per-fold parameter re-optimisation is performed. Same-exit-bar groups stay intact, but overlapping trade holding windows are not purged.'
    :'';
-  wfNote.textContent=wfReady?[methodNote,String(wf.warning||wf.reason||'Chronological research metrics only; fold and holdout results are not proof of independent out-of-sample performance.')].filter(Boolean).join(' ')
+  wfNote.textContent=wfReady?[methodNote,insufficientSample?'NOT EVALUATED: '+availableTrades+' / '+minimumTrades+' required closed trades. Development folds and locked holdout have no performance metrics.':String(wf.warning||wf.reason||'Chronological research metrics only; fold and holdout results are not proof of independent out-of-sample performance.')].filter(Boolean).join(' ')
    :'Fold-level results are withheld until history coverage is assessed and the replay reaches its final validation stage.';
  }
  const sessionFilter=result.intraday_session_filter||{};
