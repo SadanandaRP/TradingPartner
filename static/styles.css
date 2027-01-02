@@ -1750,3 +1750,5 @@ td{color:#b8c4ce}
 .historical-signal-flow-table tr.signal-flow-component td{background:#111f2b}
 .historical-signal-flow-table tr.signal-flow-sequential td.signal-flow-count{color:#d8e9f7}
 @media(max-width:700px){.historical-signal-flow-scroll{max-height:520px}.historical-signal-flow-table{min-width:1900px}}
+
+.historical-signal-flow-table tr.signal-flow-section td{background:#172a3a;color:#d9e9f7;font-weight:700;border-top:2px solid #45627b}
