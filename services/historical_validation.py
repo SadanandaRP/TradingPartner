@@ -1805,6 +1805,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             setup_diagnostics = result.get("setup_diagnostics") or {}
             entry_parameter_snapshot = {
                 "signal": {
+                    "candidate_id": result.get("candidate_id"),
+                    "window_id": result.get("window_id"),
                     "timestamp": signal_ts,
                     "side": result.get("side"),
                     "entry_reference": result.get("entry_reference"),
