@@ -2197,7 +2197,6 @@ function renderHistorical(payload){
   const policy=candidateFunnel.setup_policy||{};
   const sideFunnel=candidateFunnel.directional_setup_funnel||diag.directional_setup_funnel||{};
   const signalFlowCounts=candidateFunnel.signal_flow_filter_counts||diag.signal_flow_filter_counts||{};
-  const stageTotals=candidateFunnel.setup_stage_totals||{};
   const marketContext=diag.historical_market_context||{};
   const regimeQuality=marketContext.regime_quality_policy||{};
   const stage2=policy.adaptive_market_regime_stage2||{};
@@ -2302,10 +2301,10 @@ function renderHistorical(payload){
    const outcome=componentPair(filterNumber);
    add(number,label,outcome.long,shortOverride??outcome.short,basis,rule,'component');
   };
-  addComponent('04A','Stage 2 · NIFTY market-quality component',1,'Market-context evaluations','Shared quality gate: ADX, ATR, ER, VWAP, EMA alignment, DI and breadth evidence.');
-  addComponent('04B','Stage 2 · Directional regime + 15m confirmation',2,'Market-context evaluations','Side must match the confirmed bullish or bearish regime.');
-  addComponent('04C','Stage 2 · Breadth coverage',3,'Active-regime-side evaluations','Breadth observations and coverage must satisfy the configured minimum.');
-  addComponent('04D','Stage 2 · DI dominance',4,'Active-regime-side evaluations','Directional DI dominance must satisfy the configured minimum.');
+  addComponent('04A','Stage 2 · NIFTY market-quality component',1,'Market-context evaluations','5m ADX14 ≥ '+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥ '+stage2Value('index_er10_5m_minimum')+'; VWAP-cross limit and 15m EMA alignment.');
+  addComponent('04B','Stage 2 · Directional regime + 15m confirmation',2,'Market-context evaluations','Active side must match the directional regime after '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' completed 15m confirmations.');
+  addComponent('04C','Stage 2 · Breadth coverage',3,'Active-regime-side evaluations','Breadth ≥ '+String(breadthMinimum)+' observations and ≥ '+String(breadthCoverage)+'% coverage.');
+  addComponent('04D','Stage 2 · DI dominance',4,'Active-regime-side evaluations','Directional DI dominance ≥ '+String(diMinimum)+'%.');
   add(
    '06A','Daily NIFTY regime proxy component',
    componentOutcome(5,'LONG'),
@@ -2466,14 +2465,18 @@ function renderHistorical(payload){
    'Directional regime-specific score floor; passing candidates become validated replay signals.',
    'validation');
 
+  const atrLookback=stage2.index_atr_sma_lookback??50;
+  const indexAtrFloor=stage2Value('index_atr14_5m_floor').replace('SMA_ATR14_'+String(atrLookback),'SMA(ATR14,'+String(atrLookback)+')');
+  const breadthMinimum=regimeQuality.minimum_breadth_observations??'—';
+  const breadthCoverage=regimeQuality.minimum_breadth_coverage_pct??'—';
+  const diMinimum=regimeQuality.minimum_di_dominance_pct??'—';
   const caption=prefilterReconciled
-   ?'Numerical outcomes are sourced from replay diagnostics. Rows 01–10 are sequential per-symbol 5m replay-bar dispositions; component rows show only recorded evaluations; candidate rows are identity-linked and sequential. “N/A” means the source does not publish that denominator or the check does not apply—not zero.'
-   :'PREFILTER ACCOUNTING DOES NOT RECONCILE. Prefilter row outcomes are withheld rather than inferred. Other rows show only source-recorded counters; “N/A” is not zero.';
-  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">'+esc(caption)+'</caption><thead><tr><th>NO.</th><th>STAGE</th><th>LONG RESULTS</th><th>SHORT RESULTS</th><th>COUNT BASIS</th><th>RULE / CHECK</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
-  if(!prefilterReconciled){
-   const warning='PREFILTER COUNTS WITHHELD · total bars '+(prefilterTotal??'N/A')+' · setup entries '+(setupReached??'N/A')+' · expected rejects '+(expectedRejected??'N/A')+' · recorded rejects '+knownRejected+' · grouped rejects '+groupedRejections+'.';
-   funnel.insertAdjacentHTML('afterbegin','<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:7px 0;color:var(--danger)">'+esc(warning)+'</caption>');
-  }
+   ?'Numbers are replay-source counts. Prefilters are sequential per-symbol 5m bars; component rows show recorded checks; candidate rows use identity-linked windows and candidates. Component rows do not invent eligible or missing counts.'
+   :'PREFILTER ACCOUNTING ERROR. Prefilter outcomes are withheld; other rows show only source-recorded counters.';
+  const warning=!prefilterReconciled
+   ?' PREFILTER COUNTS WITHHELD · total bars '+(prefilterTotal??'N/A')+' · setup entries '+(setupReached??'N/A')+' · expected rejects '+(expectedRejected??'N/A')+' · recorded rejects '+knownRejected+' · grouped rejects '+groupedRejections+'.'
+   :'';
+  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">'+esc(caption+warning)+'</caption><thead><tr><th>NO.</th><th>STAGE</th><th>LONG RESULTS</th><th>SHORT RESULTS</th><th>COUNT BASIS</th><th>RULE / CHECK</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
  }
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
