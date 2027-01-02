@@ -342,7 +342,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     cash_utilization_cap=str(CASH_UTILIZATION_CAP),
                     max_participation_pct=str(MAX_PARTICIPATION_PCT),
                     atr_candles_by_symbol=None, holidays=None, special_sessions=None,
-                    calendar_years=None):
+                    calendar_years=None, progress_callback=None):
     if starting_equity is None:
         configured_capital = get_starting_capital()
         if configured_capital is None:
@@ -631,7 +631,21 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "consecutive_loss_halt": consecutive_losses >= MAX_CONSECUTIVE_LOSSES,
         }
 
-    for ts in timeline:
+    simulation_progress_interval = max(1, len(timeline) // 100)
+    for timeline_index, ts in enumerate(timeline, start=1):
+        if progress_callback and (
+            timeline_index == 1
+            or (timeline_index - 1) % simulation_progress_interval == 0
+        ):
+            try:
+                progress_callback({
+                    "progress_phase": "TRADE_SIMULATION",
+                    "progress_processed": timeline_index - 1,
+                    "progress_total": len(timeline),
+                })
+            except Exception:
+                # Observability must never change simulation or trade decisions.
+                pass
         bar_end=(datetime.fromtimestamp(ts,timezone.utc)+timedelta(minutes=FIVE_MINUTE_INTERVAL_MINUTES)).astimezone(IST)
         day=bar_end.date().isoformat()
         session_schedule = session_schedules.get(day) or {}
@@ -1233,6 +1247,16 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "weekly_loss_halted":closing_governance["week_key"] in weekly_halted,
             "consecutive_losses":closing_governance["consecutive_losses"],
             "consecutive_loss_halt":closing_governance["consecutive_loss_halt"]})
+    if progress_callback:
+        try:
+            progress_callback({
+                "progress_phase": "TRADE_SIMULATION",
+                "progress_processed": len(timeline),
+                "progress_total": len(timeline),
+            })
+        except Exception:
+            # Observability must never change simulation or trade decisions.
+            pass
     # A replay can end before a verified EOD square-off candle exists. Preserve
     # the last in-sample mark and classify those positions as unresolved rather
     # than leaving them in the ordinary open-trade bucket.
