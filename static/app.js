@@ -2338,94 +2338,94 @@ function renderHistorical(payload){
 
   // Stage 3 is one combined gate. Its component checks are evaluated in
   // parallel against the same entrants; they are not chained one after another.
-  add('16 · Stage 3 — stock daily NATR14',
+  add('15 · Stage 3 — stock daily NATR14',
    'Latest completed daily NATR14 ≥ '+natrFloor+' · '+component(11,'LONG'),
    'Same daily volatility floor · '+component(11,'SHORT'));
-  add('17 · Stage 3 — stock RVOL20',
+  add('16 · Stage 3 — stock RVOL20',
    '5m RVOL20 ≥'+stage3Value('rvol20_minimum')+' · '+component(12,'LONG'),
    '5m RVOL20 ≥'+stage3Value('rvol20_minimum')+' · '+component(12,'SHORT'));
-  add('18 · Stage 3 — stock 5m ADX14',
+  add('17 · Stage 3 — stock 5m ADX14',
    '5m ADX14 ≥'+stage3Value('adx14_5m_minimum')+' · '+component(13,'LONG'),
    '5m ADX14 ≥'+stage3Value('adx14_5m_minimum')+' · '+component(13,'SHORT'));
-  add('19 · Stage 3 — stock 5m ER10',
+  add('18 · Stage 3 — stock 5m ER10',
    '5m ER10 ≥'+stage3Value('er10_minimum')+' · '+component(14,'LONG'),
    '5m ER10 ≥'+stage3Value('er10_minimum')+' · '+component(14,'SHORT'));
-  add('20 · Stage 3 — opening-range breakout',
+  add('19 · Stage 3 — opening-range breakout',
    'Close above '+stage3Value('opening_range_window')+' opening-range high ('+stage3Value('opening_range_bars')+' completed 5m bars) · '+component(15,'LONG'),
    'Close below '+stage3Value('opening_range_window')+' opening-range low · '+component(15,'SHORT'));
-  add('21 · Stage 3 — stock VWAP choppiness',
+  add('20 · Stage 3 — stock VWAP choppiness',
    '≤'+stage3Value('vwap_close_crosses_maximum')+' close-side VWAP crosses since '+stage3Value('vwap_close_crosses_since')+'; neutral AT-VWAP closes ignored · '+component(16,'LONG'),
    'Same VWAP-crossing limit · '+component(16,'SHORT'));
-  add('22 · Stage 3 — stock EMA20 slope',
+  add('21 · Stage 3 — stock EMA20 slope',
    'EMA20 strictly rising versus '+stage3Value('ema20_slope_lookback_completed_5m_bars')+' completed 5m bars earlier · '+component(17,'LONG'),
    'EMA20 strictly falling versus '+stage3Value('ema20_slope_lookback_completed_5m_bars')+' completed 5m bars earlier · '+component(17,'SHORT'));
 
   // Directional setup funnel: every downstream row consumes only candidates
   // that passed the immediately preceding candidate stage.
-  add('23 · Setup-window continuity',
+  add('22 · Setup-window continuity',
    String(policy.impulse_bar_counts??'Not published')+' impulse bars + '+String(policy.pullback_bar_counts??'Not published')+' pullback bars; contiguous completed 5m candles · '+stageFlowOutcome('LONG','window_continuity','setup windows'),
    'Same window lengths and continuity · '+stageFlowOutcome('SHORT','window_continuity','setup windows'));
-  add('24 · Directional impulse',
+  add('23 · Directional impulse',
    stageFlowOutcome('LONG','directional_impulse','continuous windows'),
    stageFlowOutcome('SHORT','directional_impulse','continuous windows'));
-  add('25 · Impulse structure and quality',
+  add('24 · Impulse structure and quality',
    'HH/HL; ≥'+fractionPctPolicy('long_structure_minimum_higher_transition_fraction')+' transitions; ≥'+published('long_impulse_minimum_bullish_candles')+' bullish candles; counter-body ≤'+published('long_impulse_maximum_counter_body_ratio')+'; close location ≥'+fractionPctPolicy('long_impulse_close_location_minimum')+' · '+stageFlowOutcome('LONG','impulse_quality','direction-matched windows'),
    'LH/LL; ≥'+fractionPctPolicy('short_structure_minimum_lower_transition_fraction')+' transitions; ≥'+published('short_impulse_minimum_bearish_candles')+' bearish candles; counter-body ≤'+published('short_impulse_maximum_counter_body_ratio')+'; close location ≤'+fractionPctPolicy('short_impulse_close_location_maximum')+' · '+stageFlowOutcome('SHORT','impulse_quality','direction-matched windows'));
-  add('26 · Pullback retracement',
+  add('25 · Pullback retracement',
    longPullback+' · '+stageFlowOutcome('LONG','pullback_retracement','impulse-qualified candidates'),
    shortPullback+' · '+stageFlowOutcome('SHORT','pullback_retracement','impulse-qualified candidates'));
-  add('27 · Final pullback rejection candle',
+  add('26 · Final pullback rejection candle',
    'Bullish; close location ≥'+fractionPctPolicy('pullback_rejection_long_close_location_minimum')+'; lower wick ≥'+published('pullback_rejection_long_lower_wick_body_minimum')+' × body · '+stageFlowOutcome('LONG','pullback_rejection','in-range candidates'),
    'Bearish; close location ≤'+fractionPctPolicy('pullback_rejection_short_close_location_maximum')+'; upper wick ≥'+published('pullback_rejection_short_upper_wick_body_minimum')+' × body · '+stageFlowOutcome('SHORT','pullback_rejection','in-range candidates'));
-  add('28 · Pullback position relative to VWAP',
+  add('27 · Pullback position relative to VWAP',
    (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range above session VWAP':'Directional VWAP-side condition not published')+' · '+stageFlowOutcome('LONG','pullback_vwap','rejection-qualified candidates'),
    (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range below session VWAP':'Directional VWAP-side condition not published')+' · '+stageFlowOutcome('SHORT','pullback_vwap','rejection-qualified candidates'));
-  add('29 · Trigger candle direction',
+  add('28 · Trigger candle direction',
    'Bullish trigger candle · '+stageFlowOutcome('LONG','trigger_direction','VWAP-qualified candidates'),
    'Bearish trigger candle · '+stageFlowOutcome('SHORT','trigger_direction','VWAP-qualified candidates'));
-  add('30 · Market-regime directional alignment',
+  add('29 · Market-regime directional alignment',
    'LONG candidates must match STRONG_BULLISH / WEAK_BULLISH regime · '+stageFlowOutcome('LONG','regime_alignment','direction-confirmed candidates'),
    'SHORT candidates must match STRONG_BEARISH / WEAK_BEARISH regime · '+stageFlowOutcome('SHORT','regime_alignment','direction-confirmed candidates'));
 
   // Trigger components run together on regime-aligned, direction-confirmed
   // candidates. The combined trigger result is the next sequential stage.
-  add('31 · Previous-candle breakout',
+  add('30 · Previous-candle breakout',
    'Close above previous candle high · '+sidePassReject('LONG','previous_bar_break_passes','previous_bar_break_rejections','component evaluations'),
    'Close below previous candle low · '+sidePassReject('SHORT','previous_bar_break_passes','previous_bar_break_rejections','component evaluations'));
-  add('32 · Trigger candle body',
+  add('31 · Trigger candle body',
    'Body ≥ '+fractionPctPolicy('trigger_minimum_body_fraction')+' · '+sidePassReject('LONG','body_passes','body_rejections','component evaluations'),
    'Body ≥ '+fractionPctPolicy('trigger_minimum_body_fraction')+' · '+sidePassReject('SHORT','body_passes','body_rejections','component evaluations'));
-  add('33 · Trigger close location',
+  add('32 · Trigger close location',
    'Close location ≥ '+fractionPctPolicy('trigger_long_close_location_minimum')+' · '+sidePassReject('LONG','close_location_passes','close_location_rejections','component evaluations'),
    'Close location ≤ '+fractionPctPolicy('trigger_short_close_location_maximum')+' · '+sidePassReject('SHORT','close_location_passes','close_location_rejections','component evaluations'));
-  add('34 · Trigger VWAP side and slope',
+  add('33 · Trigger VWAP side and slope',
    (policy.trigger_vwap_side_required===true?'Close on correct VWAP side':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP slope aligned over '+published('trigger_vwap_slope_lookback_bars')+' completed bars':'VWAP slope not required')+' · side '+sidePassReject('LONG','trigger_vwap_side_passes','trigger_vwap_side_rejections','component evaluations')+' · slope '+sidePassReject('LONG','trigger_vwap_slope_passes','trigger_vwap_slope_rejections','available-history evaluations'),
    (policy.trigger_vwap_side_required===true?'Close on correct VWAP side':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP slope aligned over '+published('trigger_vwap_slope_lookback_bars')+' completed bars':'VWAP slope not required')+' · side '+sidePassReject('SHORT','trigger_vwap_side_passes','trigger_vwap_side_rejections','component evaluations')+' · slope '+sidePassReject('SHORT','trigger_vwap_slope_passes','trigger_vwap_slope_rejections','available-history evaluations'));
-  add('35 · Maximum trigger VWAP distance',
+  add('34 · Maximum trigger VWAP distance',
    '≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14 · '+sidePassReject('LONG','vwap_distance_passes','vwap_distance_rejections','component evaluations'),
    '≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14 · '+sidePassReject('SHORT','vwap_distance_passes','vwap_distance_rejections','component evaluations'));
-  add('36 · Maximum trigger candle range',
+  add('35 · Maximum trigger candle range',
    '≤ '+published('long_trigger_maximum_range_atr')+' × ATR14 · '+sidePassReject('LONG','trigger_range_passes','trigger_range_rejections','component evaluations'),
    '≤ '+published('short_trigger_maximum_range_atr')+' × ATR14 · '+sidePassReject('SHORT','trigger_range_passes','trigger_range_rejections','component evaluations'));
-  add('37 · Complete trigger confirmation',
+  add('36 · Complete trigger confirmation',
    'All applicable trigger checks pass · '+stageFlowOutcome('LONG','trigger_confirmation','regime-aligned candidates'),
    'All applicable trigger checks pass · '+stageFlowOutcome('SHORT','trigger_confirmation','regime-aligned candidates'));
-  add('38 · Regime-specific composite score',
+  add('37 · Regime-specific composite score',
    longScore+' · '+stageFlowOutcome('LONG','composite_score','trigger-confirmed candidates'),
    shortScore+' · '+stageFlowOutcome('SHORT','composite_score','trigger-confirmed candidates'));
-  add('39 · Structural stop construction and validation',
+  add('38 · Structural stop construction and validation',
    'Pullback low − '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+stageFlowOutcome('LONG','structural_stop','score-qualified candidates'),
    'Pullback high + '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+stageFlowOutcome('SHORT','structural_stop','score-qualified candidates'));
-  add('40 · Independent indicator validation',
+  add('39 · Independent indicator validation',
    sidePassReject('LONG','indicator_validation_passes','indicator_validation_failures','signal candidates'),
    sidePassReject('SHORT','indicator_validation_passes','indicator_validation_failures','signal candidates'));
-  add('41 · Independent setup and decision validation',
+  add('40 · Independent setup and decision validation',
    sidePassReject('LONG','decision_validation_passes','decision_validation_failures','indicator-validated candidates'),
    sidePassReject('SHORT','decision_validation_passes','decision_validation_failures','indicator-validated candidates'));
-  add('42 · Validated replay signals',
+  add('41 · Validated replay signals',
    sidePassReject('LONG','validated_signals','validated_signal_rejections','decision-validated candidates'),
    sidePassReject('SHORT','validated_signals','validated_signal_rejections','decision-validated candidates'));
-  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">Rows 1–10 are replay-level short-circuit prefilters in actual application order; each row uses the preceding row’s passed evaluation bars. Rows 11–14 are evaluate_setup() readiness checks in execution order. Rows 16–22 are Stage 3 component diagnostics: all seven checks are evaluated together against the same Stage 3 entrants and are not a sequential component-to-component funnel. Rows 23–30 are identity-linked candidate stages; each stage is eligible only after the preceding stage passes. Market-regime directional alignment is explicitly counted after trigger-candle direction and before trigger confirmation. Rows 31–36 are parallel trigger-component checks on regime-aligned candidates; row 37 is the combined trigger result. Score follows trigger confirmation, stop follows score, and the independent validators run in sequence. Candidate IDs bind symbol, session, trigger time, window bounds and side.</caption><thead><tr><th>FILTER · ACTUAL APPLICATION ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
+  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">Rows 1–10 are replay-level short-circuit prefilters in actual application order; each row uses the preceding row’s passed evaluation bars. Rows 11–14 are evaluate_setup() readiness checks in execution order. Rows 15–21 are Stage 3 component diagnostics: all seven checks are evaluated together against the same Stage 3 entrants and are not a sequential component-to-component funnel. Rows 22–29 are identity-linked candidate stages; each stage is eligible only after the preceding stage passes. Market-regime directional alignment is explicitly counted after trigger-candle direction and before trigger confirmation. Rows 30–35 are parallel trigger-component checks on regime-aligned candidates; row 36 is the combined trigger result. Row 37 is score, row 38 is structural stop, rows 39–40 are the independent validators, and row 41 is the final validated signal. Candidate IDs bind symbol, session, trigger time, window bounds and side.</caption><thead><tr><th>FILTER · ACTUAL APPLICATION ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
  }
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
