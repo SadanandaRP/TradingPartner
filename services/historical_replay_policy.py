@@ -262,10 +262,17 @@ HISTORICAL_REPLAY_PERIOD_MONTHS = {"12M": 12}
 # expands its request-day argument to a two-times-calendar-day date window.
 DAILY_HISTORY_PROVIDER_DAYS = 35
 EQUITY_INTRADAY_HISTORY_PROVIDER_DAYS = 23
-MARKET_INTRADAY_HISTORY_PROVIDER_DAYS = 20
+# NIFTY's scanner preload uses the same 23-request-day 5m window as equities.
+NIFTY_INTRADAY_HISTORY_PROVIDER_DAYS = EQUITY_INTRADAY_HISTORY_PROVIDER_DAYS
+NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS = NIFTY_INTRADAY_HISTORY_PROVIDER_DAYS * 2
+# VIX is a point-in-time value aligned to evaluation timestamps; it has no
+# pre-evaluation rolling-indicator seed requirement.
+VIX_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS = 0
 DAILY_HISTORY_WARMUP_CALENDAR_DAYS = DAILY_HISTORY_PROVIDER_DAYS * 2
 EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS = EQUITY_INTRADAY_HISTORY_PROVIDER_DAYS * 2
-MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS = MARKET_INTRADAY_HISTORY_PROVIDER_DAYS * 2
+# Backward-compatible market aliases now describe the NIFTY indicator window.
+MARKET_INTRADAY_HISTORY_PROVIDER_DAYS = NIFTY_INTRADAY_HISTORY_PROVIDER_DAYS
+MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS = NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS
 FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS = 98
 FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS = 364
 # Backward-compatible names retained for existing report readers / older callers.
@@ -536,6 +543,9 @@ def historical_policy_snapshot():
         "historical_replay_period_months": dict(HISTORICAL_REPLAY_PERIOD_MONTHS),
         "daily_history_warmup_calendar_days": DAILY_HISTORY_WARMUP_CALENDAR_DAYS,
         "equity_intraday_history_warmup_calendar_days": EQUITY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+        "nifty_intraday_history_provider_days": NIFTY_INTRADAY_HISTORY_PROVIDER_DAYS,
+        "nifty_intraday_history_warmup_calendar_days": NIFTY_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
+        "vix_intraday_history_warmup_calendar_days": VIX_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
         "market_intraday_history_warmup_calendar_days": MARKET_INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
         "intraday_history_warmup_calendar_days": INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
         "fyers_intraday_request_max_calendar_days": FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
