@@ -2250,7 +2250,7 @@ function renderHistorical(payload){
   '1':'NIFTY market regime','2':'NIFTY market quality','3':'Individual stock quality',
   '4':'Impulse and pullback setup','5':'Trigger confirmation','6':'Score, stop and independent validation'
  };
- const countText=value=>Number.isFinite(Number(value))?Number(value).toLocaleString('en-IN'):'—';
+ const countText=value=>value==null||value===''?'—':(Number.isFinite(Number(value))?Number(value).toLocaleString('en-IN'):'—');
  if(stageOutcomes){
   const stageRows=Object.keys(stageNames).map(id=>{
    const item=asObject(stageMap[id]);
