@@ -1030,6 +1030,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 ),
             },
             "directional_setup_funnel": diagnostics["directional_setup_funnel"],
+        "signal_flow_filter_counts": diagnostics["signal_flow_filter_counts"],
+            "signal_flow_filter_counts": diagnostics["signal_flow_filter_counts"],
             "adx_gate_counts": diagnostics["adx_gate_counts"],
             "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY},
         }
@@ -1205,6 +1207,22 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             if market_state is None:
                 reject_evaluation_bar("HISTORICAL_MARKET_CONTEXT_UNAVAILABLE")
                 continue
+            # Record Stage 2 outcomes from the exact point-in-time evidence row.
+            filter_counts = diagnostics["signal_flow_filter_counts"]
+            raw_regime = str(market_state.get("raw_regime") or market_state.get("regime") or "").upper()
+            quality_gate = str(market_state.get("market_regime_quality_gate") or "").upper()
+            quality_failures = list(market_state.get("market_regime_quality_failures") or [])
+            for side in ("LONG", "SHORT"):
+                _record_signal_flow_filter(filter_counts, 1, side, quality_gate == "PASS" if quality_gate in {"PASS", "BLOCKED"} else None)
+                side_regime = raw_regime in ({"STRONG_BULLISH", "WEAK_BULLISH"} if side == "LONG" else {"STRONG_BEARISH", "WEAK_BEARISH"})
+                _record_signal_flow_filter(filter_counts, 2, side, bool(side_regime and market_state.get("confirmed") is True) if raw_regime else None)
+                breadth_seen = market_state.get("breadth_observations") is not None
+                breadth_failed = any("BREADTH" in str(reason) for reason in quality_failures)
+                _record_signal_flow_filter(filter_counts, 3, side, (not breadth_failed) if breadth_seen else None)
+                di_seen = market_state.get("directional_di_dominance_pct") is not None
+                di_failed = any("DI_" in str(reason) for reason in quality_failures)
+                di_direction_ok = (raw_regime in {"STRONG_BULLISH", "WEAK_BULLISH"} if side == "LONG" else raw_regime in {"STRONG_BEARISH", "WEAK_BEARISH"})
+                _record_signal_flow_filter(filter_counts, 4, side, (not di_failed and di_direction_ok) if di_seen else None)
             if market_state.get("entries_allowed") is not True:
                 regime_label = str(market_state.get("regime") or "UNKNOWN")
                 reject_evaluation_bar("HISTORICAL_MARKET_REGIME_BLOCKED:" + regime_label)
@@ -1296,6 +1314,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             # completed-daily market proxy; missing or bearish context fails closed.
             if str(market_state.get("regime") or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"}:
                 daily_proxy = str(context.get("regime_proxy") or "").upper()
+                _record_signal_flow_filter(
+                    diagnostics["signal_flow_filter_counts"], 5, "LONG",
+                    daily_proxy in HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES,
+                )
                 if is_evaluation_bar:
                     diagnostics["daily_regime_gate"]["bullish_bars_checked"] += 1
                 if daily_proxy not in HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES:
@@ -1405,6 +1427,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         "CURRENT_SESSION_" + rvol_reason if rvol_reason else None
                     )},
                 }
+            for side in ("LONG", "SHORT"):
+                _record_signal_flow_filter(diagnostics["signal_flow_filter_counts"], 9, side, tod_rvol is not None and tod_rvol > 0)
             if tod_rvol is None:
                 rvol_reason = str((rvol_result.get("diagnostics") or {}).get("reason") or "UNKNOWN_RVOL_FAILURE")
                 diagnostics["rvol_unavailable_reasons"][rvol_reason] = (
@@ -1447,7 +1471,53 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
+                filter_counts = diagnostics["signal_flow_filter_counts"]
+                indicator_values = stage_diagnostics.get("indicator_values") or {}
+                required_indicators = ("ema20_5m", "atr14_5m", "vwap_5m", "relative_volume20_5m", "adx14_15m")
+                input_ready = all(indicator_values.get(key) is not None for key in required_indicators)
+                _record_signal_flow_filter(filter_counts, 6, "LONG", input_ready)
+                _record_signal_flow_filter(filter_counts, 6, "SHORT", input_ready)
+                adx_value_for_filter = indicator_values.get("adx14_15m")
+                if adx_value_for_filter is not None:
+                    adx_pass = dec(adx_value_for_filter) >= HISTORICAL_MINIMUM_ADX_15M
+                    _record_signal_flow_filter(filter_counts, 7, "LONG", adx_pass)
+                    _record_signal_flow_filter(filter_counts, 7, "SHORT", adx_pass)
+                previous_adx_for_filter = indicator_values.get("adx14_15m_previous")
+                if previous_adx_for_filter is not None:
+                    persistence_pass = dec(previous_adx_for_filter) >= HISTORICAL_MINIMUM_ADX_15M
+                    _record_signal_flow_filter(filter_counts, 8, "LONG", persistence_pass)
+                    _record_signal_flow_filter(filter_counts, 8, "SHORT", persistence_pass)
+                failed_stage = str(stage_diagnostics.get("failed_stage") or "")
+                session_integrity_pass = failed_stage not in {"SAME_SESSION_CANDLES", "SAME_SESSION_SETUP"}
+                if failed_stage in {"SAME_SESSION_CANDLES", "SAME_SESSION_SETUP"} or stage_diagnostics.get("session_bars") is not None:
+                    _record_signal_flow_filter(filter_counts, 10, "LONG", session_integrity_pass)
+                    _record_signal_flow_filter(filter_counts, 10, "SHORT", session_integrity_pass)
+                regime_for_filter = str(stage_diagnostics.get("market_regime") or "").upper()
+                for side in ("LONG", "SHORT"):
+                    side_allowed = regime_for_filter in ({"STRONG_BULLISH", "WEAK_BULLISH"} if side == "LONG" else {"STRONG_BEARISH", "WEAK_BEARISH"})
+                    _record_signal_flow_filter(filter_counts, 18, side, side_allowed if regime_for_filter else None)
                 stock_regime_evidence = stage_diagnostics.get("adaptive_stock_regime_filter") or {}
+                stock_failures = set(stock_regime_evidence.get("failures") or [])
+                stock_filter_failures = {
+                    11: ("STOCK_DAILY_NATR14_UNAVAILABLE_OR_INSUFFICIENT_21_COMPLETED_SESSIONS", "STOCK_PREVIOUS_20DAY_MEDIAN_DAILY_NATR_UNAVAILABLE", "STOCK_DAILY_NATR14_BELOW_ADAPTIVE_FLOOR"),
+                    12: ("STOCK_RVOL20_UNAVAILABLE", "STOCK_RVOL20_BELOW_1_25"),
+                    13: ("STOCK_5M_ADX14_UNAVAILABLE", "STOCK_5M_ADX14_BELOW_22"),
+                    14: ("STOCK_5M_ER10_UNAVAILABLE", "STOCK_5M_ER10_BELOW_0_35"),
+                    15: ("STOCK_0915_0930_ORB_HISTORY_UNAVAILABLE", "STOCK_CLOSE_NOT_ABOVE_0915_0930_ORB_HIGH", "STOCK_CLOSE_NOT_BELOW_0915_0930_ORB_LOW"),
+                    16: ("STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3",),
+                    17: ("STOCK_5M_EMA20_SLOPE_UNAVAILABLE", "STOCK_5M_EMA20_SLOPE_FLAT_OR_OPPOSING"),
+                }
+                aligned_side = "LONG" if regime_for_filter in {"STRONG_BULLISH", "WEAK_BULLISH"} else "SHORT" if regime_for_filter in {"STRONG_BEARISH", "WEAK_BEARISH"} else None
+                if stock_regime_evidence and aligned_side:
+                    for filter_number, failure_codes in stock_filter_failures.items():
+                        _record_signal_flow_filter(filter_counts, filter_number, aligned_side, not any(code in stock_failures for code in failure_codes))
+                for window_record in stage_diagnostics.get("window_records") or []:
+                    window_side = str(window_record.get("impulse_direction") or "").upper()
+                    if window_side in {"LONG", "SHORT"}:
+                        _record_signal_flow_filter(
+                            filter_counts, 19, window_side,
+                            window_record.get("rejection_stage") != "SETUP_WINDOW",
+                        )
                 chop_failure_codes = {
                     "STOCK_5M_ADX14_BELOW_22",
                     "STOCK_5M_ER10_BELOW_0_35",
