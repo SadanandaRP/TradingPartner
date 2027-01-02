@@ -2010,7 +2010,7 @@ function renderHistorical(payload){
  set('historical-status',String(payload?.status||'NOT RUN').replaceAll('_',' '));
  const progressValue=Math.max(0,Math.min(100,Number(payload?.progress)||0));
  const progressStage=String(payload?.stage||'Waiting to start').replaceAll('_',' ').toUpperCase();
- set('historical-progress-label',String(progressValue)+'%');
+ set('historical-progress-label',progressValue.toFixed(1)+'%');
  set('historical-progress-stage',progressStage);
  set('historical-symbols',(payload?.symbols_loaded??0)+' / '+(payload?.symbols_expected??'—'));
  set('historical-stage',String(payload?.stage||'Waiting to start').replaceAll('_',' '));
@@ -2040,7 +2040,7 @@ function renderHistorical(payload){
  const clearMonths=$('historical-clear-months');if(clearMonths)clearMonths.disabled=replayActive;
  const failedStage=payload?.failed_stage||'UNKNOWN';
  set('historical-detail',runStatus==='ERROR'?(payload?.detail||('Failed during '+String(failedStage).replaceAll('_',' ').toLowerCase()+': '+(payload?.last_error||'No exception detail was recorded.'))):(payload?.detail||payload?.last_error||'Loads completed FYERS history under the shared REST quota.'));
- const bar=$('historical-progress-bar');if(bar){bar.style.width=progressValue+'%';const track=bar.closest('[role="progressbar"]');if(track)track.setAttribute('aria-valuenow',String(progressValue));const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
+ const bar=$('historical-progress-bar');if(bar){bar.style.width=progressValue+'%';bar.title='Phase-weighted progress from completed history chunks, replay candles, simulation bars and finalization checkpoints; not an ETA.';const track=bar.closest('[role="progressbar"]');if(track)track.setAttribute('aria-valuenow',String(progressValue));const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
  const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.historical_validation_allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Replay running…':windowBlocked?'Research unavailable':'Run historical replay ↗';historicalButton.title=windowBlocked?'The research service is currently unavailable.':'';}
  const result=payload?.result;
  if(!result){
