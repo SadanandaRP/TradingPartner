@@ -495,16 +495,17 @@ def _coverage_status(rows, coverage, failure=None):
     """Normalize shared market-series readiness without hiding partial or invalid data."""
     coverage = coverage or {}
     status = str(coverage.get("status") or "UNAVAILABLE").upper()
-    if not rows or not coverage.get("expected_candles", coverage.get("expected_sessions", 0)):
-        return "UNAVAILABLE"
     if (
         status in {"INVALID_ROWS", "DUPLICATE_TIMESTAMPS", "UNEXPECTED_TIMESTAMPS"}
         or coverage.get("invalid_rows", 0)
         or coverage.get("duplicate_timestamps", 0)
         or coverage.get("unexpected_timestamps", 0)
         or (failure and "INVALID" in str(failure).upper())
+        or (failure and "INTEGRITY" in str(failure).upper())
     ):
         return "INVALID"
+    if not rows or not coverage.get("expected_candles", coverage.get("expected_sessions", 0)):
+        return "UNAVAILABLE"
     if failure or status != "COMPLETE" or coverage.get("missing_candles", 0) or coverage.get("missing_sessions", 0):
         return "PARTIAL"
     return "COMPLETE"
