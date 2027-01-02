@@ -913,6 +913,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "index_vwap_directional_alignment": True,
                     "index_ema20_vs_ema50_15m": "EMA20_ABOVE_EMA50_FOR_BULLISH_BELOW_FOR_BEARISH",
                     "index_adx14_5m_minimum": str(HISTORICAL_INDEX_MINIMUM_ADX_5M),
+                    "index_atr_sma_lookback": HISTORICAL_INDEX_ATR_SMA_LOOKBACK,
                     "index_atr14_5m_floor": (
                         f"MAX({HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS}, "
                         f"{HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE}*SMA_ATR14_{HISTORICAL_INDEX_ATR_SMA_LOOKBACK})"
