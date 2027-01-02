@@ -2288,7 +2288,7 @@ function renderHistorical(payload){
   };
   const component=(number,side)=>filterOutcome(number,side);
   const bothSides=(number)=>'LONG '+component(number,'LONG')+' · SHORT '+component(number,'SHORT');
-  const stage2Components=(side)=>'Quality: '+component(1,side)+'; trend / confirmation: '+component(2,side)+'; breadth: '+component(3,side)+'; DI: '+component(4,side);
+  const stage2Components=(side)=>'Combined market-quality gate: '+component(1,side)+'; directional regime + 15m confirmation: '+component(2,side)+'; breadth: '+component(3,side)+'; DI: '+component(4,side);
   const stage3Components=(side)=>'NATR: '+component(11,side)+'; RVOL20: '+component(12,side)+'; 5m ADX: '+component(13,side)+'; ER10: '+component(14,side)+'; ORB: '+component(15,side)+'; VWAP chop: '+component(16,side)+'; EMA20 slope: '+component(17,side);
   const natrFloor=stage3.natr_adaptive_floor===undefined||stage3.natr_adaptive_floor===null
    ?'Not published'
