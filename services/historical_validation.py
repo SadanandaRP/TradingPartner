@@ -282,13 +282,13 @@ def _empty_directional_setup_funnel():
 
 
 def _empty_signal_flow_filter_counts():
-    """Per-filter outcomes for the first 19 replay gates, split by direction."""
+    """Per-filter outcomes for the 18 independently published replay checks."""
     return {
         str(index): {
             side: {"evaluated": 0, "passed": 0, "rejected": 0}
             for side in ("LONG", "SHORT")
         }
-        for index in range(1, 20)
+        for index in range(1, 19)
     }
 
 
@@ -1683,13 +1683,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     for side in ("LONG", "SHORT"):
                         side_allowed = regime_for_filter in ({"STRONG_BULLISH", "WEAK_BULLISH"} if side == "LONG" else {"STRONG_BEARISH", "WEAK_BEARISH"})
                         _record_signal_flow_filter(filter_counts, 18, side, side_allowed)
-                for window_record in stage_diagnostics.get("window_records") or []:
-                    window_side = str(window_record.get("impulse_direction") or "").upper()
-                    if window_side in {"LONG", "SHORT"}:
-                        _record_signal_flow_filter(
-                            filter_counts, 19, window_side,
-                            window_record.get("rejection_stage") != "SETUP_WINDOW",
-                        )
                 chop_failure_codes = {
                     "STOCK_5M_ADX14_BELOW_22",
                     "STOCK_5M_ER10_BELOW_0_35",
