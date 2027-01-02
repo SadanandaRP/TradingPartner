@@ -2368,14 +2368,14 @@ function renderHistorical(payload){
    'Pullback low − '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+sidePassReject('LONG','stop_valid_passes','stop_valid_rejections'),
    'Pullback high + '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+sidePassReject('SHORT','stop_valid_passes','stop_valid_rejections'));
   add('35 · Independent indicator validation',
-   sidePassReject('LONG','indicator_validation_passes','indicator_validation_failures'),
-   sidePassReject('SHORT','indicator_validation_passes','indicator_validation_failures'));
+   sidePassReject('LONG','indicator_validation_passes','indicator_validation_failures','signal candidates'),
+   sidePassReject('SHORT','indicator_validation_passes','indicator_validation_failures','signal candidates'));
   add('36 · Independent setup and decision validation',
-   sidePassReject('LONG','decision_validation_passes','decision_validation_failures'),
-   sidePassReject('SHORT','decision_validation_passes','decision_validation_failures'));
+   sidePassReject('LONG','decision_validation_passes','decision_validation_failures','signal candidates'),
+   sidePassReject('SHORT','decision_validation_passes','decision_validation_failures','signal candidates'));
   add('37 · Validated replay signals',
-   sidePassReject('LONG','validated_signals','validated_signal_rejections'),
-   sidePassReject('SHORT','validated_signals','validated_signal_rejections'));
+   sidePassReject('LONG','validated_signals','validated_signal_rejections','decision-validated candidates'),
+   sidePassReject('SHORT','validated_signals','validated_signal_rejections','decision-validated candidates'));
   funnel.innerHTML='<thead><tr><th>FILTER · APPLIED ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
  }
  const tradeLedger=$('historical-trade-ledger');
