@@ -23,8 +23,8 @@ from services.historical_replay_policy import (
     FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
     FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS, REQUIRED_PRIOR_DAILY_SESSIONS,
     TIME_OF_DAY_RVOL_SESSIONS, MINIMUM_15M_CONTEXT_BARS,
-    COVERAGE_GAP_SAMPLE_LIMIT, FIFTEEN_MINUTE_INTERVAL_SECONDS,
-    FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
+    COVERAGE_GAP_SAMPLE_LIMIT, FIVE_MINUTE_INTERVAL_SECONDS,
+    FIVE_MINUTE_INTERVAL_MINUTES,
     MINIMUM_OUTCOME_SAMPLE_TRADES, OUTCOME_BOOTSTRAP_SAMPLES,
     MINIMUM_WALK_FORWARD_TRADES, WALK_FORWARD_FOLDS,
     WALK_FORWARD_HOLDOUT_FRACTION, WALK_FORWARD_EMBARGO_TRADES,
@@ -1364,7 +1364,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
 
         # Build the baseline replay at the configured default score floor.
         # Directional regime-specific score floors are applied per signal below.
-        replay_at_70 = generate_point_in_time_signals(
+        baseline_replay = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
             progress_callback=replay_progress,
             evaluation_session_dates=evaluation_session_dates,
@@ -1373,7 +1373,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             index_5m=index_intraday_5m, vix_5m=vix_intraday_5m,
         )
         baseline_signals = [
-            row for row in replay_at_70["signals"]
+            row for row in baseline_replay["signals"]
             if Decimal(str(row.get("score", 0))) >= Decimal(
                 str(
                     row.get("minimum_score_required")
@@ -1383,9 +1383,9 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             )
         ]
         replay = {
-            **replay_at_70,
+            **baseline_replay,
             "signals": baseline_signals,
-            "diagnostics": {**replay_at_70["diagnostics"], "signals": len(baseline_signals),
+            "diagnostics": {**baseline_replay["diagnostics"], "signals": len(baseline_signals),
                             },
         }
         _publish_partial_result(
