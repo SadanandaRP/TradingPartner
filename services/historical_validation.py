@@ -243,14 +243,18 @@ def _empty_directional_setup_funnel():
         "trigger_vwap_side_passes", "trigger_vwap_side_rejections",
         "trigger_vwap_slope_passes", "trigger_vwap_slope_rejections",
         "trigger_range_passes", "trigger_range_rejections",
-        "trigger_direction_passes", "previous_bar_break_passes",
-        "body_passes", "close_location_passes", "vwap_distance_passes",
+        "trigger_direction_passes", "trigger_direction_rejections",
+        "previous_bar_break_passes", "previous_bar_break_rejections",
+        "body_passes", "body_rejections",
+        "close_location_passes", "close_location_rejections",
+        "vwap_distance_passes", "vwap_distance_rejections",
+        "trigger_confirmation_rejections", "score_rejections", "stop_valid_rejections",
         "short_trigger_range_passes", "short_trigger_range_rejections",
         "trigger_confirmation_passes", "score_passes",
         "stop_valid_passes",
         "indicator_validation_passes", "decision_validation_passes",
-        "validated_signals", "indicator_validation_failures",
-        "decision_validation_failures",
+        "validated_signals", "validated_signal_rejections",
+        "indicator_validation_failures", "decision_validation_failures",
         # Unique symbol/session/trigger/side opportunities, distinct from
         # the overlapping impulse/pullback window-attempt counters above.
         "unique_trigger_opportunities", "unique_pullback_passes",
@@ -409,6 +413,8 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 counts["pullback_passes"] += 1
             if attempt.get("trigger_candle_direction_match") is True:
                 counts["trigger_direction_passes"] += 1
+            elif attempt.get("trigger_candle_direction_match") is False:
+                counts["trigger_direction_rejections"] += 1
             trigger = attempt.get("trigger_evaluation") or {}
             checks = trigger.get("checks") or {}
             if "vwap_side" in checks:
@@ -423,26 +429,30 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                     counts["short_trigger_range_passes"] += 1
                 elif checks.get("short_trigger_range_within_limit") is False:
                     counts["short_trigger_range_rejections"] += 1
-            if checks.get("previous_bar_break") is True:
-                counts["previous_bar_break_passes"] += 1
-                if checks.get("body_at_least_65pct") is True:
-                    counts["body_passes"] += 1
-                    if checks.get("close_location") is True:
-                        counts["close_location_passes"] += 1
-                        if checks.get("vwap_distance_within_2_2_atr") is True:
-                            counts["vwap_distance_passes"] += 1
+            if "previous_bar_break" in checks:
+                counts["previous_bar_break_passes" if checks.get("previous_bar_break") is True else "previous_bar_break_rejections"] += 1
+            if "body_at_least_65pct" in checks:
+                counts["body_passes" if checks.get("body_at_least_65pct") is True else "body_rejections"] += 1
+            if "close_location" in checks:
+                counts["close_location_passes" if checks.get("close_location") is True else "close_location_rejections"] += 1
+            if "vwap_distance_within_2_2_atr" in checks:
+                counts["vwap_distance_passes" if checks.get("vwap_distance_within_2_2_atr") is True else "vwap_distance_rejections"] += 1
             if trigger.get("passed") is True:
                 counts["trigger_confirmation_passes"] += 1
+            elif trigger.get("passed") is False:
+                counts["trigger_confirmation_rejections"] += 1
             try:
                 score = Decimal(str(attempt.get("score")))
                 minimum = Decimal(str(minimum_score_required))
             except Exception:
                 score = minimum = None
             score_passed = score is not None and minimum is not None and score >= minimum
-            if score_passed:
-                counts["score_passes"] += 1
+            if score is not None and minimum is not None:
+                counts["score_passes" if score_passed else "score_rejections"] += 1
             if attempt.get("risk_result"):
                 counts["stop_valid_passes"] += 1
+            elif attempt.get("structural_stop_failure_reason"):
+                counts["stop_valid_rejections"] += 1
 
             state = unique.setdefault(side, {
                 "pullback": False, "direction": False, "break": False,
@@ -1720,6 +1730,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 side_counts["decision_validation_passes"] += 1
                 if dec(result.get("score") or 0) >= Decimal(str(minimum_score_required)):
                     side_counts["validated_signals"] += 1
+                else:
+                    side_counts["validated_signal_rejections"] += 1
             signal_ts = normalize_epoch_seconds(trigger["timestamp"])
             setup_diagnostics = result.get("setup_diagnostics") or {}
             entry_parameter_snapshot = {
