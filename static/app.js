@@ -2503,7 +2503,7 @@ function renderHistorical(payload){
    stageFlowOutcome('LONG','structural_stop'),
    stageFlowOutcome('SHORT','structural_stop'),
    'Score-qualified candidates',
-   'Structural swing stop with '+published('structural_stop_atr_buffer_multiple')+' × ATR14 buffer; minimum stop distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; entry/stop tick-size validation. No separate percentage cap is published by this replay policy.',
+   'Structural swing stop with '+published('structural_stop_atr_buffer_multiple')+' × ATR14 buffer; minimum distance MAX(1.00 × ATR14, 0.30% of entry); maximum distance 1.50% of entry; prices rounded/validated to tick size.',
    'sequential');
   add('40','Independent indicator validation',
    sidePassReject('LONG','indicator_validation_passes','indicator_validation_failures'),
@@ -2523,6 +2523,24 @@ function renderHistorical(payload){
    'Decision-validated candidates',
    'Directional regime-specific score floor; passing candidates become validated replay signals.',
    'validation');
+  add('43','POST-SIGNAL SIMULATOR CONTROLS','N/A','N/A','Separate simulator policy; not included in signal-flow counter denominators','The following controls apply after a strategy signal is validated. Their outcomes belong to the simulator/ledger, not the setup funnel.','section');
+  add('44','Entry time window','N/A','N/A','Historical simulator policy','Entries permitted 09:45–14:45 IST.','validation');
+  add('45','End-of-day entry cutoff','N/A','N/A','Historical simulator policy','No new entries after 15:12 IST.','validation');
+  add('46','Configured position capacity','N/A','N/A','Historical simulator policy','Maximum open positions are read dynamically from the configured paper-risk position limit; no fixed slot count is assumed.','validation');
+  add('47','Per-trade risk budget','N/A','N/A','Historical simulator policy','Risk budget = 2.00% of current marked portfolio equity per trade.','validation');
+  add('48','Aggregate active stop-risk cap','N/A','N/A','Historical simulator policy','Dynamic cap = 2.00% × configured maximum open positions; not a hardcoded 4.00%.','validation');
+  add('49','Daily loss limit','N/A','N/A','Historical simulator policy','Daily net-loss limit = 6.00% of the applicable equity basis.','validation');
+  add('50','Maximum daily losing trades','N/A','N/A','Historical simulator policy','Maximum 3 losing trades per NSE session.','validation');
+  add('51','Consecutive-loss entry pause','N/A','N/A','Historical simulator policy','Pause new entries after 3 consecutive losses within one NSE session.','validation');
+  add('52','Weekly loss warning','N/A','N/A','Historical simulator policy','Position-scaled warning = 5.00% × configured positions / 2.','validation');
+  add('53','Weekly loss limit','N/A','N/A','Historical simulator policy','Position-scaled weekly loss limit = 8.00% × configured positions / 2.','validation');
+  add('54','Peak drawdown limit','N/A','N/A','Historical simulator policy','Position-scaled maximum peak drawdown = 10.00% × configured positions / 2.','validation');
+  add('55','MIS leverage limit','N/A','N/A','Historical simulator policy','Maximum simulated MIS leverage = 4.00×.','validation');
+  add('56','Cash utilization cap','N/A','N/A','Historical simulator policy','Maximum cash utilization = 98.00%.','validation');
+  add('57','Market-volume participation cap','N/A','N/A','Historical simulator policy','Maximum order participation = 2.00% of the applicable 5m volume.','validation');
+  add('58','Minimum risk utilization','N/A','N/A','Historical simulator policy','Reject below 20.00% of the per-trade risk budget after costs, risk-margin and participation quantity caps; exactly 20.00% passes.','validation');
+  add('59','Slippage cost assumption','N/A','N/A','Historical simulator cost model','Default ₹0.05 per share; environment override is supported. This is a cost assumption, not a signal rejection filter.','validation');
+  add('60','2R runway requirement','N/A','N/A','Not present in current historical setup decision validator','No 2R runway gate is published by the current historical replay decision validator; do not treat it as applied.','validation');
 
   const caption=prefilterReconciled
    ?'Numbers are replay-source counts. Prefilters are sequential per-symbol 5m bars; component rows show recorded checks; candidate rows use identity-linked windows and candidates. Component rows do not invent eligible or missing counts.'
