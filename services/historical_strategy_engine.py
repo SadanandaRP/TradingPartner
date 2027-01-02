@@ -1165,6 +1165,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                     if not long_attempt["stock_pullback_above_vwap"]:
                         long_attempt["rejection_stage"] = "STOCK_PULLBACK_VWAP_STRUCTURE"
                         long_attempt["rejection_reason"] = "LONG_PULLBACK_LOW_NOT_ABOVE_SESSION_VWAP"
+                        diagnostics["window_records"].append(window_record)
                         continue
                     long_attempt["trigger_candle_direction_match"]=dec(c["close"])>dec(c["open"])
                     if long_attempt["trigger_candle_direction_match"]:
@@ -1218,6 +1219,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                     if not short_attempt["stock_pullback_below_vwap"]:
                         short_attempt["rejection_stage"] = "STOCK_PULLBACK_VWAP_STRUCTURE"
                         short_attempt["rejection_reason"] = "SHORT_PULLBACK_HIGH_NOT_BELOW_SESSION_VWAP"
+                        diagnostics["window_records"].append(window_record)
                         continue
                     short_attempt["trigger_candle_direction_match"]=dec(c["close"])<dec(c["open"])
                     if short_attempt["trigger_candle_direction_match"]:
