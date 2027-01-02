@@ -2053,9 +2053,10 @@ function renderHistorical(payload){
   const monthlySummary=$('historical-monthly-summary');if(monthlySummary)monthlySummary.textContent='Monthly marked-to-market performance and closed-trade realised P&L will be shown separately.';
   set('historical-trade-ledger-summary','Individual closed replay trades will appear after trade simulation completes.');
   const wfNote=$('historical-walk-forward-note');if(wfNote)wfNote.textContent='Fold-level metrics and the untouched chronological holdout will appear when validation completes.';
+  set('historical-stage-rejections-summary','Recorded market, stock, setup and independent-validation rejection reasons will appear here.');
   const emptyTables=[
    ['historical-outcomes',2],['historical-monthly-performance',8],['historical-walk-forward-folds',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',13],
-   ['historical-rejected-ledger',9],['historical-signal-funnel',5],['historical-trade-ledger',25],
+   ['historical-rejected-ledger',9],['historical-signal-funnel',5],['historical-stage-outcomes',9],['historical-stage-rejections',7],['historical-trade-ledger',25],
    
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
