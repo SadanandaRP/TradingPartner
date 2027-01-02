@@ -2255,7 +2255,7 @@ function renderHistorical(payload){
   let filterRowNumber=0;
   const add=(filter,longRule,shortRule)=>{
    filterRowNumber+=1;
-   if(filterRowNumber<=19){
+   if(filterRowNumber<=18){
     longRule+=' · '+filterOutcome(filterRowNumber,'LONG');
     shortRule+=' · '+filterOutcome(filterRowNumber,'SHORT');
    }
