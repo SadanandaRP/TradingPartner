@@ -2080,7 +2080,11 @@ function renderHistorical(payload){
  const replay=result.point_in_time_replay||{},bt=result.backtest||{},diag=replay.diagnostics||{};
  const availableSections=new Set(result.available_sections||[]);
  const haveBacktest=availableSections.has('trade_simulation')||!result.is_partial;
- set('historical-signals',compact(diag.signals??replay.signal_count??replay.signals?.length??0));
+ const signalReconciliation=bt.final_outcome_reconciliation||{};
+ const headlineSignalCount=haveBacktest
+  ?(signalReconciliation.generated_signals??bt.signal_diagnostics?.generated??diag.signals??replay.signal_count??replay.signals?.length??0)
+  :(diag.signals??replay.signal_count??replay.signals?.length??0);
+ set('historical-signals',compact(headlineSignalCount));
  set('historical-trades',haveBacktest?compact(bt.closed_trades??0):'—');
  const net=haveBacktest&&num(bt.ending_equity)!==null&&num(bt.starting_equity)!==null?num(bt.ending_equity)-num(bt.starting_equity):null;
  set('historical-pnl',haveBacktest?money(net):'—');set('historical-drawdown',haveBacktest?pct(bt.max_drawdown_pct):'—');
@@ -2194,34 +2198,45 @@ function renderHistorical(payload){
   :'No generated signal was rejected by the historical execution simulator.';
  const funnel=$('historical-signal-funnel');
  if(funnel){
+  const policy=asObject(result.historical_policy);
+  const setup=asObject(policy.setup_policy);
+  const marketQuality=asObject(policy.market_regime_quality);
+  const weights=asObject(setup.score_weights);
+  const value=(item,fallback)=>item==null?fallback:String(item);
+  const list=(items,fallback)=>Array.isArray(items)?items.join('–'):fallback;
+  const policyVersion=value(policy.version,'POLICY VERSION NOT INCLUDED IN REPORT');
+  const longReject=asObject(setup.long_pullback_rejection);
+  const shortReject=asObject(setup.short_pullback_rejection);
+  const longImpulse=asObject(setup.long_impulse_quality);
+  const shortImpulse=asObject(setup.short_impulse_quality);
   const rows=[
    ['01','NIFTY market regime',
-    '15m ADX14 ≥18 for a directional regime and ≥22 for a strong regime. LONG: NIFTY 15m close above session open, rising EMA20 and +DI > −DI. SHORT: inverse. Strong bullish breadth ≥53%; weak bullish ≥50% and <53%; strong bearish ≤47%; weak bearish >47% and <50%, with corresponding ADX conditions. ATR percentile ≥92 or India VIX ≥25 blocks as HIGH_VOLATILITY; India VIX ≥20 blocks entries. Require current-session 5m/15m continuity, at least 20 breadth observations, 80% coverage and two distinct completed 15m confirmations.',
+    '15m ADX14 ≥18 for a directional regime and ≥22 for a strong regime. LONG: NIFTY 15m close above session open, rising EMA20 and +DI > −DI. SHORT: inverse. Strong bullish breadth ≥53%; weak bullish ≥50% and <53%; strong bearish ≤47%; weak bearish >47% and <50%, with corresponding ADX conditions. ATR percentile ≥92 or India VIX ≥25 blocks as HIGH_VOLATILITY; India VIX ≥20 blocks entries. Require current-session 5m/15m continuity, at least '+value(marketQuality.minimum_breadth_observations,'20')+' breadth observations, '+value(marketQuality.minimum_breadth_coverage_pct,'80.00')+'% breadth coverage and '+value(policy.regime_confirmation_bars,'2')+' distinct completed 15m confirmations.',
     'Completed NIFTY 5m/15m candles; completed India VIX 5m history; historical breadth proxy from completed equity 5m closes versus prior completed daily closes.',
-    'Market-level evaluation. The rolling-indicator worker seed requires 84 × 5m / 28 × 15m historical candles with continuity/publication readiness. The shared regime classifier separately requires at least 60 × 5m / 30 × 15m plus its own warm-up. Replay setup additionally waits for 84 × 5m and 30 × 15m context. These are separate readiness rules, not universal Candle Store guarantees.'],
+    'Market-level evaluation. Rolling-indicator seed, regime-classifier warm-up and replay setup warm-up are separate readiness requirements.'],
    ['02','NIFTY market quality',
-    '5m ADX14 ≥20; ATR14 ≥max(12 NIFTY points, 0.85 × SMA50(ATR14)); 5m close on the regime-correct VWAP side; no more than 3 VWAP crossings since 09:45. 15m EMA20/EMA50 alignment; NIFTY close on the correct side of 15m EMA20; directional EMA20 slope; DI dominance ≥5%; reject 3 consecutive declines in completed 15m NIFTY ADX. ER10 is not a filter.',
+    '5m ADX14 ≥20; ATR14 ≥max(12 NIFTY points, 0.85 × SMA50(ATR14)); 5m close on the regime-correct VWAP side; no more than 3 VWAP crossings since 09:45. 15m EMA20/EMA50 alignment; NIFTY close on the correct side of 15m EMA20; directional EMA20 slope; DI dominance ≥'+value(marketQuality.minimum_di_dominance_pct_of_plus_di_minus_di_sum,'5.00')+'%; reject 3 consecutive declines in completed 15m NIFTY ADX. ER10 is not a filter.',
     'Completed NIFTY 5m/15m candle prefixes. ATR, ADX, EMA and VWAP are calculated point-in-time from those prefixes.',
     'A failed or unavailable market-quality result blocks new entries for that market timestamp.'],
    ['03','Individual stock quality',
     '5m RVOL20 ≥1.25; 5m ADX14 ≥22; directional breakout of the 09:15–09:30 opening range; no more than 3 close-side VWAP crossings since 09:30; 5m EMA20 slope aligned over 3 completed bars. LONG close and pullback remain above session VWAP; SHORT close and pullback remain below VWAP. No daily NATR14, ER10 or rest-of-session stock latch.',
-    'Completed stock 5m candles; existing 5m RVOL20, EMA20, ATR14 and VWAP; 5m ADX14 derived from completed 5m OHLCV.',
+    'Completed stock 5m candles; 5m RVOL20, EMA20, ATR14 and VWAP; 5m ADX14 derived from completed 5m OHLCV.',
     'Failure is isolated to that stock and evaluation; other symbols remain eligible.'],
    ['04','Impulse and pullback setup',
-    'Impulse 3–5 completed 5m bars; pullback 1–4 bars. Latest and previous completed stock 15m ADX14 ≥25. LONG retracement 37–50%; SHORT 23–50%. LONG higher-high/higher-low structure; SHORT lower-high/lower-low structure. At least 2 directional impulse candles; counter-body ratio ≤0.50; impulse close location LONG ≥60% / SHORT ≤40%; at least 50% directional transitions. Final pullback rejection: LONG bullish, close in upper half (≥50% close location) and lower wick ≥0.50×body; SHORT bearish, close in lower half (≤50%) and upper wick ≥0.50×body.',
+    'Impulse '+list(setup.impulse_bar_counts,'3–5')+' completed 5m bars; pullback '+list(setup.pullback_bar_counts,'1–4')+' bars. Latest '+value(setup.minimum_adx_confirmation_bars,'2')+' completed stock 15m bars ADX14 ≥'+value(setup.minimum_adx_15m,'25')+'. LONG retracement '+value(setup.pullback_retracement_long_minimum,'0.37')+'–'+value(setup.pullback_retracement_maximum,'0.50')+'; SHORT '+value(setup.pullback_retracement_short_minimum,'0.23')+'–'+value(setup.pullback_retracement_maximum,'0.50')+'. LONG higher-high/higher-low structure; SHORT lower-high/lower-low structure. At least '+value(longImpulse.minimum_bullish_candles,'2')+' bullish / '+value(shortImpulse.minimum_bearish_candles,'2')+' bearish impulse candles; counter-body ratio ≤'+value(longImpulse.maximum_counter_body_ratio,'0.50')+'; impulse close location LONG ≥'+value(longImpulse.minimum_final_close_location,'0.60')+' / SHORT ≤'+value(shortImpulse.maximum_final_close_location,'0.40')+'; at least '+value(longImpulse.minimum_higher_high_higher_low_transition_fraction,'0.50')+' directional transitions. Final pullback rejection: LONG bullish, close location ≥'+value(longReject.minimum_close_location,'0.50')+' and lower wick/body ≥'+value(longReject.minimum_lower_wick_to_body_ratio,'0.50')+'; SHORT bearish, close location ≤'+value(shortReject.maximum_close_location,'0.50')+' and upper wick/body ≥'+value(shortReject.minimum_upper_wick_to_body_ratio,'0.50')+'.',
     'Contiguous completed stock 5m setup window and completed stock 15m candles.',
     'A gap inside the impulse/pullback/trigger window invalidates that setup. No synthetic bars.'],
    ['05','Trigger confirmation',
-    'LONG close above previous completed 5m high; SHORT close below previous completed 5m low. Trigger body ≥65%; close location LONG ≥70% / SHORT ≤30%; maximum trigger range ≤1.35 × ATR14; distance from VWAP ≤2.20 × ATR14; correct VWAP side and slope aligned over 3 completed 5m bars. No minimum trigger-range filter.',
+    'LONG close above previous completed 5m high; SHORT close below previous completed 5m low. Trigger body ≥'+value(setup.trigger_minimum_body_fraction,'0.65')+'; close location LONG ≥'+value(setup.trigger_long_close_location_minimum,'0.70')+' / SHORT ≤'+value(setup.trigger_short_close_location_maximum,'0.30')+'; maximum trigger range LONG/SHORT ≤'+value(setup.long_trigger_maximum_range_atr,'1.35')+' / '+value(setup.short_trigger_maximum_range_atr,'1.35')+' × ATR14; distance from VWAP ≤'+value(setup.trigger_maximum_vwap_distance_atr,'2.20')+' × ATR14; correct VWAP side and slope aligned over '+value(setup.trigger_vwap_slope_lookback_bars,'3')+' completed 5m bars. No minimum trigger-range filter.',
     'Current and previous completed stock 5m candles, 5m ATR14 and session VWAP.',
     'Every applicable trigger condition must pass before a candidate is emitted.'],
    ['06','Score, stop and entry risk',
-    'Strong-regime score ≥75; weak-regime score ≥82. The weighted score uses ADX momentum (25%), directional relative strength (25%), time-of-day RVOL (20%), retracement quality (15%) and candle conviction/spread (15%). Structural stop: LONG pullback low −0.85 × ATR14; SHORT pullback high +0.85 × ATR14. Minimum stop distance =max(1.00 × ATR14, 0.30% of entry); maximum =1.50% of entry. Validate tick size, entry/exit costs and slippage. Open slots and aggregate stop risk are configuration-driven; replay cash utilization is capped at 98% and MIS leverage at 4.00×. There is no additional fixed time-of-day entry window; the EOD cutoff governs position exits, not signal eligibility. No minimum risk-utilization floor and no 2R runway rejection apply.',
+    'Strong bullish/bearish score ≥'+value(policy.strong_bullish_score_threshold,'75')+'/'+value(policy.strong_bearish_score_threshold,'75')+'; weak bullish/bearish score ≥'+value(policy.weak_regime_score_threshold,'82')+'/'+value(policy.weak_bearish_score_threshold,'82')+'. Weighted score: ADX momentum ('+value(weights.adx_momentum,'25')+'%), directional relative strength ('+value(weights.dual_relative_strength,'25')+'%), time-of-day RVOL ('+value(weights.time_of_day_rvol,'20')+'%), retracement quality ('+value(weights.golden_retracement,'15')+'%) and candle conviction/spread ('+value(weights.candle_conviction_spread,'15')+'%). Structural stop buffer: pullback extreme ±'+value(setup.structural_stop_atr_buffer_multiple,'0.85')+' × ATR14. Minimum stop distance =max(1.00 × ATR14, 0.30% of entry); maximum =1.50% of entry. Validate tick size, entry/exit costs and slippage. Open slots and aggregate stop risk are configuration-driven; replay cash utilization is capped at 98% and MIS leverage at 4.00×. No fixed intraday entry window, minimum risk-utilization floor or 2R runway rejection.',
     'Point-in-time candidate score, completed 5m ATR14, instrument metadata and historical replay risk configuration.',
     'Passing candidates proceed to historical portfolio simulation; this does not authorize live orders.']
   ];
   const rowsHtml=rows.map(([number,stage,rule,basis,flow])=>'<tr><td class="signal-flow-number">'+esc(number)+'</td><td class="signal-flow-stage">'+esc(stage)+'</td><td class="signal-flow-rule">'+esc(rule)+'</td><td class="signal-flow-basis">'+esc(basis)+'</td><td class="signal-flow-status">'+esc(flow)+'</td></tr>').join('');
-  const caption='Six-stage historical replay policy. Historical acquisition and data preparation finish before evaluation. The filter engine reads prepared completed candles and point-in-time evidence only; it never calls REST, accesses the WebSocket, constructs candles or writes to Candle Store.';
+  const caption='Six-stage historical replay policy · '+policyVersion+'. Thresholds exposed in the report policy snapshot are rendered from that snapshot; remaining descriptive thresholds are the documented v58 rules. Historical acquisition finishes before evaluation. The filter engine reads prepared completed candles only; it never calls REST, accesses the WebSocket, constructs candles or writes to Candle Store.';
   funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">'+esc(caption)+'</caption><thead><tr><th>#</th><th>STAGE</th><th>FILTERS APPLIED</th><th>DATA BASIS</th><th>FLOW / FAILURE HANDLING</th></tr></thead><tbody>'+rowsHtml+'</tbody>';
  }
  const tradeLedger=$('historical-trade-ledger');
