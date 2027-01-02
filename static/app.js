@@ -2217,8 +2217,25 @@ function renderHistorical(payload){
   };
   const metricText=(value)=>String(value);
   const rows=[];
+  const outcomeColumns=(raw)=>{
+   const value=String(raw??'N/A');
+   let match=value.match(/Eligible (\\d+) · Eval (\\d+) · Pass (\\d+) · Reject (\\d+) · Missing (\\d+)/);
+   if(match)return match.slice(1).map(Number);
+   match=value.match(/Eval (\\d+) · Pass (\\d+) · Reject (\\d+)/);
+   if(match)return [null,...match.slice(1).map(Number),null];
+   if(value==='Not evaluated')return [null,0,0,0,null];
+   return [null,null,null,null,null];
+  };
+  const countCell=(value)=>'<td class="signal-flow-count">'+(value===null?'—':esc(value))+'</td>';
   const add=(number,stage,longResult,shortResult,basis,rule,kind='')=>{
-   rows.push('<tr'+(kind?' class="signal-flow-'+esc(kind)+'"':'')+'><td class="signal-flow-number">'+esc(number)+'</td><td class="signal-flow-stage">'+esc(stage)+'</td><td class="signal-flow-result">'+esc(metricText(longResult))+'</td><td class="signal-flow-result">'+esc(metricText(shortResult))+'</td><td class="signal-flow-basis">'+esc(basis)+'</td><td class="signal-flow-rule">'+esc(rule)+'</td></tr>');
+   const longCounts=outcomeColumns(longResult),shortCounts=outcomeColumns(shortResult);
+   const statusText=[String(longResult??''),String(shortResult??'')].join(' · ');
+   let status='SOURCE COUNTER · '+basis;
+   if(statusText.includes('UNRECONCILED'))status='PREFILTER COUNTS WITHHELD · reconciliation failed';
+   else if(statusText.includes('ACCOUNTING ERROR'))status='ACCOUNTING ERROR · source counts do not reconcile';
+   else if(statusText.includes('Not evaluated'))status='NOT EVALUATED · stage was not reached';
+   else if(statusText.includes('N/A')||statusText.includes('SHARED GATE'))status='COUNTER NOT PUBLISHED OR SHARED · '+basis;
+   rows.push('<tr'+(kind?' class="signal-flow-'+esc(kind)+'"':'')+'><td class="signal-flow-number">'+esc(number)+'</td><td class="signal-flow-stage">'+esc(stage)+'</td><td class="signal-flow-rule">'+esc(rule)+'</td>'+longCounts.map(countCell).join('')+shortCounts.map(countCell).join('')+'<td class="signal-flow-status">'+esc(status)+'</td></tr>');
   };
   const componentOutcome=(filterNumber,side)=>{
    const row=signalFlowCounts?.[String(filterNumber)]?.[side];
@@ -2290,6 +2307,9 @@ function renderHistorical(payload){
    const outcome=componentPair(filterNumber);
    add(number,label,outcome.long,shortOverride??outcome.short,basis,rule,'component');
   };
+  const addUncountedCondition=(number,label,rule,basis='Individual counter not published; included in the combined parent filter')=>{
+   add(number,label,'N/A','N/A',basis,rule,'component');
+  };
   let prefilterEligible=prefilterTotal??0;
   const prefilterOutcomes=[];
   for(const group of prefilterGroups){
@@ -2308,8 +2328,18 @@ function renderHistorical(payload){
     'SHARED GATE','Sequential replay 5m bars',group.rule,'prefilter');
    if(group.number==='04'){
     addComponent('04A','Stage 2 · NIFTY market-quality component',1,'Per-symbol 5m bars with market context','5m ADX14 ≥ '+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥ '+stage2Value('index_er10_5m_minimum')+'; VWAP-cross limit and 15m EMA alignment.');
+    addUncountedCondition('04A1','NIFTY 5m ADX14 minimum','NIFTY completed 5m ADX14 ≥ '+stage2Value('index_adx14_5m_minimum')+'.');
+    addUncountedCondition('04A2','NIFTY 5m ATR14 adaptive floor','NIFTY completed 5m ATR14 ≥ '+indexAtrFloor+'.');
+    addUncountedCondition('04A3','NIFTY 5m ER10 minimum','NIFTY completed 5m ER10 ≥ '+stage2Value('index_er10_5m_minimum')+'.');
+    addUncountedCondition('04A4','NIFTY VWAP crossing limit','Close-side VWAP crossings since '+stage2Value('index_vwap_crosses_since')+' ≤ '+stage2Value('index_vwap_crosses_since_0945_maximum')+'.');
+    addUncountedCondition('04A5','NIFTY 15m EMA20 / EMA50 alignment','15m EMA20 '+stage2Value('index_ema20_vs_ema50_15m')+'.');
     addComponent('04B','Stage 2 · Directional regime + 15m confirmation',2,'Per-symbol 5m bars with market context','Active side must match the directional regime after '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' completed 15m confirmations.');
+    addUncountedCondition('04B1','Directional regime state','LONG candidates require bullish intraday regime; SHORT candidates require bearish intraday regime.');
+    addUncountedCondition('04B2','Two completed 15m confirmations','Require '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' distinct completed 15m confirmations before accepting the regime.');
+    addUncountedCondition('04B3','Consecutive 15m ADX decline rejection','Reject consecutive declines in completed 15m ADX14.');
     addComponent('04C','Stage 2 · Breadth coverage',3,'Active-regime-side per-symbol 5m bars','Breadth ≥ '+String(breadthMinimum)+' observations and ≥ '+String(breadthCoverage)+'% coverage.');
+    addUncountedCondition('04C1','Minimum breadth observations','At least '+String(breadthMinimum)+' valid breadth observations.');
+    addUncountedCondition('04C2','Minimum breadth coverage','Breadth coverage ≥ '+String(breadthCoverage)+'% of the configured equity universe.');
     addComponent('04D','Stage 2 · DI dominance',4,'Active-regime-side per-symbol 5m bars','Directional DI dominance ≥ '+String(diMinimum)+'%.');
    }else if(group.number==='06'){
     add('06A','Daily NIFTY regime proxy component',componentOutcome(5,'LONG'),'N/A · no separate bearish daily-proxy gate','Bullish-regime per-symbol 5m bars','Bullish intraday regimes pass only with an allowed bullish or sideways daily proxy.','component');
@@ -2333,6 +2363,11 @@ function renderHistorical(payload){
   ];
   for(const row of stage3Components)addComponent(row[0],row[1],row[2],row[3],row[4]);
   addComponent('21A','Stage 3 · Directional market-regime alignment',18,'Stage 3-passing market bars','Only the side aligned with the confirmed bullish/bearish market regime is eligible.');
+  addUncountedCondition('21B','Choppiness latch · Stock ADX14','Latch the symbol for the rest of the session when 5m ADX14 < '+stage3Value('adx14_5m_minimum')+'.');
+  addUncountedCondition('21C','Choppiness latch · Stock ER10','Latch the symbol for the rest of the session when 5m ER10 < '+stage3Value('er10_minimum')+'.');
+  addUncountedCondition('21D','Choppiness latch · VWAP crossings','Latch when close-side VWAP crossings since '+stage3Value('vwap_close_crosses_since')+' exceed '+stage3Value('vwap_close_crosses_maximum')+'; neutral AT-VWAP closes are ignored.');
+  addUncountedCondition('21E','Choppiness latch · EMA20 slope','Latch when EMA20 slope is flat or opposing versus '+stage3Value('ema20_slope_lookback_completed_5m_bars')+' completed 5m bars earlier.');
+  addUncountedCondition('21F','EMA20 slope unavailable handling','If the required EMA20 slope history is unavailable, block the setup; do not latch the symbol.');
   addComponent('22A','Engine diagnostic · Directional setup-window continuity',19,'Directional impulse windows','Raw engine count: gap-free impulse/pullback/trigger window; the identity-linked window funnel below is the canonical candidate-stage count.');
 
   const longPullback=fractionPctPolicy('pullback_retracement_long_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
@@ -2362,7 +2397,7 @@ function renderHistorical(payload){
    stageFlowOutcome('LONG','impulse_quality'),
    stageFlowOutcome('SHORT','impulse_quality'),
    'Direction-matched windows',
-   'Higher-high/higher-low LONG structure or lower-high/lower-low SHORT structure, with the configured candle-quality limits.',
+   'LONG: '+published('long_impulse_minimum_bullish_candles')+' bullish impulse candles minimum; counter-body ratio ≤ '+published('long_impulse_maximum_counter_body_ratio')+'; close location ≥ '+published('long_impulse_close_location_minimum')+'; higher-transition fraction ≥ '+published('long_structure_minimum_higher_transition_fraction')+'. SHORT: '+published('short_impulse_minimum_bearish_candles')+' bearish candles minimum; counter-body ratio ≤ '+published('short_impulse_maximum_counter_body_ratio')+'; close location ≤ '+published('short_impulse_close_location_maximum')+'; lower-transition fraction ≥ '+published('short_structure_minimum_lower_transition_fraction')+'.',
    'sequential');
   add('26','Pullback retracement',
    stageFlowOutcome('LONG','pullback_retracement'),
@@ -2374,7 +2409,7 @@ function renderHistorical(payload){
    stageFlowOutcome('LONG','pullback_rejection'),
    stageFlowOutcome('SHORT','pullback_rejection'),
    'In-range pullback candidates',
-   'Directional rejection candle with the configured close-location and wick/body conditions.',
+   'LONG: close location ≥ '+published('pullback_rejection_long_close_location_minimum')+' and lower-wick/body ≥ '+published('pullback_rejection_long_lower_wick_body_minimum')+'. SHORT: close location ≤ '+published('pullback_rejection_short_close_location_maximum')+' and upper-wick/body ≥ '+published('pullback_rejection_short_upper_wick_body_minimum')+'.',
    'sequential');
   add('28','Pullback position relative to VWAP',
    stageFlowOutcome('LONG','pullback_vwap'),
@@ -2441,13 +2476,13 @@ function renderHistorical(payload){
    stageFlowOutcome('LONG','composite_score'),
    stageFlowOutcome('SHORT','composite_score'),
    'Trigger-confirmed candidates',
-   'Baseline score threshold '+(baselineScoreFloor===null?'—':String(baselineScoreFloor))+'.',
+   'Weighted score gate; baseline threshold '+(baselineScoreFloor===null?'—':String(baselineScoreFloor))+'. Score weights: ADX momentum 25%; dual relative strength 25%; time-of-day RVOL 20%; golden retracement 15%; candle conviction/spread 15%.',
    'sequential');
   add('39','Structural stop construction and validation',
    stageFlowOutcome('LONG','structural_stop'),
    stageFlowOutcome('SHORT','structural_stop'),
    'Score-qualified candidates',
-   'Structural stop + '+published('structural_stop_atr_buffer_multiple')+' × ATR14 buffer; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop and tick checks.',
+   'Structural swing stop with '+published('structural_stop_atr_buffer_multiple')+' × ATR14 buffer; minimum stop distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; entry/stop tick-size validation. No separate percentage cap is published by this replay policy.',
    'sequential');
   add('40','Independent indicator validation',
    sidePassReject('LONG','indicator_validation_passes','indicator_validation_failures'),
@@ -2474,7 +2509,7 @@ function renderHistorical(payload){
   const warning=!prefilterReconciled
    ?' PREFILTER COUNTS WITHHELD · total bars '+(prefilterTotal??'N/A')+' · setup entries '+(setupReached??'N/A')+' · expected rejects '+(expectedRejected??'N/A')+' · recorded rejects '+knownRejected+' · grouped rejects '+groupedRejections+'.'
    :'';
-  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">'+esc(caption+warning)+'</caption><thead><tr><th>NO.</th><th>STAGE</th><th>LONG RESULTS</th><th>SHORT RESULTS</th><th>COUNT BASIS</th><th>RULE / CHECK</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
+  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">'+esc(caption+warning)+'</caption><thead><tr><th>NO.</th><th>STAGE / FILTER</th><th>EXACT CONDITIONS APPLIED</th><th>LONG ELIGIBLE</th><th>LONG EVALUATED</th><th>LONG PASSED</th><th>LONG REJECTED</th><th>LONG MISSING</th><th>SHORT ELIGIBLE</th><th>SHORT EVALUATED</th><th>SHORT PASSED</th><th>SHORT REJECTED</th><th>SHORT MISSING</th><th>STATUS / REASON</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
  }
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
