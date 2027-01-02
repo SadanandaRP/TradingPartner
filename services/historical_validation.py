@@ -1801,6 +1801,23 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 # windows and candidate checks. Only source-recorded values
                 # are copied; no threshold or measured value is reconstructed.
                 if len(diagnostics["stage_rejection_samples"]) < 500:
+                    stock_evidence = stage_diagnostics.get("stock_quality_filter") or {}
+                    stock_failures = list(stock_evidence.get("failures") or [])
+                    if stock_failures:
+                        market_regime = str(market_state.get("regime") or "").upper()
+                        stock_side = (
+                            "LONG" if market_regime in {"STRONG_BULLISH", "WEAK_BULLISH"}
+                            else "SHORT" if market_regime in {"STRONG_BEARISH", "WEAK_BEARISH"}
+                            else "—"
+                        )
+                        diagnostics["stage_rejection_samples"].append({
+                            "symbol": str(symbol), "side": stock_side,
+                            "timestamp": normalize_epoch_seconds(trigger["timestamp"]),
+                            "stage": "STOCK_QUALITY",
+                            "reason": ",".join(str(reason) for reason in stock_failures),
+                            "evidence": stock_evidence,
+                        })
+                if len(diagnostics["stage_rejection_samples"]) < 500:
                     for window in (stage_diagnostics.get("window_records") or []):
                         window_reason = window.get("rejection_reason")
                         if window_reason and len(diagnostics["stage_rejection_samples"]) < 500:
