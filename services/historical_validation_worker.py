@@ -511,8 +511,17 @@ def _coverage_status(rows, coverage, failure=None):
     return "COMPLETE"
 
 
+def _history_chunk_count(start_date, end_date, max_request_calendar_days):
+    if end_date < start_date:
+        return 0
+    chunk_calendar_days = max(1, int(max_request_calendar_days)) + 1
+    requested_calendar_days = (end_date - start_date).days + 1
+    return (requested_calendar_days + chunk_calendar_days - 1) // chunk_calendar_days
+
+
 def _fetch_history_range(symbol, resolution, *, start_date, end_date,
-                         max_request_calendar_days, now, holidays, special_sessions=None):
+                         max_request_calendar_days, now, holidays, special_sessions=None,
+                         progress_callback=None):
     """Load one replay history range through the feed's validated history adapter.
 
     Long windows are split into non-overlapping date chunks within FYERS limits.
@@ -525,6 +534,10 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
     chunk_errors = []
     cursor_end = end_date
     local_today = now.astimezone(IST).date()
+    total_chunks = _history_chunk_count(
+        start_date, end_date, max_request_calendar_days
+    )
+    completed_chunks = 0
 
     def make_five_minute_validator(range_start, range_end, rejection):
         def validate(cached):
@@ -662,6 +675,18 @@ def _fetch_history_range(symbol, resolution, *, start_date, end_date,
             # A failed chunk must not suppress older independent history.
             # Continue toward the requested start; final coverage checks still
             # quarantine an incomplete series rather than accepting a short range.
+        completed_chunks += 1
+        if progress_callback:
+            try:
+                progress_callback({
+                    "symbol": symbol,
+                    "resolution": resolution,
+                    "chunk_completed": completed_chunks,
+                    "chunks_total": total_chunks,
+                })
+            except Exception:
+                # Progress reporting must never change history retrieval.
+                pass
         cursor_end = chunk_start - timedelta(days=1)
 
     def _sort_key(item):
@@ -849,21 +874,69 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         daily_coverage_by_symbol = {}
         history_failures = {"daily": {}, "intraday_5m": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}}
         history_integrity = {"daily": {}, "intraday_5m": {}, "index_daily": {}, "index_intraday_5m": {}, "vix_intraday_5m": {}}
-        expected = len(symbols) * 2 + 3
-        completed_requests = 0
+        history_chunks_total = (
+            len(symbols) * _history_chunk_count(
+                daily_history_start_date, evaluation_end_date,
+                FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
+            )
+            + len(symbols) * _history_chunk_count(
+                equity_intraday_history_start_date, evaluation_end_date,
+                FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
+            )
+            + _history_chunk_count(
+                daily_history_start_date, evaluation_end_date,
+                FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
+            )
+            + _history_chunk_count(
+                nifty_intraday_history_start_date, evaluation_end_date,
+                FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
+            )
+            + _history_chunk_count(
+                vix_intraday_history_start_date, evaluation_end_date,
+                FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
+            )
+        )
+        history_chunks_completed = 0
+
+        def publish_history_chunk_progress(info):
+            nonlocal history_chunks_completed
+            history_chunks_completed += 1
+            total = max(1, history_chunks_total)
+            progress = 1.0 + 74.0 * min(
+                1.0, history_chunks_completed / total
+            )
+            symbol = str(info.get("symbol") or "market series")
+            resolution = str(info.get("resolution") or "?")
+            if symbol in symbols:
+                stage = "DAILY_HISTORY" if resolution == "D" else "INTRADAY_HISTORY"
+            else:
+                stage = "INDEX_CONTEXT"
+            _update(
+                stage=stage,
+                progress=round(progress, 2),
+                history_chunks_completed=history_chunks_completed,
+                history_chunks_total=history_chunks_total,
+                detail=(
+                    f"Processed {resolution}-minute history chunk "
+                    f"{info.get('chunk_completed', 0)}/{info.get('chunks_total', 0)} "
+                    f"for {symbol} · overall {history_chunks_completed}/{history_chunks_total} chunks"
+                ),
+            )
+
         # Each call can wait for a shared FYERS REST slot. This job deliberately
         # yields to the live scanner and never bypasses the shared quota limiter.
         # A bad provider series quarantines that symbol only; it never gets
         # repaired, rounded, or filled with synthetic candles.
         for symbol in symbols:
             _check_research_window()
-            _update(stage="DAILY_HISTORY", progress=int(completed_requests / expected * 70),
+            _update(stage="DAILY_HISTORY",
                     detail=f"Loading completed daily history for {symbol}")
             try:
                 rows, range_diagnostics, range_errors = _fetch_history_range(
                     symbol, "D", start_date=daily_history_start_date, end_date=evaluation_end_date,
                     max_request_calendar_days=FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
                     now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
+                    progress_callback=publish_history_chunk_progress,
                 )
                 history_integrity["daily"][symbol] = range_diagnostics
                 if range_errors:
@@ -941,7 +1014,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             )
         for symbol in symbols:
             _check_research_window()
-            _update(stage="INTRADAY_HISTORY", progress=int(completed_requests / expected * 70),
+            _update(stage="INTRADAY_HISTORY",
                     detail=f"Loading historical 5-minute candles for {symbol}")
             try:
                 # Reuse validated cache entries and coalesce identical chunk
@@ -951,6 +1024,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     symbol, "5", start_date=equity_intraday_history_start_date, end_date=evaluation_end_date,
                     max_request_calendar_days=FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
                     now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
+                    progress_callback=publish_history_chunk_progress,
                 )
                 history_integrity["intraday_5m"][symbol] = range_diagnostics
                 if range_errors:
@@ -1223,7 +1297,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             intraday_session_filter=candle_session_diagnostics,
         )
         _check_research_window()
-        _update(stage="INDEX_CONTEXT", progress=72,
+        _update(stage="INDEX_CONTEXT",
                 detail=("Loading completed NIFTY daily context · excluded "
                         f"{candle_session_diagnostics['excluded_non_session_candles']} "
                         "non-session intraday candles"))
@@ -1232,6 +1306,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             "NSE:NIFTY50-INDEX", "D", start_date=daily_history_start_date,
             end_date=evaluation_end_date, max_request_calendar_days=FYERS_DAILY_REQUEST_MAX_CALENDAR_DAYS,
             now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
+            progress_callback=publish_history_chunk_progress,
         )
         history_integrity["index_daily"]["NSE:NIFTY50-INDEX"] = index_daily_diagnostics
         if index_daily_errors:
@@ -1295,6 +1370,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     market_symbol, "5", start_date=market_history_start_date, end_date=evaluation_end_date,
                     max_request_calendar_days=FYERS_INTRADAY_REQUEST_MAX_CALENDAR_DAYS,
                     now=now, holidays=nse_holidays, special_sessions=nse_special_sessions,
+                    progress_callback=publish_history_chunk_progress,
                 )
                 history_integrity[integrity_key][market_symbol] = market_range_diagnostics
                 if market_range_errors:
@@ -1409,6 +1485,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             )
             vix_intraday_5m = []
         _check_research_window()
+        _update(
+            stage="INDEX_CONTEXT_VALIDATION", progress=77,
+            detail="Validating NIFTY/VIX coverage, timestamp integrity and indicator warm-up",
+        )
         _update(stage="POINT_IN_TIME_REPLAY", progress=78,
                 detail="Replaying each completed 5-minute candle using prefix-only inputs")
         def replay_progress(info):
@@ -1486,7 +1566,20 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
         )
         _check_research_window()
         _update(stage="TRADE_SIMULATION", progress=86,
-                detail="Simulating next-bar entries, costs, structural/trailing-stop and EOD exits")
+                detail="Starting portfolio simulation across the completed 5-minute timeline")
+
+        def simulation_progress(info):
+            processed = int(info.get("progress_processed", 0) or 0)
+            total = int(info.get("progress_total", 0) or 0)
+            fraction = 1.0 if total <= 0 else min(1.0, processed / total)
+            _update(
+                stage="TRADE_SIMULATION",
+                progress=round(86.0 + 4.0 * fraction, 2),
+                simulation_bars_processed=processed,
+                simulation_bars_total=total,
+                detail=f"Simulating portfolio timeline · {processed:,}/{total:,} time bars",
+            )
+
         simulation_kwargs = historical_simulation_kwargs()
         # Let simulate_trades apply its own imported paper-policy slot and
         # daily-loss defaults. Passing a second snapshot of those same limits
@@ -1499,6 +1592,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             fixed_cost="0", atr_candles_by_symbol=candles_by_symbol,
             holidays=nse_holidays, special_sessions=nse_special_sessions,
             calendar_years=calendar.get("calendar_years"),
+            progress_callback=simulation_progress,
         )
         _check_research_window()
         coverage_partial = bool(
@@ -1800,6 +1894,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "No live or paper orders are created by this workflow."
             ),
         }
+        _update(
+            stage="OUTCOME_VALIDATION", progress=92,
+            detail="Trade simulation complete · preparing outcome and accounting validation",
+        )
         trades = backtest.get("trades", [])
         from services.validation import validate_outcomes
         r_multiples = []
@@ -1817,6 +1915,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             except (TypeError, ValueError, ArithmeticError):
                 invalid_realised_r_count += 1
         missing_realised_r_count = len(trades) - len(r_multiples) - invalid_realised_r_count
+        _update(
+            stage="OUTCOME_VALIDATION", progress=93,
+            detail=f"Validating realised-R outcomes · {len(r_multiples):,}/{len(trades):,} closed trades with valid R",
+        )
         try:
             result["outcome_validation"] = (
                 {"status": "BLOCKED_INCOMPLETE_HISTORY", "trades": len(r_multiples),
@@ -1844,6 +1946,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "status": "ERROR", "trades": len(r_multiples), "error": error,
                 "warning": "Optional outcome bootstrap/robustness calculation failed; baseline trade simulation remains valid.",
             }
+        _update(
+            stage="WALK_FORWARD_VALIDATION", progress=95,
+            detail="Checking chronological walk-forward eligibility and holdout validation",
+        )
         if not coverage_partial and (invalid_realised_r_count or missing_realised_r_count):
             result["walk_forward"] = {
                 "status": "BLOCKED_INVALID_R_DATA" if invalid_realised_r_count else "BLOCKED_INCOMPLETE_R_COVERAGE",
@@ -1870,6 +1976,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     "status": "ERROR", "trades_available": len(r_multiples),
                     "error": error,
                 }
+        _update(
+            stage="COMPLETION_JOURNAL", progress=97.5,
+            detail="Persisting historical replay completion journal event",
+        )
         _check_research_window()
         try:
             from core.journal import append_event
@@ -1886,6 +1996,10 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             optional_stage_errors["completion_journal"] = error
             result["journal_persisted"] = False
             result["journal_error"] = error
+        _update(
+            stage="REPORT_FINALIZATION", progress=99,
+            detail="Assembling final replay report and coverage warnings",
+        )
         # Include failures from late optional robustness/journal steps as well.
         result["optional_stage_errors"] = dict(optional_stage_errors)
         # Keep the status API compact: raw candle arrays and full equity curves
