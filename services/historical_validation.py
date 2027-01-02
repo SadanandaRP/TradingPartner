@@ -480,6 +480,7 @@ def _failed_symbol_replay_result(symbol, exc):
         "market_regime_block_reasons": {},
                    "stock_quality_filter_rejections": {},
         "independent_validation_failure_samples": [],
+        "stage_rejection_samples": [],
         "independent_indicator_failures": {},
         "prefilter_rejections": {},
         "evaluation_dispositions": {},
@@ -828,6 +829,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "market_regime_block_reasons": {},
                    "stock_quality_filter_rejections": {},
                    "independent_validation_failure_samples": [],
+                   "stage_rejection_samples": [],
                    "independent_indicator_failures": {},
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
                    "rvol_unavailable_reasons": {},
@@ -1086,6 +1088,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["directional_setup_funnel"],
                 diag.get("directional_setup_funnel") or {},
             )
+            remaining_stage_samples = max(0, 500 - len(diagnostics["stage_rejection_samples"]))
+            diagnostics["stage_rejection_samples"].extend(
+                (diag.get("stage_rejection_samples") or [])[:remaining_stage_samples]
+            )
             _merge_signal_flow_filter_counts(
                 diagnostics["signal_flow_filter_counts"],
                 diag.get("signal_flow_filter_counts") or {},
@@ -1213,6 +1219,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "setup_failure_counts": dict(diagnostics["setup_failure_counts"]),
             "independent_validation_failures": dict(diagnostics["independent_validation_failures"]),
             "independent_validation_failure_samples": diagnostics["independent_validation_failure_samples"][:10],
+            "stage_rejection_samples": diagnostics["stage_rejection_samples"][:500],
             "independent_indicator_failures": dict(diagnostics["independent_indicator_failures"]),
             "prefilter_rejections": dict(diagnostics["prefilter_rejections"]),
             "market_regime_block_reasons": dict(diagnostics["market_regime_block_reasons"]),
@@ -1790,6 +1797,50 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     diagnostics["directional_setup_funnel"], stage_diagnostics,
                     minimum_score,
                 )
+                # Preserve bounded, symbol-linked evidence for failed setup
+                # windows and candidate checks. Only source-recorded values
+                # are copied; no threshold or measured value is reconstructed.
+                if len(diagnostics["stage_rejection_samples"]) < 500:
+                    for window in (stage_diagnostics.get("window_records") or []):
+                        window_reason = window.get("rejection_reason")
+                        if window_reason and len(diagnostics["stage_rejection_samples"]) < 500:
+                            quality = (
+                                window.get("long_impulse_quality")
+                                or window.get("short_impulse_quality")
+                            )
+                            diagnostics["stage_rejection_samples"].append({
+                                "symbol": str(window.get("symbol") or symbol),
+                                "side": str(window.get("impulse_direction") or "—"),
+                                "timestamp": window.get("trigger_candle_timestamp"),
+                                "stage": str(window.get("rejection_stage") or "SETUP_WINDOW"),
+                                "reason": str(window_reason),
+                                "evidence": quality if isinstance(quality, dict) else {},
+                            })
+                        for attempt in (window.get("attempts") or []):
+                            reason = attempt.get("rejection_reason")
+                            if not reason or len(diagnostics["stage_rejection_samples"]) >= 500:
+                                continue
+                            trigger = attempt.get("trigger_evaluation") or {}
+                            evidence = {
+                                key: attempt.get(key) for key in (
+                                    "retracement", "pullback_retracement_minimum",
+                                    "pullback_retracement_maximum", "pullback_rejection",
+                                    "stock_pullback_above_vwap", "stock_pullback_below_vwap",
+                                    "trigger_candle_direction_match", "score", "minimum_score",
+                                    "structural_stop_failure_reason",
+                                ) if attempt.get(key) is not None
+                            }
+                            if trigger:
+                                evidence["trigger_checks"] = trigger.get("checks") or {}
+                                evidence["trigger_failed_checks"] = trigger.get("failed_checks") or []
+                            diagnostics["stage_rejection_samples"].append({
+                                "symbol": str(window.get("symbol") or symbol),
+                                "side": str(attempt.get("side") or "—"),
+                                "timestamp": window.get("trigger_candle_timestamp"),
+                                "stage": str(attempt.get("rejection_stage") or "SETUP"),
+                                "reason": str(reason),
+                                "evidence": evidence,
+                            })
                 adx_value = (stage_diagnostics.get("indicator_values") or {}).get("adx14_15m")
                 if adx_value is not None:
                     if dec(adx_value) >= HISTORICAL_MINIMUM_ADX_15M:
