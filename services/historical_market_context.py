@@ -5,6 +5,7 @@ function but never reads or writes live quote stores, database state, locks,
 scanner state, or the persisted live regime guard.
 """
 from collections import deque
+from copy import deepcopy
 from decimal import Decimal
 from datetime import datetime
 import hashlib
@@ -665,10 +666,50 @@ def build_historical_regime_timeline(
     last_confirmation_bar = None
     active_session = None
     previous_index_timestamp = None
-    segment_start = None
     index_5m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
     index_15m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
     index_adx_history = deque(maxlen=3)
+    session_gap_invalidated = False
+    session_gap_reason = None
+    session_state_snapshot = None
+
+    def reset_index_indicator_history():
+        nonlocal index_5m_state, index_15m_state
+        nonlocal index_5m_prefix, index_15m_prefix, index_adx_history
+        index_5m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
+        index_15m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
+        index_5m_prefix = []
+        index_15m_prefix = []
+        index_adx_history = deque(maxlen=3)
+
+    def snapshot_session_indicator_history():
+        return {
+            "index_5m_state": deepcopy(index_5m_state),
+            "index_15m_state": deepcopy(index_15m_state),
+            "index_5m_prefix": list(index_5m_prefix),
+            "index_15m_prefix": list(index_15m_prefix),
+            "index_adx_history": list(index_adx_history),
+        }
+
+    def restore_session_indicator_history(snapshot):
+        nonlocal index_5m_state, index_15m_state
+        nonlocal index_5m_prefix, index_15m_prefix, index_adx_history
+        if snapshot is None:
+            reset_index_indicator_history()
+            return
+        index_5m_state = deepcopy(snapshot["index_5m_state"])
+        index_15m_state = deepcopy(snapshot["index_15m_state"])
+        index_5m_prefix = list(snapshot["index_5m_prefix"])
+        index_15m_prefix = list(snapshot["index_15m_prefix"])
+        index_adx_history = deque(snapshot["index_adx_history"], maxlen=3)
+
+    def skip_aggregated_session_rows(session_date):
+        nonlocal index_15m_cursor
+        while index_15m_cursor < len(index_15m_all):
+            stamp = normalize_epoch_seconds(index_15m_all[index_15m_cursor]["timestamp"])
+            if epoch_ist_date(stamp) > session_date:
+                break
+            index_15m_cursor += 1
 
     timeline_total = len(index_rows)
     timeline_processed = 0
@@ -677,39 +718,82 @@ def build_historical_regime_timeline(
         emit_progress("TIMELINE_REGIME_BUILD", timeline_processed, timeline_total)
         timestamp = normalize_epoch_seconds(index_bar["timestamp"])
         session_date = epoch_ist_date(timestamp)
-        if session_date != active_session:
+        new_session = session_date != active_session
+        if new_session:
+            # Discard a session's indicator contribution for future sessions if
+            # its scheduled final 5m candle is absent. Earlier timeline rows
+            # remain point-in-time results; no later data rewrites them.
+            if active_session is not None and not session_gap_invalidated:
+                prior_schedule = schedules.get(active_session)
+                if prior_schedule and prior_schedule.get("kind") == "REGULAR":
+                    expected_last = int(datetime.combine(
+                        active_session, prior_schedule["close_time"], IST
+                    ).timestamp()) - 300
+                    if previous_index_timestamp != expected_last:
+                        restore_session_indicator_history(session_state_snapshot)
+                        skip_aggregated_session_rows(active_session)
+
+            # Do not carry indicators across a missing whole NSE session.
+            if (active_session is not None
+                    and previous_nse_session(
+                        session_date, holidays, special_sessions
+                    ) != active_session):
+                reset_index_indicator_history()
+                while index_15m_cursor < len(index_15m_all):
+                    stamp = normalize_epoch_seconds(
+                        index_15m_all[index_15m_cursor]["timestamp"]
+                    )
+                    if epoch_ist_date(stamp) >= session_date:
+                        break
+                    index_15m_cursor += 1
+
             active_session = session_date
             candidate_regime = None
             confirmations = 0
             last_confirmation_bar = None
+            session_gap_invalidated = False
+            session_gap_reason = None
+            session_state_snapshot = snapshot_session_indicator_history()
 
-        if (previous_index_timestamp is None or not is_next_historical_bar(
-                previous_index_timestamp, timestamp, holidays, special_sessions)):
-            index_5m_prefix = []
-            index_15m_prefix = []
-            index_5m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
-            index_15m_state = HistoricalIndicatorState(ema_period=20, atr_period=14, adx_period=14)
-            index_adx_history.clear()
+            current_schedule = schedules.get(session_date)
+            if current_schedule and current_schedule.get("kind") == "REGULAR":
+                session_open = int(datetime.combine(
+                    session_date, current_schedule["open_time"], IST
+                ).timestamp())
+                if timestamp != session_open:
+                    session_gap_invalidated = True
+                    session_gap_reason = "NIFTY_SESSION_OPENING_5M_BAR_MISSING"
+                    skip_aggregated_session_rows(session_date)
+        elif (not session_gap_invalidated
+              and previous_index_timestamp is not None
+              and timestamp - previous_index_timestamp != 300):
+            # Quarantine this session from the first observed continuity break.
+            # Restore pre-session state so partial bars cannot contaminate the
+            # next valid session's EMA, ATR, ADX or confirmation history.
+            session_gap_invalidated = True
+            session_gap_reason = "NIFTY_INTRADAY_5M_GAP"
+            restore_session_indicator_history(session_state_snapshot)
+            skip_aggregated_session_rows(session_date)
             candidate_regime = None
             confirmations = 0
             last_confirmation_bar = None
-            segment_start = timestamp
+
         previous_index_timestamp = timestamp
-        index_5m_prefix.append(index_bar)
-        index_5m_state.push_5m(index_bar)
-        while index_15m_cursor < len(index_15m_all):
-            completed = index_15m_all[index_15m_cursor]
-            # A 15m candle stamped at its first 5m bucket is complete only
-            # after its third 5m candle has closed.
-            if normalize_epoch_seconds(completed["timestamp"]) + FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS > timestamp:
-                break
-            if normalize_epoch_seconds(completed["timestamp"]) >= segment_start:
+        if not session_gap_invalidated:
+            index_5m_prefix.append(index_bar)
+            index_5m_state.push_5m(index_bar)
+            while index_15m_cursor < len(index_15m_all):
+                completed = index_15m_all[index_15m_cursor]
+                # A 15m candle is complete only after its third 5m candle closes.
+                if (normalize_epoch_seconds(completed["timestamp"])
+                        + FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS > timestamp):
+                    break
                 index_15m_prefix.append(completed)
                 index_15m_state.push_5m(completed)
                 index_15m_state.push_15m(completed)
                 if index_15m_state.adx.value is not None:
                     index_adx_history.append(index_15m_state.adx.value)
-            index_15m_cursor += 1
+                index_15m_cursor += 1
 
         breadth_up = 0
         breadth_down = 0
@@ -773,7 +857,16 @@ def build_historical_regime_timeline(
         # candle. Do not mislabel a verified evening/short special session as
         # missing market data: it is outside the live regime function's
         # supported session assumptions and must remain blocked in research.
-        if schedule is not None and schedule.get("kind") != "REGULAR":
+        if session_gap_invalidated:
+            raw = {
+                "regime": "ABNORMAL_MARKET",
+                "entries_allowed": False,
+                "reason": session_gap_reason or "NIFTY_SESSION_CONTINUITY_INVALIDATED",
+                "classification_reasons": [
+                    session_gap_reason or "NIFTY_SESSION_CONTINUITY_INVALIDATED"
+                ],
+            }
+        elif schedule is not None and schedule.get("kind") != "REGULAR":
             raw = {
                 "regime": "ABNORMAL_MARKET",
                 "entries_allowed": False,
@@ -808,7 +901,7 @@ def build_historical_regime_timeline(
 
         current_15m_timestamp = (
             normalize_epoch_seconds(index_15m_prefix[-1]["timestamp"])
-            if index_15m_prefix else None
+            if index_15m_prefix and not session_gap_invalidated else None
         )
         if raw is None:
             raw = {
@@ -901,6 +994,10 @@ def build_historical_regime_timeline(
             "market_regime_quality_gate": raw.get("market_regime_quality_gate"),
             "market_regime_quality_failures": list(raw.get("market_regime_quality_failures") or []),
             "vix_observed": vix_bar is not None,
+            "nifty_session_continuity": (
+                "INVALIDATED" if session_gap_invalidated else "VALID_SO_FAR"
+            ),
+            "nifty_session_continuity_reason": session_gap_reason,
             "regime_confirmation_bar_timestamp": current_15m_timestamp,
             "source": "HISTORICAL_COMPLETED_CANDLES",
         }
