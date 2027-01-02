@@ -136,7 +136,6 @@ HISTORICAL_SCORE_POLICY_LABEL = (
     f"SHORT_STRONG_BEARISH_{HISTORICAL_STRONG_BEARISH_SCORE_THRESHOLD}_"
     f"WEAK_BEARISH_{HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD}"
 )
-SENSITIVITY_SCORE_THRESHOLDS = (70, 75, 80, 82)
 
 
 def historical_score_threshold_for_regime(regime):
@@ -294,7 +293,6 @@ HISTORICAL_RELATIVE_STRENGTH_SCORE_POINTS_PER_PERCENT = Decimal("8")
 PROGRESS_BAR_REPORT_INTERVAL = 25
 COVERAGE_GAP_SAMPLE_LIMIT = 20
 MINIMUM_OUTCOME_SAMPLE_TRADES = 30
-MINIMUM_SENSITIVITY_COMPARISON_TRADES = 10
 OUTCOME_BOOTSTRAP_SAMPLES = 1000
 OUTCOME_BOOTSTRAP_SEED = 1729
 OUTCOME_CONFIDENCE_INTERVAL_LOWER_FRACTION = Decimal("0.025")
@@ -444,7 +442,6 @@ def historical_policy_snapshot():
         "weak_bearish_score_threshold": HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD,
         "regime_score_thresholds": dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
         "score_policy_label": HISTORICAL_SCORE_POLICY_LABEL,
-        "sensitivity_score_thresholds": list(SENSITIVITY_SCORE_THRESHOLDS),
         "daily_regime_proxy_change_pct": str(DAILY_REGIME_PROXY_CHANGE_PCT),
         "daily_regime_proxy_method": "20_COMPLETED_NSE_SESSION_CLOSE_TO_CLOSE_RETURN",
         "bullish_daily_regime_gate": HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY,
@@ -608,7 +605,6 @@ def historical_policy_snapshot():
         "outcome_ruin_risk_fraction": str(OUTCOME_RUIN_RISK_FRACTION),
         "outcome_ruin_capital_floor": str(OUTCOME_RUIN_CAPITAL_FLOOR),
         "outcome_ruin_per_trade_floor": str(OUTCOME_RUIN_PER_TRADE_FLOOR),
-        "minimum_sensitivity_comparison_trades": MINIMUM_SENSITIVITY_COMPARISON_TRADES,
         "minimum_walk_forward_trades": MINIMUM_WALK_FORWARD_TRADES,
         "walk_forward_minimum_trades_per_fold": WALK_FORWARD_MINIMUM_TRADES_PER_FOLD,
         "walk_forward_min_folds": WALK_FORWARD_MIN_FOLDS,

@@ -37,7 +37,7 @@ No code changes, tests, syntax checks, application runs, or replay runs were per
 7. **Parallel scheduling** — run at most three whole-symbol tasks concurrently. Merge results in original universe order, not completion order. The parent applies deterministic candidate ranking.
 8. **Central portfolio simulation** — process the combined candidate set against shared capital, open-position, risk, margin, participation, daily-loss, and per-symbol daily-trade constraints.
 9. **Trade lifecycle and accounting** — manage entry, stop changes, exits, costs, realised R, equity marks, and unresolved positions in one portfolio ledger.
-10. **Sensitivity and research diagnostics** — reuse the candidate superset where configured, but run a separate portfolio simulation for each score threshold. Keep score-only sensitivity distinct from the adaptive baseline.
+10. **Final reporting and robustness checks** — publish baseline portfolio results, trade accounting, outcome-quality checks, and chronological validation when history coverage and sample requirements permit.
 
 ## Source-level findings recorded
 

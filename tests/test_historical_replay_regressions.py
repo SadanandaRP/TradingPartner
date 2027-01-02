@@ -324,8 +324,8 @@ def test_invalid_intraday_candles_cannot_influence_breadth_or_market_state(monke
     assert diag["intraday_input_rejections"]["symbols"] == {"0": 1, "1": 1}
 
 
-def test_simulation_and_sensitivity_use_the_supplied_session_calendar(monkeypatch):
-    from services import backtest, exchange_calendar, historical_validation
+def test_simulation_uses_the_supplied_session_calendar(monkeypatch):
+    from services import backtest, exchange_calendar
 
     def unexpected_calendar_load():
         raise AssertionError("explicit session calendar must be used")
@@ -348,20 +348,6 @@ def test_simulation_and_sensitivity_use_the_supplied_session_calendar(monkeypatc
     else:
         raise AssertionError("the supplied holiday must be respected")
 
-    seen = []
-    def capture(*args, **kwargs):
-        seen.append((kwargs["holidays"], kwargs["special_sessions"]))
-        return {}
-
-    monkeypatch.setattr(backtest, "simulate_trades", capture)
-    monkeypatch.setattr(historical_validation, "generate_point_in_time_signals", lambda *a, **kw: {
-        "signals": [], "diagnostics": {"bars_evaluated": 0, "symbols_valid": 0}
-    })
-    historical_validation.parameter_sensitivity(
-        rows, {}, {}, [], index_5m=[bar(stamp(7, 9, 15))],
-        vix_5m=[bar(stamp(7, 9, 15))], holidays=holiday, special_sessions={}
-    )
-    assert seen == [(holiday, {})] * 4
 
 
 def test_real_market_timeline_is_prefix_invariant_and_rejects_bad_future_bars():

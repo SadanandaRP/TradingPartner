@@ -12,14 +12,11 @@ from services.market_data import WATCHLIST, MarketDataUnavailable
 from services.fyers_history import fetch_history, history_diagnostics
 from services.scanner import load_instrument_tick_sizes
 from services.historical_validation import (
-    generate_point_in_time_signals, regime_breakdown, parameter_sensitivity,
-    compare_paper_to_backtest, filter_nse_session_candles,
+    generate_point_in_time_signals, filter_nse_session_candles,
 )
 from services.backtest import simulate_trades
-from services.historical_trade_discriminator import analyze_single_best_discriminator
 from services.scan_validation import validate_candles
 from services.historical_replay_policy import (
-    BASELINE_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
     HISTORICAL_SCORE_POLICY_LABEL, historical_score_threshold_for_regime,
     DEFAULT_HISTORICAL_REPLAY_PERIOD, HISTORICAL_REPLAY_PERIOD_MONTHS,
     DAILY_HISTORY_WARMUP_CALENDAR_DAYS, INTRADAY_HISTORY_WARMUP_CALENDAR_DAYS,
@@ -31,11 +28,8 @@ from services.historical_replay_policy import (
     MINIMUM_OUTCOME_SAMPLE_TRADES, OUTCOME_BOOTSTRAP_SAMPLES,
     MINIMUM_WALK_FORWARD_TRADES, WALK_FORWARD_FOLDS,
     WALK_FORWARD_HOLDOUT_FRACTION, WALK_FORWARD_EMBARGO_TRADES,
-    MINIMUM_SENSITIVITY_COMPARISON_TRADES,
     historical_simulation_kwargs, historical_policy_snapshot,
 )
-from services.strategy_diagnostics import run_strategy_diagnostics
-from services.paper_broker import positions
 from core.time_utils import candle_is_complete, epoch_ist_date, normalize_epoch_seconds
 from services.exchange_calendar import (
     load_nse_holidays, refresh_nse_holiday_calendar,
@@ -203,87 +197,6 @@ def _dashboard_trade_rows(
             row["chart_candles_error"] = f"{type(exc).__name__}: {str(exc)[:240]}"
         result.append(row)
     return result
-
-def _aggregate_trades_by_symbol(
-    trades, symbols, *, history_failures=None, replay_diagnostics=None
-):
-    """Summarise closed replay outcomes and replay eligibility per stock symbol."""
-    grouped = {};
-    history_failures = history_failures or {}
-    daily_failures = history_failures.get("daily") or {}
-    intraday_failures = history_failures.get("intraday_5m") or {}
-    replay_diagnostics = replay_diagnostics or {}
-    replay_skipped = replay_diagnostics.get("symbols_skipped") or {}
-    replayed_symbols = set((replay_diagnostics.get("per_symbol_evaluation") or {}).keys())
-    for trade in trades or []:
-        if isinstance(trade, dict) and trade.get("symbol"):
-            grouped.setdefault(str(trade["symbol"]), []).append(trade)
-
-    def decimal_value(value):
-        try:
-            parsed = Decimal(str(value))
-            return parsed if parsed.is_finite() else None
-        except (TypeError, ValueError, ArithmeticError):
-            return None
-
-    result = []
-    all_symbols = sorted({str(symbol) for symbol in symbols or []} | set(grouped))
-    for symbol in all_symbols:
-        rows = grouped.get(symbol, [])
-        history_reasons = [
-            f"DAILY: {daily_failures[symbol]}" for _ in [0] if symbol in daily_failures
-        ] + [
-            f"5M: {intraday_failures[symbol]}" for _ in [0] if symbol in intraday_failures
-        ]
-        if symbol in replayed_symbols:
-            if history_reasons:
-                replay_status = "REPLAYED_WITH_HISTORY_WARNINGS"
-                replay_reason = " | ".join(history_reasons)[:300]
-            else:
-                replay_status = "REPLAYED_WITH_TRADES" if rows else "REPLAYED_NO_CLOSED_TRADES"
-                replay_reason = None
-        elif history_reasons:
-            replay_status = "HISTORY_EXCLUDED"
-            replay_reason = " | ".join(history_reasons)[:300]
-        elif symbol in replay_skipped:
-            replay_status = "REPLAY_SKIPPED"
-            replay_reason = str(replay_skipped[symbol])[:300]
-        else:
-            replay_status = "NOT_EVALUATED"
-            replay_reason = "No per-symbol replay evaluation record was produced."
-        net_values = [decimal_value(row.get("net_pnl")) for row in rows]
-        gross_values = [decimal_value(row.get("gross_pnl")) for row in rows]
-        cost_values = [decimal_value(row.get("costs")) for row in rows]
-        r_values = [decimal_value(row.get("realised_r")) for row in rows]
-        valid_net = [value for value in net_values if value is not None]
-        valid_gross = [value for value in gross_values if value is not None]
-        valid_costs = [value for value in cost_values if value is not None]
-        valid_r = [value for value in r_values if value is not None]
-        wins = sum(value > 0 for value in valid_net)
-        losses = sum(value < 0 for value in valid_net)
-        breakeven = sum(value == 0 for value in valid_net)
-        gross_profit = sum((value for value in valid_net if value > 0), Decimal(0))
-        gross_loss = -sum((value for value in valid_net if value < 0), Decimal(0))
-        result.append({
-            "symbol": symbol,
-            "status": replay_status,
-            "status_reason": replay_reason,
-            "closed_trades": len(rows),
-            "wins": wins,
-            "losses": losses,
-            "breakeven_trades": breakeven,
-            "net_pnl_coverage": len(valid_net),
-            "win_rate_pct": str(Decimal(wins) / Decimal(len(valid_net)) * 100) if valid_net else None,
-            "gross_pnl": str(sum(valid_gross, Decimal(0))) if valid_gross else None,
-            "estimated_costs": str(sum(valid_costs, Decimal(0))) if valid_costs else None,
-            "net_pnl": str(sum(valid_net, Decimal(0))) if valid_net else None,
-            "average_net_pnl": str(sum(valid_net, Decimal(0)) / Decimal(len(valid_net))) if valid_net else None,
-            "average_realised_r": str(sum(valid_r, Decimal(0)) / Decimal(len(valid_r))) if valid_r else None,
-            "realised_r_coverage": len(valid_r),
-            "profit_factor": str(gross_profit / gross_loss) if gross_loss > 0 else ("Infinity" if gross_profit > 0 else None),
-        })
-    return result
-
 
 def _publish_partial_result(section, **values):
     """Atomically publish completed research sections without completing the run."""
@@ -1449,11 +1362,11 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     replay_evaluation_bars_processed=processed_bars,
                     replay_evaluation_bars_total=total_bars)
 
-        # Build the baseline replay independently. Sensitivity thresholds are
-        # replayed separately below rather than reusing this signal population.
+        # Build the baseline replay at the configured default score floor.
+        # Directional regime-specific score floors are applied per signal below.
         replay_at_70 = generate_point_in_time_signals(
             candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
-            minimum_score=SENSITIVITY_SCORE_THRESHOLDS[0], progress_callback=replay_progress,
+            progress_callback=replay_progress,
             evaluation_session_dates=evaluation_session_dates,
             holidays=nse_holidays, special_sessions=nse_special_sessions,
             calendar_years=calendar.get("calendar_years"),
@@ -1502,18 +1415,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             calendar_years=calendar.get("calendar_years"),
         )
         _check_research_window()
-        # Research-only analysis: consumes immutable entry-time snapshots and
-        # completed net outcomes. It does not alter the replay trade set.
-        try:
-            backtest["trade_discriminator"] = analyze_single_best_discriminator(
-                backtest.get("trades", [])
-            )
-        except Exception as discriminator_exc:
-            backtest["trade_discriminator"] = {
-                "status": "ANALYSIS_ERROR",
-                "reason": f"{type(discriminator_exc).__name__}: {str(discriminator_exc)[:240]}",
-                "minimum_trade_retention_pct": 80.0,
-            }
         coverage_partial = bool(
             history_failures["daily"] or history_failures["intraday_5m"]
             or coverage_gap_symbols or intraday_5m_warmup_gap_symbols
@@ -1539,25 +1440,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             })
             backtest["risk_adjusted_metrics"] = risk_adjusted
         optional_stage_errors = {}
-        try:
-            regime = regime_breakdown(backtest.get("trades", []))
-        except Exception as regime_exc:
-            error = f"{type(regime_exc).__name__}: {str(regime_exc)[:240]}"
-            optional_stage_errors["regime_breakdown"] = error
-            regime = {"status": "ERROR", "error": error}
-        try:
-            per_symbol_performance = _aggregate_trades_by_symbol(
-                backtest.get("trades", []), symbols,
-                history_failures=history_failures,
-                replay_diagnostics=replay.get("diagnostics", {}),
-            )
-        except Exception as symbol_summary_exc:
-            error = f"{type(symbol_summary_exc).__name__}: {str(symbol_summary_exc)[:240]}"
-            optional_stage_errors["per_symbol_performance"] = error
-            per_symbol_performance = []
-        backtest["per_symbol_performance"] = per_symbol_performance
-        # Publish the primary replay immediately. Optional diagnostics must not
-        # hide valid baseline trades/P&L if a sensitivity scenario fails.
         _publish_partial_result(
             "trade_simulation",
             backtest={
@@ -1567,395 +1449,12 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     backtest.get("trades", []), candles_by_symbol,
                     holidays=nse_holidays, special_sessions=nse_special_sessions,
                 ),
-                "per_symbol_performance": per_symbol_performance,
             },
-            regime_breakdown=regime,
         )
         _check_research_window()
-        try:
-            strategy_diagnostics = run_strategy_diagnostics(
-                evaluation_candles_by_symbol, baseline_signals, baseline_result=backtest,
-                atr_candles_by_symbol=candles_by_symbol,
-            )
-        except _ResearchWindowClosed:
-            raise
-        except Exception as diagnostics_exc:
-            strategy_diagnostics = {
-                "status": "ERROR",
-                "error": f"{type(diagnostics_exc).__name__}: {str(diagnostics_exc)[:240]}",
-                "entry_authorized": False, "live_orders_enabled": False,
-            }
-        _publish_partial_result(
-            "strategy_diagnostics",
-            strategy_diagnostics=strategy_diagnostics,
-        )
-        _check_research_window()
-        _update(stage="INDEPENDENT_STRATEGY_DISCOVERY", progress=90,
-                detail="Exploring independent entry and exit strategy families on chronological data")
-        strategy_discovery = None
-        try:
-            from services.strategy_discovery import discover_strategies
-            def discovery_progress(info):
-                _check_research_window()
-                done = int(info.get("candidate_index", 0))
-                total = max(1, int(info.get("candidates_total", 1)))
-                _update(
-                    stage="INDEPENDENT_STRATEGY_DISCOVERY",
-                    progress=90 + int(min(1.0, done / total) * 2),
-                    detail=info.get("detail") or "Evaluating independent strategy candidates",
-                    discovery_candidate=info.get("candidate"),
-                    discovery_candidates_completed=done,
-                    discovery_candidates_total=total,
-                )
-            daily_symbols_valid = sum(
-                _daily_history_is_ready(value, as_of_date=local_date, holidays=nse_holidays,
-                    special_sessions=nse_special_sessions)
-                for value in daily_by_symbol.values()
-            )
-            missing_or_invalid_symbols = sorted(
-                set(history_failures["daily"])
-                | set(history_failures["intraday_5m"])
-                | set(coverage_gap_symbols)
-                | {
-                    symbol for symbol in symbols
-                    if not candles_by_symbol.get(symbol)
-                    or not _daily_history_is_ready(
-                        daily_by_symbol.get(symbol, []),
-                        as_of_date=local_date, holidays=nse_holidays,
-                        special_sessions=nse_special_sessions,
-                    )
-                }
-            )
-            discovery_coverage_complete = (
-                valid_intraday_symbols == len(symbols)
-                and daily_symbols_valid == len(symbols)
-                and not missing_or_invalid_symbols
-            )
-            strategy_discovery = discover_strategies(
-                candles_by_symbol, master["tick_sizes"],
-                simulation_kwargs=historical_simulation_kwargs(),
-                progress_callback=discovery_progress,
-                evaluation_session_dates=evaluation_session_dates,
-                coverage_context={
-                    "complete": discovery_coverage_complete,
-                    "status": "COMPLETE" if discovery_coverage_complete else "PARTIAL",
-                    "symbols_expected": len(symbols),
-                    "symbols_with_valid_intraday": valid_intraday_symbols,
-                    "symbols_with_valid_daily": daily_symbols_valid,
-                    "symbols_missing_or_invalid": missing_or_invalid_symbols,
-                },
-            )
-        except _ResearchWindowClosed:
-            raise
-        except Exception as discovery_exc:
-            # Discovery is an optional research track. A candidate-search failure
-            # must not erase a valid baseline replay or block scanner/paper work.
-            strategy_discovery = {
-                "status": "ERROR",
-                "error": f"{type(discovery_exc).__name__}: {str(discovery_exc)[:240]}",
-                "entry_authorized": False, "live_orders_enabled": False,
-            }
-        _publish_partial_result(
-            "strategy_discovery",
-            strategy_discovery=strategy_discovery,
-        )
-        _check_research_window()
-        _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=93,
-                detail="Running score-threshold sensitivity and paper-ledger comparison")
-        def sensitivity_progress(info):
-            _check_research_window()
-            threshold_index = int(info.get("threshold_index", 1))
-            progress = 93 + int(min(1.0, max(0.0, (threshold_index - 1) / 3)) * 5)
-            if info.get("threshold_results") is not None:
-                _publish_partial_result(
-                    "parameter_sensitivity",
-                    parameter_sensitivity={
-                        "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
-                        "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
-                        "thresholds": info["threshold_results"],
-                        "replay_passes": 1,
-                        "signal_generation_passes": 1,
-                        "portfolio_simulation_passes": len(SENSITIVITY_SCORE_THRESHOLDS),
-                        "candidate_generation_score_floor": min(SENSITIVITY_SCORE_THRESHOLDS),
-                        "status": "IN_PROGRESS",
-                    },
-                )
-            _update(stage="SENSITIVITY_AND_RECONCILIATION", progress=progress,
-                    detail=info.get("detail") or "Calculating score-threshold sensitivity",
-                    sensitivity_threshold=info.get("threshold"),
-                    sensitivity_threshold_index=threshold_index,
-                    sensitivity_symbols_completed=info.get("symbols_completed", 0),
-                    sensitivity_symbols_total=info.get("symbols_total", len(symbols)))
-
-        try:
-            sensitivity = parameter_sensitivity(
-                candles_by_symbol, daily_by_symbol, master["tick_sizes"], index_daily,
-                progress_callback=sensitivity_progress,
-                atr_candles_by_symbol=candles_by_symbol,
-                evaluation_candles_by_symbol=evaluation_candles_by_symbol,
-                index_5m=index_intraday_5m, vix_5m=vix_intraday_5m,
-                evaluation_session_dates=evaluation_session_dates,
-                holidays=nse_holidays, special_sessions=nse_special_sessions,
-                calendar_years=calendar.get("calendar_years"),
-            )
-            _publish_partial_result(
-                "parameter_sensitivity",
-                parameter_sensitivity={**sensitivity, "status": "COMPLETE"},
-            )
-            threshold_runs = sensitivity.get("thresholds") or {}
-            # Compare candidates against the actual regime-adaptive baseline portfolio,
-            # not the static score-75 sensitivity run.
-            baseline_closed_rows = list(backtest.get("trades") or [])
-            baseline_realised_r = [
-                Decimal(str(row["realised_r"])) for row in baseline_closed_rows
-                if row.get("realised_r") is not None
-            ]
-            baseline_threshold = {
-                "closed_trades": backtest.get("closed_trades", len(baseline_closed_rows)),
-                "win_rate_pct": backtest.get("win_rate_pct"),
-                "average_net_r": (
-                    str(sum(baseline_realised_r, Decimal(0)) / Decimal(len(baseline_realised_r)))
-                    if baseline_realised_r else None
-                ),
-                "ending_equity": backtest.get("ending_equity"),
-                "max_drawdown_pct": backtest.get("max_drawdown_pct"),
-                "basis": f"ACTUAL_ADAPTIVE_{HISTORICAL_SCORE_POLICY_LABEL}_BASELINE_SIMULATION",
-            }
-            baseline_avg_r = baseline_threshold.get("average_net_r")
-            baseline_win_rate = baseline_threshold.get("win_rate_pct")
-            comparable = [
-                (threshold, row) for threshold, row in threshold_runs.items()
-                if int(row.get("closed_trades") or 0) >= MINIMUM_SENSITIVITY_COMPARISON_TRADES
-                and row.get("average_net_r") is not None
-                and row.get("win_rate_pct") is not None
-                and baseline_avg_r is not None and baseline_win_rate is not None
-                and Decimal(str(row["average_net_r"])) > Decimal(str(baseline_avg_r))
-                and Decimal(str(row["win_rate_pct"])) > Decimal(str(baseline_win_rate))
-            ]
-            comparable.sort(
-                key=lambda item: Decimal(str(item[1]["average_net_r"])),
-                reverse=True,
-            )
-            best_threshold, best_threshold_metrics = comparable[0] if comparable else (None, None)
-            existing_strategy_enhancement = {
-                "status": "EXPLORATORY_ONLY" if best_threshold else "INSUFFICIENT_SAMPLE",
-                "baseline_threshold": HISTORICAL_SCORE_POLICY_LABEL,
-                "baseline": baseline_threshold,
-                "candidate_threshold": best_threshold,
-                "candidate": best_threshold_metrics,
-                "win_rate_delta_percentage_points": (
-                    str(Decimal(str(best_threshold_metrics.get("win_rate_pct") or 0))
-                        - Decimal(str(baseline_win_rate or 0)))
-                    if best_threshold_metrics and baseline_win_rate is not None
-                    and best_threshold_metrics.get("win_rate_pct") is not None else None
-                ),
-                "average_net_r_delta": (
-                    str(Decimal(str(best_threshold_metrics.get("average_net_r") or 0))
-                        - Decimal(str(baseline_avg_r or 0)))
-                    if best_threshold_metrics and baseline_avg_r is not None else None
-                ),
-                "warning": (
-                    "Threshold variants use the same historical sample as the baseline. This is a diagnostic lead only, not an out-of-sample improvement or an adoption recommendation."
-                ),
-            }
-            _publish_partial_result(
-                "existing_strategy_enhancement",
-                existing_strategy_enhancement=existing_strategy_enhancement,
-            )
-        except _ResearchWindowClosed:
-            raise
-        except Exception as sensitivity_exc:
-            error = f"{type(sensitivity_exc).__name__}: {str(sensitivity_exc)[:240]}"
-            optional_stage_errors["parameter_sensitivity"] = error
-            sensitivity = {
-                "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
-                "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
-                "thresholds": {},
-                "replay_passes": 1,
-                "status": "ERROR",
-                "history_coverage_status": "PARTIAL" if coverage_partial else "UNKNOWN",
-                "warning": "Optional score-threshold sensitivity failed; the published baseline simulation remains available. " + error,
-            }
-            existing_strategy_enhancement = {
-                "status": "BLOCKED_SENSITIVITY_ERROR",
-                "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
-                "error": error,
-            }
-            _publish_partial_result("parameter_sensitivity", parameter_sensitivity=sensitivity)
-            _publish_partial_result(
-                "existing_strategy_enhancement",
-                existing_strategy_enhancement=existing_strategy_enhancement,
-            )
-        # Reconcile each replay entry against contemporaneous scanner-cycle journal evidence.
-        # Absence of a detailed cycle/outcome is reported as unknown, never as NO_SIGNAL.
-        try:
-            from core.database import connect
-            import json
-            trades_for_reconciliation = backtest.get("trades", [])
-            scanner_events = []
-            signal_timestamps = [
-                int(row.get("timestamp") or 0) for row in replay.get("signals", [])
-                if int(row.get("timestamp") or 0) > 0
-            ]
-            journal_rows = []
-            if signal_timestamps:
-                # Scanner evidence is only meaningful near the replay signal dates.
-                # Expand the UTC date bounds by one day to tolerate IST/UTC rollover.
-                journal_start = (
-                    datetime.fromtimestamp(min(signal_timestamps), timezone.utc) - timedelta(days=1)
-                ).date().isoformat()
-                journal_end = (
-                    datetime.fromtimestamp(max(signal_timestamps), timezone.utc) + timedelta(days=1)
-                ).date().isoformat()
-                with connect() as db:
-                    journal_rows = db.execute(
-                        "SELECT event_type, payload, created_at FROM journal "
-                        "WHERE event_type IN ("
-                        "'STRATEGY_SCAN_CYCLE','STRATEGY_SCAN_DECISION',"
-                        "'MISSED_TRADE_PROTECTION_CYCLE'"
-                        ") AND substr(created_at,1,10) BETWEEN ? AND ? ORDER BY seq",
-                        (journal_start, journal_end),
-                    ).fetchall()
-            for journal_row in journal_rows:
-                _check_research_window()
-                try:
-                    payload = json.loads(journal_row["payload"])
-                except (TypeError, ValueError):
-                    continue
-                scanner_events.append({"event_type": journal_row["event_type"],
-                                       "created_at": journal_row["created_at"], **payload})
-            candidates_by_symbol = {}
-            for event in scanner_events:
-                if event.get("event_type") in {
-                    "STRATEGY_SCAN_CYCLE", "MISSED_TRADE_PROTECTION_CYCLE"
-                }:
-                    outcomes = event.get("outcomes") or event.get("scanner_outcomes") or []
-                    for outcome in outcomes:
-                        if not isinstance(outcome, dict):
-                            continue
-                        symbol_key = str(outcome.get("symbol") or "").upper()
-                        candidates_by_symbol.setdefault(symbol_key, []).append({
-                            **outcome,
-                            "scan_started_at": event.get("scan_started_at"),
-                            "scan_completed_at": event.get("scan_completed_at"),
-                            "created_at": event.get("created_at"),
-                            "event_type": event.get("event_type"),
-                        })
-                else:
-                    symbol_key = str(event.get("symbol") or "").upper()
-                    candidates_by_symbol.setdefault(symbol_key, []).append(event)
-            reconciliation = []
-            for trade in trades_for_reconciliation:
-                _check_research_window()
-                symbol = str(trade.get("symbol") or "").upper()
-                side = str(trade.get("side") or "").upper()
-                signal_ts = int(trade.get("signal_timestamp") or 0)
-                candidates = candidates_by_symbol.get(symbol, [])
-                def observed_stamp(row, key):
-                    try:
-                        return normalize_epoch_seconds(row.get(key))
-                    except (TypeError, ValueError, OverflowError):
-                        return None
-
-                def contemporaneous(row):
-                    stamps = [observed_stamp(row, key) for key in
-                              ("trigger_bar_timestamp", "scan_observed_bar_timestamp")]
-                    if any(stamp is not None for stamp in stamps):
-                        return any(stamp is not None and
-                                   abs(stamp - signal_ts) <= FIFTEEN_MINUTE_INTERVAL_SECONDS
-                                   for stamp in stamps)
-                    raw_time = row.get("scan_started_at") or row.get("scan_completed_at") or row.get("created_at")
-                    try:
-                        scan_time = datetime.fromisoformat(str(raw_time).replace("Z", "+00:00"))
-                        if scan_time.tzinfo is None:
-                            scan_time = scan_time.replace(tzinfo=timezone.utc)
-                        return abs(scan_time.timestamp() - (signal_ts + FIVE_MINUTE_INTERVAL_SECONDS)) <= FIVE_MINUTE_INTERVAL_SECONDS * 2
-                    except (TypeError, ValueError, OverflowError):
-                        return False
-
-                candidates = [row for row in candidates if contemporaneous(row)]
-                exact = [row for row in candidates
-                         if observed_stamp(row, "trigger_bar_timestamp") == signal_ts
-                         and str(row.get("side") or "").upper() == side]
-                nearby = [row for row in candidates
-                          if str(row.get("side") or "").upper() == side
-                          and any(stamp is not None and abs(stamp - signal_ts) <= FIFTEEN_MINUTE_INTERVAL_SECONDS
-                                  for stamp in (observed_stamp(row, "trigger_bar_timestamp"),
-                                                observed_stamp(row, "scan_observed_bar_timestamp")))
-                          and observed_stamp(row, "trigger_bar_timestamp") != signal_ts]
-                if exact:
-                    evidence = exact[-1]
-                    status = "EXACT_TRIGGER_RECORDED"
-                    reason = evidence.get("reason") or evidence.get("status") or "SCANNER_RECORDED_TRIGGER"
-                elif nearby:
-                    evidence = min(
-                        nearby,
-                        key=lambda row: min(abs(stamp - signal_ts) for stamp in (
-                            observed_stamp(row, "trigger_bar_timestamp"),
-                            observed_stamp(row, "scan_observed_bar_timestamp")
-                        ) if stamp is not None),
-                    )
-                    status = "NEARBY_SCAN_NO_EXACT_TRIGGER"
-                    reason = evidence.get("reason") or evidence.get("status") or "DIFFERENT_TRIGGER_TIMESTAMP"
-                elif candidates:
-                    evidence = candidates[-1]
-                    status = "SYMBOL_SCANNED_NO_MATCHING_TRIGGER"
-                    reason = evidence.get("reason") or evidence.get("status") or "NO_MATCHING_TRIGGER_RECORDED"
-                else:
-                    evidence = None
-                    status = "NO_RECORDED_SCANNER_EVIDENCE"
-                    reason = "NO_DETAILED_SYMBOL_DECISION_IN_JOURNAL"
-                reconciliation.append({
-                    "symbol": symbol, "side": side, "signal_timestamp": signal_ts,
-                    "entry_timestamp": trade.get("entry_timestamp"),
-                    "exit_timestamp": trade.get("exit_timestamp"),
-                    "trade_result": trade.get("exit_reason"), "net_pnl": trade.get("net_pnl"),
-                    "scanner_status": status, "scanner_reason": reason,
-                    "scanner_evidence": evidence,
-                    "entry_authorized": False, "live_orders_enabled": False,
-                })
-            scanner_reconciliation = {
-                "status": "COMPLETE" if reconciliation else "NO_CLOSED_TRADES",
-                "trades_checked": len(reconciliation),
-                "exact_trigger_matches": sum(x["scanner_status"] == "EXACT_TRIGGER_RECORDED" for x in reconciliation),
-                "nearby_scan_matches": sum(x["scanner_status"] == "NEARBY_SCAN_NO_EXACT_TRIGGER" for x in reconciliation),
-                "without_recorded_evidence": sum(x["scanner_status"] == "NO_RECORDED_SCANNER_EVIDENCE" for x in reconciliation),
-                "symbol_scanned_no_matching_trigger": sum(x["scanner_status"] == "SYMBOL_SCANNED_NO_MATCHING_TRIGGER" for x in reconciliation),
-                "trades": reconciliation,
-                "warning": "Scanner journal evidence is observational. Missing historical records are UNKNOWN, not proof the scanner failed. Development versions and configuration may differ from the replay.",
-            }
-        except _ResearchWindowClosed:
-            raise
-        except Exception as scanner_exc:
-            error = f"{type(scanner_exc).__name__}: {str(scanner_exc)[:240]}"
-            optional_stage_errors["scanner_reconciliation"] = error
-            scanner_reconciliation = {
-                "status": "ERROR",
-                "trades_checked": 0,
-                "trades": [],
-                "error": error,
-                "warning": "Optional scanner-journal reconciliation failed; the baseline replay trade results are unchanged.",
-            }
-        try:
-            paper_compare = compare_paper_to_backtest(positions(), backtest.get("trades", []))
-        except Exception as paper_compare_exc:
-            error = f"{type(paper_compare_exc).__name__}: {str(paper_compare_exc)[:240]}"
-            optional_stage_errors["paper_comparison"] = error
-            paper_compare = {
-                "status": "ERROR", "paper_closed_trades": 0, "matched": 0,
-                "unmatched_paper_trades": 0, "matches": [], "error": error,
-            }
-        _publish_partial_result(
-            "scanner_reconciliation",
-            scanner_reconciliation=scanner_reconciliation,
-            paper_comparison=paper_compare,
-        )
+        _update(stage="FINALIZING_REPLAY", progress=90,
+                detail="Finalizing baseline replay results and robustness validation")
         replay_skipped_symbols = replay.get("diagnostics", {}).get("symbols_skipped", {})
-        sensitivity["history_coverage_status"] = "PARTIAL" if coverage_partial else "COMPLETE"
-        if coverage_partial:
-            sensitivity["warning"] += (
-                " This sensitivity is calculated on an incomplete symbol/history subset and is descriptive only."
-            )
         _check_research_window()
         _update(symbols_loaded=replay.get("diagnostics", {}).get("symbols_valid", 0),
                 symbols_expected=len(symbols))
@@ -2128,13 +1627,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     "PRE_REPLAY_WEEKLY_AND_CONSECUTIVE_LOSS_STATE",
                 ],
             },
-            "strategy_diagnostics": strategy_diagnostics,
-            "regime_breakdown": regime,
-            "parameter_sensitivity": sensitivity,
-            "existing_strategy_enhancement": existing_strategy_enhancement,
-            "strategy_discovery": strategy_discovery,
-            "paper_comparison": paper_compare,
-            "scanner_reconciliation": scanner_reconciliation,
             "optional_stage_errors": dict(optional_stage_errors),
             "walk_forward": {
                 "status": "BLOCKED_INCOMPLETE_HISTORY" if coverage_partial else "INSUFFICIENT_SAMPLE",
@@ -2261,9 +1753,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     backtest.get("trades", []), candles_by_symbol,
                     holidays=nse_holidays, special_sessions=nse_special_sessions,
                 ),
-            "per_symbol_performance": per_symbol_performance,
         }
-        result["per_symbol_performance"] = per_symbol_performance
         result["research_warning"] += (
             " HISTORY COVERAGE IS PARTIAL: one or more FYERS symbol series failed validation or retrieval; "
             "those symbol or market-context series were excluded rather than repaired. Review history_coverage before interpreting metrics."
@@ -2282,8 +1772,7 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
             )
         result["available_sections"] = [
             "history_loading", "history_coverage", "point_in_time_replay",
-            "trade_simulation", "strategy_diagnostics", "strategy_discovery", "parameter_sensitivity",
-            "existing_strategy_enhancement", "scanner_reconciliation",
+            "trade_simulation",
         ]
         result["is_partial"] = coverage_partial
         _update(status="PARTIAL" if coverage_partial else "COMPLETE", progress=100,

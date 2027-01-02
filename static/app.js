@@ -1991,58 +1991,6 @@ function renderHistoricalTradeChart(trade,index){
  if(outcomeNode){const netValue=num(trade.net_pnl);const outcomeLabel=netValue===null?'OUTCOME UNKNOWN':netValue>0?'WIN':netValue<0?'LOSS':'BREAKEVEN';const details=[['Outcome',outcomeLabel],['Entry price',money(trade.entry)],['Exit price',money(trade.exit)],['Initial stop',money(trade.initial_stop)],['Final stop',money(trade.stop)],['Quantity',String(trade.qty??'—')],['Exit reason',String(trade.exit_reason||'UNKNOWN').replaceAll('_',' ')],['Gross P&L',money(trade.gross_pnl)],['Estimated costs',money(trade.costs)],['Net P&L',money(trade.net_pnl)],['Realised R',formatR(trade.realised_r)],['Exit time precision',String(trade.exit_time_precision||'FIVE_MINUTE_BAR_INTERVAL').replaceAll('_',' ')]];outcomeNode.innerHTML=details.map(([k,v])=>'<div class="detail-row"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>').join('');}
  if(badge)badge.textContent='TRADE '+(index+1)+' · '+progress+' · HISTORICAL';
 }
-function renderHistoricalDiscriminator(report,runStatus){
- const panel=$('historical-discriminator');
- if(!panel)return;
- const statusNode=$('historical-discriminator-status');
- const featureNode=$('historical-discriminator-feature');
- const thresholdNode=$('historical-discriminator-threshold');
- const conclusionNode=$('historical-discriminator-conclusion');
- const setText=(node,value)=>{if(node)node.textContent=value;};
- const status=String(report?.status||'').toUpperCase();
- panel.dataset.state='pending';
- if(!report){
-  const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(runStatus||'').toUpperCase());
-  setText(statusNode,active?'ANALYSIS PENDING':'AWAITING REPLAY');
-  setText(featureNode,active?'Waiting for completed trade outcomes':'Best discriminator not yet identified');
-  setText(thresholdNode,'—');
-  setText(conclusionNode,'The engine will evaluate entry-time indicator snapshots after historical trade simulation. It will not change strategy rules.');
-  return;
- }
- if(status==='VALIDATED'){
-  panel.dataset.state='validated';
-  const operator=report.operator==='>='?'≥':report.operator==='<='?'≤':String(report.operator||'');
-  const thresholdValue=num(report.threshold);
-  const threshold=thresholdValue===null?'—':new Intl.NumberFormat('en-IN',{maximumFractionDigits:6}).format(thresholdValue);
-  const holdout=report.holdout||{};
-  const retained=num(holdout.trade_retention_pct);
-  setText(statusNode,'VALIDATED · UNSEEN HOLDOUT PASSED');
-  setText(featureNode,String(report.feature||'Single indicator'));
-  setText(thresholdNode,operator+' '+threshold);
-  setText(conclusionNode,'Strongest validated single-indicator discriminator. '+(retained===null?'':retained.toFixed(1)+'% of holdout trades retained; minimum required is 80%.')+' Research only; not activated as a strategy filter.');
-  return;
- }
- if(status==='NO_RELIABLE_DISCRIMINATOR'){
-  panel.dataset.state='rejected';
-  setText(statusNode,'NO RELIABLE DISCRIMINATOR FOUND');
-  setText(featureNode,'No indicator passed validation');
-  setText(thresholdNode,'—');
-  setText(conclusionNode,'No single threshold demonstrated reliable win/loss separation while retaining at least 80% of trades on unseen data.');
-  return;
- }
- if(status==='INSUFFICIENT_DATA'){
-  setText(statusNode,'INSUFFICIENT DATA');
-  setText(featureNode,'More completed trades required');
-  setText(thresholdNode,'—');
-  setText(conclusionNode,'The replay does not yet contain enough chronological WIN and LOSS samples for a reliable training, validation and holdout analysis.');
-  return;
- }
- panel.dataset.state='error';
- setText(statusNode,status==='ANALYSIS_ERROR'?'ANALYSIS ERROR':'ANALYSIS NOT AVAILABLE');
- setText(featureNode,'No validated result');
- setText(thresholdNode,'—');
- setText(conclusionNode,'The discriminator analysis could not produce a result. '+String(report.reason||'Check the historical research diagnostics.'));
-}
 function renderHistoricalDiagnosticsPayload(payload){
  const node=$('historical-diagnostics-json');
  if(!node)return;
@@ -2095,26 +2043,20 @@ function renderHistorical(payload){
  const bar=$('historical-progress-bar');if(bar){bar.style.width=progressValue+'%';const track=bar.closest('[role="progressbar"]');if(track)track.setAttribute('aria-valuenow',String(progressValue));const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());bar.classList.toggle('is-active',active);bar.classList.toggle('is-complete',['COMPLETE','PARTIAL'].includes(String(payload?.status||'').toUpperCase()));bar.classList.toggle('is-error',String(payload?.status||'').toUpperCase()==='ERROR');}
  const historicalButton=$('run-historical-validation');if(historicalButton){const active=['QUEUED','RUNNING','QUEUED_FOR_SAFE_WINDOW','QUEUED_UNTIL_MARKET_CLOSE'].includes(String(payload?.status||'').toUpperCase());const windowBlocked=payload?.research_scheduler?.market_window?.historical_validation_allowed===false;historicalButton.disabled=active||windowBlocked;historicalButton.textContent=active?'Replay running…':windowBlocked?'Research unavailable':'Run historical replay ↗';historicalButton.title=windowBlocked?'The research service is currently unavailable.':'';}
  const result=payload?.result;
- renderHistoricalDiscriminator(result?.backtest?.trade_discriminator,runStatus);
  if(!result){
   stopHistoricalTradePlayback();const playbackControls=$('historical-trade-playback-controls');if(playbackControls)playbackControls.hidden=true;
   ['historical-signals','historical-trades','historical-pnl','historical-drawdown','historical-journal',
-   'historical-paper-compare','historical-scanner-summary','historical-walk-forward',
+   'historical-walk-forward',
    'historical-signal-reconciliation','historical-unresolved-summary','historical-rejected-summary'].forEach(id=>set(id,'—'));
   const finalSummary=$('historical-final-summary');if(finalSummary)finalSummary.innerHTML='<div class="empty-cell">Final trade outcomes will appear when simulation completes.</div>';
   const scorecard=$('historical-profitability-scorecard');if(scorecard)scorecard.innerHTML='<div class="empty-cell">Profitability metrics will appear when trade simulation completes.</div>';
   const monthlySummary=$('historical-monthly-summary');if(monthlySummary)monthlySummary.textContent='Monthly marked-to-market performance and closed-trade realised P&L will be shown separately.';
-  set('historical-enhancement-summary','No sensitivity or enhancement report is available for the current run.');
-  set('historical-strategy-diagnostics-summary','Capital and entry-window comparisons will appear after baseline simulation.');
-  set('strategy-discovery-summary','Independent strategy discovery has not run for the current replay.');
-  set('strategy-discovery-limitations','Discovery assumptions and chronological validation limitations will appear with the report.');
-  set('historical-scanner-warning','No scanner reconciliation report is available for the current run.');
   set('historical-trade-ledger-summary','Individual closed replay trades will appear after trade simulation completes.');
   const wfNote=$('historical-walk-forward-note');if(wfNote)wfNote.textContent='Fold-level metrics and the untouched chronological holdout will appear when validation completes.';
   const emptyTables=[
    ['historical-outcomes',2],['historical-monthly-performance',8],['historical-walk-forward-folds',8],['historical-exit-breakdown',2],['historical-unresolved-ledger',13],
-   ['historical-rejected-ledger',9],['historical-signal-funnel',5],['historical-trade-ledger',25],['historical-per-symbol-performance',13],['historical-regimes',5],['historical-sensitivity',7],
-   ['historical-enhancement',8],['historical-strategy-diagnostics',7],['strategy-discovery-table',18],['historical-scanner-trades',6]
+   ['historical-rejected-ledger',9],['historical-signal-funnel',5],['historical-trade-ledger',25],
+   
   ];
   emptyTables.forEach(([id,span])=>{const node=$(id);if(node)node.innerHTML='<tr><td colspan="'+span+'" class="empty-cell">No completed report for the current run.</td></tr>';});
   state.selectedHistoricalTradeIndex=null;
@@ -2216,17 +2158,6 @@ function renderHistorical(payload){
   ];
   finalSummary.innerHTML=cards.map(([label,value,note])=>'<div class="historical-outcome-card"><span class="label">'+esc(label)+'</span><b class="value">'+esc(value)+'</b><span class="note">'+esc(note)+'</span></div>').join('');
  }else if(finalSummary){finalSummary.innerHTML='<div class="empty-cell">'+esc(haveBacktest?'No final outcome summary was published.':'Waiting for trade simulation to complete.')+'</div>';}
- const perSymbolTable=$('historical-per-symbol-performance');
- const perSymbolRows=Array.isArray(bt.per_symbol_performance)
-  ?bt.per_symbol_performance
-  :(Array.isArray(result.per_symbol_performance)?result.per_symbol_performance:[]);
- if(perSymbolTable){
-  perSymbolTable.innerHTML=!haveBacktest
-   ?'<tr><td colspan="13" class="empty-cell">Per-stock outcomes will appear after baseline trade simulation completes.</td></tr>'
-   :perSymbolRows.length
-    ?perSymbolRows.map(row=>'<tr><td><b>'+esc(row.symbol)+'</b></td><td>'+esc(String(row.status||'UNKNOWN').replaceAll('_',' '))+'</td><td>'+esc(row.status_reason||'—')+'</td><td class="mono">'+esc(row.closed_trades??0)+'</td><td class="mono">'+esc(row.wins??0)+'</td><td class="mono">'+esc(row.losses??0)+'</td><td class="mono">'+esc(row.breakeven_trades??0)+'</td><td>'+esc(row.win_rate_pct==null?'—':pct(row.win_rate_pct))+'</td><td>'+esc(row.gross_pnl==null?'—':money(row.gross_pnl))+'</td><td>'+esc(row.estimated_costs==null?'—':money(row.estimated_costs))+'</td><td class="'+cls(num(row.net_pnl))+'">'+esc(row.net_pnl==null?'—':money(row.net_pnl))+'</td><td class="mono">'+esc(row.average_realised_r==null?'—':Number(row.average_realised_r).toFixed(3)+'R')+'</td><td class="mono">'+esc(formatProfitFactor(row.profit_factor))+'</td></tr>').join('')
-    :'<tr><td colspan="13" class="empty-cell">No per-stock performance aggregates were included in this report.</td></tr>';
- }
  const reconciliation=bt.final_outcome_reconciliation||{};
  const generated=Number(reconciliation.generated_signals??bt.signal_diagnostics?.generated??diag.signals??0);
  const entered=Number(reconciliation.entered_signals??bt.signal_diagnostics?.entered??0);
@@ -2602,119 +2533,6 @@ function renderHistorical(payload){
    renderHistoricalTradeChart(null,0);
   }
  }
- const regimes=$('historical-regimes'),reg=result.regime_breakdown||{};
- if(regimes){const rows=Object.entries(reg);regimes.innerHTML=!haveBacktest?'<tr><td colspan="5" class="empty-cell">'+esc(runStatus==='ERROR'?'Not available: historical trade simulation failed.':'Waiting for trade simulation.')+'</td></tr>':rows.length?rows.map(([name,x])=>'<tr><td>'+esc(name.replaceAll('_',' '))+'</td><td>'+esc(x.trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(formatProfitFactor(x.profit_factor))+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No closed trades to attribute by regime.</td></tr>';}
- const sensitivity=$('historical-sensitivity'),runs=result.parameter_sensitivity?.thresholds||{},baseline=result.parameter_sensitivity?.baseline;
- if(sensitivity){const rows=[...(baseline?[['Directional baseline',baseline]]:[]),...Object.entries(runs)];sensitivity.innerHTML=rows.length?rows.map(([threshold,x])=>'<tr><td>'+esc(threshold)+'</td><td>'+esc(x.signals)+'</td><td>'+esc(x.closed_trades)+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.average_net_r==null?'—':Number(x.average_net_r).toFixed(3)+'R')+'</td><td>'+esc(formatProfitFactor(x.profit_factor))+'</td><td>'+esc(pct(x.max_drawdown_pct))+'</td></tr>').join(''): '<tr><td colspan="7" class="empty-cell">'+(runStatus==='ERROR'?'Not available: historical validation stopped before sensitivity.':result.is_partial?'Waiting for the first completed sensitivity threshold.':'No sensitivity results.')+'</td></tr>';}
- const strategyDiagnostics=result.strategy_diagnostics||{};
- const strategyDiagnosticsReady=availableSections.has('strategy_diagnostics')||!result.is_partial;
- const diagnosticRows=[];
- const entrySensitivity=strategyDiagnostics.entry_window_sensitivity||{};
- if(entrySensitivity.baseline||entrySensitivity.counterfactual){
-  diagnosticRows.push(['Entry window · baseline',entrySensitivity.baseline]);
-  diagnosticRows.push(['Entry window · morning-only',entrySensitivity.counterfactual]);
- }
- const exitSensitivity=strategyDiagnostics.exit_mode_sensitivity||{};
- if(exitSensitivity.trailing_stop_eod){
-  diagnosticRows.push(['Exit mode · trailing stop / EOD',exitSensitivity.trailing_stop_eod]);
- }
- for(const [capital,scenario] of Object.entries(strategyDiagnostics.capital_sensitivity?.scenarios||{})){
-  diagnosticRows.push(['Capital sensitivity · ₹'+capital,scenario]);
- }
- const strategyDiagnosticsBody=$('historical-strategy-diagnostics');
- if(strategyDiagnosticsBody){
-  strategyDiagnosticsBody.innerHTML=diagnosticRows.length?diagnosticRows.map(([label,x])=>'<tr><td>'+esc(label)+'</td><td>'+esc(x.closed_trades??'—')+'</td><td>'+esc(pct(x.win_rate_pct))+'</td><td>'+esc(x.mean_realised_r==null?'—':Number(x.mean_realised_r).toFixed(3)+'R')+'</td><td>'+esc(formatProfitFactor(x.profit_factor))+'</td><td>'+esc(money(x.net_pnl))+'</td><td>'+esc(pct(x.max_drawdown_pct))+'</td></tr>').join('')
-   :'<tr><td colspan="7" class="empty-cell">'+(strategyDiagnosticsReady?'No strategy diagnostic comparisons were published.':'Waiting for baseline simulation and research diagnostics.')+'</td></tr>';
- }
- const strategyDiagnosticsWarnings=[
-  entrySensitivity.warning||'',
-  exitSensitivity.warning||'',
-  strategyDiagnostics.capital_sensitivity?.warning||'',
-  strategyDiagnostics.error||''
- ].filter(Boolean);
- set('historical-strategy-diagnostics-summary',strategyDiagnosticsReady
-  ?String(strategyDiagnostics.status||'NOT AVAILABLE').replaceAll('_',' ')+' · '+strategyDiagnosticsWarnings.join(' ')
-  :runStatus==='ERROR'?'Not completed: the historical run failed before existing-strategy diagnostics finished.'
-  :'Existing-strategy diagnostics will appear after baseline simulation.');
- const enhancement=result.existing_strategy_enhancement||{};
- const enhancementReady=availableSections.has('existing_strategy_enhancement')||!result.is_partial;
- set('historical-enhancement-summary',enhancementReady
-  ?String(enhancement.status||'NOT AVAILABLE').replaceAll('_',' ')+' · '+String(enhancement.warning||'')
-  :runStatus==='ERROR'?'Not completed: the historical run failed before threshold sensitivity finished.'
-  :'Existing-strategy enhancement comparison will appear after threshold sensitivity completes.');
- const enhancementBody=$('historical-enhancement');
- if(enhancementBody){
-  const base=enhancement.baseline||{},candidate=enhancement.candidate||{};
-  enhancementBody.innerHTML=enhancement.candidate_threshold
-   ?'<tr><td>Score ≥ '+esc(enhancement.baseline_threshold||'75')+'</td><td>'+esc(pct(base.win_rate_pct))+'</td>'
-    +'<td>'+esc(base.average_net_r===null||base.average_net_r===undefined?'—':base.average_net_r+' R')+'</td>'
-    +'<td>Score ≥ '+esc(enhancement.candidate_threshold)+'</td><td>'+esc(pct(candidate.win_rate_pct))+'</td>'
-    +'<td>'+esc(candidate.average_net_r===null||candidate.average_net_r===undefined?'—':candidate.average_net_r+' R')+'</td>'
-    +'<td>'+esc(enhancement.win_rate_delta_percentage_points??'—')+' pp</td><td>'+esc(enhancement.average_net_r_delta??'—')+' R</td></tr>'
-   :'<tr><td colspan="8" class="empty-cell">'+(enhancementReady?'No alternative threshold met the 10-trade comparison minimum.':'Waiting for sensitivity results.')+'</td></tr>';
- }
- const discovery=result.strategy_discovery||{};
- const discoveryReady=availableSections.has('strategy_discovery')||!result.is_partial;
- const split=discovery.sessions||{};
- const selectedDiscovery=discovery.selected_candidate||{};
- set('strategy-discovery-summary',discoveryReady
-  ?String(discovery.status||'NOT AVAILABLE').replaceAll('_',' ')+' · '+(discovery.candidates_tested??0)+' candidates · '+(split.development??0)+' development / '+(split.validation??0)+' validation / '+(split.locked_holdout??0)+' locked holdout sessions · evaluation '+String(split.evaluation_window_start||'—')+' → '+String(split.evaluation_window_end||'—')+' · warm-up sessions excluded '+String(split.warmup_sessions_excluded??'—')
-   +(selectedDiscovery.id?' · development leader: '+selectedDiscovery.id:'')+'. '+String(discovery.recommendation||discovery.error||discovery.warning||'')
-  :runStatus==='ERROR'?'Not completed: the historical run failed before independent strategy discovery finished.'
-  :'Independent discovery is queued after baseline trade simulation.');
- const discoveryCaveats=[
-  discovery.method?'Method: '+discovery.method.replaceAll('_',' '):'',
-  discovery.simulation_assumptions?.interpretation||'',
-  discovery.candidate_space?.selection_metric?'Selection metric: '+discovery.candidate_space.selection_metric.replaceAll('_',' '):'',
-  discovery.candidate_space?.holdout_usage?discovery.candidate_space.holdout_usage.replaceAll('_',' '):'',
-  ...(Array.isArray(discovery.limitations)?discovery.limitations:[]),
-  'Development data determines candidate ranking. Validation and locked-holdout results are post-ranking checks; do not choose a different candidate from the displayed holdout results. Repeated runs can overfit the same holdout.'
- ].filter(Boolean);
- set('strategy-discovery-limitations',discoveryReady?discoveryCaveats.join(' '):
-  runStatus==='ERROR'?'Discovery limitations are unavailable because the discovery stage did not complete.':'Discovery assumptions will appear after the discovery stage completes.');
- const discoveryBody=$('strategy-discovery-table');
- if(discoveryBody){
-  const rows=Array.isArray(discovery.leaderboard)?discovery.leaderboard:[];
-  discoveryBody.innerHTML=rows.length?rows.map(row=>{
-   const dev=row.development||{},val=row.validation||{},hold=row.locked_holdout||{};
-   return '<tr><td>'+esc(row.development_rank??'—')+'</td><td>'+esc(String(row.family||'').replaceAll('_',' '))+'</td>'
-    +'<td class="mono">'+esc(JSON.stringify(row.parameters||{}))+'</td><td>'+esc(dev.trades??0)+'</td>'
-    +'<td>'+esc(pct(dev.win_rate_pct))+'</td><td>'+esc(dev.average_net_r==null?'—':dev.average_net_r+' R')+'</td>'
-    +'<td>'+esc(formatProfitFactor(dev.profit_factor))+'</td><td>'+esc(pct(dev.max_drawdown_pct))+'</td>'
-    +'<td>'+esc(val.trades??0)+'</td><td>'+esc(pct(val.win_rate_pct))+'</td><td>'+esc(val.average_net_r==null?'—':val.average_net_r+' R')+'</td>'
-    +'<td>'+esc(formatProfitFactor(val.profit_factor))+'</td><td>'+esc(pct(val.max_drawdown_pct))+'</td>'
-    +'<td>'+esc(hold.trades??0)+'</td><td>'+esc(pct(hold.win_rate_pct))+'</td><td>'+esc(hold.average_net_r==null?'—':hold.average_net_r+' R')+'</td>'
-    +'<td>'+esc(formatProfitFactor(hold.profit_factor))+'</td><td>'+esc(pct(hold.max_drawdown_pct))+'</td></tr>';
-  }).join(''):'<tr><td colspan="18" class="empty-cell">'+(discoveryReady?'No candidates met the development sample requirement.':'Waiting for independent strategy discovery.')+'</td></tr>';
- }
- const haveReconciliation=availableSections.has('scanner_reconciliation')||!result.is_partial;
- const compare=result.paper_comparison||{};
- set('historical-paper-compare',haveReconciliation
-  ?'Closed paper trades: '+(compare.paper_closed_trades??0)+' · matched: '+(compare.matched??0)+' · unmatched: '+(compare.unmatched_paper_trades??0)
-  :'Pending scanner and paper-ledger reconciliation');
- const scannerReconciliation=result.scanner_reconciliation||{};
- const scannerRows=Array.isArray(scannerReconciliation.trades)?scannerReconciliation.trades:[];
- set('historical-scanner-summary',haveReconciliation
-  ?'Replay trades checked: '+(scannerReconciliation.trades_checked??0)
-   +' · exact scanner trigger matches: '+(scannerReconciliation.exact_trigger_matches??0)
-   +' · nearby-only evidence: '+(scannerReconciliation.nearby_scan_matches??0)
-   +' · symbol scanned but no matching trigger: '+(scannerReconciliation.symbol_scanned_no_matching_trigger??0)
-   +' · no recorded scanner evidence: '+(scannerReconciliation.without_recorded_evidence??0)
-   +' · status: '+String(scannerReconciliation.status||'NOT AVAILABLE').replaceAll('_',' ')
-  :runStatus==='ERROR'?'Scanner reconciliation did not complete because the historical run failed.':'Scanner reconciliation will appear after replay and sensitivity are complete.');
- const scannerBody=$('historical-scanner-trades');
- if(scannerBody){
-  scannerBody.innerHTML=scannerRows.length?scannerRows.map(row=>{
-   const label=String(row.scanner_status||'UNKNOWN').replaceAll('_',' ');
-   return '<tr><td><span class="table-symbol">'+esc(row.symbol)+'</span></td>'
-    +'<td>'+esc(row.side)+'</td><td class="mono">'+esc(time(row.signal_timestamp))+'</td>'
-    +'<td>'+esc(row.trade_result||'—')+' · '+esc(money(row.net_pnl))+'</td>'
-    +'<td><span class="depth-pill '+(row.scanner_status==='EXACT_TRIGGER_RECORDED'?'good':row.scanner_status==='NO_RECORDED_SCANNER_EVIDENCE'?'warn':'bad')+'">'+esc(label)+'</span></td>'
-    +'<td>'+esc(row.scanner_reason||'—')+'</td></tr>';
-  }).join(''):'<tr><td colspan="6" class="empty-cell">'+(haveReconciliation?'No closed replay trades to reconcile.':'Waiting for scanner reconciliation.')+'</td></tr>';
- }
- set('historical-scanner-warning',scannerReconciliation.warning||'Scanner journal evidence is observational. Missing records are unknown, not proof of a missed signal.');
-
  const wf=result.walk_forward||{};
  const wfReady=!result.is_partial||Object.prototype.hasOwnProperty.call(result,'walk_forward');
  const wfStatus=String(wf.status||'NOT RUN').replaceAll('_',' ');
@@ -2798,7 +2616,7 @@ function renderHistorical(payload){
  ];
  const duplicateKnown=coverage.duplicate_diagnostics_complete===true;
  const duplicateText='Duplicate provider rows collapsed: '+String(coverage.duplicate_rows_collapsed??'—')+(duplicateKnown?' (diagnostics complete).':' (original duplicate counts are not fully available for every cached series).');
- const limitationItems=[filterNote,...(replay.limitations||[]),result.parameter_sensitivity?.warning||'',result.walk_forward?.reason||'',result.paper_comparison?.warning||'',result.outcome_validation?.warning||'',result.research_warning||''].filter(Boolean);
+ const limitationItems=[filterNote,...(replay.limitations||[]),result.walk_forward?.reason||'',result.outcome_validation?.warning||'',result.research_warning||''].filter(Boolean);
  const list=$('historical-limitations');
  if(list){
   const dailyWarmupStart=coverage.daily_warmup_start||'—';

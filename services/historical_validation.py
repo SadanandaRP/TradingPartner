@@ -29,7 +29,7 @@ from services.scan_validation import validate_candles
 from services.historical_scan_validation import validate_historical_setup_decision
 from core.time_utils import normalize_epoch_seconds, epoch_ist_date, parse_utc_datetime
 from services.historical_replay_policy import (
-    BASELINE_SCORE_THRESHOLD, WEAK_REGIME_SCORE_THRESHOLD, SENSITIVITY_SCORE_THRESHOLDS,
+    BASELINE_SCORE_THRESHOLD, WEAK_REGIME_SCORE_THRESHOLD,
     HISTORICAL_REGIME_SCORE_THRESHOLDS, HISTORICAL_SCORE_POLICY_LABEL,
     historical_score_threshold_for_regime,
     HISTORICAL_MINIMUM_ADX_15M,
@@ -841,21 +841,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         diagnostics["candidate_funnel"] = {
             "bars_seen": diagnostics["evaluation_bars_seen"],
             "setup_evaluations": diagnostics["evaluation_setup_evaluations"],
-            "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[0]): sum(
-                1 for row in signals
-                if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[0]))
-            ),
             "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(
                 1 for row in signals
                 if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))
             ),
-            **{
-                "signals_scoring_" + str(threshold): sum(
-                    1 for row in signals
-                    if dec(row.get("score", 0)) >= Decimal(str(threshold))
-                )
-                for threshold in SENSITIVITY_SCORE_THRESHOLDS
-            },
             "candidate_generation_score_floor": int(minimum_score),
             "signals_meeting_regime_specific_baseline_score_floor": sum(
                 1 for row in signals
@@ -985,7 +974,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown and receives neutral strategy scoring.",
                 "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
-                f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
+                f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation.",
                 "Directional alignment is enforced after the confirmed intraday regime is reconstructed: LONG candidates require STRONG_BULLISH or WEAK_BULLISH; SHORT candidates require STRONG_BEARISH or WEAK_BEARISH. The opposite direction is rejected before trigger scoring and independent decision validation.",
                 "The daily NIFTY proxy gates all bullish intraday regimes (STRONG_BULLISH and WEAK_BULLISH): bullish/sideways daily proxy states pass; bearish or unavailable states fail closed. Bearish intraday regimes are not subject to this bullish-only daily proxy gate.",
                 "Stage 2 adaptive NIFTY regime gates require directional 5m VWAP alignment, 15m EMA20/EMA50 alignment, 5m ADX14 >= 20, ATR14 >= max(12.0, 0.85*SMA(ATR14,50)), ER10 >= 0.35, and no more than three VWAP crosses since 09:45; all prior market-quality and two-15m-bar confirmation gates remain active.",
@@ -1504,10 +1493,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             signal_side = str(result.get("side") or "").upper()
             if signal_side in diagnostics["directional_setup_funnel"]:
                 diagnostics["directional_setup_funnel"][signal_side]["indicator_validation_passes"] += 1
-            # Build one score-70 candidate superset for baseline and score-only
-            # sensitivity analysis. This validator checks the generation floor;
-            # parameter_sensitivity applies each signal's recorded directional
-            # regime floor in the separate baseline portfolio simulation.
+            # Generate candidates at the baseline floor; each candidate's
+            # directional regime-specific floor is enforced independently below.
             decision_validation_score = minimum_score
             # Independently verify the historical entry decision.
             independent_decision_validation = validate_historical_setup_decision(
@@ -1642,11 +1629,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
     diagnostics["candidate_funnel"] = {
         "bars_seen": diagnostics["evaluation_bars_seen"],
         "setup_evaluations": diagnostics["evaluation_setup_evaluations"],
-        "signals_scoring_" + str(SENSITIVITY_SCORE_THRESHOLDS[0]): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(SENSITIVITY_SCORE_THRESHOLDS[0]))),
         "signals_scoring_" + str(BASELINE_SCORE_THRESHOLD): sum(1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(BASELINE_SCORE_THRESHOLD))),
-        **{"signals_scoring_" + str(threshold): sum(
-            1 for row in signals if dec(row.get("score", 0)) >= Decimal(str(threshold))
-        ) for threshold in SENSITIVITY_SCORE_THRESHOLDS},
         "candidate_generation_score_floor": int(minimum_score),
         "signals_meeting_regime_specific_baseline_score_floor": sum(
             1 for row in signals
@@ -1697,7 +1680,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Historical bid/ask, L2 depth and executable liquidity are unavailable; spread is treated as unknown and receives neutral strategy scoring.",
                 "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
-                f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation. Sensitivity thresholds remain score-only diagnostics.",
+                f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation.",
                 "The daily NIFTY proxy gates all bullish intraday regimes (STRONG_BULLISH and WEAK_BULLISH): bullish/sideways daily proxy states pass; bearish or unavailable states fail closed. Bearish intraday regimes are not subject to this bullish-only daily proxy gate.",
                 "Stage 2 adaptive NIFTY regime gates require directional 5m VWAP alignment, 15m EMA20/EMA50 alignment, 5m ADX14 >= 20, ATR14 >= max(12.0, 0.85*SMA(ATR14,50)), ER10 >= 0.35, and no more than three VWAP crosses since 09:45; all prior market-quality and two-15m-bar confirmation gates remain active.",
                 "Stage 3 adaptive stock gates require latest completed DAILY NATR14 >= max(0.12%, 0.85*median of the previous 20 completed DAILY NATR14 sessions), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, no more than three close-side VWAP crossings since 09:30 (neutral AT-VWAP closes ignored), a directionally aligned EMA20 slope versus three completed 5m bars earlier, and the four defined Stage 3 choppiness failures latch the symbol for the rest of that session, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
@@ -1706,278 +1689,3 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             "entry_authorized": False, "live_orders_enabled": False}
 
 
-def regime_breakdown(trades):
-    grouped = defaultdict(list)
-    for trade in trades:
-        # Attribute performance to the intraday regime recorded at entry.
-        # Keep the daily proxy as a separate diagnostic field on each trade.
-        regime = trade.get("market_regime") or trade.get("regime_proxy") or "UNCLASSIFIED"
-        grouped[str(regime)].append(trade)
-    result = {}
-    for regime, rows in sorted(grouped.items()):
-        values = [dec(x["net_pnl"]) for x in rows]
-        wins = [x for x in values if x > 0]
-        losses = [-x for x in values if x < 0]
-        result[regime] = {
-            "trades": len(rows),
-            "win_rate_pct": str(Decimal(len(wins)) / len(rows) * 100),
-            "net_pnl": str(sum(values, Decimal(0))),
-            "profit_factor": (
-                str(sum(wins, Decimal(0)) / sum(losses, Decimal(0))) if losses else
-                str(Decimal("Infinity")) if wins else None
-            ),
-        }
-    return result
-
-
-def parameter_sensitivity(candles_by_symbol, daily_by_symbol, tick_sizes, index_daily, *,
-                          progress_callback=None, entry_windows=None,
-                          atr_candles_by_symbol=None, evaluation_candles_by_symbol=None,
-                          index_5m=None, vix_5m=None,
-                          evaluation_session_dates=None, holidays=None, special_sessions=None,
-                          calendar_years=None):
-    """Generate one lowest-floor candidate superset, then simulate each score floor independently."""
-    from services.backtest import simulate_trades
-
-    if not index_5m or not vix_5m:
-        raise ValueError("Sensitivity replay requires index_5m and vix_5m.")
-    if not SENSITIVITY_SCORE_THRESHOLDS:
-        raise ValueError("Sensitivity score thresholds are not configured.")
-
-    # Signal generation consumes warm-up + evaluation history; portfolio
-    # accounting consumes evaluation candles only.
-    simulation_candles_by_symbol = (
-        evaluation_candles_by_symbol
-        if evaluation_candles_by_symbol is not None
-        else candles_by_symbol
-    )
-    simulation_kwargs = historical_simulation_kwargs()
-    calendar_kwargs = {}
-    if holidays is not None or special_sessions is not None or calendar_years is not None:
-        calendar_kwargs = {
-            "holidays": holidays,
-            "special_sessions": special_sessions,
-            "calendar_years": calendar_years,
-        }
-
-    # The strategy engine's score floor is a monotonic eligibility gate: it
-    # does not alter indicator, regime, setup, trigger, ranking, entry or stop
-    # calculations. Generate the superset once at the lowest configured floor.
-    # Higher thresholds then take a score-only subset of these same validated
-    # point-in-time candidates. Every threshold still receives its own complete
-    # portfolio simulation below.
-    generation_floor = min(SENSITIVITY_SCORE_THRESHOLDS)
-    threshold_count = len(SENSITIVITY_SCORE_THRESHOLDS)
-
-    def replay_progress(info):
-        if progress_callback:
-            progress_callback({
-                **info,
-                "threshold": generation_floor,
-                "threshold_index": 1,
-                "thresholds_total": threshold_count,
-                "detail": (
-                    f"Generating reusable candidate set at score floor {generation_floor} · "
-                    f"{info.get('detail', '')}"
-                ),
-            })
-
-    if progress_callback:
-        progress_callback({
-            "stage": "SENSITIVITY_AND_RECONCILIATION",
-            "threshold": generation_floor,
-            "threshold_index": 1,
-            "thresholds_total": threshold_count,
-            "detail": (
-                f"Generating one point-in-time candidate set at the lowest score floor "
-                f"{generation_floor} (reused across {threshold_count} thresholds)"
-            ),
-        })
-
-    replay = generate_point_in_time_signals(
-        candles_by_symbol, daily_by_symbol, tick_sizes, index_daily,
-        minimum_score=generation_floor, progress_callback=replay_progress,
-        index_5m=index_5m, vix_5m=vix_5m,
-        evaluation_session_dates=evaluation_session_dates,
-        holidays=holidays, special_sessions=special_sessions,
-        calendar_years=calendar_years,
-    )
-    candidate_signals = list(replay.get("signals") or [])
-    replay_diagnostics = replay.get("diagnostics") or {}
-    bars_evaluated = int(replay_diagnostics.get("bars_evaluated", 0) or 0)
-    symbols_valid = int(replay_diagnostics.get("symbols_valid", 0) or 0)
-
-    runs = {}
-    for threshold_index, threshold in enumerate(SENSITIVITY_SCORE_THRESHOLDS, start=1):
-        if progress_callback:
-            progress_callback({
-                "stage": "SENSITIVITY_AND_RECONCILIATION",
-                "threshold": threshold,
-                "threshold_index": threshold_index,
-                "thresholds_total": threshold_count,
-                "symbols_completed": len(candles_by_symbol),
-                "symbols_total": len(candles_by_symbol),
-                "detail": (
-                    f"Reusing {len(candidate_signals)} validated candidates; "
-                    f"simulating score floor {threshold} ({threshold_index}/{threshold_count})"
-                ),
-            })
-
-        # Numeric threshold runs are score-only sensitivity diagnostics.
-        # The directional regime-specific baseline is simulated separately.
-        selected = [
-            row for row in candidate_signals
-            if dec(row.get("score", 0)) >= Decimal(str(threshold))
-        ]
-        backtest = simulate_trades(
-            simulation_candles_by_symbol, selected, **simulation_kwargs,
-            fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE), entry_windows=entry_windows,
-            atr_candles_by_symbol=atr_candles_by_symbol, **calendar_kwargs)
-        closed_rows = list(backtest.get("trades") or [])
-        net_r_values = [
-            dec(row.get("realised_r"))
-            for row in closed_rows if row.get("realised_r") is not None
-        ]
-        runs[str(threshold)] = {
-            "signals": len(selected),
-            "bars_evaluated": bars_evaluated,
-            "symbols_valid": symbols_valid,
-            "closed_trades": backtest.get("closed_trades", 0),
-            "ending_equity": backtest.get("ending_equity"),
-            "win_rate_pct": backtest.get("win_rate_pct") if backtest.get("closed_trades", 0) else None,
-            "profit_factor": backtest.get("profit_factor") if backtest.get("closed_trades", 0) else None,
-            "max_drawdown_pct": backtest.get("max_drawdown_pct") if backtest.get("closed_trades", 0) else None,
-            "average_net_r": str(sum(net_r_values, Decimal(0)) / Decimal(len(net_r_values))) if net_r_values else None,
-            "expectancy_net_per_trade": backtest.get("expectancy_net_per_trade") if closed_rows else None,
-            "cost_model": {
-                "type": "ITEMISED_EXCHANGE_CHARGES_PLUS_CONFIGURED_SLIPPAGE",
-                "fixed_cost_adjustment_rupees_per_round_trip_trade": str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE),
-                "fixed_cost_adjustment_is_additional_to_exchange_charges": True,
-                "itemised_brokerage_and_statutory_charges": True,
-                "configured_adverse_slippage_per_share_per_executed_side": str(
-                    simulation_kwargs["slippage_per_share"]
-                ),
-                "historical_bid_ask_and_depth": "UNAVAILABLE_NOT_MODELED",
-            },
-            "portfolio_path": "INDEPENDENT_SIMULATION_PER_THRESHOLD_WITH_SLOT_AND_RISK_GOVERNANCE",
-        }
-        if progress_callback:
-            progress_callback({
-                "stage": "SENSITIVITY_AND_RECONCILIATION",
-                "threshold": threshold,
-                "threshold_index": threshold_index,
-                "thresholds_total": threshold_count,
-                "threshold_results": dict(runs),
-                "symbols_completed": len(candles_by_symbol),
-                "symbols_total": len(candles_by_symbol),
-                "detail": (
-                    f"Completed independent portfolio simulation for score floor "
-                    f"{threshold} ({threshold_index}/{threshold_count})"
-                ),
-            })
-    # The production baseline applies the recorded regime-specific floor to
-    # each signal; the numeric threshold runs above remain score-only diagnostics.
-    baseline_selected = [
-        row for row in candidate_signals
-        if dec(row.get("score", 0)) >= Decimal(str(max(
-            BASELINE_SCORE_THRESHOLD,
-            int(row.get("minimum_score_required", BASELINE_SCORE_THRESHOLD)),
-        )))
-    ]
-    baseline_backtest = simulate_trades(
-        simulation_candles_by_symbol, baseline_selected, **simulation_kwargs,
-        fixed_cost=str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE), entry_windows=entry_windows,
-        atr_candles_by_symbol=atr_candles_by_symbol, **calendar_kwargs)
-    baseline_closed_rows = list(baseline_backtest.get("trades") or [])
-    baseline_net_r_values = [
-        dec(row.get("realised_r")) for row in baseline_closed_rows
-        if row.get("realised_r") is not None
-    ]
-    baseline_result = {
-        "signals": len(baseline_selected), "bars_evaluated": bars_evaluated,
-        "symbols_valid": symbols_valid,
-        "closed_trades": baseline_backtest.get("closed_trades", 0),
-        "ending_equity": baseline_backtest.get("ending_equity"),
-        "win_rate_pct": baseline_backtest.get("win_rate_pct") if baseline_backtest.get("closed_trades", 0) else None,
-        "profit_factor": baseline_backtest.get("profit_factor") if baseline_backtest.get("closed_trades", 0) else None,
-        "max_drawdown_pct": baseline_backtest.get("max_drawdown_pct") if baseline_backtest.get("closed_trades", 0) else None,
-        "average_net_r": str(sum(baseline_net_r_values, Decimal(0))/Decimal(len(baseline_net_r_values))) if baseline_net_r_values else None,
-        "expectancy_net_per_trade": baseline_backtest.get("expectancy_net_per_trade") if baseline_closed_rows else None,
-        "score_policy": HISTORICAL_SCORE_POLICY_LABEL,
-        "selection_rule": "SCORE >= max(BASELINE_SCORE_THRESHOLD, SIGNAL.minimum_score_required)",
-        "cost_model": {
-            "type": "ITEMISED_EXCHANGE_CHARGES_PLUS_CONFIGURED_SLIPPAGE",
-            "fixed_cost_adjustment_rupees_per_round_trip_trade": str(PRICE_ONLY_DIAGNOSTIC_FIXED_COST_PER_TRADE),
-            "fixed_cost_adjustment_is_additional_to_exchange_charges": True,
-            "itemised_brokerage_and_statutory_charges": True,
-            "configured_adverse_slippage_per_share_per_executed_side": str(
-                simulation_kwargs["slippage_per_share"]
-            ),
-            "historical_bid_ask_and_depth": "UNAVAILABLE_NOT_MODELED",
-        },
-        "portfolio_path": "INDEPENDENT_BASELINE_SIMULATION_WITH_DIRECTIONAL_REGIME_SCORE_FLOORS",
-    }
-    return {
-        "baseline_threshold": str(BASELINE_SCORE_THRESHOLD),
-        "baseline_score_policy": HISTORICAL_SCORE_POLICY_LABEL,
-        "baseline": baseline_result,
-        "thresholds": runs,
-        "replay_passes": 1,
-        "signal_generation_passes": 1,
-        "portfolio_simulation_passes": threshold_count + 1,
-        "candidate_generation_score_floor": generation_floor,
-        "candidate_signals_generated": len(candidate_signals),
-        "signal_history_scope": "WARMUP_PLUS_EVALUATION",
-        "portfolio_simulation_scope": "EVALUATION_ONLY",
-        "warning": (
-            "One point-in-time candidate set is generated at the lowest configured score floor. "
-            "The separate baseline simulation applies each signal's recorded directional regime-specific "
-            f"minimum ({HISTORICAL_SCORE_POLICY_LABEL}); numeric threshold runs remain score-only sensitivity diagnostics. "
-            "Every portfolio simulation is independent and applies configured slot and risk governance. Results include itemised brokerage "
-            "and statutory charges plus configured adverse per-side slippage; historical bid/ask and depth are unavailable, and the fixed-cost "
-            "adjustment is an additional per-round-trip-trade amount. "
-            f"The {SENSITIVITY_SCORE_THRESHOLDS[-1]}-point score-only result does not isolate weak-regime trades. "
-            "Do not select a threshold from the same sample used to report performance."
-        ),
-    }
-
-
-def compare_paper_to_backtest(paper_positions, backtest_trades):
-    """Match closed paper positions to historical replay trades by symbol, side and IST date."""
-    def date_of(value):
-        if value is None:
-            return None
-        try:
-            return epoch_ist_date(value)
-        except (TypeError, ValueError, OverflowError):
-            try:
-                # PaperBroker stores closed_at as ISO-8601 UTC text, while
-                # historical simulator timestamps are Unix epoch seconds.
-                return parse_utc_datetime(value).astimezone(IST).date()
-            except (TypeError, ValueError, OverflowError):
-                return None
-    paper = [p for p in paper_positions if str(p.get("status", "")).upper() == "CLOSED"]
-    bt = list(backtest_trades)
-    matches = []
-    used = set()
-    for p in paper:
-        pdate = date_of(p.get("closed_at") or p.get("exit_timestamp"))
-        found = None
-        for i, trade in enumerate(bt):
-            if i in used:
-                continue
-            tdate = date_of(trade.get("exit_timestamp") or trade.get("entry_timestamp"))
-            if (p.get("symbol") == trade.get("symbol") and
-                str(p.get("side", "")).upper() == str(trade.get("side", "")).upper() and
-                pdate is not None and pdate == tdate):
-                found = (i, trade)
-                break
-        if found:
-            used.add(found[0])
-            matches.append({"symbol": p.get("symbol"), "side": p.get("side"),
-                "paper_net_pnl": str(p.get("net_pnl", p.get("realized_net_pnl", "0"))),
-                "backtest_net_pnl": str(found[1].get("net_pnl")),
-                "paper_position_id": p.get("id") or p.get("position_id")})
-    return {"paper_closed_trades": len(paper), "matched": len(matches),
-            "unmatched_paper_trades": len(paper) - len(matches), "matches": matches,
-            "warning": "Date/symbol/side matches are observational, not causal equivalence; paper fills, costs and live market conditions differ."}
