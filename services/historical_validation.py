@@ -412,6 +412,8 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
     Structural-stop validity is counted independently of later setup stages.
     """
     unique = {}
+    seen_window_ids = set()
+    seen_candidate_ids = set()
     def record_stage(counts, stage_name, passed):
         if passed is None:
             return
@@ -421,8 +423,9 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
 
     for window in (setup_diagnostics or {}).get("window_records") or []:
         window_id = str(window.get("window_id") or "")
-        if not window_id:
+        if not window_id or window_id in seen_window_ids:
             continue
+        seen_window_ids.add(window_id)
         window_side = str(window.get("impulse_direction") or "").upper()
         contiguous = window.get("rejection_reason") != "GAP_IN_SETUP_WINDOW"
         # Every contiguous setup window is tested for both directional hypotheses.
@@ -442,8 +445,14 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
         for attempt in window.get("attempts") or []:
             side = str(attempt.get("side") or "").upper()
             candidate_id = str(attempt.get("candidate_id") or "")
-            if side not in funnel or not candidate_id or attempt.get("window_id") != window_id:
+            if (
+                side not in funnel
+                or candidate_id != f"{window_id}|{side}"
+                or attempt.get("window_id") != window_id
+                or candidate_id in seen_candidate_ids
+            ):
                 continue
+            seen_candidate_ids.add(candidate_id)
             counts = funnel[side]
             record_stage(counts, "pullback_retracement", attempt.get("pullback_in_directional_band"))
             if attempt.get("pullback_in_directional_band") is True:
