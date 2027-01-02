@@ -51,6 +51,7 @@ from services.historical_replay_policy import (
     HISTORICAL_INDEX_MINIMUM_ADX_5M, HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS,
     HISTORICAL_INDEX_ATR_SMA_LOOKBACK, HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE,
     HISTORICAL_INDEX_MINIMUM_ER10, HISTORICAL_INDEX_MAX_VWAP_CROSSES,
+    HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES,
     HISTORICAL_STOCK_MINIMUM_NATR_PCT, HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS,
     HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE, HISTORICAL_STOCK_MINIMUM_RVOL20,
     HISTORICAL_STOCK_MINIMUM_ADX_5M, HISTORICAL_STOCK_MINIMUM_ER10,
@@ -919,6 +920,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         f"{HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE}*SMA_ATR14_{HISTORICAL_INDEX_ATR_SMA_LOOKBACK})"
                     ),
                     "index_er10_5m_minimum": str(HISTORICAL_INDEX_MINIMUM_ER10),
+                    "index_vwap_crosses_since": f"{HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES // 60:02d}:{HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES % 60:02d}",
                     "index_vwap_crosses_since_0945_maximum": HISTORICAL_INDEX_MAX_VWAP_CROSSES,
                 },
                 "adaptive_stock_regime_stage3": {
@@ -933,7 +935,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "rvol20_minimum": str(HISTORICAL_STOCK_MINIMUM_RVOL20),
                     "adx14_5m_minimum": str(HISTORICAL_STOCK_MINIMUM_ADX_5M),
                     "er10_5m_minimum": str(HISTORICAL_STOCK_MINIMUM_ER10),
-                    "vwap_close_crosses_since": "09:30",
+                    "vwap_close_crosses_since": f"{HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES // 60:02d}:{HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES % 60:02d}",
                     "vwap_close_crosses_maximum": HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES,
                     "ema20_slope_lookback_completed_5m_bars": HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS,
                     "ema20_slope_must_be_strictly_directional": True,
