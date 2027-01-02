@@ -2594,15 +2594,14 @@ function renderHistorical(payload){
  if(wfBody){
   const foldRows=Array.isArray(wf.folds)?wf.folds:[];
   const renderWfRow=(label,period,count,metrics,embargo)=>'<tr><td>'+esc(label)+'</td><td>'+esc(period)+'</td><td>'+esc(count??'—')+'</td><td>'+esc(metrics?.expectancy_r==null?'—':Number(metrics.expectancy_r).toFixed(3)+'R')+'</td><td>'+esc(metrics?.win_rate_pct==null?'—':pct(metrics.win_rate_pct))+'</td><td>'+esc(formatProfitFactor(metrics?.profit_factor))+'</td><td>'+esc(Array.isArray(metrics?.bootstrap_expectancy_95pct)?metrics.bootstrap_expectancy_95pct.map(x=>Number(x).toFixed(3)).join(' to ')+'R':'—')+'</td><td>'+esc(embargo??'—')+'</td></tr>';
-  const rows=foldRows.map(row=>renderWfRow('FOLD '+row.fold,String(row.validation_start||'—')+' → '+String(row.validation_end||'—'),row.validation_trades,row.metrics,String(row.embargo_trades_applied??0)+' trades / '+String(row.embargo_timestamp_groups??0)+' groups'));
   const minimumTrades=Number(wf.minimum_trades_required??150);
   const availableTrades=Number(wf.total_trades??wf.trades_available??0);
   const insufficientSample=wfReady&&availableTrades<minimumTrades;
-  if(!rows.length&&insufficientSample){
+  const rows=insufficientSample?[]:foldRows.map(row=>renderWfRow('FOLD '+row.fold,String(row.validation_start||'—')+' → '+String(row.validation_end||'—'),row.validation_trades,row.metrics,String(row.embargo_trades_applied??0)+' trades / '+String(row.embargo_timestamp_groups??0)+' groups'));
+  if(insufficientSample){
    for(let fold=1;fold<=3;fold++)rows.push(renderWfRow('DEVELOPMENT FOLD '+fold,'Not evaluated',0,null,'Not applied'));
-  }
-  if(wf.locked_holdout)rows.push(renderWfRow('LOCKED HOLDOUT',String(wf.holdout_start||'—')+' → '+String(wf.holdout_end||'—'),wf.locked_holdout_trades,wf.locked_holdout,'NONE'));
-  else if(insufficientSample)rows.push(renderWfRow('LOCKED HOLDOUT','Not evaluated',0,null,'Not applied'));
+   rows.push(renderWfRow('LOCKED HOLDOUT','Not evaluated',0,null,'Not applied'));
+  }else if(wf.locked_holdout)rows.push(renderWfRow('LOCKED HOLDOUT',String(wf.holdout_start||'—')+' → '+String(wf.holdout_end||'—'),wf.locked_holdout_trades,wf.locked_holdout,'NONE'));
   wfBody.innerHTML=rows.length?rows.join(''):'<tr><td colspan="8" class="empty-cell">'+esc(!wfReady?'Waiting for final coverage and walk-forward calculation.':wf.reason||wf.warning||('No fold results: '+wfStatus))+'</td></tr>';
  }
  if(wfNote){
