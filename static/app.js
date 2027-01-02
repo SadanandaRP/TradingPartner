@@ -2207,6 +2207,7 @@ function renderHistorical(payload){
   const windowCount=(key)=>{const n=stageTotals[key];return Number.isInteger(n)&&n>=0?String(n)+' qualifying windows':'Window count not published';};
   const opportunityCount=(side,key)=>{const n=sideFunnel?.[side]?.[key];return Number.isInteger(n)&&n>=0?String(n)+' opportunities observed':'Opportunity count not published';};
   const pctPolicy=(key)=>policy[key]===undefined||policy[key]===null?'Not published':pct(policy[key]);
+  const fractionPctPolicy=(key)=>{const n=num(policy[key]);return n===null?'Not published':(n*100).toFixed(2)+'%';};
   const sideCount=(side,key)=>{
    const n=sideFunnel?.[side]?.[key];
    return Number.isInteger(n)&&n>=0?String(n)+' passed':'Pass count not published';
@@ -2221,15 +2222,15 @@ function renderHistorical(payload){
   const breadthMin=regimeQuality.minimum_breadth_observations;
   const breadthPct=regimeQuality.minimum_breadth_coverage_pct;
   const diMin=regimeQuality.minimum_di_dominance_pct;
-  const longPullback=pctPolicy('pullback_retracement_long_minimum')+'–'+pctPolicy('pullback_retracement_maximum');
-  const shortPullback=pctPolicy('pullback_retracement_short_minimum')+'–'+pctPolicy('pullback_retracement_maximum');
+  const longPullback=fractionPctPolicy('pullback_retracement_long_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
+  const shortPullback=fractionPctPolicy('pullback_retracement_short_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
   const rows=[];
   const add=(filter,longRule,shortRule)=>rows.push('<tr><td>'+esc(filter)+'</td><td>'+esc(longRule)+'</td><td>'+esc(shortRule)+'</td></tr>');
   const atrLookback=stage2.index_atr_sma_lookback;
   const indexAtrFloor=stage2Value('index_atr14_5m_floor').replace('SMA_ATR14_'+String(atrLookback),'SMA(ATR14,'+String(atrLookback)+')');
   const confirmationBars=marketContext.hysteresis_required_distinct_15m_bars??'Not published';
   add('01 · Stage 2 — NIFTY market regime quality',
-   '5m ADX14 ≥'+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥'+stage2Value('index_er10_5m_minimum')+'; VWAP crosses since 09:45 ≤'+stage2Value('index_vwap_crosses_since_0945_maximum')+'; '+(regimeQuality.index_adx_consecutive_decline_rejected?'consecutive NIFTY 15m ADX declines rejected':'no NIFTY 15m ADX decline rejection published'),
+   '5m ADX14 ≥'+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥'+stage2Value('index_er10_5m_minimum')+'; VWAP crosses since '+stage2Value('index_vwap_crosses_since')+' ≤'+stage2Value('index_vwap_crosses_since_0945_maximum')+'; '+(regimeQuality.index_adx_consecutive_decline_rejected?'consecutive NIFTY 15m ADX declines rejected':'no NIFTY 15m ADX decline rejection published'),
    'Same shared NIFTY market-regime gate');
   const indexAlignment=stage2Value('index_ema20_vs_ema50_15m');
   const indexLongAlignment=indexAlignment.includes('ABOVE')?'EMA20 above EMA50':indexAlignment;
@@ -2255,7 +2256,7 @@ function renderHistorical(payload){
    'ADX14 ≥ '+String(candidateFunnel.minimum_adx_15m??'Not published'));
   add('08 · 15m ADX14 persistence',
    'Latest '+String(policy.minimum_adx_confirmation_bars??'Not published')+' completed 15m bars each meet the 15m ADX14 minimum; no stock ADX-decline rejection',
-   'Same two-bar minimum confirmation; stock ADX trend is diagnostic only');
+   'Latest '+String(policy.minimum_adx_confirmation_bars??'Not published')+' completed 15m bars each meet the 15m ADX14 minimum; stock ADX trend is diagnostic only');
   add('09 · Time-of-day RVOL',
    'Valid cumulative time-of-day RVOL20 >0',
    'Valid cumulative time-of-day RVOL20 >0');
@@ -2278,7 +2279,7 @@ function renderHistorical(payload){
    'Close above '+stage3Value('opening_range_window')+' opening-range high ('+stage3Value('opening_range_bars')+' completed 5m bars)',
    'Close below '+stage3Value('opening_range_window')+' opening-range low ('+stage3Value('opening_range_bars')+' completed 5m bars)');
   add('16 · Stage 3 — stock VWAP choppiness',
-   '≤'+stage3Value('vwap_close_crosses_maximum')+' close-side VWAP crosses since '+stage3Value('vwap_close_crosses')+'; neutral AT-VWAP closes ignored',
+   '≤'+stage3Value('vwap_close_crosses_maximum')+' close-side VWAP crosses since '+stage3Value('vwap_close_crosses_since')+'; neutral AT-VWAP closes ignored',
    'Same VWAP-crossing limit');
   add('17 · Stage 3 — stock EMA20 slope',
    'EMA20 strictly rising versus '+stage3Value('ema20_slope_lookback_completed_5m_bars')+' completed 5m bars earlier',
@@ -2293,14 +2294,14 @@ function renderHistorical(payload){
    opportunityCount('LONG','unique_trigger_opportunities'),
    opportunityCount('SHORT','unique_trigger_opportunities'));
   add('21 · Impulse structure and quality',
-   'HH/HL; ≥'+pctPolicy('long_structure_minimum_higher_transition_fraction')+' transitions; ≥'+published('long_impulse_minimum_bullish_candles')+' bullish candles; counter-body ≤'+published('long_impulse_maximum_counter_body_ratio')+'; close location ≥'+pctPolicy('long_impulse_close_location_minimum')+' · '+windowCount('long_impulse_quality_passes'),
-   'LH/LL; ≥'+pctPolicy('short_structure_minimum_lower_transition_fraction')+' transitions; ≥'+published('short_impulse_minimum_bearish_candles')+' bearish candles; counter-body ≤'+published('short_impulse_maximum_counter_body_ratio')+'; close location ≤'+pctPolicy('short_impulse_close_location_maximum')+' · '+windowCount('short_impulse_quality_passes'));
+   'HH/HL; ≥'+fractionPctPolicy('long_structure_minimum_higher_transition_fraction')+' transitions; ≥'+published('long_impulse_minimum_bullish_candles')+' bullish candles; counter-body ≤'+published('long_impulse_maximum_counter_body_ratio')+'; close location ≥'+fractionPctPolicy('long_impulse_close_location_minimum')+' · '+windowCount('long_impulse_quality_passes'),
+   'LH/LL; ≥'+fractionPctPolicy('short_structure_minimum_lower_transition_fraction')+' transitions; ≥'+published('short_impulse_minimum_bearish_candles')+' bearish candles; counter-body ≤'+published('short_impulse_maximum_counter_body_ratio')+'; close location ≤'+fractionPctPolicy('short_impulse_close_location_maximum')+' · '+windowCount('short_impulse_quality_passes'));
   add('22 · Pullback retracement',
    withCount(longPullback,'LONG','unique_pullback_passes'),
    withCount(shortPullback,'SHORT','unique_pullback_passes'));
   add('23 · Final pullback rejection candle',
-   'Bullish; close location ≥'+pctPolicy('pullback_rejection_long_close_location_minimum')+'; lower wick ≥'+published('pullback_rejection_long_lower_wick_body_minimum')+' × body',
-   'Bearish; close location ≤'+pctPolicy('pullback_rejection_short_close_location_maximum')+'; upper wick ≥'+published('pullback_rejection_short_upper_wick_body_minimum')+' × body');
+   'Bullish; close location ≥'+fractionPctPolicy('pullback_rejection_long_close_location_minimum')+'; lower wick ≥'+published('pullback_rejection_long_lower_wick_body_minimum')+' × body',
+   'Bearish; close location ≤'+fractionPctPolicy('pullback_rejection_short_close_location_maximum')+'; upper wick ≥'+published('pullback_rejection_short_upper_wick_body_minimum')+' × body');
   add('24 · Pullback position relative to VWAP',
    stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range above session VWAP':'Directional VWAP-side condition not published',
    stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range below session VWAP':'Directional VWAP-side condition not published');
@@ -2311,11 +2312,11 @@ function renderHistorical(payload){
    withCount('Close above previous candle high','LONG','unique_previous_bar_break_passes'),
    withCount('Close below previous candle low','SHORT','unique_previous_bar_break_passes'));
   add('27 · Trigger candle body',
-   withCount('Body ≥ '+pctPolicy('trigger_minimum_body_fraction'),'LONG','unique_body_passes'),
-   withCount('Body ≥ '+pctPolicy('trigger_minimum_body_fraction'),'SHORT','unique_body_passes'));
+   withCount('Body ≥ '+fractionPctPolicy('trigger_minimum_body_fraction'),'LONG','unique_body_passes'),
+   withCount('Body ≥ '+fractionPctPolicy('trigger_minimum_body_fraction'),'SHORT','unique_body_passes'));
   add('28 · Trigger close location',
-   withCount('Close location ≥ '+pctPolicy('trigger_long_close_location_minimum'),'LONG','unique_close_location_passes'),
-   withCount('Close location ≤ '+pctPolicy('trigger_short_close_location_maximum'),'SHORT','unique_close_location_passes'));
+   withCount('Close location ≥ '+fractionPctPolicy('trigger_long_close_location_minimum'),'LONG','unique_close_location_passes'),
+   withCount('Close location ≤ '+fractionPctPolicy('trigger_short_close_location_maximum'),'SHORT','unique_close_location_passes'));
   add('29 · Trigger VWAP position and slope',
    (policy.trigger_vwap_side_required===true?'Close above VWAP required':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP rising over '+published('trigger_vwap_slope_lookback_bars')+' completed bars required':'VWAP slope not required'),
    (policy.trigger_vwap_side_required===true?'Close below VWAP required':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP falling over '+published('trigger_vwap_slope_lookback_bars')+' completed bars required':'VWAP slope not required'));
