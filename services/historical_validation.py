@@ -1298,16 +1298,16 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                                                special_sessions=special_sessions)
                 if daily_context is None:
                     session_context[session_date] = False
-                if str(market_state.get("regime") or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"}:
-                    _record_signal_flow_filter(diagnostics["signal_flow_filter_counts"], 5, "LONG", False)
+                    if str(market_state.get("regime") or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"}:
+                        _record_signal_flow_filter(diagnostics["signal_flow_filter_counts"], 5, "LONG", False)
                     reject_evaluation_bar("DAILY_CONTEXT_UNAVAILABLE")
                     continue
                 index_asof = _daily_before(index_daily, session_date)
                 if not _daily_context(index_asof, session_date, holidays=holidays,
                                       special_sessions=special_sessions):
                     session_context[session_date] = False
-                if str(market_state.get("regime") or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"}:
-                    _record_signal_flow_filter(diagnostics["signal_flow_filter_counts"], 5, "LONG", False)
+                    if str(market_state.get("regime") or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"}:
+                        _record_signal_flow_filter(diagnostics["signal_flow_filter_counts"], 5, "LONG", False)
                     reject_evaluation_bar("INDEX_DAILY_CONTEXT_UNAVAILABLE")
                     continue
                 regime_proxy = _classify_daily_regime(index_asof)
@@ -1315,8 +1315,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 rs5 = historical_relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_SHORT_LOOKBACK)
                 if rs20 is None or rs5 is None:
                     session_context[session_date] = False
-                if str(market_state.get("regime") or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"}:
-                    _record_signal_flow_filter(diagnostics["signal_flow_filter_counts"], 5, "LONG", False)
+                    if str(market_state.get("regime") or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"}:
+                        _record_signal_flow_filter(diagnostics["signal_flow_filter_counts"], 5, "LONG", False)
                     reject_evaluation_bar("RELATIVE_STRENGTH_UNAVAILABLE")
                     continue
                 adr_pct = sum(((dec(x["high"]) - dec(x["low"])) / dec(x["close"]) * 100
