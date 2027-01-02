@@ -403,7 +403,7 @@ def _failed_symbol_replay_result(symbol, exc):
     }
 
 
-def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_score_required):
+def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_score):
     """Accumulate deduplicated, identity-linked sequential replay diagnostics.
 
     Every stable setup-window ID is tested against both directional hypotheses.
@@ -529,7 +529,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                         counts["trigger_confirmation_rejections"] += 1
             try:
                 score = Decimal(str(attempt.get("score")))
-                minimum = Decimal(str(minimum_score_required))
+                minimum = Decimal(str(minimum_score))
             except Exception:
                 score = minimum = None
             score_passed = score is not None and minimum is not None and score >= minimum
