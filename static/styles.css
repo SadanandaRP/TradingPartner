@@ -1722,3 +1722,14 @@ td{color:#b8c4ce}
 .historical-signal-flow-table th:nth-child(3),.historical-signal-flow-table td:nth-child(3),.historical-signal-flow-table th:nth-child(4),.historical-signal-flow-table td:nth-child(4){width:225px;min-width:225px}
 .historical-signal-flow-table th:nth-child(5),.historical-signal-flow-table td:nth-child(5){width:165px;min-width:165px}
 .historical-signal-flow-table th:nth-child(6),.historical-signal-flow-table td:nth-child(6){width:285px;min-width:285px}
+
+/* Keep the Signal Flow ordinal column narrow despite legacy first-cell rules */
+.page-view #historical-signal-funnel th:first-child,
+.page-view #historical-signal-funnel td.signal-flow-number{
+ width:48px;
+ min-width:48px;
+ max-width:48px;
+ color:#83a9c6;
+ font:500 9px var(--mono);
+ white-space:nowrap;
+}
