@@ -238,6 +238,11 @@ def _apply_historical_candidate_ranking(signals):
 def _empty_directional_setup_funnel():
     fields = (
         "attempts", "impulse_windows", "pullback_passes",
+        "pullback_rejection_passes", "pullback_rejection_rejections",
+        "pullback_vwap_side_passes", "pullback_vwap_side_rejections",
+        "trigger_vwap_side_passes", "trigger_vwap_side_rejections",
+        "trigger_vwap_slope_passes", "trigger_vwap_slope_rejections",
+        "trigger_range_passes", "trigger_range_rejections",
         "trigger_direction_passes", "previous_bar_break_passes",
         "body_passes", "close_location_passes", "vwap_distance_passes",
         "short_trigger_range_passes", "short_trigger_range_rejections",
@@ -389,12 +394,30 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             counts = funnel[side]
             counts["attempts"] += 1
             counts["impulse_windows"] += 1
+            pullback_rejection = attempt.get("pullback_rejection") or {}
+            if pullback_rejection.get("passed") is True:
+                counts["pullback_rejection_passes"] += 1
+            elif pullback_rejection.get("passed") is False:
+                counts["pullback_rejection_rejections"] += 1
+            pullback_vwap_key = "stock_pullback_above_vwap" if side == "LONG" else "stock_pullback_below_vwap"
+            pullback_vwap_pass = attempt.get(pullback_vwap_key)
+            if pullback_vwap_pass is True:
+                counts["pullback_vwap_side_passes"] += 1
+            elif pullback_vwap_pass is False:
+                counts["pullback_vwap_side_rejections"] += 1
             if attempt.get("pullback_in_directional_band") is True:
                 counts["pullback_passes"] += 1
             if attempt.get("trigger_candle_direction_match") is True:
                 counts["trigger_direction_passes"] += 1
             trigger = attempt.get("trigger_evaluation") or {}
             checks = trigger.get("checks") or {}
+            if "vwap_side" in checks:
+                counts["trigger_vwap_side_passes" if checks.get("vwap_side") is True else "trigger_vwap_side_rejections"] += 1
+            if "vwap_slope" in checks and checks.get("vwap_slope_history_available") is True:
+                counts["trigger_vwap_slope_passes" if checks.get("vwap_slope") is True else "trigger_vwap_slope_rejections"] += 1
+            range_key = "long_trigger_range_within_limit" if side == "LONG" else "short_trigger_range_within_limit"
+            if range_key in checks:
+                counts["trigger_range_passes" if checks.get(range_key) is True else "trigger_range_rejections"] += 1
             if side == "SHORT":
                 if checks.get("short_trigger_range_within_limit") is True:
                     counts["short_trigger_range_passes"] += 1
