@@ -2201,6 +2201,11 @@ function renderHistorical(payload){
   const regimeQuality=marketContext.regime_quality_policy||{};
   const stage2=policy.adaptive_market_regime_stage2||{};
   const stage3=policy.adaptive_stock_regime_stage3||{};
+  const atrLookback=stage2.index_atr_sma_lookback??50;
+  const indexAtrFloor=stage2Value('index_atr14_5m_floor').replace('SMA_ATR14_'+String(atrLookback),'SMA(ATR14,'+String(atrLookback)+')');
+  const breadthMinimum=regimeQuality.minimum_breadth_observations??'—';
+  const breadthCoverage=regimeQuality.minimum_breadth_coverage_pct??'—';
+  const diMinimum=regimeQuality.minimum_di_dominance_pct??'—';
   const published=(key)=>policy[key]===undefined||policy[key]===null?'—':String(policy[key]);
   const stage2Value=(key)=>stage2[key]===undefined||stage2[key]===null?'—':String(stage2[key]);
   const stage3Value=(key)=>stage3[key]===undefined||stage3[key]===null?'—':String(stage3[key]);
@@ -2465,11 +2470,6 @@ function renderHistorical(payload){
    'Directional regime-specific score floor; passing candidates become validated replay signals.',
    'validation');
 
-  const atrLookback=stage2.index_atr_sma_lookback??50;
-  const indexAtrFloor=stage2Value('index_atr14_5m_floor').replace('SMA_ATR14_'+String(atrLookback),'SMA(ATR14,'+String(atrLookback)+')');
-  const breadthMinimum=regimeQuality.minimum_breadth_observations??'—';
-  const breadthCoverage=regimeQuality.minimum_breadth_coverage_pct??'—';
-  const diMinimum=regimeQuality.minimum_di_dominance_pct??'—';
   const caption=prefilterReconciled
    ?'Numbers are replay-source counts. Prefilters are sequential per-symbol 5m bars; component rows show recorded checks; candidate rows use identity-linked windows and candidates. Component rows do not invent eligible or missing counts.'
    :'PREFILTER ACCOUNTING ERROR. Prefilter outcomes are withheld; other rows show only source-recorded counters.';
