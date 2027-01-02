@@ -2240,6 +2240,60 @@ function renderHistorical(payload){
   const caption='Six-stage historical replay policy · '+policyVersion+'. Thresholds exposed in the report policy snapshot are rendered from that snapshot; remaining descriptive thresholds are the documented v58 rules. Historical acquisition finishes before evaluation. The filter engine reads prepared completed candles only; it never calls REST, accesses the WebSocket, constructs candles or writes to Candle Store.';
   funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">'+esc(caption)+'</caption><thead><tr><th>#</th><th>STAGE</th><th>FILTERS APPLIED</th><th>DATA BASIS</th><th>FLOW / FAILURE HANDLING</th></tr></thead><tbody>'+rowsHtml+'</tbody>';
  }
+
+ const stageOutcomes=$('historical-stage-outcomes');
+ const stageRejections=$('historical-stage-rejections');
+ const stageRejectionSummary=$('historical-stage-rejections-summary');
+ const stageFunnel=asObject(diag.six_stage_signal_funnel);
+ const stageMap=asObject(stageFunnel.stages);
+ const stageNames={
+  '1':'NIFTY market regime','2':'NIFTY market quality','3':'Individual stock quality',
+  '4':'Impulse and pullback setup','5':'Trigger confirmation','6':'Score, stop and independent validation'
+ };
+ const countText=value=>Number.isFinite(Number(value))?Number(value).toLocaleString('en-IN'):'—';
+ if(stageOutcomes){
+  const stageRows=Object.keys(stageNames).map(id=>{
+   const item=asObject(stageMap[id]);
+   const sides=asObject(item.by_side);
+   const long=asObject(sides.LONG),short=asObject(sides.SHORT);
+   const hasCounts=['evaluated','passed','rejected','missing'].some(key=>Number(item[key])>0);
+   return '<tr><td>'+esc(id.padStart(2,'0')+' · '+stageNames[id])+'</td><td>'+esc(item.unit||'—')+'</td>'+
+    '<td>'+countText(item.evaluated)+'</td><td>'+countText(item.passed)+'</td><td>'+countText(item.rejected)+'</td>'+
+    '<td>'+countText(item.missing)+'</td><td>'+countText(item.not_reached)+'</td>'+
+    '<td>'+countText(long.passed)+' / '+countText(long.rejected)+'</td>'+
+    '<td>'+countText(short.passed)+' / '+countText(short.rejected)+'</td></tr>';
+  });
+  stageOutcomes.innerHTML='<thead><tr><th>STAGE</th><th>UNIT</th><th>EVALUATED</th><th>PASSED</th><th>REJECTED</th><th>MISSING</th><th>NOT REACHED</th><th>LONG P / R</th><th>SHORT P / R</th></tr></thead><tbody>'+
+   (stageFunnel.version?stageRows.join(''):'<tr><td colspan="9" class="empty-cell">This replay report does not contain stage-level outcome counters.</td></tr>')+'</tbody>';
+ }
+ if(stageRejections){
+  const detailRows=[];
+  const addReason=(stage,symbol,side,reason,count)=>{
+   const amount=Number(count)||0;
+   if(amount>0&&reason)detailRows.push({stage,symbol,side,reason,count:amount});
+  };
+  const reasonGroups=[
+   ['Stage 1–2 · Market regime',asObject(replay.market_regime_block_reasons),'NIFTY'],
+   ['Stage 3 · Stock quality',asObject(replay.stock_quality_filter_rejections),'—'],
+   ['Stage 4–6 · Setup engine',asObject(replay.setup_failure_counts),'—'],
+   ['Stage 6 · Indicator parity',asObject(replay.independent_indicator_failures),'—'],
+   ['Stage 6 · Decision validation',asObject(replay.independent_validation_failures),'—']
+  ];
+  reasonGroups.forEach(([stage,group,symbol])=>Object.entries(group).forEach(([reason,count])=>addReason(stage,symbol,'—',reason,count)));
+  Object.entries(asObject(replay.per_symbol_evaluation)).forEach(([symbol,entry])=>{
+   const item=asObject(entry);
+   Object.entries(asObject(item.prefilter_rejections)).forEach(([reason,count])=>addReason('Stage 3 · Stock prefilter',symbol,'—',reason,count));
+   Object.entries(asObject(item.rvol_unavailable_reasons)).forEach(([reason,count])=>addReason('Stage 3 · RVOL readiness',symbol,'—',reason,count));
+  });
+  detailRows.sort((a,b)=>b.count-a.count||a.stage.localeCompare(b.stage)||a.symbol.localeCompare(b.symbol));
+  const maxRows=200;
+  stageRejections.innerHTML='<thead><tr><th>STAGE</th><th>SYMBOL</th><th>SIDE</th><th>REJECTION REASON</th><th>COUNT</th></tr></thead><tbody>'+
+   (detailRows.length?detailRows.slice(0,maxRows).map(row=>'<tr><td>'+esc(row.stage)+'</td><td>'+esc(row.symbol)+'</td><td>'+esc(row.side)+'</td><td>'+esc(row.reason)+'</td><td>'+countText(row.count)+'</td></tr>').join(''):'<tr><td colspan="5" class="empty-cell">No recorded rejection reason counts for this replay.</td></tr>')+'</tbody>';
+  if(stageRejectionSummary)stageRejectionSummary.textContent=detailRows.length
+   ?'Showing '+Math.min(detailRows.length,maxRows)+' of '+detailRows.length+' recorded reason-count rows. Reasons are aggregated diagnostics; no measured value or threshold is inferred when the source did not retain it.'
+   :'No rejection-reason aggregates were recorded. This does not mean no candidates were rejected.';
+ }
+
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
  const copyTradesButton=$('copy-historical-trades');
