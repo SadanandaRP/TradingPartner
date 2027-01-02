@@ -267,7 +267,7 @@ def _empty_directional_setup_funnel():
         side: {
             **{field: 0 for field in fields},
             "stage_flow": {
-                name: {"evaluated": 0, "passed": 0, "rejected": 0}
+                name: {"eligible": 0, "evaluated": 0, "passed": 0, "rejected": 0, "missing": 0}
                 for name in (
                     "window_continuity", "directional_impulse", "impulse_quality",
                     "pullback_retracement", "pullback_rejection", "pullback_vwap",
@@ -335,9 +335,9 @@ def _merge_directional_setup_funnels(target, source):
             if field == "stage_flow":
                 for stage_name, stage_counts in (increment or {}).items():
                     target_stage = current.setdefault(stage_name, {
-                        "evaluated": 0, "passed": 0, "rejected": 0,
+                        "eligible": 0, "evaluated": 0, "passed": 0, "rejected": 0, "missing": 0,
                     })
-                    for outcome in ("evaluated", "passed", "rejected"):
+                    for outcome in ("eligible", "evaluated", "passed", "rejected", "missing"):
                         target_stage[outcome] += int(stage_counts.get(outcome) or 0)
                 continue
             if current is None:
@@ -415,9 +415,11 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
     seen_window_ids = set()
     seen_candidate_ids = set()
     def record_stage(counts, stage_name, passed):
-        if passed is None:
-            return
         stage = counts["stage_flow"][stage_name]
+        stage["eligible"] += 1
+        if not isinstance(passed, bool):
+            stage["missing"] += 1
+            return
         stage["evaluated"] += 1
         stage["passed" if passed else "rejected"] += 1
 
@@ -440,8 +442,10 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             record_stage(counts, "directional_impulse", directional_pass)
             if directional_pass:
                 quality = window.get("long_impulse_quality" if side == "LONG" else "short_impulse_quality")
-                if isinstance(quality, dict) and isinstance(quality.get("passed"), bool):
-                    record_stage(counts, "impulse_quality", quality["passed"])
+                record_stage(
+                    counts, "impulse_quality",
+                    quality.get("passed") if isinstance(quality, dict) else None,
+                )
         for attempt in window.get("attempts") or []:
             side = str(attempt.get("side") or "").upper()
             candidate_id = str(attempt.get("candidate_id") or "")
@@ -461,7 +465,7 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                     record_stage(counts, "pullback_rejection", rejection["passed"])
             pullback_vwap_key = "stock_pullback_above_vwap" if side == "LONG" else "stock_pullback_below_vwap"
             pullback_vwap_result = attempt.get(pullback_vwap_key)
-            if pullback_vwap_result is not None and (attempt.get("pullback_rejection") or {}).get("passed") is True:
+            if (attempt.get("pullback_rejection") or {}).get("passed") is True:
                 record_stage(counts, "pullback_vwap", pullback_vwap_result)
             if pullback_vwap_result is True:
                 record_stage(counts, "trigger_direction", attempt.get("trigger_candle_direction_match"))
@@ -507,21 +511,26 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             if "vwap_distance_within_2_2_atr" in checks:
                 counts["vwap_distance_passes" if checks.get("vwap_distance_within_2_2_atr") is True else "vwap_distance_rejections"] += 1
             direction_passed = attempt.get("trigger_candle_direction_match") is True
-            if direction_passed and trigger.get("passed") is True:
-                counts["trigger_confirmation_passes"] += 1
-                record_stage(counts, "trigger_confirmation", True)
-            elif direction_passed and trigger.get("passed") is False:
-                counts["trigger_confirmation_rejections"] += 1
-                record_stage(counts, "trigger_confirmation", False)
+            if direction_passed:
+                trigger_passed = trigger.get("passed")
+                record_stage(counts, "trigger_confirmation", trigger_passed)
+                if trigger_passed is True:
+                    counts["trigger_confirmation_passes"] += 1
+                elif trigger_passed is False:
+                    counts["trigger_confirmation_rejections"] += 1
             try:
                 score = Decimal(str(attempt.get("score")))
                 minimum = Decimal(str(minimum_score_required))
             except Exception:
                 score = minimum = None
             score_passed = score is not None and minimum is not None and score >= minimum
-            if trigger.get("passed") is True and score is not None and minimum is not None:
-                counts["score_passes" if score_passed else "score_rejections"] += 1
-                record_stage(counts, "composite_score", score_passed)
+            if trigger.get("passed") is True:
+                score_outcome = score_passed if score is not None and minimum is not None else None
+                record_stage(counts, "composite_score", score_outcome)
+                if score_outcome is True:
+                    counts["score_passes"] += 1
+                elif score_outcome is False:
+                    counts["score_rejections"] += 1
             if score_passed:
                 if attempt.get("risk_result"):
                     counts["stop_valid_passes"] += 1
@@ -529,6 +538,8 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 elif attempt.get("structural_stop_failure_reason"):
                     counts["stop_valid_rejections"] += 1
                     record_stage(counts, "structural_stop", False)
+                else:
+                    record_stage(counts, "structural_stop", None)
 
             state = unique.setdefault(side, {
                 "pullback": False, "direction": False, "break": False,
