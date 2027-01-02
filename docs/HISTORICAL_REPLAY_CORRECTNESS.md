@@ -179,7 +179,15 @@ This structure is consistent with deterministic aggregation at source level. **P
 
 The active historical signal policy is the six-stage candle-derived policy v58 described above. Historical acquisition and candle/indicator preparation precede replay evaluation. Daily/5m history windows match the feed preload, 15m rows are derived from exact completed 5m triples, and all retrieval ends at the selected evaluation cutoff. Validated cache entries are reused only when their completeness validator passes; cache misses use quota-limited REST, and incomplete 5m chunks are not cached. No filter initiates REST calls or touches protected live transport or candle-construction code.
 
-The 2027-01-02 feed-alignment correction aligns NIFTY 5m warm-up with the actual 23-request-day / 46-calendar-day preload and limits India VIX history to the selected evaluation window. No tests, syntax checks, application runs or replay runs were performed for this update; runtime correctness remains uncertified.
+The 2027-01-02 feed-alignment correction aligns NIFTY 5m warm-up with the actual 23-request-day / 46-calendar-day preload and limits India VIX history to the selected evaluation window.
+
+The subsequent coverage correction separates **symbols with observed 5m rows** from **5m replay-eligible symbols**. A symbol is counted as 5m replay-eligible only when both its evaluation window and its pre-evaluation indicator/RVOL warm-up are complete and no 5m loader/integrity failure is recorded. The worker still retains unambiguous observed bars for partial point-in-time replay; this diagnostic correction does not silently discard valid segments or change candidate filters. A separate full-data-eligibility count additionally requires complete daily history and prior daily warm-up readiness.
+
+Shared NIFTY daily, NIFTY 5m and VIX 5m readiness now use consistent `COMPLETE`, `PARTIAL`, `INVALID` and `UNAVAILABLE` statuses. Invalid/rejected data is not mislabeled as merely unavailable. VIX's zero pre-evaluation warm-up remains intentional because it is consumed by exact timestamp and does not seed rolling indicators.
+
+Cold-cache loading remains deliberately quota-paced and sequential at the symbol level. No additional REST concurrency was introduced: improving throughput requires measured timings and quota telemetry before changing that safety trade-off. Coverage checks remain explicit and strict; no validation gate was removed.
+
+No tests, syntax checks, application runs or replay runs were performed for these updates; runtime correctness and measured performance remain uncertified.
 
 
 ## Required evidence from the next replay
