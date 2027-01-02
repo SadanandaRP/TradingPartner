@@ -2317,73 +2317,85 @@ function renderHistorical(payload){
   add('10 · Same-session candle integrity and warm-up',
    'Single ordered session; contiguous setup candles; minimum session warm-up',
    'Same session and candle requirements');
-  add('11 · Stage 3 — stock volatility and participation',
-   'Daily NATR14 adaptive floor; 5m RVOL20 ≥1.25; 5m ADX14 ≥22; ER10 ≥0.35',
-   'Same stock-quality thresholds');
-  add('12 · Stage 3 — stock choppiness and VWAP structure',
-   '≤3 VWAP close-side crosses since 09:30; EMA20 rising vs 3 bars earlier; pullback remains above VWAP',
-   '≤3 VWAP close-side crosses since 09:30; EMA20 falling vs 3 bars earlier; pullback remains below VWAP');
-  add('13 · Stage 3 — opening-range breakout',
-   'Directional break above 09:15–09:30 opening range',
-   'Directional break below 09:15–09:30 opening range');
-  add('14 · Market-regime direction alignment',
+  add('11 · Stage 3 — daily NATR14',
+   'Latest completed daily NATR14 ≥ max(0.12%, 0.85 × previous 20-session median)',
+   'Same daily volatility floor');
+  add('12 · Stage 3 — stock RVOL20',
+   '5m RVOL20 ≥1.25',
+   '5m RVOL20 ≥1.25');
+  add('13 · Stage 3 — stock 5m ADX14',
+   '5m ADX14 ≥22',
+   '5m ADX14 ≥22');
+  add('14 · Stage 3 — stock 5m ER10',
+   '5m ER10 ≥0.35',
+   '5m ER10 ≥0.35');
+  add('15 · Stage 3 — opening-range breakout',
+   'Close above 09:15–09:30 opening-range high',
+   'Close below 09:15–09:30 opening-range low');
+  add('16 · Stage 3 — stock VWAP choppiness',
+   '≤3 close-side VWAP crosses since 09:30; neutral AT-VWAP closes ignored',
+   'Same VWAP-crossing limit');
+  add('17 · Stage 3 — stock EMA20 slope',
+   'EMA20 strictly rising versus 3 completed 5m bars earlier',
+   'EMA20 strictly falling versus 3 completed 5m bars earlier');
+  add('18 · Market-regime direction alignment',
    'Only STRONG_BULLISH / WEAK_BULLISH regimes',
    'Only STRONG_BEARISH / WEAK_BEARISH regimes');
-  add('15 · Setup-window continuity',
+  add('19 · Setup-window continuity',
    '3–5 impulse bars + 1–4 pullback bars; contiguous completed 5m candles',
    'Same window lengths and continuity');
-  add('16 · Directional impulse',
+  add('20 · Directional impulse',
    withCount('Bullish impulse opportunity', 'LONG','unique_trigger_opportunities'),
    withCount('Bearish impulse opportunity', 'SHORT','unique_trigger_opportunities'));
-  add('17 · Impulse structure and quality',
+  add('21 · Impulse structure and quality',
    'Higher-high / higher-low structure; ≥50% transitions; ≥2 bullish candles; close in upper 40%',
    'Lower-high / lower-low structure; ≥50% transitions; ≥2 bearish candles; close in lower 40%');
-  add('18 · Pullback retracement',
+  add('22 · Pullback retracement',
    withCount(longPullback,'LONG','unique_pullback_passes'),
    withCount(shortPullback,'SHORT','unique_pullback_passes'));
-  add('19 · Final pullback rejection candle',
+  add('23 · Final pullback rejection candle',
    'Bullish; close in upper half; lower wick ≥50% of body',
    'Bearish; close in lower half; upper wick ≥50% of body');
-  add('20 · Pullback position relative to VWAP',
+  add('24 · Pullback position relative to VWAP',
    'Entire pullback range above session VWAP',
    'Entire pullback range below session VWAP');
-  add('21 · Trigger candle direction',
+  add('25 · Trigger candle direction',
    withCount('Bullish trigger candle','LONG','unique_trigger_direction_passes'),
    withCount('Bearish trigger candle','SHORT','unique_trigger_direction_passes'));
-  add('22 · Previous-candle breakout',
+  add('26 · Previous-candle breakout',
    withCount('Close above previous candle high','LONG','unique_previous_bar_break_passes'),
    withCount('Close below previous candle low','SHORT','unique_previous_bar_break_passes'));
-  add('23 · Trigger candle body',
+  add('27 · Trigger candle body',
    withCount('Body ≥ '+pctPolicy('trigger_minimum_body_fraction'),'LONG','unique_body_passes'),
    withCount('Body ≥ '+pctPolicy('trigger_minimum_body_fraction'),'SHORT','unique_body_passes'));
-  add('24 · Trigger close location',
+  add('28 · Trigger close location',
    withCount('Close location ≥ '+pctPolicy('trigger_long_close_location_minimum'),'LONG','unique_close_location_passes'),
    withCount('Close location ≤ '+pctPolicy('trigger_short_close_location_maximum'),'SHORT','unique_close_location_passes'));
-  add('25 · Trigger VWAP position and slope',
+  add('29 · Trigger VWAP position and slope',
    'Close above VWAP; VWAP rising over '+published('trigger_vwap_slope_lookback_bars')+' completed bars',
    'Close below VWAP; VWAP falling over '+published('trigger_vwap_slope_lookback_bars')+' completed bars');
-  add('26 · Maximum trigger VWAP distance',
+  add('30 · Maximum trigger VWAP distance',
    withCount('≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14','LONG','unique_vwap_distance_passes'),
    withCount('≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14','SHORT','unique_vwap_distance_passes'));
-  add('27 · Maximum trigger candle range',
+  add('31 · Maximum trigger candle range',
    '≤ '+published('long_trigger_maximum_range_atr')+' × ATR14',
    '≤ '+published('short_trigger_maximum_range_atr')+' × ATR14');
-  add('28 · Complete trigger confirmation',
+  add('32 · Complete trigger confirmation',
    withCount('All applicable trigger checks pass','LONG','unique_trigger_confirmation_passes'),
    withCount('All applicable trigger checks pass','SHORT','unique_trigger_confirmation_passes'));
-  add('29 · Regime-specific composite score',
+  add('33 · Regime-specific composite score',
    withCount(longScore,'LONG','unique_score_passes'),
    withCount(shortScore,'SHORT','unique_score_passes'));
-  add('30 · Structural stop construction and validation',
+  add('34 · Structural stop construction and validation',
    withCount('Pullback low − '+published('structural_stop_atr_buffer_multiple')+' × ATR14; stop-distance and tick checks','LONG','unique_stop_valid_passes'),
    withCount('Pullback high + '+published('structural_stop_atr_buffer_multiple')+' × ATR14; stop-distance and tick checks','SHORT','unique_stop_valid_passes'));
-  add('31 · Independent indicator validation',
+  add('35 · Independent indicator validation',
    sideCount('LONG','indicator_validation_passes'),
    sideCount('SHORT','indicator_validation_passes'));
-  add('32 · Independent setup and decision validation',
+  add('36 · Independent setup and decision validation',
    sideCount('LONG','decision_validation_passes'),
    sideCount('SHORT','decision_validation_passes'));
-  add('33 · Validated replay signals',
+  add('37 · Validated replay signals',
    sideCount('LONG','validated_signals'),
    sideCount('SHORT','validated_signals'));
   funnel.innerHTML='<thead><tr><th>FILTER · APPLIED ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
