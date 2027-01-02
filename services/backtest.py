@@ -16,12 +16,11 @@ from services.historical_replay_policy import (
     HISTORICAL_MIS_MAX_LEVERAGE as MIS_MAX_LEVERAGE,
     HISTORICAL_CASH_UTILIZATION_CAP as CASH_UTILIZATION_CAP,
     HISTORICAL_MAX_PARTICIPATION_PCT as MAX_PARTICIPATION_PCT,
-    HISTORICAL_MINIMUM_RISK_UTILIZATION_PCT as MINIMUM_RISK_UTILIZATION_PCT,
     HISTORICAL_MINIMUM_STOP_DISTANCE_PCT as MINIMUM_STOP_DISTANCE_PCT,
     HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT as MAX_STOP_DISTANCE_PCT,
 )
 from services.historical_replay_policy import (
-    ENTRY_WINDOWS, EOD_CUTOFF, MAX_HISTORICAL_RISK_FRACTION,
+    EOD_CUTOFF, MAX_HISTORICAL_RISK_FRACTION,
     MAX_HISTORICAL_DAILY_LOSS_FRACTION, RESIDUAL_STOP_RISK_FALLBACK_R,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
     TRAILING_STOP_MINIMUM_IMPROVEMENT_R, TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS,
@@ -338,8 +337,7 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     max_daily_losses=None, enforce_slot_limit=True,
                     enforce_daily_loss_count=True,
                     daily_loss_limit_pct=str(DAILY_LOSS_LIMIT_PCT),fixed_cost="0",
-                    slippage_per_share="0", entry_windows=None,
-                    entry_windows_by_date=None,
+                    slippage_per_share="0",
                     leverage_factor=str(MIS_MAX_LEVERAGE),
                     cash_utilization_cap=str(CASH_UTILIZATION_CAP),
                     max_participation_pct=str(MAX_PARTICIPATION_PCT),
@@ -366,22 +364,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
     daily_loss_fraction=dec(daily_loss_limit_pct)/100
     leverage=dec(leverage_factor);cash_cap=dec(cash_utilization_cap)
     participation_cap=dec(max_participation_pct)
-    active_entry_windows = None if entry_windows is None else tuple(entry_windows)
-    if active_entry_windows is not None and (
-            not active_entry_windows or any(start >= end for start, end in active_entry_windows)):
-        raise ValueError("entry_windows must contain valid (start, end) time pairs")
-    if entry_windows_by_date is not None and not isinstance(entry_windows_by_date, dict):
-        raise ValueError("entry_windows_by_date must be a date-to-windows mapping")
-    active_entry_windows_by_date = {}
-    for session_key, windows in (entry_windows_by_date or {}).items():
-        try:
-            parsed_date = datetime.strptime(str(session_key), "%Y-%m-%d").date()
-            normalized_windows = tuple(windows)
-            if any(start >= end for start, end in normalized_windows):
-                raise ValueError("invalid date-specific entry window")
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"invalid entry windows for session {session_key}") from exc
-        active_entry_windows_by_date[parsed_date.isoformat()] = normalized_windows
     if (not fixed.is_finite() or fixed < 0
             or not slippage.is_finite() or slippage < 0):
         raise ValueError("fixed_cost and slippage_per_share must be finite and non-negative")
@@ -792,17 +774,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                        realized_net_pnl=str(daily_net[day]),
                        unrealized_net_pnl=str(unrealized_net_pnl(day)))
                 continue
-            # The signal is available when its trigger candle closes.
-            # ts is the next execution candle's start and therefore the
-            # trigger-close timestamp; bar_end would shift this gate by 5 minutes.
-            entry_time=datetime.fromtimestamp(ts,timezone.utc).astimezone(IST).time().replace(tzinfo=None)
-            permitted_windows = active_entry_windows_by_date.get(
-                day,
-                ENTRY_WINDOWS if active_entry_windows is None else active_entry_windows,
-            )
-            if not any(start<=entry_time<end for start,end in permitted_windows):
-                reject(signal,"OUTSIDE_ENTRY_WINDOW",execution_time=entry_time.isoformat())
-                continue
             symbol=signal["symbol"]
             if symbol not in indexes:
                 reject(signal,"SYMBOL_CANDLES_UNAVAILABLE")
@@ -932,25 +903,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             risk_budget_utilization_pct = (
                 proposed_stop_risk / risk_budget * Decimal(100) if risk_budget > 0 else Decimal(0)
             )
-            # Apply the floor only to the final quantity after every sizing cap.
-            # Never enlarge a position to satisfy the floor; reject undersized
-            # positions while preserving the configured per-trade risk ceiling.
-            if risk_budget_utilization_pct < MINIMUM_RISK_UTILIZATION_PCT:
-                reject(
-                    signal,
-                    "MINIMUM_RISK_UTILIZATION_FLOOR_NOT_MET",
-                    execution_timestamp=ts,
-                    minimum_risk_utilization_pct=str(MINIMUM_RISK_UTILIZATION_PCT),
-                    actual_risk_utilization_pct=str(risk_budget_utilization_pct),
-                    proposed_stop_risk=str(proposed_stop_risk),
-                    risk_budget=str(risk_budget),
-                    final_quantity=qty,
-                    risk_limited_quantity=risk_limited_qty,
-                    margin_limited_quantity=margin_limited_qty,
-                    participation_limited_quantity=participation_limited_qty,
-                    quantity_limiting_constraint=quantity_limiting_constraint,
-                )
-                continue
             cash_margin_capacity = account_equity * cash_cap
             margin_reserved = entry * Decimal(qty) / leverage
             total_margin_reserved_after_entry = committed_margin + margin_reserved
@@ -1000,7 +952,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                 "qty":qty,"entry_timestamp":ts,"signal_timestamp":signal["_signal_timestamp"],
                 "entry_reference":str(reference),"session_date":day,"regime_proxy":signal.get("regime_proxy","UNCLASSIFIED"),
                 "market_regime":signal.get("market_regime",signal.get("regime_proxy","UNCLASSIFIED")),
-                "daily_regime_proxy":signal.get("daily_regime_proxy"),
                 "market_regime_evidence":signal.get("market_regime_evidence"),
                 "indicator_validation_status":(signal.get("indicator_validation") or {}).get("status"),
                 "decision_validation_status":(signal.get("decision_validation") or {}).get("status"),
@@ -1010,7 +961,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
                     "minimum_score_required":signal.get("minimum_score_required"),
                     "atr14":signal.get("atr14"),
                     "market_regime":signal.get("market_regime",signal.get("regime_proxy")),
-                    "daily_regime_proxy":signal.get("daily_regime_proxy"),
                     "market_regime_evidence":signal.get("market_regime_evidence"),
                     "regime_confirmations":signal.get("regime_confirmations"),
                     "breadth_pct":signal.get("breadth_pct"),
@@ -1882,7 +1832,6 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
             "scale":str(position_risk_limits["position_count_scale"]),
         },
         "global_active_stop_risk_pct":str(global_active_stop_risk_pct),
-        "minimum_risk_utilization_pct":str(MINIMUM_RISK_UTILIZATION_PCT),
         "risk_utilization_basis":"FINAL_COST_INCLUSIVE_STOP_RISK_DIVIDED_BY_PER_TRADE_RISK_BUDGET_AFTER_RISK_MARGIN_AND_PARTICIPATION_CAPS",
         "weekly_loss_warning_pct":str(weekly_loss_warning_pct),
         "weekly_loss_limit_pct":str(weekly_loss_limit_pct),
@@ -1930,4 +1879,4 @@ def simulate_trades(candles_by_symbol,signals,*,starting_equity=None,
         "entry_slippage_accounting":"EMBEDDED_IN_ADVERSE_TICK_ALIGNED_ENTRY_FILL; NOT_ADDED_AGAIN_TO_TOTAL_ESTIMATED_COSTS",
         "exit_slippage_accounting":"ADVERSE_EXIT_FILL_ADJUSTMENT; INCLUDED_IN_TOTAL_ESTIMATED_COSTS",
         "note":"Estimated from FYERS published NSE equity intraday rates plus the explicitly configured adverse slippage assumption. Entry and exit fills are penalized; paise rounding and contract-note clearing adjustments may differ. Reconcile actual broker charges against FYERS contract notes."},
-      "warning":"Replay uses supplied timestamped signals. Weekly loss is measured as the change in marked equity from the mark preceding the first observed opening of each ISO week; daily loss is measured from the first observed session equity. Peak drawdown and weekly halt state are refreshed after each completed bar, including the final bar, while entry authority uses the pre-bar snapshot. Entries execute at the next 5-minute bar open with adverse slippage, before that bar's subsequent OHLC exits are evaluated. Existing positions retain their slots and risk capacity through the opening decision; exits later in the same bar cannot retroactively free capacity for another entry at that bar's open. Entry governance uses the current bar's opening prices and the latest available marks for other positions; missing current bars block new entries. The entry candle high/low is then evaluated for initial and newly activated trailing stops. Entry-window eligibility uses the trigger candle close. 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop ambiguity is resolved conservatively using the stop fill first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit. Excursion MFE/MAE use bar extremes; time-in-R buckets count only complete 5-minute observations through bar close, while intrabar exit bars are excluded because their exact holding duration is unknowable from OHLC."}
+      "warning":"Replay uses supplied timestamped signals. Weekly loss is measured as the change in marked equity from the mark preceding the first observed opening of each ISO week; daily loss is measured from the first observed session equity. Peak drawdown and weekly halt state are refreshed after each completed bar, including the final bar, while entry authority uses the pre-bar snapshot. Entries execute at the next 5-minute bar open with adverse slippage, before that bar's subsequent OHLC exits are evaluated. Existing positions retain their slots and risk capacity through the opening decision; exits later in the same bar cannot retroactively free capacity for another entry at that bar's open. Entry governance uses the current bar's opening prices and the latest available marks for other positions; missing current bars block new entries. The entry candle high/low is then evaluated for initial and newly activated trailing stops. Signal availability is established at the trigger candle close; no additional fixed entry-time window is applied. 15:12 IST EOD cutoffs are approximated at 5-minute candle close; stop ambiguity is resolved conservatively using the stop fill first. Positions lacking a verified EOD candle are marked unresolved, never assigned a fabricated exit. Excursion MFE/MAE use bar extremes; time-in-R buckets count only complete 5-minute observations through bar close, while intrabar exit bars are excluded because their exact holding duration is unknowable from OHLC."}

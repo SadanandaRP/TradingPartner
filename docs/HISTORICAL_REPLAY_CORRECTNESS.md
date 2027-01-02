@@ -1,8 +1,8 @@
 # Historical replay correctness audit and runbook
 
-Last updated: 2026-12-31 (IST)
+Last updated: 2027-01-02 (IST)
 Repository branch reviewed: `main`
-Code HEAD reviewed: `52c397c7fedfcc694f7cfdcd5bb80e248cc12067` (historical policy v43)
+Pre-change `main` HEAD: `426c7b4fca08bb6e5b5f0a93f7b9d06705f0c055` (historical replay policy v57)
 
 ## Purpose and status
 
@@ -12,7 +12,7 @@ This document records the source-level correctness review of the historical repl
 
 The latest correctness pass reviewed portfolio simulation and trade accounting, sensitivity analysis, and parallel/sequential processing. No confirmed portfolio P&L arithmetic defect was identified in the reviewed source. That finding is not proof of runtime correctness, realistic fills, profitability, or end-to-end readiness.
 
-No code changes, tests, syntax checks, application runs, or replay runs were performed as part of that correctness pass. The user is running the next replay and will provide its outputs for reconciliation.
+The earlier correctness pass was source-only. The six-stage v58 filter replacement is a source implementation; no tests, syntax checks, application runs, or replay runs have been performed for this change. Runtime correctness remains uncertified.
 
 ## Scope and non-negotiable boundaries
 
@@ -41,21 +41,76 @@ No code changes, tests, syntax checks, application runs, or replay runs were per
 
 ## Source-level findings recorded
 
-### Indicators and filters
+### Final six-stage historical replay filter policy — v58
 
-The source review recorded these intended historical calculations and decision boundaries:
+The replay filter engine evaluates only the six stages below. It reads validated completed 5m/15m candles and prepared point-in-time market evidence. It does not call REST APIs, read live WebSocket state, acquire socket locks, construct candles, or mutate Candle Store.
 
-- 5-minute EMA20 uses an initial 20-close SMA seed followed by the EMA recurrence.
-- 5-minute ATR14 uses true range and Wilder smoothing.
-- 5-minute VWAP resets by IST session and uses typical price weighted by volume.
-- 5-minute RVOL20 uses current completed-bar volume against the preceding 20-bar average.
-- 15-minute ADX14 uses Wilder directional movement, true range, and DX smoothing.
-- The time-of-day RVOL path compares current-session cumulative volume through the decision time with matching-time cumulative volume from the prior 20 eligible regular sessions. Missing, duplicate, or discontinuous required history makes the value unavailable rather than silently substituting a different measure.
-- Reviewed setup boundaries include ADX15m >= 18; impulse 3–5; pullback 1–4; retracement 25–60%; trigger and prior-bar break confirmation; candle body >= 50%; long close location >= 70% / short <= 30%; VWAP distance <= 2.2 ATR; required VWAP side and 3-bar VWAP slope; directional regime alignment; SHORT-only full trigger range <= 1.35 ATR; and regime-specific score floors STRONG_BULLISH 78, WEAK_BULLISH 82, STRONG_BEARISH 80 and WEAK_BEARISH 95. The candidate generator floor is 70 and is not the adaptive baseline floor.
-- Structural stop reconstruction uses the pullback extreme plus/minus 0.85×ATR14, adverse tick-aware rounding, a minimum distance of max(ATR14, 0.60% of entry), and a 1.50% maximum distance.
-- The historical entry path does not apply the removed 2R runway acceptance gate. Do not confuse this with separate live/paper execution contracts.
+**Candle and indicator inputs**
 
-These are source-review observations, not fresh numerical parity results from the upcoming replay.
+- Historical 5m candles are fetched through the independent historical preload. Historical 15m candles are derived only from exact contiguous triples of completed 5m candles. Historical 1m candles are not supplied by this preload.
+- Live 5m construction uses five completed 1m candles; live 15m construction uses three committed completed 5m candles. Missing intervals remain unresolved; synthetic bars are prohibited.
+- Existing rolling-indicator outputs are 5m EMA20, ATR14, session VWAP and RVOL20, plus 15m ADX14. Replay may derive additional calculations such as 5m ADX14 and 15m EMA50 from the point-in-time completed candle prefix.
+- The existing rolling-indicator worker requires 84 completed 5m and 28 completed 15m historical seed bars with continuity and publication readiness. The shared market-regime classifier separately requires at least 60 completed 5m and 30 completed 15m bars, plus its own warm-up evidence. The historical replay policy waits for 84 completed 5m bars and 30 completed 15m context bars before candidate evaluation. These are separate requirements; none guarantees that every instrument's preload will satisfy them.
+
+**Stage 1 — NIFTY market regime**
+
+- Require completed NIFTY 5m/15m history and valid India VIX and breadth evidence.
+- 15m ADX14 ≥18 for directional regimes; ≥22 for strong regimes.
+- LONG requires NIFTY above session open, rising 15m EMA20 and +DI > −DI. SHORT requires the inverse.
+- Strong bullish breadth ≥53%; weak bullish breadth ≥50% and <53%; strong bearish breadth ≤47%; weak bearish breadth >47% and <50%, subject to corresponding ADX conditions.
+- Breadth requires at least 20 observations and 80% coverage.
+- ATR percentile ≥92 or India VIX ≥25 blocks as HIGH_VOLATILITY. India VIX ≥20 blocks new entries.
+- Require current-session 5m/15m continuity and two distinct consecutive completed 15m regime confirmations. Missing intervals remain missing; SIDEWAYS, HIGH_VOLATILITY, ABNORMAL_MARKET or unavailable required evidence blocks entries.
+- Historical breadth is an OHLC proxy from completed equity 5m closes versus prior completed daily closes; it is not archived historical live-quote breadth.
+
+**Stage 2 — NIFTY market quality**
+
+- 5m ADX14 ≥20.
+- 5m ATR14 ≥max(12 NIFTY points, 0.85×SMA50(ATR14)).
+- 5m close must be on the regime-correct VWAP side; no more than three VWAP crossings since 09:45.
+- 15m EMA20/EMA50 alignment; NIFTY close on the correct side of 15m EMA20; directionally aligned 15m EMA20 slope.
+- DI dominance ≥5%; reject three consecutive declines in completed 15m NIFTY ADX.
+- ER10 is not an entry filter.
+
+**Stage 3 — Individual stock quality**
+
+- 5m RVOL20 ≥1.25 and 5m ADX14 ≥22.
+- Directional breakout of the 09:15–09:30 opening range.
+- No more than three close-side VWAP crossings since 09:30.
+- 5m EMA20 slope directionally aligned over three completed bars.
+- LONG close and pullback remain above session VWAP; SHORT close and pullback remain below session VWAP.
+- Failure is isolated to the affected symbol/evaluation. There is no rest-of-session stock latch.
+- Daily NATR14 and ER10 are not filters.
+
+**Stage 4 — Impulse and pullback setup**
+
+- Impulse: 3–5 contiguous completed 5m candles. Pullback: 1–4 candles.
+- Latest and previous completed stock 15m ADX14 ≥25.
+- LONG retracement 37–50%; SHORT retracement 23–50%.
+- LONG structure: higher highs and higher lows. SHORT structure: lower highs and lower lows.
+- At least two directional impulse candles; counter-body ratio ≤0.50.
+- Impulse close location: LONG ≥60%, SHORT ≤40%; directional structure transitions ≥50%.
+- Final pullback rejection: LONG must be bullish, close in the upper half (close location ≥50%) and have a lower wick ≥0.50×body. SHORT must be bearish, close in the lower half (close location ≤50%) and have an upper wick ≥0.50×body.
+
+**Stage 5 — Trigger confirmation**
+
+- LONG trigger closes above the previous completed 5m high; SHORT closes below the previous completed 5m low.
+- Trigger body ≥65%; close location LONG ≥70%, SHORT ≤30%.
+- Maximum trigger range ≤1.35×ATR14.
+- Trigger close is within 2.20×ATR14 of session VWAP, on the correct VWAP side, with a directionally aligned 3-bar VWAP slope.
+- There is no minimum trigger-range filter.
+
+**Stage 6 — Score, stop and entry risk**
+
+- Strong-regime score ≥75; weak-regime score ≥82. The weighted score uses ADX momentum (25%), directional relative strength (25%), time-of-day RVOL (20%), retracement quality (15%) and candle conviction/spread (15%).
+- Structural stop: LONG pullback low −0.85×ATR14; SHORT pullback high +0.85×ATR14.
+- Minimum stop distance =max(1.00×ATR14, 0.30% of entry); maximum stop distance =1.50% of entry.
+- Validate instrument tick size, entry/exit costs and slippage.
+- Open-position capacity and aggregate active stop risk are configuration-driven. Historical replay applies its 98% cash-utilization cap and 4.00× MIS leverage ceiling. There is no additional fixed time-of-day entry window; the EOD cutoff is for position exits, not signal eligibility.
+- No minimum risk-utilization floor remains. The removed 2R runway entry rejection remains removed.
+
+Daily OHLCV may still support the historical breadth proxy, relative-strength scoring and liquidity/ADR ranking. That does not make daily NATR14 or a daily directional-regime gate part of the entry policy. Simulator risk controls, trading costs and exit management remain downstream of signal filtering and are not additional signal filters.
+
 
 ### Portfolio simulation and accounting
 
@@ -118,121 +173,10 @@ The reviewed scheduler:
 This structure is consistent with deterministic aggregation at source level. **Parallel/sequential runtime parity is not yet proven.** The fallback path may reset progress counters, so progress can move backwards even when the final result is correct. This is a reporting issue to verify separately from trade correctness.
 
 
-## Current active historical replay policy — 2026-12-31
+## Current active historical replay policy — 2027-01-02
 
-This section supersedes older threshold descriptions elsewhere in this document. Source of truth is services/historical_replay_policy.py at code HEAD 52c397c7fedfcc694f7cfdcd5bb80e248cc12067, policy version historical-replay-minimum-risk-utilization-20pct-policy-v43. The implementation is historical-replay-only unless explicitly labelled as a shared sizing input.
+The active historical signal policy is the six-stage candle-derived policy v58 described above. Historical acquisition and candle/indicator preparation precede replay evaluation. No filter initiates REST calls or touches protected live transport or candle-construction code.
 
-### Exact strategy and signal policy
-
-| Area | Current historical replay rule |
-|---|---|
-| Candidate-generation floor | 70/100, intentionally generates a shared candidate superset |
-| Baseline regime floors | STRONG_BULLISH 78; WEAK_BULLISH 82; STRONG_BEARISH 80; WEAK_BEARISH 95 |
-| Score-only sensitivity | 70, 75, 80, 82; separate from the adaptive directional baseline |
-| Impulse | 3, 4 or 5 consecutive 5m bars |
-| Pullback | 1, 2, 3 or 4 bars immediately after impulse |
-| Pullback retracement | 25%–60% of impulse range |
-| 15m trend strength | Wilder ADX14 >= 18 |
-| Trigger body | >= 50% of trigger range |
-| Trigger close location | LONG >= 70%; SHORT <= 30% |
-| Trigger break | LONG close above prior bar high; SHORT close below prior bar low |
-| VWAP | Must be available; trigger must be on the correct side and slope in the trade direction; slope lookback is 3 bars |
-| VWAP distance | Absolute trigger-close distance <= 2.20×ATR14 |
-| SHORT-only range guard | Trigger high-low <= 1.35×ATR14; equality passes; LONG is unaffected |
-| Historical score weights | ADX momentum 25; directional relative strength 25; time-of-day RVOL 20; golden retracement 15; candle conviction/spread 15 |
-| Unknown historical spread | No archived bid/ask; spread is unknown and receives neutral score 50 rather than a fabricated spread |
-| 5m indicator warm-up | 40 bars; same-session warm-up 5 bars |
-| 15m context warm-up | 30 completed bars |
-| Time-of-day RVOL | Matching-time cumulative-volume comparison against 20 prior eligible regular sessions |
-| Entry window | 09:45–14:45 IST |
-| Counterfactual window | 09:45–11:30 IST; not the baseline |
-| EOD cutoff | 15:12 IST |
-
-The market regime is reconstructed at each completed 5m close from completed NIFTY 5m/15m candles, completed India VIX 5m candles and OHLC-derived breadth. Breadth compares each stock's completed 5m close with its last completed prior-session daily close; unchanged symbols remain in the denominator. This is a proxy, not archived live quote breadth. Regime confirmation requires two distinct completed 15m observations. LONG candidates must align with bullish regimes and SHORT candidates with bearish regimes; this is intentional policy.
-
-### Daily regime proxy gate
-
-Only WEAK_BULLISH intraday candidates receive the additional daily NIFTY proxy gate:
-- The proxy requires 21 completed daily rows and compares the latest completed close with the close 20 session intervals earlier.
-- Change >= +1.5% is BULLISH_DAILY_PROXY.
-- Change <= -1.5% is BEARISH_DAILY_PROXY.
-- Between those boundaries is SIDEWAYS_DAILY_PROXY.
-- Only BULLISH_DAILY_PROXY and SIDEWAYS_DAILY_PROXY pass WEAK_BULLISH.
-- BEARISH, insufficient, missing or unrecognized proxy states fail closed.
-- The daily rows are filtered to sessions strictly before the replay session; same-session daily close is not used.
-- Other intraday regimes are not subject to this extra daily gate.
-- Gate diagnostics count checked WEAK_BULLISH evaluation bars and allowed/rejected daily states. Signal evidence records the daily proxy and gate disposition.
-
-### Structural stop and entry eligibility
-
-Historical initial stop is constructed from the pullback extreme:
-- LONG raw stop = pullback low − 0.85×ATR14.
-- SHORT raw stop = pullback high + 0.85×ATR14.
-- LONG stops are rounded adversely down; SHORT stops adversely up to instrument tick.
-- Minimum stop distance = max(ATR14, 0.60% of entry).
-- Maximum stop distance = 1.50% of entry.
-- If minimum exceeds maximum, or the resulting stop is invalid/outside maximum, reject the setup.
-- Historical replay intentionally does not apply the removed 2R runway acceptance gate. This must not be confused with the live paper entry contract, which retains its own runway requirement.
-
-### Risk, capacity and utilization policy
-
-| Control | Current historical replay policy |
-|---|---|
-| Per-trade risk budget | 2.00% of current marked portfolio equity |
-| Minimum risk utilization | 20.00% of that individual trade's risk budget |
-| Utilization numerator | Final cost-inclusive planned stop risk, including modeled adverse stop fill |
-| Utilization denominator | Individual trade risk budget (2.00% of current marked equity) |
-| Quantity stage | Calculated after risk sizing and constrained by margin and participation caps before utilization is measured |
-| Floor behavior | Reject only when utilization < 20%; exactly 20% passes; never increase quantity to satisfy the floor |
-| Daily loss limit | 6.00%; daily loss control is applied from replay start with zero prior daily-loss count assumption |
-| Maximum daily losing trades | 3 |
-| Consecutive-loss halt | 3 within an NSE session; replay starts with zero prior session streak; overall replay streak is reported separately |
-| MIS leverage model | 4.00× simulated ceiling |
-| Cash/margin utilization cap | 98.00% of margin budget; not 98% of gross notional |
-| Minimum margin reserve | 25% of gross notional, implied by 4× leverage |
-| Participation cap | 2.00% of the relevant 5m volume |
-| Aggregate active stop-risk cap | 2.00% × effective replay position count |
-| Weekly warning | 5.00% × effective positions / 2 |
-| Weekly loss lock | 8.00% × effective positions / 2 |
-| Peak drawdown entry halt | 10.00% × effective positions / 2 |
-
-The position count is read from PAPER_MAX_OPEN_POSITIONS through services.paper_risk_config.MAX_OPEN_POSITIONS; default is 2 and the parser accepts any positive whole number. If simulate_trades(max_slots=...) applies a smaller effective slot count, position-dependent historical thresholds use that effective count. This scaling is historical replay policy; live paper's 4% combined active stop-risk, weekly and daily controls are not silently scaled by this historical helper.
-
-For a two-slot baseline, limits are 4% aggregate active stop risk, 5% weekly warning, 8% weekly lock and 10% peak drawdown halt. At one slot they are 2%, 2.5%, 4% and 5%; at three slots they are 6%, 7.5%, 12% and 15%. Per-trade risk remains 2%, daily loss remains 6%, and max daily losing trades remains 3 at every slot count.
-
-### Historical cost and fill assumptions
-
-- Default adverse slippage is ₹0.05 per share per executed side, configurable through HISTORICAL_SLIPPAGE_PER_SHARE; value must be finite and non-negative.
-- The policy's fixed-cost parameter defaults to ₹0 in the price-only diagnostic; the portfolio simulator uses the shared itemized trading-cost calculation and its configured fixed/slippage assumptions.
-- Historical bid/ask, L2 depth, quote freshness and actual executable liquidity are unavailable. They are not reconstructed or fabricated.
-- Entry and stop fills are tick-aware and adverse. Stop exits account for gaps through the stop and modeled slippage.
-- The simulator applies entries for a timestamp before processing that execution candle's high/low exits. Same-bar exit does not free an entry slot at that same bar's open.
-- Drawdown is sampled at completed 5m closes; intrabar maximum equity drawdown is not reconstructed.
-- Unresolved positions and missing exit evidence remain separately identified; they are not silently counted as normal closed trades.
-
-### Historical trailing-stop lifecycle
-
-1. Original structural stop is active at entry.
-2. A completed 5m close at net +0.85R can move the stop to cost-aware breakeven.
-3. ATR trail activation requires lifetime favourable peak net +1.50R.
-4. ATR14 is Wilder-smoothed; multiplier is fixed at entry using entry-time ADX: weak ADX <=20 uses 1.50; strong ADX >=25 uses 2.50; otherwise 2.00.
-5. Stop changes are protective only and become effective from the next 5m bar.
-6. Minimum ratchet improvement is max(0.25R, ₹0.15).
-7. There is no fixed take-profit/target exit in the historical simulator.
-
-### Replay acquisition, scheduling and analytics
-
-- Period choices: 1M, 3M, 6M, 1Y. The evaluation window ends at the last completed NSE session.
-- Daily and intraday indicator warm-up starts 60 calendar days before the evaluation window. Provider request chunks are capped at 364 calendar days for daily and 98 for intraday requests.
-- Daily context requires 21 prior completed NSE sessions. Time-of-day RVOL uses 20 eligible prior regular sessions. Exchange holiday and special-session calendar coverage must be verified for all input years.
-- Missing, duplicate, invalid or unexpected bars are not synthetically filled. Gaps reset indicator prefixes and remain coverage failures.
-- Candidate generation is per-symbol chronological. At most three worker processes run; largest workloads are submitted first, in-flight work is bounded, and final results are merged deterministically. Worker-pool failure discards partial results and retries sequentially. Portfolio simulation/accounting is centralized in the parent.
-- Historical trade charts include up to two hours after exit, capped at the applicable NSE session close. The chart does not cross into the next session or synthesize bars; post-exit observations are descriptive only and do not change trade P&L or playback exit.
-- Outcome analytics include bootstrap confidence intervals (1,000 samples, seed 1729), 2.5% tail VaR, time buckets, and risk-adjusted metrics only when at least 30 daily observations are available. Walk-forward uses 3 folds (minimum 2, maximum 5), at least 30 trades per fold, at least 30 holdout trades, 20% holdout and 5-trade embargo. These are research diagnostics, not proof of profitability.
-
-### Verification status at this documentation update
-
-The code HEAD is 52c397c7fedfcc694f7cfdcd5bb80e248cc12067. The 20% floor was source-verified in the policy constant, policy snapshot and simulator import/enforcement path. The current documentation update did not run tests, syntax checks, the application or a historical replay. The previously recorded CI #4511 evidence belongs to code HEAD 456a0240f7ba33cf4c0d0d9eab51daa2d9c19d8a, not this later HEAD. Historical replay runtime, numerical parity, fill realism and profitability remain uncertified.
 
 ## Required evidence from the next replay
 

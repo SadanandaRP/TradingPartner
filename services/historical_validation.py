@@ -50,11 +50,11 @@ from services.historical_replay_policy import (
     HISTORICAL_SHORT_PULLBACK_REJECTION_UPPER_WICK_BODY_MINIMUM,
     HISTORICAL_INDEX_MINIMUM_ADX_5M, HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS,
     HISTORICAL_INDEX_ATR_SMA_LOOKBACK, HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE,
-    HISTORICAL_INDEX_MINIMUM_ER10, HISTORICAL_INDEX_MAX_VWAP_CROSSES,
+    HISTORICAL_INDEX_MAX_VWAP_CROSSES,
     HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES,
-    HISTORICAL_STOCK_MINIMUM_NATR_PCT, HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS,
-    HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE, HISTORICAL_STOCK_MINIMUM_RVOL20,
-    HISTORICAL_STOCK_MINIMUM_ADX_5M, HISTORICAL_STOCK_MINIMUM_ER10,
+
+    HISTORICAL_STOCK_MINIMUM_RVOL20,
+    HISTORICAL_STOCK_MINIMUM_ADX_5M,
     HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES, HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES,
     HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS,
     HISTORICAL_STOCK_ORB_BARS, HISTORICAL_CIRCUIT_PROTECTION_STATUS,
@@ -68,9 +68,7 @@ from services.historical_replay_policy import (
     HISTORICAL_TRIGGER_MAXIMUM_VWAP_DISTANCE_ATR,
     HISTORICAL_TRIGGER_VWAP_SLOPE_LOOKBACK_BARS,
     HISTORICAL_SHORT_TRIGGER_MAXIMUM_RANGE_ATR,
-    DAILY_REGIME_PROXY_CHANGE_PCT,
-    HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES,
-    HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY,
+
     REQUIRED_PRIOR_DAILY_SESSIONS,
     ADR_LOOKBACK_SESSIONS, TURNOVER_LOOKBACK_SESSIONS, TIME_OF_DAY_RVOL_SESSIONS,
     INDICATOR_WARMUP_5M_BARS, SESSION_WARMUP_5M_BARS,
@@ -198,20 +196,6 @@ def filter_nse_session_candles(candles_by_symbol, holidays, special_sessions=Non
         diagnostics["excluded_non_session_candles"] += excluded_non_session
     return filtered, diagnostics
 
-
-
-
-def _classify_daily_regime(index_daily):
-    if len(index_daily) < REQUIRED_PRIOR_DAILY_SESSIONS:
-        return "INSUFFICIENT_CONTEXT"
-    old = dec(index_daily[-REQUIRED_PRIOR_DAILY_SESSIONS]["close"])
-    last = dec(index_daily[-1]["close"])
-    change = (last / old - 1) * 100 if old > 0 else Decimal(0)
-    if change >= DAILY_REGIME_PROXY_CHANGE_PCT:
-        return "BULLISH_DAILY_PROXY"
-    if change <= -DAILY_REGIME_PROXY_CHANGE_PCT:
-        return "BEARISH_DAILY_PROXY"
-    return "SIDEWAYS_DAILY_PROXY"
 
 
 
@@ -366,7 +350,7 @@ def _failed_symbol_replay_result(symbol, exc):
         "setup_failure_counts": {},
         "independent_validation_failures": {},
         "market_regime_block_reasons": {},
-                   "adaptive_stock_regime_filter_rejections": {},
+                   "stock_quality_filter_rejections": {},
         "independent_validation_failure_samples": [],
         "independent_indicator_failures": {},
         "prefilter_rejections": {},
@@ -387,7 +371,6 @@ def _failed_symbol_replay_result(symbol, exc):
         "directional_setup_funnel": _empty_directional_setup_funnel(),
         "signal_flow_filter_counts": _empty_signal_flow_filter_counts(),
         "adx_gate_counts": {"passes": 0, "failures": 0},
-        "daily_regime_gate": {"bullish_bars_checked": 0, "allowed_bullish_daily": 0, "allowed_sideways_daily": 0, "rejected_bearish_daily": 0, "rejected_unavailable": 0},
         "signals": 0,
         "symbols_skipped": {symbol: "UNEXPECTED_SYMBOL_REPLAY_ERROR"},
         "symbol_errors": {symbol: error},
@@ -715,7 +698,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "setup_status_counts": {}, "setup_failure_counts": {},
                    "independent_validation_failures": {},
                    "market_regime_block_reasons": {},
-                   "adaptive_stock_regime_filter_rejections": {},
+                   "stock_quality_filter_rejections": {},
                    "independent_validation_failure_samples": [],
                    "independent_indicator_failures": {},
                    "prefilter_rejections": {}, "evaluation_dispositions": {},
@@ -736,7 +719,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                    "historical_continuity_resets": 0,
                    "symbol_errors": {},
                    "adx_gate_counts": {"passes": 0, "failures": 0},
-                   "daily_regime_gate": {"bullish_bars_checked": 0, "allowed_bullish_daily": 0, "allowed_sideways_daily": 0, "rejected_bearish_daily": 0, "rejected_unavailable": 0},
                    "signals": 0, "symbols_skipped": {},
                    "regime_proxy": "HISTORICAL_INTRADAY_MARKET_REGIME",
                    "regime_proxy_method": "HISTORICAL_REPLAY_QUALITY_OVERLAY_ON_SHARED_PURE_REGIME_WITH_OHLC_BREADTH_AND_TWO_BAR_CONFIRMATION",
@@ -928,7 +910,7 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "independent_validation_failures", "market_regime_block_reasons",
                 "independent_indicator_failures", "prefilter_rejections",
                 "evaluation_dispositions", "rvol_unavailable_reasons",
-                "setup_stage_totals", "adaptive_stock_regime_filter_rejections",
+                "setup_stage_totals", "stock_quality_filter_rejections",
             ):
                 for label, count in (diag.get(key) or {}).items():
                     diagnostics[key][label] = diagnostics[key].get(label, 0) + count
@@ -984,8 +966,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 diagnostics["adx_gate_counts"][gate] = (
                     diagnostics["adx_gate_counts"].get(gate, 0) + int(count or 0)
                 )
-            for gate, count in (diag.get("daily_regime_gate") or {}).items():
-                diagnostics["daily_regime_gate"][gate] = diagnostics["daily_regime_gate"].get(gate, 0) + int(count or 0)
             remaining_samples = max(
                 0, 10 - len(diagnostics["independent_validation_failure_samples"])
             )
@@ -1069,15 +1049,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "impulse_bar_counts": [3, 4, 5],
                 "pullback_bar_counts": [1, 2, 3, 4],
                 "baseline_score_threshold": BASELINE_SCORE_THRESHOLD,
-                "bullish_allowed_daily_regimes": list(HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES),
-                "bullish_daily_regime_gate_policy": HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY,
                 "strong_bullish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["STRONG_BULLISH"],
                 "weak_regime_score_threshold": WEAK_REGIME_SCORE_THRESHOLD,
                 "strong_bearish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["STRONG_BEARISH"],
                 "weak_bearish_score_threshold": HISTORICAL_REGIME_SCORE_THRESHOLDS["WEAK_BEARISH"],
                 "regime_score_thresholds": dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
                 "score_policy_label": HISTORICAL_SCORE_POLICY_LABEL,
-                "adaptive_market_regime_stage2": {
+                "market_quality_stage2": {
                     "index_vwap_directional_alignment": True,
                     "index_ema20_vs_ema50_15m": "EMA20_ABOVE_EMA50_FOR_BULLISH_BELOW_FOR_BEARISH",
                     "index_adx14_5m_minimum": str(HISTORICAL_INDEX_MINIMUM_ADX_5M),
@@ -1086,34 +1064,15 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         f"MAX({HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS}, "
                         f"{HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE}*SMA_ATR14_{HISTORICAL_INDEX_ATR_SMA_LOOKBACK})"
                     ),
-                    "index_er10_5m_minimum": str(HISTORICAL_INDEX_MINIMUM_ER10),
                     "index_vwap_crosses_since": f"{HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES // 60:02d}:{HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES % 60:02d}",
                     "index_vwap_crosses_since_0945_maximum": HISTORICAL_INDEX_MAX_VWAP_CROSSES,
                 },
-                "adaptive_stock_regime_stage3": {
-                    "natr14_timeframe": "DAILY",
-                    "natr14_current_value": "LATEST_COMPLETED_DAILY_SESSION",
-                    "natr14_baseline": "MEDIAN_OF_PREVIOUS_20_COMPLETED_DAILY_SESSIONS",
-                    "natr14_minimum_pct": str(HISTORICAL_STOCK_MINIMUM_NATR_PCT),
-                    "natr_adaptive_floor": (
-                        f"MAX({HISTORICAL_STOCK_MINIMUM_NATR_PCT}, "
-                        f"{HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE}*PREVIOUS_{HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS}_COMPLETED_DAILY_NATR14_MEDIAN)"
-                    ),
-                    "rvol20_minimum": str(HISTORICAL_STOCK_MINIMUM_RVOL20),
+                "stock_quality_stage3": {
                     "adx14_5m_minimum": str(HISTORICAL_STOCK_MINIMUM_ADX_5M),
-                    "er10_5m_minimum": str(HISTORICAL_STOCK_MINIMUM_ER10),
                     "vwap_close_crosses_since": f"{HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES // 60:02d}:{HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES % 60:02d}",
                     "vwap_close_crosses_maximum": HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES,
                     "ema20_slope_lookback_completed_5m_bars": HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS,
                     "ema20_slope_must_be_strictly_directional": True,
-                    "choppy_stock_rejection_scope": "ALL_REMAINING_SIGNALS_FOR_SYMBOL_AND_NSE_SESSION",
-                    "later_stage_stock_choppiness_filters": [],
-                    "choppy_stock_rejection_reason_codes": [
-                        "STOCK_5M_ADX14_BELOW_22", "STOCK_5M_ER10_BELOW_0_35",
-                        "STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3",
-                        "STOCK_5M_EMA20_SLOPE_FLAT_OR_OPPOSING",
-                    ],
-                    "opening_range_bars": HISTORICAL_STOCK_ORB_BARS,
                     "opening_range_window": "09:15-09:30",
                     "directional_orb_breakout_required": True,
                     "pullback_extreme_must_remain_on_correct_side_of_session_vwap": True,
@@ -1154,15 +1113,14 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     ).items()
                 },
                 "interpretation": (
-                    "VWAP chop and consecutive ADX decline are active historical entry gates. "
-                    "Crossing and ADX trend measurements are retained for attribution; scores, "
-                    "stops, sizing, and exits are unchanged."
+                    "The 12-bar VWAP-crossing distribution and stock 15m ADX trend are diagnostics only. "
+                    "The separate NIFTY 15m ADX deterioration rule is an active Stage 2 market-quality filter. "
+                    "Scores, stops, sizing, and exits are unchanged."
                 ),
             },
             "directional_setup_funnel": diagnostics["directional_setup_funnel"],
             "signal_flow_filter_counts": diagnostics["signal_flow_filter_counts"],
             "adx_gate_counts": diagnostics["adx_gate_counts"],
-            "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY},
         }
         if progress_callback:
             progress_callback({
@@ -1183,9 +1141,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation.",
                 "Directional alignment is enforced after the confirmed intraday regime is reconstructed: LONG candidates require STRONG_BULLISH or WEAK_BULLISH; SHORT candidates require STRONG_BEARISH or WEAK_BEARISH. The opposite direction is rejected before trigger scoring and independent decision validation.",
-                "The daily NIFTY proxy gates all bullish intraday regimes (STRONG_BULLISH and WEAK_BULLISH): bullish/sideways daily proxy states pass; bearish or unavailable states fail closed. Bearish intraday regimes are not subject to this bullish-only daily proxy gate.",
-                "Stage 2 adaptive NIFTY regime gates require directional 5m VWAP alignment, 15m EMA20/EMA50 alignment, 5m ADX14 >= 20, ATR14 >= max(12.0, 0.85*SMA(ATR14,50)), ER10 >= 0.35, and no more than three VWAP crosses since 09:45; all prior market-quality and two-15m-bar confirmation gates remain active.",
-                "Stage 3 adaptive stock gates require latest completed DAILY NATR14 >= max(0.12%, 0.85*median of the previous 20 completed DAILY NATR14 sessions), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, no more than three close-side VWAP crossings since 09:30 (neutral AT-VWAP closes ignored), a directionally aligned EMA20 slope versus three completed 5m bars earlier, and the four defined Stage 3 choppiness failures latch the symbol for the rest of that session, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
+                "Stage 2 NIFTY market quality uses 5m ADX14 >= 20; ATR14 >= max(12 points, 0.85*SMA(ATR14,50)); directional 5m VWAP; no more than three VWAP crosses since 09:45; 15m EMA20/EMA50 alignment; close versus 15m EMA20; directional EMA20 slope; at least 5% DI dominance; and rejection after three consecutive declines in completed 15m NIFTY ADX. ER10 is not an entry filter.",
+                "Stage 3 stock quality uses 5m RVOL20 >= 1.25, 5m ADX14 >= 22, a directional 09:15-09:30 opening-range breakout, no more than three close-side VWAP crossings since 09:30, EMA20 slope aligned over three completed 5m bars, and LONG/SHORT VWAP position and pullback-side alignment. Daily NATR14, ER10 and the rest-of-session stock choppiness latch are removed.",
                 "Historical circuit-limit data is unavailable. Under approved Option B, circuit-distance protection is not evaluated, is never estimated, and is explicitly recorded as CIRCUIT_PROTECTION_NOT_EVALUATED; it is not used as an entry rejection.",
             ],
             "entry_authorized": False,
@@ -1247,8 +1204,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         prefix15 = []
         session_rows = []
         active_session = None
-        session_chop_rejection = None
-        session_chop_rejection_date = None
         previous_timestamp = None
         def reject_evaluation_bar(reason):
             if is_evaluation_bar:
@@ -1281,9 +1236,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             indicator_state.push_5m(candle)
             prefix_stamps.append(stamp)
             session_date = epoch_ist_date(candle["timestamp"])
-            if session_date != session_chop_rejection_date:
-                session_chop_rejection = None
-                session_chop_rejection_date = session_date
             diagnostics["bars_seen"] += 1
             is_evaluation_bar = (evaluation_dates is None or
                                  session_date.isoformat() in evaluation_dates)
@@ -1427,7 +1379,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                         _record_signal_flow_filter(diagnostics["signal_flow_filter_counts"], 5, "LONG", False)
                     reject_evaluation_bar("INDEX_DAILY_CONTEXT_UNAVAILABLE")
                     continue
-                regime_proxy = _classify_daily_regime(index_asof)
                 rs20 = historical_relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_LONG_LOOKBACK)
                 rs5 = historical_relative_strength_score(prior_daily, index_asof, RELATIVE_STRENGTH_SHORT_LOOKBACK)
                 if rs20 is None or rs5 is None:
@@ -1448,7 +1399,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "relative_strength": (rs20 + rs5) / Decimal(2),
                     "adr_pct": adr_pct, "average_turnover": avg_turnover,
                     "gap_pct": gap_pct,
-                    "regime_proxy": regime_proxy,
                     "prior_daily": list(prior_daily),
                 }
                 session_context[session_date] = context
@@ -1457,25 +1407,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     _record_signal_flow_filter(diagnostics["signal_flow_filter_counts"], 5, "LONG", False)
                 reject_evaluation_bar("DAILY_SESSION_CONTEXT_REJECTED")
                 continue
-            # All bullish intraday regimes must be compatible with the
-            # completed-daily market proxy; missing or bearish context fails closed.
-            if str(market_state.get("regime") or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"}:
-                daily_proxy = str(context.get("regime_proxy") or "").upper()
-                _record_signal_flow_filter(
-                    diagnostics["signal_flow_filter_counts"], 5, "LONG",
-                    daily_proxy in HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES,
-                )
-                if is_evaluation_bar:
-                    diagnostics["daily_regime_gate"]["bullish_bars_checked"] += 1
-                if daily_proxy not in HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES:
-                    if is_evaluation_bar:
-                        key = "rejected_bearish_daily" if daily_proxy == "BEARISH_DAILY_PROXY" else "rejected_unavailable"
-                        diagnostics["daily_regime_gate"][key] += 1
-                    reject_evaluation_bar("BULLISH_DAILY_REGIME_BEARISH" if daily_proxy == "BEARISH_DAILY_PROXY" else "BULLISH_DAILY_REGIME_UNAVAILABLE")
-                    continue
-                if is_evaluation_bar:
-                    key = "allowed_bullish_daily" if daily_proxy == "BULLISH_DAILY_PROXY" else "allowed_sideways_daily"
-                    diagnostics["daily_regime_gate"][key] += 1
             if len(prefix15) < MINIMUM_15M_CONTEXT_BARS:
                 reject_evaluation_bar("15M_CONTEXT_WARMUP")
                 continue
@@ -1597,9 +1528,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             candidate_composite_score = composite_score(
                 liquidity_score=str(liquidity), adr_score=str(adr_score)
             )
-            if session_chop_rejection is not None:
-                reject_evaluation_bar("STOCK_CHOP_REJECTED_FOR_SESSION")
-                continue
             if is_evaluation_bar:
                 diagnostics["evaluation_setup_evaluations"] += 1
                 diagnostics["evaluation_dispositions"]["SETUP_EVALUATED"] = (
@@ -1614,7 +1542,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 session_candles=session_rows, time_of_day_rvol=tod_rvol,
                 historical_indicators=indicator_state.snapshot(),
                 market_regime=market_state.get("regime"),
-                daily_candles=context.get("prior_daily"),
             )
             if is_evaluation_bar:
                 stage_diagnostics = result.get("setup_diagnostics") or {}
@@ -1653,56 +1580,39 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     if failed_stage in {"SAME_SESSION_CANDLES", "SAME_SESSION_SETUP"}:
                         _record_signal_flow_filter(filter_counts, 10, "LONG", False)
                         _record_signal_flow_filter(filter_counts, 10, "SHORT", False)
-                    elif stage_diagnostics.get("adaptive_stock_regime_filter") is not None:
+                    elif stage_diagnostics.get("stock_quality_filter") is not None:
                         _record_signal_flow_filter(filter_counts, 10, "LONG", True)
                         _record_signal_flow_filter(filter_counts, 10, "SHORT", True)
                 regime_for_filter = str(stage_diagnostics.get("market_regime") or "").upper()
-                stock_regime_evidence = stage_diagnostics.get("adaptive_stock_regime_filter") or {}
-                stock_failures = set(stock_regime_evidence.get("failures") or [])
+                stock_quality_evidence = stage_diagnostics.get("stock_quality_filter") or {}
+                stock_failures = set(stock_quality_evidence.get("failures") or [])
                 stock_filter_failures = {
-                    11: ("STOCK_DAILY_NATR14_UNAVAILABLE_OR_INSUFFICIENT_21_COMPLETED_SESSIONS", "STOCK_PREVIOUS_20DAY_MEDIAN_DAILY_NATR_UNAVAILABLE", "STOCK_DAILY_NATR14_BELOW_ADAPTIVE_FLOOR"),
-                    12: ("STOCK_RVOL20_UNAVAILABLE", "STOCK_RVOL20_BELOW_1_25"),
-                    13: ("STOCK_5M_ADX14_UNAVAILABLE", "STOCK_5M_ADX14_BELOW_22"),
-                    14: ("STOCK_5M_ER10_UNAVAILABLE", "STOCK_5M_ER10_BELOW_0_35"),
-                    15: ("STOCK_0915_0930_ORB_HISTORY_UNAVAILABLE", "STOCK_CLOSE_NOT_ABOVE_0915_0930_ORB_HIGH", "STOCK_CLOSE_NOT_BELOW_0915_0930_ORB_LOW"),
-                    16: ("STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3", "STOCK_SESSION_VWAP_UNAVAILABLE"),
-                    17: ("STOCK_5M_EMA20_SLOPE_UNAVAILABLE", "STOCK_5M_EMA20_SLOPE_FLAT_OR_OPPOSING"),
+                    11: ("STOCK_RVOL20_UNAVAILABLE", "STOCK_RVOL20_BELOW_1_25"),
+                    12: ("STOCK_5M_ADX14_UNAVAILABLE", "STOCK_5M_ADX14_BELOW_22"),
+                    13: ("STOCK_0915_0930_ORB_HISTORY_UNAVAILABLE", "STOCK_CLOSE_NOT_ABOVE_0915_0930_ORB_HIGH", "STOCK_CLOSE_NOT_BELOW_0915_0930_ORB_LOW"),
+                    14: ("STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3", "STOCK_SESSION_VWAP_UNAVAILABLE"),
+                    15: ("STOCK_5M_EMA20_SLOPE_UNAVAILABLE", "STOCK_5M_EMA20_SLOPE_FLAT_OR_OPPOSING"),
                 }
                 aligned_side = "LONG" if regime_for_filter in {"STRONG_BULLISH", "WEAK_BULLISH"} else "SHORT" if regime_for_filter in {"STRONG_BEARISH", "WEAK_BEARISH"} else None
-                if stock_regime_evidence and aligned_side:
+                if stock_quality_evidence and aligned_side:
                     for filter_number, failure_codes in stock_filter_failures.items():
                         if (
-                            filter_number == 16
-                            and stock_regime_evidence.get("vwap_close_cross_status") != "AVAILABLE"
+                            filter_number == 14
+                            and stock_quality_evidence.get("vwap_close_cross_status") != "AVAILABLE"
                             and "STOCK_SESSION_VWAP_UNAVAILABLE" not in stock_failures
                         ):
                             continue
                         _record_signal_flow_filter(filter_counts, filter_number, aligned_side, not any(code in stock_failures for code in failure_codes))
                 # Regime direction is reached only after the stock Stage 3 gates pass.
-                if stock_regime_evidence and not stock_failures:
+                if stock_quality_evidence and not stock_failures:
                     for side in ("LONG", "SHORT"):
                         side_allowed = regime_for_filter in ({"STRONG_BULLISH", "WEAK_BULLISH"} if side == "LONG" else {"STRONG_BEARISH", "WEAK_BEARISH"})
-                        _record_signal_flow_filter(filter_counts, 18, side, side_allowed)
-                chop_failure_codes = {
-                    "STOCK_5M_ADX14_BELOW_22",
-                    "STOCK_5M_ER10_BELOW_0_35",
-                    "STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3",
-                    "STOCK_5M_EMA20_SLOPE_FLAT_OR_OPPOSING",
-                }
-                triggered_chop_failures = sorted(chop_failure_codes.intersection(
-                    stock_regime_evidence.get("failures") or []
-                ))
-                if triggered_chop_failures:
-                    session_chop_rejection = {
-                        "session_date": session_date.isoformat(),
-                        "first_rejection_timestamp": signal_timestamp,
-                        "reason_codes": triggered_chop_failures,
-                    }
+                        _record_signal_flow_filter(filter_counts, 16, side, side_allowed)
                 for filter_reason in (
-                    (stage_diagnostics.get("adaptive_stock_regime_filter") or {}).get("failures") or []
+                    (stage_diagnostics.get("stock_quality_filter") or {}).get("failures") or []
                 ):
-                    diagnostics["adaptive_stock_regime_filter_rejections"][filter_reason] = (
-                        diagnostics["adaptive_stock_regime_filter_rejections"].get(filter_reason, 0) + 1
+                    diagnostics["stock_quality_filter_rejections"][filter_reason] = (
+                        diagnostics["stock_quality_filter_rejections"].get(filter_reason, 0) + 1
                     )
                 chop_diagnostics = diagnostics["chop_resilience_diagnostics"]
                 regime_name = str(stage_diagnostics.get("market_regime") or "UNKNOWN").upper()
@@ -1765,8 +1675,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                               "long_trigger_range_passes", "long_trigger_range_rejections",
                               "short_trigger_range_passes", "short_trigger_range_rejections",
                               "vwap_side_rejections", "vwap_slope_rejections",
-                              "vwap_chop_rejections", "vwap_chop_history_unavailable_rejections",
-                              "adx_deterioration_rejections",
                               "long_pullback_rejection_passes",
                               "long_pullback_rejection_rejections",
                               "short_pullback_rejection_passes",
@@ -1897,8 +1805,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     "candidate_composite_score": str(candidate_composite_score),
                     "time_of_day_rvol": str(tod_rvol),
                     "market_regime": market_state.get("regime"),
-                    "daily_regime_proxy": context.get("regime_proxy"),
-                    "daily_regime_gate": "PASS_BULLISH_OR_SIDEWAYS" if str(market_state.get("regime") or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"} else "NOT_APPLICABLE",
                     "market_regime_evidence": dict(market_state),
                     "raw_market_regime": market_state.get("raw_regime"),
                     "regime_confirmations": market_state.get("confirmations"),
@@ -1921,7 +1827,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "timestamp": signal_ts, "entry": result["entry_reference"],
                 "stop": result["stop_loss"],
                 "score": result.get("score"), "regime_proxy": market_state["regime"],
-                "daily_regime_proxy": context["regime_proxy"],
                 "market_regime": market_state["regime"],
                 "regime_confirmations": market_state.get("confirmations"),
                 "breadth_pct": market_state.get("breadth_pct"),
@@ -1991,7 +1896,6 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
         "directional_setup_funnel": diagnostics["directional_setup_funnel"],
         "signal_flow_filter_counts": diagnostics["signal_flow_filter_counts"],
         "adx_gate_counts": diagnostics["adx_gate_counts"],
-            "daily_regime_gate": {**diagnostics["daily_regime_gate"], "policy": HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY},
     }
     return {"signals": signals, "diagnostics": diagnostics,
             "method": "COMPLETED_5M_PREFIX_ONLY_NO_LOOKAHEAD",
@@ -2000,9 +1904,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 "Historical breadth is approximated from completed equity 5m closes versus prior daily closes; archived quote freshness, bid/ask and depth are unavailable. Intraday India VIX, the live pure regime calculation and two-distinct-15m-bar confirmation are reconstructed from completed candles.",
                 "Daily price, turnover, ADR, gap, relative-strength and time-of-day RVOL inputs are evaluated point-in-time. Simultaneous eligible signals use the live scanner 60/40 liquidity/ADR composite, RVOL and symbol tie-break ranking; the live scanner call does not configure a sector cap.",
                 f"The historical baseline uses directional regime-specific score floors: {HISTORICAL_SCORE_POLICY_LABEL}, after two-bar regime confirmation.",
-                "The daily NIFTY proxy gates all bullish intraday regimes (STRONG_BULLISH and WEAK_BULLISH): bullish/sideways daily proxy states pass; bearish or unavailable states fail closed. Bearish intraday regimes are not subject to this bullish-only daily proxy gate.",
-                "Stage 2 adaptive NIFTY regime gates require directional 5m VWAP alignment, 15m EMA20/EMA50 alignment, 5m ADX14 >= 20, ATR14 >= max(12.0, 0.85*SMA(ATR14,50)), ER10 >= 0.35, and no more than three VWAP crosses since 09:45; all prior market-quality and two-15m-bar confirmation gates remain active.",
-                "Stage 3 adaptive stock gates require latest completed DAILY NATR14 >= max(0.12%, 0.85*median of the previous 20 completed DAILY NATR14 sessions), 5m RVOL20 >= 1.25, 5m ADX14 >= 22, ER10 >= 0.35, no more than three close-side VWAP crossings since 09:30 (neutral AT-VWAP closes ignored), a directionally aligned EMA20 slope versus three completed 5m bars earlier, and the four defined Stage 3 choppiness failures latch the symbol for the rest of that session, a directional break of the 09:15-09:30 opening range, and pullback extremes remaining beyond session VWAP.",
+                "Stage 2 NIFTY market quality uses 5m ADX14 >= 20; ATR14 >= max(12 points, 0.85*SMA(ATR14,50)); directional 5m VWAP; no more than three VWAP crosses since 09:45; 15m EMA20/EMA50 alignment; close versus 15m EMA20; directional EMA20 slope; at least 5% DI dominance; and rejection after three consecutive declines in completed 15m NIFTY ADX. ER10 is not an entry filter.",
+                "Stage 3 stock quality uses 5m RVOL20 >= 1.25, 5m ADX14 >= 22, a directional 09:15-09:30 opening-range breakout, no more than three close-side VWAP crossings since 09:30, EMA20 slope aligned over three completed 5m bars, and LONG/SHORT VWAP position and pullback-side alignment. Daily NATR14, ER10 and the rest-of-session stock choppiness latch are removed.",
                 "Historical circuit-limit data is unavailable. Under approved Option B, circuit-distance protection is not evaluated, is never estimated, and is explicitly recorded as CIRCUIT_PROTECTION_NOT_EVALUATED; it is not used as an entry rejection.",
             ],
             "entry_authorized": False, "live_orders_enabled": False}

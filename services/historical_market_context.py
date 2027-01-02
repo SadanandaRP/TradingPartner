@@ -24,7 +24,7 @@ from services.historical_replay_policy import (
     FIFTEEN_MINUTE_COMPLETION_OFFSET_SECONDS, REGIME_CONFIRMATION_BARS,
     HISTORICAL_INDEX_MINIMUM_ADX_5M, HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS,
     HISTORICAL_INDEX_ATR_SMA_LOOKBACK, HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE,
-    HISTORICAL_INDEX_MINIMUM_ER10, HISTORICAL_INDEX_MAX_VWAP_CROSSES,
+    HISTORICAL_INDEX_MAX_VWAP_CROSSES,
     HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES,
 )
 
@@ -101,15 +101,6 @@ def _valid_historical_ohlcv_row(row):
         return False
 
 
-def _efficiency_ratio(rows, period=10):
-    """Kaufman-style directional efficiency ratio from completed OHLC closes."""
-    if len(rows) < period + 1:
-        return None
-    closes = [Decimal(str(row["close"])) for row in rows[-(period + 1):]]
-    path = sum((abs(right - left) for left, right in zip(closes, closes[1:])), Decimal(0))
-    return abs(closes[-1] - closes[0]) / path if path > 0 else Decimal(0)
-
-
 def _index_stage2_evidence(index_5m_prefix, index_15m_prefix, index_5m_state):
     """Reconstruct the adaptive NIFTY 5m/15m filter from completed bars only."""
     evidence = {
@@ -121,7 +112,6 @@ def _index_stage2_evidence(index_5m_prefix, index_15m_prefix, index_5m_state):
         "index_atr14_5m": None,
         "index_atr14_sma50_5m": None,
         "index_atr14_required_floor_5m": None,
-        "index_er10_5m": None,
         "index_vwap_crosses_since_0945": None,
         "index_ema20_15m": None,
         "index_ema50_15m": None,
@@ -171,13 +161,6 @@ def _index_stage2_evidence(index_5m_prefix, index_15m_prefix, index_5m_state):
         failures.append("NIFTY_5M_ATR14_SMA50_UNAVAILABLE")
     elif atr_value < atr_floor:
         failures.append("NIFTY_5M_ATR14_BELOW_ADAPTIVE_FLOOR")
-
-    er = _efficiency_ratio(index_5m_prefix, 10)
-    evidence["index_er10_5m"] = str(er) if er is not None else None
-    if er is None:
-        failures.append("NIFTY_5M_ER10_UNAVAILABLE")
-    elif er < HISTORICAL_INDEX_MINIMUM_ER10:
-        failures.append("NIFTY_5M_ER10_BELOW_0_35")
 
     session_date = epoch_ist_date(index_5m_prefix[-1]["timestamp"])
     session_rows = [row for row in index_5m_prefix
@@ -245,7 +228,7 @@ def _apply_historical_regime_quality_gates(
     bearish = base_regime in {"STRONG_BEARISH", "WEAK_BEARISH"}
     failures = []
     stage2 = dict(index_stage2_evidence or {})
-    result["adaptive_index_regime_filter"] = stage2
+    result["market_quality_stage2"] = stage2
     if bullish or bearish:
         failures.extend(list(stage2.get("failures") or []))
         direction = "BULLISH" if bullish else "BEARISH"
@@ -435,7 +418,6 @@ def build_historical_regime_timeline(
         "index_minimum_atr_5m_points": str(HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS),
         "index_atr_sma_lookback": HISTORICAL_INDEX_ATR_SMA_LOOKBACK,
         "index_atr_adaptive_multiple": str(HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE),
-        "index_minimum_er10": str(HISTORICAL_INDEX_MINIMUM_ER10),
         "index_max_vwap_crosses": HISTORICAL_INDEX_MAX_VWAP_CROSSES,
         "index_vwap_cross_start_minutes": HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES,
         "source_fingerprint": _historical_regime_source_fingerprint(),
@@ -639,7 +621,7 @@ def build_historical_regime_timeline(
         "breadth_coverage_min_pct": None,
         "breadth_coverage_below_minimum_timestamps": 0,
         "market_regime_quality_gate_rejections": {},
-        "adaptive_index_regime_filter_rejections": {},
+        "market_quality_stage2_rejections": {},
         "daily_breadth_input_rejections": daily_rejections,
         "intraday_input_rejections": {"index": index_rejected, "vix": vix_rejected,
                                       "symbols": breadth_rejected},
@@ -657,7 +639,7 @@ def build_historical_regime_timeline(
             "nifty_price_vs_ema20_required": True,
             "strict_ema20_slope_required": True,
             "index_adx_consecutive_decline_rejected": True,
-            "adaptive_stage2_nifty_filter": True,
+            "market_quality_stage2_filter": True,
         },
         "unsupported_special_session_timestamps": 0,
     }
@@ -1023,9 +1005,9 @@ def build_historical_regime_timeline(
                 diagnostics["blocked_reasons"][str(reason)] = (
                     diagnostics["blocked_reasons"].get(str(reason), 0) + 1
                 )
-        for quality_reason in (row.get("adaptive_index_regime_filter") or {}).get("failures") or []:
-            diagnostics["adaptive_index_regime_filter_rejections"][quality_reason] = (
-                diagnostics["adaptive_index_regime_filter_rejections"].get(quality_reason, 0) + 1
+        for quality_reason in (row.get("market_quality_stage2") or {}).get("failures") or []:
+            diagnostics["market_quality_stage2_rejections"][quality_reason] = (
+                diagnostics["market_quality_stage2_rejections"].get(quality_reason, 0) + 1
             )
         for quality_reason in row.get("market_regime_quality_failures") or []:
             diagnostics["market_regime_quality_gate_rejections"][quality_reason] = (

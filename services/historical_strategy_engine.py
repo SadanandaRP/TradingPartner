@@ -17,9 +17,7 @@ from services.historical_replay_policy import (
     INDICATOR_WARMUP_5M_BARS, MINIMUM_15M_CONTEXT_BARS, SESSION_WARMUP_5M_BARS,
     HISTORICAL_IMPULSE_BAR_COUNTS, HISTORICAL_PULLBACK_BAR_COUNTS,
     HISTORICAL_MINIMUM_ADX_15M, HISTORICAL_ADX_CONFIRMATION_BARS,
-    HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES,
-    HISTORICAL_VWAP_CHOP_LOOKBACK_BARS, HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW,
-    HISTORICAL_VWAP_CHOP_MAX_CROSSINGS,
+    HISTORICAL_VWAP_CROSS_DIAGNOSTIC_LOOKBACK_BARS,
     HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM,
     HISTORICAL_LONG_PULLBACK_REJECTION_LOWER_WICK_BODY_MINIMUM,
     HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT, HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT,
@@ -57,9 +55,8 @@ from services.historical_replay_policy import (
     HISTORICAL_CANDLE_BODY_SCORE_WEIGHT, HISTORICAL_CANDLE_CLOSE_SCORE_WEIGHT,
     HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT, HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE,
     HISTORICAL_SPREAD_SCORE_BASE,
-    HISTORICAL_STOCK_MINIMUM_NATR_PCT, HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS,
-    HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE, HISTORICAL_STOCK_MINIMUM_RVOL20,
-    HISTORICAL_STOCK_MINIMUM_ADX_5M, HISTORICAL_STOCK_MINIMUM_ER10,
+    HISTORICAL_STOCK_MINIMUM_RVOL20,
+    HISTORICAL_STOCK_MINIMUM_ADX_5M,
     HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES, HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES,
     HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS,
     HISTORICAL_STOCK_ORB_BARS, HISTORICAL_CIRCUIT_PROTECTION_STATUS,
@@ -656,92 +653,46 @@ def build_structural_stop(side, entry, pullback, atr14, tick):
     return {"stop":stop,"one_r":one_r}, None
 
 
-def _historical_efficiency_ratio(rows, period=10):
-    if len(rows) < period + 1:
-        return None
-    closes = [dec(row["close"]) for row in rows[-(period + 1):]]
-    path = sum((abs(right-left) for left, right in zip(closes, closes[1:])), D(0))
-    return abs(closes[-1]-closes[0])/path if path > 0 else D(0)
-
-
-def _historical_stock_regime_evidence(candles_5m, session_rows, daily_candles,
-                                     *, close, vwap_value, relative_volume_value,
-                                     atr14_value, adx14_5m_value, side):
+def _historical_stock_quality_evidence(
+    candles_5m, session_rows, *, close, vwap_value,
+    relative_volume_value, side,
+):
+    """Evaluate stock quality only from completed intraday candles and RVOL evidence."""
     evidence = {
-        "status": "UNAVAILABLE", "failures": [],
-        "natr_daily_pct": None, "natr_previous_20day_median_pct": None,
-        "natr_required_floor_pct": None, "rvol20": str(relative_volume_value) if relative_volume_value is not None else None,
-        "adx14_5m": None, "er10_5m": None,
-        "vwap_close_crosses_since_0930": None, "vwap_close_cross_status": "UNAVAILABLE",
-        "ema20_slope_value": None, "ema20_slope_status": "UNAVAILABLE",
-        "orb_high": None, "orb_low": None, "orb_status": "UNAVAILABLE",
+        "status": "UNAVAILABLE",
+        "failures": [],
+        "rvol20": str(relative_volume_value) if relative_volume_value is not None else None,
+        "adx14_5m": None,
+        "vwap_close_crosses_since_0930": None,
+        "vwap_close_cross_status": "UNAVAILABLE",
+        "ema20_slope_value": None,
+        "ema20_slope_status": "UNAVAILABLE",
+        "orb_high": None,
+        "orb_low": None,
+        "orb_status": "UNAVAILABLE",
         "circuit_protection_status": HISTORICAL_CIRCUIT_PROTECTION_STATUS,
         "circuit_protection_reason": HISTORICAL_CIRCUIT_PROTECTION_REASON,
     }
     failures = evidence["failures"]
-    # Daily timeframe only: use the latest completed daily NATR as the
-    # current reading, compared with the median of the 20 completed sessions
-    # immediately before it. The in-progress replay session is never used.
-    daily_rows = list(daily_candles or [])
-    daily_atr_values = atr(daily_rows, 14)
-    daily_natr_values = []
-    for row, daily_atr_value in zip(daily_rows, daily_atr_values):
-        try:
-            daily_close = dec(row["close"])
-            if daily_atr_value is not None and daily_close > 0:
-                daily_natr_values.append(daily_atr_value / daily_close * D(100))
-        except (KeyError, TypeError, ValueError, ArithmeticError):
-            continue
-    current_daily_natr = None
-    median_natr = None
-    if len(daily_natr_values) >= HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS + 1:
-        current_daily_natr = daily_natr_values[-1]
-        baseline_natr = daily_natr_values[-(HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS + 1):-1]
-        ordered = sorted(baseline_natr)
-        middle = len(ordered) // 2
-        median_natr = (ordered[middle-1] + ordered[middle]) / D(2)
-    current_close = dec(close)
-    natr = current_daily_natr
-    natr_floor = (max(HISTORICAL_STOCK_MINIMUM_NATR_PCT,
-                      HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE * median_natr)
-                  if median_natr is not None else None)
-    evidence["natr_daily_pct"] = str(natr) if natr is not None else None
-    evidence["natr_previous_20day_median_pct"] = str(median_natr) if median_natr is not None else None
-    evidence["natr_required_floor_pct"] = str(natr_floor) if natr_floor is not None else None
-    if natr is None:
-        failures.append("STOCK_DAILY_NATR14_UNAVAILABLE_OR_INSUFFICIENT_21_COMPLETED_SESSIONS")
-    elif median_natr is None:
-        failures.append("STOCK_PREVIOUS_20DAY_MEDIAN_DAILY_NATR_UNAVAILABLE")
-    elif natr < natr_floor:
-        failures.append("STOCK_DAILY_NATR14_BELOW_ADAPTIVE_FLOOR")
-
     if relative_volume_value is None:
         failures.append("STOCK_RVOL20_UNAVAILABLE")
     elif relative_volume_value < HISTORICAL_STOCK_MINIMUM_RVOL20:
         failures.append("STOCK_RVOL20_BELOW_1_25")
 
-    adx_value = adx14_5m_value
-    if adx_value is None:
-        adx_values = adx(candles_5m, 14)
-        adx_value = adx_values[-1] if adx_values else None
+    adx_values = adx(candles_5m, 14)
+    adx_value = adx_values[-1] if adx_values else None
     evidence["adx14_5m"] = str(adx_value) if adx_value is not None else None
     if adx_value is None:
         failures.append("STOCK_5M_ADX14_UNAVAILABLE")
     elif adx_value < HISTORICAL_STOCK_MINIMUM_ADX_5M:
         failures.append("STOCK_5M_ADX14_BELOW_22")
 
-    er = _historical_efficiency_ratio(candles_5m, 10)
-    evidence["er10_5m"] = str(er) if er is not None else None
-    if er is None:
-        failures.append("STOCK_5M_ER10_UNAVAILABLE")
-    elif er < HISTORICAL_STOCK_MINIMUM_ER10:
-        failures.append("STOCK_5M_ER10_BELOW_0_35")
-
     orb_rows = list(session_rows[:HISTORICAL_STOCK_ORB_BARS])
     expected_times = ("09:15", "09:20", "09:25")
-    observed_times = [datetime.fromtimestamp(
-        normalize_epoch_seconds(row["timestamp"]), IST
-    ).strftime("%H:%M") for row in orb_rows]
+    observed_times = [
+        datetime.fromtimestamp(normalize_epoch_seconds(row["timestamp"]), IST).strftime("%H:%M")
+        for row in orb_rows
+    ]
     if len(orb_rows) != HISTORICAL_STOCK_ORB_BARS or tuple(observed_times) != expected_times:
         failures.append("STOCK_0915_0930_ORB_HISTORY_UNAVAILABLE")
     else:
@@ -749,13 +700,12 @@ def _historical_stock_regime_evidence(candles_5m, session_rows, daily_candles,
         orb_low = min(dec(row["low"]) for row in orb_rows)
         evidence["orb_high"], evidence["orb_low"] = str(orb_high), str(orb_low)
         evidence["orb_status"] = "AVAILABLE"
+        current_close = dec(close)
         if side == "LONG" and current_close <= orb_high:
             failures.append("STOCK_CLOSE_NOT_ABOVE_0915_0930_ORB_HIGH")
         elif side == "SHORT" and current_close >= orb_low:
             failures.append("STOCK_CLOSE_NOT_BELOW_0915_0930_ORB_LOW")
-    # Session-level choppiness checks use completed 5m candles only.
-    # Count close-side changes against each completed candle's own session VWAP,
-    # beginning with the 09:30 candle; exact VWAP closes are neutral.
+
     session_vwap_values = vwap(session_rows) if session_rows else []
     cross_rows = []
     for row, row_vwap in zip(session_rows, session_vwap_values):
@@ -764,39 +714,40 @@ def _historical_stock_regime_evidence(candles_5m, session_rows, daily_candles,
         if minute_of_day >= HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES and row_vwap is not None:
             row_close = dec(row["close"])
             row_reference = dec(row_vwap)
-            cross_rows.append("ABOVE" if row_close > row_reference else "BELOW" if row_close < row_reference else "AT")
+            cross_rows.append(
+                "ABOVE" if row_close > row_reference
+                else "BELOW" if row_close < row_reference else "AT"
+            )
     non_neutral_sides = [value for value in cross_rows if value != "AT"]
-    vwap_close_crosses = sum(
+    vwap_crosses = sum(
         1 for left, right in zip(non_neutral_sides, non_neutral_sides[1:])
         if left != right
     )
-    evidence["vwap_close_crosses_since_0930"] = vwap_close_crosses
+    evidence["vwap_close_crosses_since_0930"] = vwap_crosses
     evidence["vwap_close_cross_start"] = "09:30"
     evidence["vwap_close_cross_maximum"] = HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES
     if len(cross_rows) < 2:
         evidence["vwap_close_cross_status"] = "INSUFFICIENT_HISTORY"
     else:
         evidence["vwap_close_cross_status"] = "AVAILABLE"
-        if vwap_close_crosses > HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES:
+        if vwap_crosses > HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES:
             failures.append("STOCK_5M_VWAP_CLOSE_CROSSES_EXCEED_3")
 
-    # Compare EMA20 now with its value three completed 5m bars earlier.
-    # The required slope follows the Stage 2 directional market regime.
     close_series = [dec(row["close"]) for row in candles_5m]
     ema20_series = ema(close_series, STRATEGY_EMA_PERIOD)
     slope_lookback = HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS
-    ema20_now = ema20_series[-1] if ema20_series else None
-    ema20_reference = ema20_series[-(slope_lookback + 1)] if len(ema20_series) > slope_lookback else None
+    ema_now = ema20_series[-1] if ema20_series else None
+    ema_reference = ema20_series[-(slope_lookback + 1)] if len(ema20_series) > slope_lookback else None
     evidence["ema20_slope_lookback_bars"] = slope_lookback
     evidence["ema20_slope_value"] = (
-        str(ema20_now - ema20_reference)
-        if ema20_now is not None and ema20_reference is not None else None
+        str(ema_now - ema_reference)
+        if ema_now is not None and ema_reference is not None else None
     )
-    if ema20_now is None or ema20_reference is None:
+    if ema_now is None or ema_reference is None:
         evidence["ema20_slope_status"] = "INSUFFICIENT_HISTORY"
         failures.append("STOCK_5M_EMA20_SLOPE_UNAVAILABLE")
     else:
-        slope = ema20_now - ema20_reference
+        slope = ema_now - ema_reference
         evidence["ema20_slope_status"] = "AVAILABLE"
         evidence["ema20_slope_direction"] = "RISING" if slope > 0 else "FALLING" if slope < 0 else "FLAT"
         if (side == "LONG" and slope <= 0) or (side == "SHORT" and slope >= 0):
@@ -807,12 +758,10 @@ def _historical_stock_regime_evidence(candles_5m, session_rows, daily_candles,
     evidence["status"] = "PASS" if not failures else "BLOCKED"
     return evidence
 
-
 def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                    relative_strength=50,liquidity=50,spread_pct=None,minimum_score=BASELINE_SCORE_THRESHOLD,
                    session_candles=None,time_of_day_rvol=None,indicator_snapshot=None,feed_generation=None,
                    require_indicator_snapshot=False,historical_indicators=None,market_regime=None,
-                   daily_candles=None,
 ):
     if (len(candles_5m) < INDICATOR_WARMUP_5M_BARS
             or len(candles_15m) < MINIMUM_15M_CONTEXT_BARS):
@@ -998,7 +947,7 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
     current_session_vwap = session_vwap_values[-1] if session_vwap_values else None
     vwap_crossing_diagnostic = _vwap_crossing_diagnostic(
         session_rows, session_vwap_values,
-        lookback_bars=HISTORICAL_VWAP_CHOP_LOOKBACK_BARS,
+        lookback_bars=HISTORICAL_VWAP_CROSS_DIAGNOSTIC_LOOKBACK_BARS,
     )
     vwap_session_consistent = current_session_vwap is not None and current_session_vwap == vw_value
     if not vwap_session_consistent:
@@ -1028,9 +977,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "short_pullback_rejection_rejections": 0,
         "long_pullback_rejection_passes": 0,
         "long_pullback_rejection_rejections": 0,
-        "vwap_chop_rejections": 0,
-        "vwap_chop_history_unavailable_rejections": 0,
-        "adx_deterioration_rejections": 0,
         "stop_distance_failures": 0,
         "level_validation_failures": 0,
         "latest_5m_timestamp": c.get("timestamp"),
@@ -1043,23 +989,22 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         "vwap_crossing_diagnostic": vwap_crossing_diagnostic,
         "adx_trend_diagnostic": adx_trend_diagnostic,
     }
-    stage3_evidence = _historical_stock_regime_evidence(
-        candles_5m, session_rows, daily_candles,
+    stage3_evidence = _historical_stock_quality_evidence(
+        candles_5m, session_rows,
         close=c["close"], vwap_value=current_session_vwap,
-        relative_volume_value=rv_value, atr14_value=a14_value,
-        adx14_5m_value=(historical_indicators or {}).get("adx14_5m"),
+        relative_volume_value=rv_value,
         side=("LONG" if str(market_regime or "").upper() in {"STRONG_BULLISH", "WEAK_BULLISH"} else "SHORT"),
     )
-    diagnostics["adaptive_stock_regime_filter"] = stage3_evidence
+    diagnostics["stock_quality_filter"] = stage3_evidence
     diagnostics["circuit_protection"] = {
         "status": HISTORICAL_CIRCUIT_PROTECTION_STATUS,
         "reason": HISTORICAL_CIRCUIT_PROTECTION_REASON,
     }
     if stage3_evidence["failures"]:
-        diagnostics["failed_stage"] = "ADAPTIVE_STOCK_REGIME"
+        diagnostics["failed_stage"] = "STOCK_QUALITY"
         diagnostics["failure_reason"] = ",".join(stage3_evidence["failures"])
         return {"symbol": symbol, "status": "NO_SIGNAL",
-                "reason": "ADAPTIVE_STOCK_REGIME_FILTER_BLOCKED",
+                "reason": "STOCK_QUALITY_FILTER_BLOCKED",
                 "setup_diagnostics": diagnostics}
     results=[]
     normalized_regime = str(market_regime or "").upper()
@@ -1337,9 +1282,6 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
                     "rvol":str(tod_rvol),"rvol_per_bar":str(rv_value),
                     "adx15":str(adx_value),
                     "stock_adx5":stage3_evidence.get("adx14_5m"),
-                    "stock_er10":stage3_evidence.get("er10_5m"),
-                    "stock_daily_natr14_pct":stage3_evidence.get("natr_daily_pct"),
-                    "stock_previous_20day_median_daily_natr_pct":stage3_evidence.get("natr_previous_20day_median_pct"),
                     "stock_rvol20":stage3_evidence.get("rvol20"),
                     "orb_high":stage3_evidence.get("orb_high"),
                     "orb_low":stage3_evidence.get("orb_low")},

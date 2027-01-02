@@ -79,7 +79,7 @@ def _dashboard_trade_rows(
         "qty", "initial_stop", "stop", "gross_pnl", "costs",
         "charge_breakdown", "net_pnl", "realised_r", "estimated_stop_risk",
         "cost_inclusive_r", "cost_inclusive_r_status", "accounting_reconciliation",
-        "market_regime", "regime_proxy", "daily_regime_proxy", "indicator_validation_status", "decision_validation_status",
+        "market_regime", "regime_proxy", "indicator_validation_status", "decision_validation_status",
         "entry_decision_evidence", "entry_parameter_snapshot",
         "simultaneous_signal_rank", "candidate_composite_score", "tod_rvol",
         "minimum_score_required", "breadth_pct", "india_vix",

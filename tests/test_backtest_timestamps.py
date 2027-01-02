@@ -74,14 +74,16 @@ def test_small_risk_budget_is_not_consumed_by_duplicate_flat_brokerage():
     assert trade["accounting_reconciliation"]["status"] == "PASS"
 
 
-def test_historical_replay_explains_signals_rejected_outside_entry_window():
+def test_historical_replay_accepts_entries_at_the_opening_session_bar():
     t0, t1 = epoch(9, 15), epoch(9, 20)
     result = simulate_trades(
         {"ABC": [candle(t0, 100, 101, 99, 100.5), candle(t1, 100, 101, 99, 100.5)]},
         [signal(t0)], starting_equity="5000", risk_pct=".10",
     )
-    assert result["closed_trades"] == 0
-    assert result["signal_diagnostics"]["rejections_by_reason"] == {"OUTSIDE_ENTRY_WINDOW": 1}
+    assert result["signal_diagnostics"]["entered"] == 1
+    assert result["closed_trades"] == 1
+    assert result["trades"][0]["entry_timestamp"] == t1
+    assert result["signal_diagnostics"]["rejections_by_reason"] == {}
 
 
 def test_backtest_does_not_apply_legacy_fixed_stop_distance_cap():

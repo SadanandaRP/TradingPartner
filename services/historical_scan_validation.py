@@ -50,9 +50,8 @@ from services.historical_replay_policy import (
     HISTORICAL_CANDLE_BODY_SCORE_WEIGHT, HISTORICAL_CANDLE_CLOSE_SCORE_WEIGHT,
     HISTORICAL_CANDLE_SPREAD_SCORE_WEIGHT, HISTORICAL_UNKNOWN_SPREAD_NEUTRAL_SCORE,
     HISTORICAL_SPREAD_SCORE_BASE,
-    HISTORICAL_STOCK_MINIMUM_NATR_PCT, HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS,
-    HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE, HISTORICAL_STOCK_MINIMUM_RVOL20,
-    HISTORICAL_STOCK_MINIMUM_ADX_5M, HISTORICAL_STOCK_MINIMUM_ER10,
+    HISTORICAL_STOCK_MINIMUM_RVOL20,
+    HISTORICAL_STOCK_MINIMUM_ADX_5M,
     HISTORICAL_STOCK_ORB_BARS, HISTORICAL_CIRCUIT_PROTECTION_STATUS,
     HISTORICAL_CIRCUIT_PROTECTION_REASON,
     FIVE_MINUTE_INTERVAL_SECONDS, FIVE_MINUTE_INTERVAL_MINUTES,
@@ -329,33 +328,6 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
             raise ValueError("TRIGGER_CANDLE_CONDITIONS_NOT_MET")
         checks["trigger_candle"] = "PASS"
 
-        # Independently reconstruct the adaptive stock-regime gates.
-        # Match the producer's point-in-time daily NATR rule: latest
-        # completed daily NATR versus the median of the preceding 20
-        # completed daily sessions; never use the in-progress session.
-        daily_rows = list(stock_daily or [])
-        daily_atr_values = _series_atr(daily_rows, 14)
-        daily_natr_values = []
-        for daily_row, daily_atr_value in zip(daily_rows, daily_atr_values):
-            daily_close = _number(daily_row["close"], "DAILY_CLOSE_FOR_NATR")
-            if daily_atr_value is not None and daily_close > 0:
-                daily_natr_values.append(daily_atr_value / daily_close * D(100))
-        if len(daily_natr_values) < HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS + 1:
-            raise ValueError("INDEPENDENT_STOCK_DAILY_NATR14_OR_PRIOR_20DAY_BASELINE_UNAVAILABLE")
-        stock_daily_natr = daily_natr_values[-1]
-        prior_20_daily_natr = daily_natr_values[-(HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS + 1):-1]
-        ordered_natr = sorted(prior_20_daily_natr)
-        middle_natr = len(ordered_natr) // 2
-        median_natr = (ordered_natr[middle_natr-1] + ordered_natr[middle_natr]) / D(2)
-        stock_natr = stock_daily_natr
-        stock_natr_floor = max(
-            HISTORICAL_STOCK_MINIMUM_NATR_PCT,
-            HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE * median_natr,
-        )
-        if stock_natr < stock_natr_floor:
-            raise ValueError("INDEPENDENT_STOCK_DAILY_NATR14_BELOW_ADAPTIVE_FLOOR")
-        checks["stock_natr_adaptive_floor"] = "PASS"
-
         stock_rvol_values = _series_rvol(candles_5m, 20)
         stock_rvol = stock_rvol_values[-1] if stock_rvol_values else None
         if stock_rvol is None or stock_rvol < HISTORICAL_STOCK_MINIMUM_RVOL20:
@@ -367,16 +339,6 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
         if stock_adx is None or stock_adx < HISTORICAL_STOCK_MINIMUM_ADX_5M:
             raise ValueError("INDEPENDENT_STOCK_5M_ADX14_BELOW_22_OR_UNAVAILABLE")
         checks["stock_adx14_5m"] = "PASS"
-
-        er_rows = candles_5m[-11:]
-        if len(er_rows) != 11:
-            raise ValueError("INDEPENDENT_STOCK_ER10_UNAVAILABLE")
-        er_closes = [_number(row["close"], "STOCK_ER_CLOSE") for row in er_rows]
-        er_path = sum((abs(right-left) for left, right in zip(er_closes, er_closes[1:])), D(0))
-        stock_er = abs(er_closes[-1]-er_closes[0]) / er_path if er_path > 0 else D(0)
-        if stock_er < HISTORICAL_STOCK_MINIMUM_ER10:
-            raise ValueError("INDEPENDENT_STOCK_ER10_BELOW_0_35")
-        checks["stock_er10"] = "PASS"
 
         orb_rows = session_rows[:HISTORICAL_STOCK_ORB_BARS]
         expected_orb_times = ("09:15", "09:20", "09:25")
@@ -531,7 +493,7 @@ def validate_historical_setup_decision(result, candles_5m, *, minimum_score, tic
                 )
             checks["directional_pullback_retracement"] = "PASS"
 
-            # Independently recheck Stage 3 stock choppiness gates.
+            # Independently recheck the Stage 3 stock quality gates.
             cross_sides = []
             cross_rows = []
             for row, row_vwap in zip(session_rows, session_vwaps):

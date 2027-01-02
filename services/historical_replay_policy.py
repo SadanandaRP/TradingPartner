@@ -76,7 +76,6 @@ HISTORICAL_MAXIMUM_STOP_DISTANCE_PCT = Decimal("1.50")
 HISTORICAL_MIS_MAX_LEVERAGE = Decimal("4.00")
 HISTORICAL_CASH_UTILIZATION_CAP = Decimal("0.98")
 HISTORICAL_MAX_PARTICIPATION_PCT = Decimal("2.00")
-HISTORICAL_MINIMUM_RISK_UTILIZATION_PCT = Decimal("20.00")
 
 # Explicit research assumption, not an observed historical market-data measure.
 HISTORICAL_SLIPPAGE_PER_SHARE_DEFAULT = Decimal("0.05")
@@ -114,7 +113,7 @@ def get_historical_starting_capital():
         raise RuntimeError("Historical replay capital must be a valid positive decimal.")
     return amount
 
-HISTORICAL_POLICY_VERSION = "historical-replay-two-stage-adaptive-regime-orb-session-chop-policy-v57"
+HISTORICAL_POLICY_VERSION = "historical-replay-candle-derived-six-stage-policy-v58"
 
 # Strategy decision thresholds are directional and regime-specific.
 # BASELINE_SCORE_THRESHOLD remains the generic/default score floor and
@@ -147,12 +146,6 @@ def historical_score_threshold_for_regime(regime):
         raise ValueError(
             f"No historical score threshold is defined for regime {normalized!r}."
         ) from exc
-DAILY_REGIME_PROXY_CHANGE_PCT = Decimal("1.5")
-HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES = ("BULLISH_DAILY_PROXY", "SIDEWAYS_DAILY_PROXY")
-HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY = "ALL_BULLISH_REGIMES_ALLOW_BULLISH_OR_SIDEWAYS_REJECT_BEARISH_FAIL_CLOSED_UNAVAILABLE"
-# Backward-compatible aliases for older saved reports and consumers.
-HISTORICAL_WEAK_BULLISH_ALLOWED_DAILY_REGIMES = HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES
-HISTORICAL_WEAK_BULLISH_DAILY_REGIME_GATE_POLICY = HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY
 
 # Replay data sufficiency and warm-up requirements.
 REQUIRED_PRIOR_DAILY_SESSIONS = 21
@@ -166,7 +159,7 @@ MISSED_AUDIT_SHUTDOWN_POLL_ATTEMPTS = 51
 MISSED_AUDIT_SHUTDOWN_POLL_INTERVAL_SECONDS = 0.1
 TURNOVER_LOOKBACK_SESSIONS = 20
 TIME_OF_DAY_RVOL_SESSIONS = 20
-INDICATOR_WARMUP_5M_BARS = 40
+INDICATOR_WARMUP_5M_BARS = 84
 STRATEGY_EMA_PERIOD = 20
 STRATEGY_ATR_PERIOD = 14
 STRATEGY_ADX_PERIOD = 14
@@ -178,7 +171,6 @@ HISTORICAL_IMPULSE_BAR_COUNTS = (3, 4, 5)
 HISTORICAL_PULLBACK_BAR_COUNTS = (1, 2, 3, 4)
 HISTORICAL_MINIMUM_ADX_15M = Decimal("25")
 HISTORICAL_ADX_CONFIRMATION_BARS = 2
-HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES = True
 HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM = Decimal("0.50")
 HISTORICAL_LONG_PULLBACK_REJECTION_LOWER_WICK_BODY_MINIMUM = Decimal("0.50")
 HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT = Decimal("0.37")
@@ -245,27 +237,19 @@ HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT = Decimal("80.00")
 # Avoid accepting near-ties as directional control in the historical market regime.
 HISTORICAL_MINIMUM_DI_DOMINANCE_PCT = Decimal("5.00")
 
-# Two-stage adaptive market and stock regime filters (historical replay only).
+# Candle-derived market and stock quality filters (historical replay only).
 HISTORICAL_INDEX_MINIMUM_ADX_5M = Decimal("20")
 HISTORICAL_INDEX_MINIMUM_ATR_5M_POINTS = Decimal("12.0")
 HISTORICAL_INDEX_ATR_SMA_LOOKBACK = 50
 HISTORICAL_INDEX_ATR_ADAPTIVE_MULTIPLE = Decimal("0.85")
-HISTORICAL_INDEX_MINIMUM_ER10 = Decimal("0.35")
 HISTORICAL_INDEX_MAX_VWAP_CROSSES = 3
 HISTORICAL_INDEX_VWAP_CROSS_START_MINUTES = 9 * 60 + 45
-HISTORICAL_STOCK_MINIMUM_NATR_PCT = Decimal("0.12")
-HISTORICAL_STOCK_NATR_MEDIAN_SESSIONS = 20
-HISTORICAL_STOCK_NATR_ADAPTIVE_MULTIPLE = Decimal("0.85")
 HISTORICAL_STOCK_MINIMUM_RVOL20 = Decimal("1.25")
 HISTORICAL_STOCK_MINIMUM_ADX_5M = Decimal("22")
-HISTORICAL_STOCK_MINIMUM_ER10 = Decimal("0.35")
 HISTORICAL_STOCK_MAX_VWAP_CLOSE_CROSSES = 3
 HISTORICAL_STOCK_VWAP_CROSS_START_MINUTES = 9 * 60 + 30
-# Retained for the 12-bar VWAP diagnostic and legacy policy payload compatibility.
-# This is not the active Stage 2/Stage 3 VWAP entry gate.
-HISTORICAL_VWAP_CHOP_LOOKBACK_BARS = 12
-HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW = True
-HISTORICAL_VWAP_CHOP_MAX_CROSSINGS = 2
+# Used only to report the recent completed 5m VWAP-crossing distribution; never gates entries.
+HISTORICAL_VWAP_CROSS_DIAGNOSTIC_LOOKBACK_BARS = 12
 HISTORICAL_STOCK_EMA_SLOPE_LOOKBACK_BARS = 3
 HISTORICAL_STOCK_ORB_BARS = 3
 HISTORICAL_CIRCUIT_PROTECTION_STATUS = "NOT_EVALUATED"
@@ -408,13 +392,6 @@ TRAILING_STOP_MINIMUM_IMPROVEMENT_ABS = Decimal("0.15")
 # Historical replay pauses entries after three consecutive losses within one NSE session.
 # This historical-only scope intentionally does not change the live paper broker.
 MAX_CONSECUTIVE_LOSSES = 3
-ENTRY_WINDOWS = (
-    (datetime.strptime("09:45", "%H:%M").time(), datetime.strptime("14:45", "%H:%M").time()),
-)
-# Deliberate morning-only counterfactual; it differs from the 14:45 baseline.
-ENTRY_WINDOW_COUNTERFACTUAL = (
-    (datetime.strptime("09:45", "%H:%M").time(), datetime.strptime("11:30", "%H:%M").time()),
-)
 EOD_CUTOFF = datetime.strptime("15:12", "%H:%M").time()
 
 
@@ -444,12 +421,6 @@ def historical_policy_snapshot():
         "weak_bearish_score_threshold": HISTORICAL_WEAK_BEARISH_SCORE_THRESHOLD,
         "regime_score_thresholds": dict(HISTORICAL_REGIME_SCORE_THRESHOLDS),
         "score_policy_label": HISTORICAL_SCORE_POLICY_LABEL,
-        "daily_regime_proxy_change_pct": str(DAILY_REGIME_PROXY_CHANGE_PCT),
-        "daily_regime_proxy_method": "20_COMPLETED_NSE_SESSION_CLOSE_TO_CLOSE_RETURN",
-        "bullish_daily_regime_gate": HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY,
-        "bullish_allowed_daily_regimes": list(HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES),
-        "weak_bullish_daily_regime_gate": HISTORICAL_BULLISH_DAILY_REGIME_GATE_POLICY,
-        "weak_bullish_allowed_daily_regimes": list(HISTORICAL_BULLISH_ALLOWED_DAILY_REGIMES),
         "market_regime_quality": {
             "minimum_breadth_observations": MINIMUM_BREADTH_OBSERVATIONS,
             "minimum_breadth_coverage_pct": str(HISTORICAL_MINIMUM_BREADTH_COVERAGE_PCT),
@@ -460,11 +431,6 @@ def historical_policy_snapshot():
             "ema20_slope_must_be_strictly_directional": True,
             "reject_index_adx_consecutive_declines_over_latest_three_completed_15m_bars": True,
         },
-        "minimum_risk_utilization_pct": str(HISTORICAL_MINIMUM_RISK_UTILIZATION_PCT),
-        "risk_utilization_basis": "FINAL_COST_INCLUSIVE_STOP_RISK_AFTER_RISK_MARGIN_AND_PARTICIPATION_QUANTITY_CAPS_DIVIDED_BY_PER_TRADE_RISK_BUDGET",
-        "risk_utilization_rejection_rule": "REJECT_BELOW_20_PERCENT; EXACTLY_20_PERCENT_PASSES; NEVER_INCREASE_QUANTITY_TO_MEET_FLOOR",
-        "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],
-        "entry_window_counterfactual_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOW_COUNTERFACTUAL],
         "trailing_stop_activation_policy": "COST_AWARE_BREAKEVEN_THEN_SINGLE_2_50_ATR_CHANDELIER_FOR_ADX_25_PLUS_EFFECTIVE_FROM_NEXT_COMPLETED_5M_BAR",
         "breakeven_trigger_close_net_r": str(HISTORICAL_BREAKEVEN_TRIGGER_R),
         "atr_trail_activation_net_peak_r": str(HISTORICAL_ATR_TRAIL_ACTIVATION_R),
@@ -498,14 +464,6 @@ def historical_policy_snapshot():
             "pullback_bar_counts": list(HISTORICAL_PULLBACK_BAR_COUNTS),
             "minimum_adx_15m": str(HISTORICAL_MINIMUM_ADX_15M),
             "minimum_adx_confirmation_bars": HISTORICAL_ADX_CONFIRMATION_BARS,
-            "reject_consecutive_adx_declines": HISTORICAL_ADX_REJECT_CONSECUTIVE_DECLINES,
-            "vwap_chop_filter": {
-                "lookback_completed_5m_bars": HISTORICAL_VWAP_CHOP_LOOKBACK_BARS,
-                "require_contiguous_window": HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW,
-                "reject_if_window_unavailable": HISTORICAL_VWAP_CHOP_REQUIRE_COMPLETE_WINDOW,
-                "maximum_crossings_allowed": HISTORICAL_VWAP_CHOP_MAX_CROSSINGS,
-                "reject_at_crossings": HISTORICAL_VWAP_CHOP_MAX_CROSSINGS + 1,
-            },
             "long_pullback_rejection": {
                 "final_candle_must_be_bullish": True,
                 "minimum_close_location": str(HISTORICAL_LONG_PULLBACK_REJECTION_CLOSE_LOCATION_MINIMUM),
@@ -706,7 +664,6 @@ def historical_policy_snapshot():
             "scale": str(HISTORICAL_POSITION_COUNT_SCALE),
         },
         "risk_sizing_basis": "CURRENT_MARKED_PORTFOLIO_EQUITY_AT_EACH_ENTRY",
-        "entry_windows_ist": [[start.strftime("%H:%M"), end.strftime("%H:%M")] for start, end in ENTRY_WINDOWS],
         "eod_cutoff_ist": EOD_CUTOFF.strftime("%H:%M"),
         "residual_stop_risk_fallback_r": str(RESIDUAL_STOP_RISK_FALLBACK_R),
         "trailing_stop_minimum_improvement_r": str(TRAILING_STOP_MINIMUM_IMPROVEMENT_R),

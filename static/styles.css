@@ -1772,3 +1772,17 @@ td{color:#b8c4ce}
  .historical-signal-flow-table th:nth-child(2),.historical-signal-flow-table td:nth-child(2){width:18%}
  .historical-signal-flow-table th:nth-child(3),.historical-signal-flow-table td:nth-child(3){width:36%}
 }
+
+/* Six-stage historical replay policy table */
+.historical-signal-flow-scroll{width:100%;max-height:72vh;overflow:auto}
+.historical-signal-flow-table{width:100%;min-width:920px;table-layout:fixed;font-size:10px;line-height:1.35}
+.historical-signal-flow-table th,.historical-signal-flow-table td{padding:7px 8px;vertical-align:top;white-space:normal;overflow-wrap:anywhere}
+.historical-signal-flow-table th:nth-child(1),.historical-signal-flow-table td:nth-child(1){width:46px;min-width:46px}
+.historical-signal-flow-table th:nth-child(2),.historical-signal-flow-table td:nth-child(2){width:165px;min-width:165px}
+.historical-signal-flow-table th:nth-child(3),.historical-signal-flow-table td:nth-child(3){width:42%;min-width:360px}
+.historical-signal-flow-table th:nth-child(4),.historical-signal-flow-table td:nth-child(4){width:25%;min-width:220px}
+.historical-signal-flow-table th:nth-child(5),.historical-signal-flow-table td:nth-child(5){width:22%;min-width:190px}
+.historical-signal-flow-table td.signal-flow-stage{color:var(--text);font-weight:700}
+.historical-signal-flow-table td.signal-flow-number{font:600 10px var(--mono);color:#83a9c6}
+.historical-signal-flow-table td.signal-flow-rule{color:#c6d6e4;line-height:1.45}
+.historical-signal-flow-table td.signal-flow-basis,.historical-signal-flow-table td.signal-flow-status{color:#91a5b8;font-size:9px;line-height:1.45}
