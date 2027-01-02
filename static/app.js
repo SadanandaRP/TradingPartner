@@ -2201,7 +2201,7 @@ function renderHistorical(payload){
    if(filterNumber===5&&side==='SHORT')return 'N/A · no separate bearish daily-proxy gate';
    return 'Gate diagnostic only · not part of the candidate funnel';
   };
-  const stageFlowOutcome=(side,key,unit='window attempts')=>{
+  const stageFlowOutcome=(side,key,unit='attempts')=>{
    const row=sideFunnel?.[side]?.stage_flow?.[key];
    if(!row||!Number.isInteger(row.evaluated)||!Number.isInteger(row.passed)||!Number.isInteger(row.rejected))return 'Stage accounting unavailable';
    if(row.evaluated!==row.passed+row.rejected)return 'ACCOUNTING ERROR · '+row.evaluated+' evaluated, '+row.passed+' passed, '+row.rejected+' rejected';
@@ -2326,26 +2326,26 @@ function renderHistorical(payload){
    'Only STRONG_BULLISH / WEAK_BULLISH regimes',
    'Only STRONG_BEARISH / WEAK_BEARISH regimes');
   add('19 · Setup-window continuity',
-   String(policy.impulse_bar_counts??'Not published')+' impulse bars + '+String(policy.pullback_bar_counts??'Not published')+' pullback bars; contiguous completed 5m candles · '+stageFlowOutcome('LONG','window_continuity'),
-   'Same window lengths and continuity · '+stageFlowOutcome('SHORT','window_continuity'));
+   String(policy.impulse_bar_counts??'Not published')+' impulse bars + '+String(policy.pullback_bar_counts??'Not published')+' pullback bars; contiguous completed 5m candles · '+stageFlowOutcome('LONG','window_continuity','directional windows'),
+   'Same window lengths and continuity · '+stageFlowOutcome('SHORT','window_continuity','directional windows'));
   add('20 · Directional impulse',
-   stageFlowOutcome('LONG','directional_impulse'),
-   stageFlowOutcome('SHORT','directional_impulse'));
+   stageFlowOutcome('LONG','directional_impulse','directional windows'),
+   stageFlowOutcome('SHORT','directional_impulse','directional windows'));
   add('21 · Impulse structure and quality',
-   'HH/HL; ≥'+fractionPctPolicy('long_structure_minimum_higher_transition_fraction')+' transitions; ≥'+published('long_impulse_minimum_bullish_candles')+' bullish candles; counter-body ≤'+published('long_impulse_maximum_counter_body_ratio')+'; close location ≥'+fractionPctPolicy('long_impulse_close_location_minimum')+' · '+stageFlowOutcome('LONG','impulse_quality'),
-   'LH/LL; ≥'+fractionPctPolicy('short_structure_minimum_lower_transition_fraction')+' transitions; ≥'+published('short_impulse_minimum_bearish_candles')+' bearish candles; counter-body ≤'+published('short_impulse_maximum_counter_body_ratio')+'; close location ≤'+fractionPctPolicy('short_impulse_close_location_maximum')+' · '+stageFlowOutcome('SHORT','impulse_quality'));
+   'HH/HL; ≥'+fractionPctPolicy('long_structure_minimum_higher_transition_fraction')+' transitions; ≥'+published('long_impulse_minimum_bullish_candles')+' bullish candles; counter-body ≤'+published('long_impulse_maximum_counter_body_ratio')+'; close location ≥'+fractionPctPolicy('long_impulse_close_location_minimum')+' · '+stageFlowOutcome('LONG','impulse_quality','directional windows'),
+   'LH/LL; ≥'+fractionPctPolicy('short_structure_minimum_lower_transition_fraction')+' transitions; ≥'+published('short_impulse_minimum_bearish_candles')+' bearish candles; counter-body ≤'+published('short_impulse_maximum_counter_body_ratio')+'; close location ≤'+fractionPctPolicy('short_impulse_close_location_maximum')+' · '+stageFlowOutcome('SHORT','impulse_quality','directional windows'));
   add('22 · Pullback retracement',
    longPullback+' · '+stageFlowOutcome('LONG','pullback_retracement'),
    shortPullback+' · '+stageFlowOutcome('SHORT','pullback_retracement'));
   add('23 · Final pullback rejection candle',
-   'Bullish; close location ≥'+fractionPctPolicy('pullback_rejection_long_close_location_minimum')+'; lower wick ≥'+published('pullback_rejection_long_lower_wick_body_minimum')+' × body · '+stageFlowOutcome('LONG','pullback_rejection'),
-   'Bearish; close location ≤'+fractionPctPolicy('pullback_rejection_short_close_location_maximum')+'; upper wick ≥'+published('pullback_rejection_short_upper_wick_body_minimum')+' × body · '+stageFlowOutcome('SHORT','pullback_rejection'));
+   'Bullish; close location ≥'+fractionPctPolicy('pullback_rejection_long_close_location_minimum')+'; lower wick ≥'+published('pullback_rejection_long_lower_wick_body_minimum')+' × body · '+stageFlowOutcome('LONG','pullback_rejection','pullback attempts'),
+   'Bearish; close location ≤'+fractionPctPolicy('pullback_rejection_short_close_location_maximum')+'; upper wick ≥'+published('pullback_rejection_short_upper_wick_body_minimum')+' × body · '+stageFlowOutcome('SHORT','pullback_rejection','pullback attempts'));
   add('24 · Pullback position relative to VWAP',
-   (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range above session VWAP':'Directional VWAP-side condition not published')+' · '+stageFlowOutcome('LONG','pullback_vwap'),
-   (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range below session VWAP':'Directional VWAP-side condition not published')+' · '+stageFlowOutcome('SHORT','pullback_vwap'));
+   (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range above session VWAP':'Directional VWAP-side condition not published')+' · '+stageFlowOutcome('LONG','pullback_vwap','pullback attempts'),
+   (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range below session VWAP':'Directional VWAP-side condition not published')+' · '+stageFlowOutcome('SHORT','pullback_vwap','pullback attempts'));
   add('25 · Trigger candle direction',
-   'Bullish trigger candle · '+stageFlowOutcome('LONG','trigger_direction'),
-   'Bearish trigger candle · '+stageFlowOutcome('SHORT','trigger_direction'));
+   'Bullish trigger candle · '+stageFlowOutcome('LONG','trigger_direction','pullback attempts'),
+   'Bearish trigger candle · '+stageFlowOutcome('SHORT','trigger_direction','pullback attempts'));
   add('26 · Previous-candle breakout',
    'Close above previous candle high · '+sidePassReject('LONG','previous_bar_break_passes','previous_bar_break_rejections','trigger attempts'),
    'Close below previous candle low · '+sidePassReject('SHORT','previous_bar_break_passes','previous_bar_break_rejections','trigger attempts'));
@@ -2365,8 +2365,8 @@ function renderHistorical(payload){
    '≤ '+published('long_trigger_maximum_range_atr')+' × ATR14 · '+sidePassReject('LONG','trigger_range_passes','trigger_range_rejections','trigger attempts'),
    '≤ '+published('short_trigger_maximum_range_atr')+' × ATR14 · '+sidePassReject('SHORT','trigger_range_passes','trigger_range_rejections','trigger attempts'));
   add('32 · Complete trigger confirmation',
-   'All applicable trigger checks pass · '+stageFlowOutcome('LONG','trigger_confirmation'),
-   'All applicable trigger checks pass · '+stageFlowOutcome('SHORT','trigger_confirmation'));
+   'All applicable trigger checks pass · '+stageFlowOutcome('LONG','trigger_confirmation','trigger attempts'),
+   'All applicable trigger checks pass · '+stageFlowOutcome('SHORT','trigger_confirmation','trigger attempts'));
   add('33 · Regime-specific composite score',
    longScore+' · '+stageFlowOutcome('LONG','composite_score','trigger attempts'),
    shortScore+' · '+stageFlowOutcome('SHORT','composite_score','trigger attempts'));
