@@ -2263,81 +2263,130 @@ function renderHistorical(payload){
   :'No generated signal was rejected by the historical execution simulator.';
  const funnel=$('historical-signal-funnel'),candidateFunnel=diag.candidate_funnel||{};
  if(funnel){
-  const setupPolicy=candidateFunnel.setup_policy||{};
+  const policy=candidateFunnel.setup_policy||{};
   const sideFunnel=candidateFunnel.directional_setup_funnel||diag.directional_setup_funnel||{};
   const stageTotals=candidateFunnel.setup_stage_totals||{};
-  const stageCount=key=>{const n=Number(stageTotals[key]??0);return Number.isFinite(n)?n.toLocaleString('en-IN'):'0';};
-  const pct=(value,fallback)=>{const n=Number(value??fallback);return Number.isFinite(n)?(n*100).toLocaleString('en-IN',{maximumFractionDigits:2})+'%':'—';};
-  const value=(key,fallback)=>String(setupPolicy[key]??fallback);
-  const count=(side,key)=>{const n=sideFunnel?.[side]?.[key];return Number.isInteger(n)&&n>=0?n.toLocaleString('en-IN'):'—';};
-  const minimumAdx=value('minimum_adx_15m',candidateFunnel.minimum_adx_15m??25);
-  const longPullbackMin=pct(setupPolicy.pullback_retracement_long_minimum,0.37);
-  const shortPullbackMin=pct(setupPolicy.pullback_retracement_short_minimum,0.23);
-  const pullbackMax=pct(setupPolicy.pullback_retracement_maximum,0.50);
-  const bodyMin=pct(setupPolicy.trigger_minimum_body_fraction,0.50);
-  const longClose=pct(setupPolicy.trigger_long_close_location_minimum,0.70);
-  const shortClose=pct(setupPolicy.trigger_short_close_location_maximum,0.30);
-  const vwapDistance=value('trigger_maximum_vwap_distance_atr','2.20');
-  const shortRange=value('short_trigger_maximum_range_atr','1.35');
-  const score=(key,fallback)=>String(setupPolicy[key]??fallback);
-  const rows=[];
-  const section=label=>rows.push('<tr class="funnel-section-row"><th colspan="5">'+esc(label)+'</th></tr>');
-  const add=(filter,longRule,shortRule,longPass='—',shortPass='—')=>rows.push('<tr><td>'+esc(filter)+'</td><td>'+esc(longRule)+'</td><td>'+esc(shortRule)+'</td><td>'+esc(longPass)+'</td><td>'+esc(shortPass)+'</td></tr>');
-  section('1 · MARKET CONTEXT & DIRECTION');
-  add('Confirmed market regime','STRONG_BULLISH or WEAK_BULLISH','STRONG_BEARISH or WEAK_BEARISH');
-  add('Regime confirmation','Same eligible regime on 2 completed 15m bars','Same eligible regime on 2 completed 15m bars');
   const regimeQuality=candidateFunnel.historical_market_context?.regime_quality_policy||{};
-  const breadthMin=Number(regimeQuality.minimum_breadth_observations??20);
-  const breadthCoverage=Number(regimeQuality.minimum_breadth_coverage_pct??80);
-  const diMin=Number(regimeQuality.minimum_di_dominance_pct??5);
-  add('Market context / volatility','NIFTY close above 15m EMA20 with strictly rising EMA20; index ADX deterioration blocked; VIX <20','NIFTY close below 15m EMA20 with strictly falling EMA20; index ADX deterioration blocked; VIX <20');
-  add('Market breadth','At least '+breadthMin+' observations and ≥'+breadthCoverage+'% constituent coverage; prior-close and session-open breadth must align','Same coverage and directional breadth requirement');
-  add('Directional DI separation','+DI dominates −DI by at least '+diMin+'% of combined DI','−DI dominates +DI by at least '+diMin+'% of combined DI');
-  add('Daily regime proxy','All bullish regimes require BULLISH or SIDEWAYS daily proxy; bearish/unavailable is rejected','No separate bearish daily confirmation gate');
-  section('2 · STOCK DATA & INDICATOR READINESS');
-  add('Historical data readiness','40 prior 5m warm-up bars; valid session history','40 prior 5m warm-up bars; valid session history');
-  const adxBars=Number(setupPolicy.minimum_adx_confirmation_bars??2);
-  add('ADX14 persistence · 15m','≥ '+minimumAdx+' on both latest '+adxBars+' completed 15m candles; reject if ADX falls on both steps across latest 3 completed candles','Same rule','Rejections: '+stageCount('adx_deterioration_rejections'),'—');
-  add('EMA20 / ATR14 · 5m','EMA20 available; ATR14 available for distance and stop','EMA20 available; ATR14 available for distance and stop');
-  add('VWAP / RVOL / relative strength','Required inputs available; directional VWAP checks at trigger','Required inputs available; directional VWAP checks at trigger');
-  const vwapFilter=setupPolicy.vwap_chop_filter||{};
-  const vwapWindow=Number(vwapFilter.lookback_completed_5m_bars??12);
-  const vwapReject=Number(vwapFilter.reject_at_crossings??3);
-  const vwapMin=Number(vwapFilter.minimum_opening_window_5m_bars??6);
-  add('VWAP chop protection','Uses up to '+vwapWindow+' contiguous same-session completed 5m candles (minimum '+vwapMin+' during opening warm-up); crossing rejection threshold scales with observed window; unavailable/gapped window rejects','Same rule','Rejections: '+stageCount('vwap_chop_rejections'),'Unavailable: '+stageCount('vwap_chop_history_unavailable_rejections'));
-  add('Time-of-day RVOL20','Valid and >0; contributes to score','Valid and >0; contributes to score');
-  section('3 · IMPULSE & PULLBACK');
-  add('Directional impulse opportunities','3–5 completed 5m candles; positive net bullish move','3–5 completed 5m candles; negative net bearish move',count('LONG','unique_trigger_opportunities'),count('SHORT','unique_trigger_opportunities'));
-  add('Impulse structure / quality','Higher-high/higher-low structure; ≥50% transitions; ≥2 bullish candles; counter-body ≤50%; final close in upper 40%','Lower-high/lower-low structure; ≥50% transitions; ≥2 bearish candles; counter-body ≤50%; final close in lower 40%');
-  add('Pullback window','1–4 completed 5m candles','1–4 completed 5m candles');
-  add('Pullback retracement',longPullbackMin+'–'+pullbackMax,shortPullbackMin+'–'+pullbackMax,count('LONG','unique_pullback_passes'),count('SHORT','unique_pullback_passes'));
-  add('Final pullback rejection','Bullish final candle; close in upper half; lower wick ≥50% of body','Bearish final candle; close in lower half; upper wick ≥50% of body',
-   'Passes / rejects: '+stageCount('long_pullback_rejection_passes')+' / '+stageCount('long_pullback_rejection_rejections'),'Passes / rejects: '+stageCount('short_pullback_rejection_passes')+' / '+stageCount('short_pullback_rejection_rejections'));
-  section('4 · TRIGGER CONFIRMATION');
-  add('Trigger candle direction','Bullish','Bearish',count('LONG','unique_trigger_direction_passes'),count('SHORT','unique_trigger_direction_passes'));
-  add('Previous-candle break','Close above previous candle high','Close below previous candle low',count('LONG','unique_previous_bar_break_passes'),count('SHORT','unique_previous_bar_break_passes'));
-  add('Trigger candle body','≥ '+bodyMin+' of candle range','≥ '+bodyMin+' of candle range',count('LONG','unique_body_passes'),count('SHORT','unique_body_passes'));
-  add('Trigger close location','Upper '+longClose+' of candle range','Lower '+shortClose+' of candle range',count('LONG','unique_close_location_passes'),count('SHORT','unique_close_location_passes'));
-  add('VWAP position / slope','Close above VWAP; rising over 3 completed 5m bars','Close below VWAP; falling over 3 completed 5m bars');
-  add('Maximum VWAP distance','≤ '+vwapDistance+' × ATR14','≤ '+vwapDistance+' × ATR14',count('LONG','unique_vwap_distance_passes'),count('SHORT','unique_vwap_distance_passes'));
-  const longRange=value('long_trigger_maximum_range_atr','1.35');
-  add('Maximum trigger candle range','≤ '+longRange+' × ATR14','≤ '+shortRange+' × ATR14');
-  add('Complete trigger confirmation','All applicable direction, break, body, close-location and VWAP checks passed','All applicable direction, break, body, close-location, VWAP and range checks passed',count('LONG','unique_trigger_confirmation_passes'),count('SHORT','unique_trigger_confirmation_passes'));
-  section('5 · SCORE, STOP & VALIDATION');
-  add('Minimum composite score','Strong bullish ≥ '+score('strong_bullish_score_threshold',75)+'; weak bullish ≥ '+score('weak_regime_score_threshold',82),'Strong bearish ≥ '+score('strong_bearish_score_threshold',75)+'; weak bearish ≥ '+score('weak_bearish_score_threshold',82),count('LONG','unique_score_passes'),count('SHORT','unique_score_passes'));
-  add('Score composition','ADX 25%; relative strength 25%; time-of-day RVOL 20%; pullback 15%; candle conviction/spread 15%','Same weighted score components');
-  add('Structural stop','Pullback low − 0.85 × ATR14','Pullback high + 0.85 × ATR14');
-  add('Stop-distance limits','Minimum max(1.00×ATR14, 0.30% of entry); maximum 1.50%; reject tighter structural stops without widening','Minimum max(1.00×ATR14, 0.30% of entry); maximum 1.50%; reject tighter structural stops without widening');
-  add('Stop validation','Correct side and valid tick-size alignment','Correct side and valid tick-size alignment',count('LONG','unique_stop_valid_passes'),count('SHORT','unique_stop_valid_passes'));
-  add('Independent indicator validation','Independent indicator parity check passed','Independent indicator parity check passed',count('LONG','indicator_validation_passes'),count('SHORT','indicator_validation_passes'));
-  add('Independent decision validation','Setup and stop decision independently reconstructed','Setup and stop decision independently reconstructed',count('LONG','decision_validation_passes'),count('SHORT','decision_validation_passes'));
-  add('Validated replay signals','Signal passed setup and independent validations','Signal passed setup and independent validations',count('LONG','validated_signals'),count('SHORT','validated_signals'));
-  section('6 · PORTFOLIO & EXECUTION');
-  add('Entry timing','09:45–14:45 IST; next completed 5m bar open','09:45–14:45 IST; next completed 5m bar open');
-  add('Execution / sizing limits','2% risk/trade; 20% minimum risk-budget utilisation; 2% trigger-bar participation','Same limits');
-  add('Portfolio capacity','Configured position slots; aggregate active stop-risk cap','Same limits');
-  add('Capital / margin constraints','98% cash utilisation cap; maximum 4× MIS','Same limits');
-  funnel.innerHTML=rows.join('');
+  const published=(key)=>policy[key]===undefined||policy[key]===null?'Not published':String(policy[key]);
+  const pctPolicy=(key)=>policy[key]===undefined||policy[key]===null?'Not published':pct(policy[key]);
+  const sideCount=(side,key)=>{
+   const n=sideFunnel?.[side]?.[key];
+   return Number.isInteger(n)&&n>=0?String(n)+' passed':'Pass count not published';
+  };
+  const totalCount=(key)=>{
+   const n=stageTotals[key];
+   return Number.isInteger(n)&&n>=0?String(n):'Not published';
+  };
+  const withCount=(rule,side,key)=>rule+' · '+sideCount(side,key);
+  const longScore=published('strong_bullish_score_threshold')+' strong / '+published('weak_regime_score_threshold')+' weak';
+  const shortScore=published('strong_bearish_score_threshold')+' strong / '+published('weak_bearish_score_threshold')+' weak';
+  const breadthMin=regimeQuality.minimum_breadth_observations;
+  const breadthPct=regimeQuality.minimum_breadth_coverage_pct;
+  const diMin=regimeQuality.minimum_di_dominance_pct;
+  const longPullback=pctPolicy('pullback_retracement_long_minimum')+'–'+pctPolicy('pullback_retracement_maximum');
+  const shortPullback=pctPolicy('pullback_retracement_short_minimum')+'–'+pctPolicy('pullback_retracement_maximum');
+  const rows=[];
+  const add=(filter,longRule,shortRule)=>rows.push('<tr><td>'+esc(filter)+'</td><td>'+esc(longRule)+'</td><td>'+esc(shortRule)+'</td></tr>');
+  add('01 · Stage 2 — NIFTY market regime quality',
+   'NIFTY 5m ADX14 ≥20; ATR14 ≥ max(12.0, 0.85 × SMA(ATR14,50)); ER10 ≥0.35; ≤3 VWAP crosses since 09:45',
+   'Same shared market-regime gate');
+  add('02 · Stage 2 — NIFTY 15m trend alignment',
+   'EMA20 above EMA50; close above session VWAP; two completed 15m regime confirmations',
+   'EMA20 below EMA50; close below session VWAP; two completed 15m regime confirmations');
+  add('03 · Stage 2 — market breadth',
+   '≥ '+String(breadthMin??'Not published')+' observations; coverage ≥ '+String(breadthPct??'Not published')+'%; bullish breadth alignment',
+   '≥ '+String(breadthMin??'Not published')+' observations; coverage ≥ '+String(breadthPct??'Not published')+'%; bearish breadth alignment');
+  add('04 · Stage 2 — directional DI dominance',
+   '+DI dominance ≥ '+String(diMin??'Not published')+'%',
+   '−DI dominance ≥ '+String(diMin??'Not published')+'%');
+  add('05 · Stage 2 — daily regime proxy',
+   'Bullish or sideways daily proxy required for bullish intraday regimes',
+   'No separate bearish daily proxy gate');
+  add('06 · Historical input and indicator readiness',
+   'Required completed 5m/15m history and EMA20, ATR14, VWAP, per-bar RVOL20 and 15m ADX14 available',
+   'Same readiness requirements');
+  add('07 · 15m ADX14 minimum',
+   'ADX14 ≥ '+String(candidateFunnel.minimum_adx_15m??'Not published'),
+   'ADX14 ≥ '+String(candidateFunnel.minimum_adx_15m??'Not published'));
+  add('08 · 15m ADX14 persistence',
+   'Latest '+String(policy.minimum_adx_confirmation_bars??'Not published')+' completed 15m bars meet minimum; deterioration rule applied',
+   'Same persistence rule');
+  add('09 · Time-of-day RVOL',
+   'Valid cumulative time-of-day RVOL20 >0',
+   'Valid cumulative time-of-day RVOL20 >0');
+  add('10 · Same-session candle integrity and warm-up',
+   'Single ordered session; contiguous setup candles; minimum session warm-up',
+   'Same session and candle requirements');
+  add('11 · Stage 3 — stock volatility and participation',
+   'Daily NATR14 adaptive floor; 5m RVOL20 ≥1.25; 5m ADX14 ≥22; ER10 ≥0.35',
+   'Same stock-quality thresholds');
+  add('12 · Stage 3 — stock choppiness and VWAP structure',
+   '≤3 VWAP close-side crosses since 09:30; EMA20 rising vs 3 bars earlier; pullback remains above VWAP',
+   '≤3 VWAP close-side crosses since 09:30; EMA20 falling vs 3 bars earlier; pullback remains below VWAP');
+  add('13 · Stage 3 — opening-range breakout',
+   'Directional break above 09:15–09:30 opening range',
+   'Directional break below 09:15–09:30 opening range');
+  add('14 · Market-regime direction alignment',
+   'Only STRONG_BULLISH / WEAK_BULLISH regimes',
+   'Only STRONG_BEARISH / WEAK_BEARISH regimes');
+  add('15 · Setup-window continuity',
+   '3–5 impulse bars + 1–4 pullback bars; contiguous completed 5m candles',
+   'Same window lengths and continuity');
+  add('16 · Directional impulse',
+   withCount('Bullish impulse opportunity', 'LONG','unique_trigger_opportunities'),
+   withCount('Bearish impulse opportunity', 'SHORT','unique_trigger_opportunities'));
+  add('17 · Impulse structure and quality',
+   'Higher-high / higher-low structure; ≥50% transitions; ≥2 bullish candles; close in upper 40%',
+   'Lower-high / lower-low structure; ≥50% transitions; ≥2 bearish candles; close in lower 40%');
+  add('18 · Pullback retracement',
+   withCount(longPullback,'LONG','unique_pullback_passes'),
+   withCount(shortPullback,'SHORT','unique_pullback_passes'));
+  add('19 · Final pullback rejection candle',
+   'Bullish; close in upper half; lower wick ≥50% of body',
+   'Bearish; close in lower half; upper wick ≥50% of body');
+  add('20 · Pullback position relative to VWAP',
+   'Entire pullback range above session VWAP',
+   'Entire pullback range below session VWAP');
+  add('21 · Trigger candle direction',
+   withCount('Bullish trigger candle','LONG','unique_trigger_direction_passes'),
+   withCount('Bearish trigger candle','SHORT','unique_trigger_direction_passes'));
+  add('22 · Previous-candle breakout',
+   withCount('Close above previous candle high','LONG','unique_previous_bar_break_passes'),
+   withCount('Close below previous candle low','SHORT','unique_previous_bar_break_passes'));
+  add('23 · Trigger candle body',
+   withCount('Body ≥ '+pctPolicy('trigger_minimum_body_fraction'),'LONG','unique_body_passes'),
+   withCount('Body ≥ '+pctPolicy('trigger_minimum_body_fraction'),'SHORT','unique_body_passes'));
+  add('24 · Trigger close location',
+   withCount('Close location ≥ '+pctPolicy('trigger_long_close_location_minimum'),'LONG','unique_close_location_passes'),
+   withCount('Close location ≤ '+pctPolicy('trigger_short_close_location_maximum'),'SHORT','unique_close_location_passes'));
+  add('25 · Trigger VWAP position and slope',
+   'Close above VWAP; VWAP rising over '+published('trigger_vwap_slope_lookback_bars')+' completed bars',
+   'Close below VWAP; VWAP falling over '+published('trigger_vwap_slope_lookback_bars')+' completed bars');
+  add('26 · Maximum trigger VWAP distance',
+   withCount('≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14','LONG','unique_vwap_distance_passes'),
+   withCount('≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14','SHORT','unique_vwap_distance_passes'));
+  add('27 · Maximum trigger candle range',
+   '≤ '+published('long_trigger_maximum_range_atr')+' × ATR14',
+   '≤ '+published('short_trigger_maximum_range_atr')+' × ATR14');
+  add('28 · Complete trigger confirmation',
+   withCount('All applicable trigger checks pass','LONG','unique_trigger_confirmation_passes'),
+   withCount('All applicable trigger checks pass','SHORT','unique_trigger_confirmation_passes'));
+  add('29 · Regime-specific composite score',
+   withCount(longScore,'LONG','unique_score_passes'),
+   withCount(shortScore,'SHORT','unique_score_passes'));
+  add('30 · Structural stop construction and validation',
+   withCount('Pullback low − '+published('structural_stop_atr_buffer_multiple')+' × ATR14; stop-distance and tick checks','LONG','unique_stop_valid_passes'),
+   withCount('Pullback high + '+published('structural_stop_atr_buffer_multiple')+' × ATR14; stop-distance and tick checks','SHORT','unique_stop_valid_passes'));
+  add('31 · Independent indicator validation',
+   sideCount('LONG','indicator_validation_passes'),
+   sideCount('SHORT','indicator_validation_passes'));
+  add('32 · Independent setup and decision validation',
+   sideCount('LONG','decision_validation_passes'),
+   sideCount('SHORT','decision_validation_passes'));
+  add('33 · Validated replay signals',
+   sideCount('LONG','validated_signals'),
+   sideCount('SHORT','validated_signals'));
+  funnel.innerHTML='<thead><tr><th>FILTER · APPLIED ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
  }
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
