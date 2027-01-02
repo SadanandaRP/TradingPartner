@@ -2260,6 +2260,12 @@ function renderHistorical(payload){
   };
   const prefilterRejects=diag.prefilter_rejections||{};
   const prefilterTotal=Math.max(0,Number(diag.evaluation_bars_seen)||0);
+  const setupReached=Math.max(0,Number(diag.evaluation_setup_evaluations)||0);
+  const prefilterExpectedRejected=Math.max(0,prefilterTotal-setupReached);
+  const prefilterKnownRejected=Object.entries(prefilterRejects).reduce((sum,[,count])=>{
+   const n=Number(count);return sum+(Number.isInteger(n)&&n>=0?n:0);
+  },0);
+  const prefilterDelta=prefilterExpectedRejected-prefilterKnownRejected;
   let prefilterRejectedBefore=0;
   const prefilterOutcome=(keys)=>{
    const eligible=Math.max(0,prefilterTotal-prefilterRejectedBefore);
@@ -2269,7 +2275,8 @@ function renderHistorical(payload){
     }
     return sum+(Number(prefilterRejects[key])||0);
    },0);
-   const passed=Math.max(0,eligible-rejected);
+   if(rejected>eligible)return 'ACCOUNTING ERROR · rejected '+rejected+' exceeds eligible '+eligible;
+   const passed=eligible-rejected;
    prefilterRejectedBefore+=rejected;
    return 'Eligible '+eligible+' bars · Passed '+passed+' · Rejected '+rejected;
   };
@@ -2283,12 +2290,6 @@ function renderHistorical(payload){
   const atrLookback=stage2.index_atr_sma_lookback;
   const indexAtrFloor=stage2Value('index_atr14_5m_floor').replace('SMA_ATR14_'+String(atrLookback),'SMA(ATR14,'+String(atrLookback)+')');
   const confirmationBars=marketContext.hysteresis_required_distinct_15m_bars??'Not published';
-  const breadthMin=regimeQuality.minimum_breadth_observations;
-  const breadthPct=regimeQuality.minimum_breadth_coverage_pct;
-  const diMin=regimeQuality.minimum_di_dominance_pct;
-  const longPullback=fractionPctPolicy('pullback_retracement_long_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
-  const shortPullback=fractionPctPolicy('pullback_retracement_short_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
-
   // Replay-level prefilters: these are short-circuit gates. Each row's
   // eligible population is exactly the preceding row's passed population.
   add('01 · Historical 5m indicator warm-up',
@@ -2410,9 +2411,9 @@ function renderHistorical(payload){
   add('36 · Complete trigger confirmation',
    'All applicable trigger checks pass · '+stageFlowOutcome('LONG','trigger_confirmation','regime-aligned candidates'),
    'All applicable trigger checks pass · '+stageFlowOutcome('SHORT','trigger_confirmation','regime-aligned candidates'));
-  add('37 · Regime-specific composite score',
-   longScore+' · '+stageFlowOutcome('LONG','composite_score','trigger-confirmed candidates'),
-   shortScore+' · '+stageFlowOutcome('SHORT','composite_score','trigger-confirmed candidates'));
+  add('37 · Baseline composite score (actual setup gate)',
+   'Baseline threshold '+published('minimum_score')+' · '+stageFlowOutcome('LONG','composite_score','trigger-confirmed candidates'),
+   'Baseline threshold '+published('minimum_score')+' · '+stageFlowOutcome('SHORT','composite_score','trigger-confirmed candidates'));
   add('38 · Structural stop construction and validation',
    'Pullback low − '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+stageFlowOutcome('LONG','structural_stop','score-qualified candidates'),
    'Pullback high + '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks · '+stageFlowOutcome('SHORT','structural_stop','score-qualified candidates'));
@@ -2422,10 +2423,14 @@ function renderHistorical(payload){
   add('40 · Independent setup and decision validation',
    sidePassReject('LONG','decision_validation_passes','decision_validation_failures','indicator-validated candidates'),
    sidePassReject('SHORT','decision_validation_passes','decision_validation_failures','indicator-validated candidates'));
-  add('41 · Validated replay signals',
-   sidePassReject('LONG','validated_signals','validated_signal_rejections','decision-validated candidates'),
-   sidePassReject('SHORT','validated_signals','validated_signal_rejections','decision-validated candidates'));
-  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">Rows 1–10 are replay-level short-circuit prefilters in actual application order; each row uses the preceding row’s passed evaluation bars. Stage 2 is one combined market-quality / confirmation gate; its listed component outcomes are diagnostics within that gate, not a second sequential funnel. Rows 11–14 are evaluate_setup() readiness checks in execution order. Rows 15–21 are Stage 3 component diagnostics: all seven checks are evaluated together against the same Stage 3 entrants and are not a sequential component-to-component funnel. Rows 22–29 are identity-linked candidate stages; each stage is eligible only after the preceding stage passes. Market-regime directional alignment is explicitly counted after trigger-candle direction and before trigger confirmation. Rows 30–35 are parallel trigger-component checks on regime-aligned candidates; row 36 is the combined trigger result. Row 37 is score, row 38 is structural stop, rows 39–40 are the independent validators, and row 41 is the final validated signal. Candidate IDs bind symbol, session, trigger time, window bounds and side.</caption><thead><tr><th>FILTER · ACTUAL APPLICATION ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
+  add('41 · Regime-specific score floor and validated replay signals',
+   longScore+' · '+sidePassReject('LONG','validated_signals','validated_signal_rejections','decision-validated candidates'),
+   shortScore+' · '+sidePassReject('SHORT','validated_signals','validated_signal_rejections','decision-validated candidates'));
+  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">Rows 1–10 are replay-level short-circuit prefilters. Their terminal rejection counts are reconciled against evaluation bars and setup entries; any mismatch is shown as an accounting error. Stage 2 is one combined market-quality / confirmation gate; its component outcomes are diagnostics within that gate, not a second sequential funnel. Rows 11–14 are evaluate_setup() readiness checks in execution order. Rows 15–21 are Stage 3 component diagnostics evaluated against the same entrants, not a sequential component-to-component funnel. Rows 22–29 are identity-linked candidate stages; each stage is eligible only after the preceding stage passes. Rows 30–35 are parallel trigger-component checks on regime-aligned candidates; row 36 is the combined trigger result. Row 37 is the baseline score gate actually applied by evaluate_setup(); row 38 is structural stop. Rows 39–40 are independent validators. Row 41 applies the regime-specific score floor to decision-validated candidates and counts final signals.</caption><thead><tr><th>FILTER · ACTUAL APPLICATION ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
+  if(prefilterDelta!==0){
+   const warning='PREFILTER RECONCILIATION ERROR · expected '+prefilterExpectedRejected+' rejected bars from '+prefilterTotal+' total minus '+setupReached+' setup entries; recorded '+prefilterKnownRejected+' · delta '+prefilterDelta;
+   funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0;color:var(--danger)">'+esc(warning)+'</caption>'+funnel.innerHTML;
+  }
  }
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
