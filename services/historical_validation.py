@@ -1510,6 +1510,8 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                 aligned_side = "LONG" if regime_for_filter in {"STRONG_BULLISH", "WEAK_BULLISH"} else "SHORT" if regime_for_filter in {"STRONG_BEARISH", "WEAK_BEARISH"} else None
                 if stock_regime_evidence and aligned_side:
                     for filter_number, failure_codes in stock_filter_failures.items():
+                        if filter_number == 16 and stock_regime_evidence.get("vwap_close_cross_status") != "AVAILABLE":
+                            continue
                         _record_signal_flow_filter(filter_counts, filter_number, aligned_side, not any(code in stock_failures for code in failure_codes))
                 for window_record in stage_diagnostics.get("window_records") or []:
                     window_side = str(window_record.get("impulse_direction") or "").upper()
