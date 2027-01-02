@@ -2220,10 +2220,10 @@ function renderHistorical(payload){
    const n=sideFunnel?.[side]?.[key];
    return Number.isInteger(n)&&n>=0?String(n)+' passed':'Pass count not published';
   };
-  const sidePassReject=(side,passKey,rejectKey)=>{
+  const sidePassReject=(side,passKey,rejectKey,unit='attempts')=>{
    const passed=sideFunnel?.[side]?.[passKey],rejected=sideFunnel?.[side]?.[rejectKey];
    if(!Number.isInteger(passed)||!Number.isInteger(rejected))return 'Outcome counts not published';
-   return 'Passed '+passed+' · Rejected '+rejected;
+   return 'Passed '+passed+' · Rejected '+rejected+' '+unit;
   };
   const windowOutcome=(passedKey,rejectedKey)=>{
    const passed=stageTotals[passedKey],rejected=stageTotals[rejectedKey];
@@ -2332,11 +2332,11 @@ function renderHistorical(payload){
    longPullback+' · '+uniquePullbackOutcome('LONG'),
    shortPullback+' · '+uniquePullbackOutcome('SHORT'));
   add('23 · Final pullback rejection candle',
-   'Bullish; close location ≥'+fractionPctPolicy('pullback_rejection_long_close_location_minimum')+'; lower wick ≥'+published('pullback_rejection_long_lower_wick_body_minimum')+' × body · '+sidePassReject('LONG','pullback_rejection_passes','pullback_rejection_rejections'),
-   'Bearish; close location ≤'+fractionPctPolicy('pullback_rejection_short_close_location_maximum')+'; upper wick ≥'+published('pullback_rejection_short_upper_wick_body_minimum')+' × body · '+sidePassReject('SHORT','pullback_rejection_passes','pullback_rejection_rejections'));
+   'Bullish; close location ≥'+fractionPctPolicy('pullback_rejection_long_close_location_minimum')+'; lower wick ≥'+published('pullback_rejection_long_lower_wick_body_minimum')+' × body · '+sidePassReject('LONG','pullback_rejection_passes','pullback_rejection_rejections','windows'),
+   'Bearish; close location ≤'+fractionPctPolicy('pullback_rejection_short_close_location_maximum')+'; upper wick ≥'+published('pullback_rejection_short_upper_wick_body_minimum')+' × body · '+sidePassReject('SHORT','pullback_rejection_passes','pullback_rejection_rejections','windows'));
   add('24 · Pullback position relative to VWAP',
-   (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range above session VWAP':'Directional VWAP-side condition not published')+' · '+sidePassReject('LONG','pullback_vwap_side_passes','pullback_vwap_side_rejections'),
-   (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range below session VWAP':'Directional VWAP-side condition not published')+' · '+sidePassReject('SHORT','pullback_vwap_side_passes','pullback_vwap_side_rejections'));
+   (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range above session VWAP':'Directional VWAP-side condition not published')+' · '+sidePassReject('LONG','pullback_vwap_side_passes','pullback_vwap_side_rejections','windows'),
+   (stage3.pullback_extreme_must_remain_on_correct_side_of_session_vwap===true?'Entire pullback range below session VWAP':'Directional VWAP-side condition not published')+' · '+sidePassReject('SHORT','pullback_vwap_side_passes','pullback_vwap_side_rejections','windows'));
   add('25 · Trigger candle direction',
    withCount('Bullish trigger candle','LONG','unique_trigger_direction_passes'),
    withCount('Bearish trigger candle','SHORT','unique_trigger_direction_passes'));
@@ -2350,14 +2350,14 @@ function renderHistorical(payload){
    withCount('Close location ≥ '+fractionPctPolicy('trigger_long_close_location_minimum'),'LONG','unique_close_location_passes'),
    withCount('Close location ≤ '+fractionPctPolicy('trigger_short_close_location_maximum'),'SHORT','unique_close_location_passes'));
   add('29 · Trigger VWAP position and slope',
-   (policy.trigger_vwap_side_required===true?'Close above VWAP required':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP rising over '+published('trigger_vwap_slope_lookback_bars')+' completed bars required':'VWAP slope not required')+' · '+sidePassReject('LONG','trigger_vwap_side_passes','trigger_vwap_side_rejections')+' · slope '+sidePassReject('LONG','trigger_vwap_slope_passes','trigger_vwap_slope_rejections'),
-   (policy.trigger_vwap_side_required===true?'Close below VWAP required':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP falling over '+published('trigger_vwap_slope_lookback_bars')+' completed bars required':'VWAP slope not required')+' · '+sidePassReject('SHORT','trigger_vwap_side_passes','trigger_vwap_side_rejections')+' · slope '+sidePassReject('SHORT','trigger_vwap_slope_passes','trigger_vwap_slope_rejections'));
+   (policy.trigger_vwap_side_required===true?'Close above VWAP required':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP rising over '+published('trigger_vwap_slope_lookback_bars')+' completed bars required':'VWAP slope not required')+' · '+sidePassReject('LONG','trigger_vwap_side_passes','trigger_vwap_side_rejections','trigger attempts')+' · slope '+sidePassReject('LONG','trigger_vwap_slope_passes','trigger_vwap_slope_rejections','trigger attempts'),
+   (policy.trigger_vwap_side_required===true?'Close below VWAP required':'VWAP side not required')+'; '+(policy.trigger_vwap_slope_required===true?'VWAP falling over '+published('trigger_vwap_slope_lookback_bars')+' completed bars required':'VWAP slope not required')+' · '+sidePassReject('SHORT','trigger_vwap_side_passes','trigger_vwap_side_rejections','trigger attempts')+' · slope '+sidePassReject('SHORT','trigger_vwap_slope_passes','trigger_vwap_slope_rejections','trigger attempts'));
   add('30 · Maximum trigger VWAP distance',
    withCount('≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14','LONG','unique_vwap_distance_passes'),
    withCount('≤ '+published('trigger_maximum_vwap_distance_atr')+' × ATR14','SHORT','unique_vwap_distance_passes'));
   add('31 · Maximum trigger candle range',
-   '≤ '+published('long_trigger_maximum_range_atr')+' × ATR14 · '+sidePassReject('LONG','trigger_range_passes','trigger_range_rejections'),
-   '≤ '+published('short_trigger_maximum_range_atr')+' × ATR14 · '+sidePassReject('SHORT','trigger_range_passes','trigger_range_rejections'));
+   '≤ '+published('long_trigger_maximum_range_atr')+' × ATR14 · '+sidePassReject('LONG','trigger_range_passes','trigger_range_rejections','trigger attempts'),
+   '≤ '+published('short_trigger_maximum_range_atr')+' × ATR14 · '+sidePassReject('SHORT','trigger_range_passes','trigger_range_rejections','trigger attempts'));
   add('32 · Complete trigger confirmation',
    withCount('All applicable trigger checks pass','LONG','unique_trigger_confirmation_passes'),
    withCount('All applicable trigger checks pass','SHORT','unique_trigger_confirmation_passes'));
