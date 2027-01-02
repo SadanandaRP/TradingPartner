@@ -1409,7 +1409,6 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                     )
             except MarketDataUnavailable as exc:
                 history_failures[failure_key][market_symbol] = str(exc)[:240]
-            finally:
         index_intraday_integrity = validate_candles(
             index_intraday_5m, interval_seconds=FIVE_MINUTE_INTERVAL_SECONDS
         )
