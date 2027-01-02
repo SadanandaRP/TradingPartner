@@ -2201,7 +2201,8 @@ function renderHistorical(payload){
    const row=signalFlowCounts[String(filterNumber)]?.[side];
    if(filterNumber===5&&side==='SHORT')return 'N/A · no separate bearish daily-proxy gate';
    if(!row||!Number.isInteger(row.evaluated)||row.evaluated===0)return 'Not reached / no eligible evaluation';
-   return 'Evaluated '+row.evaluated+' · Passed '+row.passed+' · Rejected '+row.rejected;
+   const unit=filterNumber===19?'setup windows':'bar evaluations';
+   return 'Evaluated '+row.evaluated+' '+unit+' · Passed '+row.passed+' · Rejected '+row.rejected;
   };
   const stageTotals=candidateFunnel.setup_stage_totals||{};
   const marketContext=diag.historical_market_context||{};
@@ -2223,6 +2224,17 @@ function renderHistorical(payload){
    const passed=sideFunnel?.[side]?.[passKey],rejected=sideFunnel?.[side]?.[rejectKey];
    if(!Number.isInteger(passed)||!Number.isInteger(rejected))return 'Outcome counts not published';
    return 'Passed '+passed+' · Rejected '+rejected;
+  };
+  const windowOutcome=(passedKey,rejectedKey)=>{
+   const passed=stageTotals[passedKey],rejected=stageTotals[rejectedKey];
+   if(!Number.isInteger(passed)||!Number.isInteger(rejected))return 'Window outcomes not published';
+   return 'Passed '+passed+' · Rejected '+rejected+' windows';
+  };
+  const uniquePullbackOutcome=(side)=>{
+   const total=sideFunnel?.[side]?.unique_trigger_opportunities;
+   const passed=sideFunnel?.[side]?.unique_pullback_passes;
+   if(!Number.isInteger(total)||!Number.isInteger(passed))return 'Opportunity outcomes not published';
+   return 'Passed '+passed+' · Rejected '+Math.max(0,total-passed)+' of '+total+' unique opportunities';
   };
   const totalCount=(key)=>{
    const n=stageTotals[key];
@@ -2314,11 +2326,11 @@ function renderHistorical(payload){
    opportunityCount('LONG','unique_trigger_opportunities'),
    opportunityCount('SHORT','unique_trigger_opportunities'));
   add('21 · Impulse structure and quality',
-   'HH/HL; ≥'+fractionPctPolicy('long_structure_minimum_higher_transition_fraction')+' transitions; ≥'+published('long_impulse_minimum_bullish_candles')+' bullish candles; counter-body ≤'+published('long_impulse_maximum_counter_body_ratio')+'; close location ≥'+fractionPctPolicy('long_impulse_close_location_minimum')+' · '+windowCount('long_impulse_quality_passes'),
-   'LH/LL; ≥'+fractionPctPolicy('short_structure_minimum_lower_transition_fraction')+' transitions; ≥'+published('short_impulse_minimum_bearish_candles')+' bearish candles; counter-body ≤'+published('short_impulse_maximum_counter_body_ratio')+'; close location ≤'+fractionPctPolicy('short_impulse_close_location_maximum')+' · '+windowCount('short_impulse_quality_passes'));
+   'HH/HL; ≥'+fractionPctPolicy('long_structure_minimum_higher_transition_fraction')+' transitions; ≥'+published('long_impulse_minimum_bullish_candles')+' bullish candles; counter-body ≤'+published('long_impulse_maximum_counter_body_ratio')+'; close location ≥'+fractionPctPolicy('long_impulse_close_location_minimum')+' · '+windowOutcome('long_impulse_quality_passes','long_impulse_quality_rejections'),
+   'LH/LL; ≥'+fractionPctPolicy('short_structure_minimum_lower_transition_fraction')+' transitions; ≥'+published('short_impulse_minimum_bearish_candles')+' bearish candles; counter-body ≤'+published('short_impulse_maximum_counter_body_ratio')+'; close location ≤'+fractionPctPolicy('short_impulse_close_location_maximum')+' · '+windowOutcome('short_impulse_quality_passes','short_impulse_quality_rejections'));
   add('22 · Pullback retracement',
-   withCount(longPullback,'LONG','unique_pullback_passes'),
-   withCount(shortPullback,'SHORT','unique_pullback_passes'));
+   longPullback+' · '+uniquePullbackOutcome('LONG'),
+   shortPullback+' · '+uniquePullbackOutcome('SHORT'));
   add('23 · Final pullback rejection candle',
    'Bullish; close location ≥'+fractionPctPolicy('pullback_rejection_long_close_location_minimum')+'; lower wick ≥'+published('pullback_rejection_long_lower_wick_body_minimum')+' × body · '+sidePassReject('LONG','pullback_rejection_passes','pullback_rejection_rejections'),
    'Bearish; close location ≤'+fractionPctPolicy('pullback_rejection_short_close_location_maximum')+'; upper wick ≥'+published('pullback_rejection_short_upper_wick_body_minimum')+' × body · '+sidePassReject('SHORT','pullback_rejection_passes','pullback_rejection_rejections'));
