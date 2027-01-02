@@ -2226,16 +2226,16 @@ function renderHistorical(payload){
    if(value==='Not evaluated')return [null,0,0,0,null];
    return [null,null,null,null,null];
   };
-  const countCell=(value)=>'<td class="signal-flow-count">'+(value===null?'—':esc(value))+'</td>';
+  const compactCounts=(values)=>'<td class="signal-flow-count">'+['E','P','R','M'].map((label,index)=>label+' '+(values[index+1]===null?'—':esc(values[index+1]))).join(' · ')+'</td>';
   const add=(number,stage,longResult,shortResult,basis,rule,kind='')=>{
    const longCounts=outcomeColumns(longResult),shortCounts=outcomeColumns(shortResult);
    const statusText=[String(longResult??''),String(shortResult??'')].join(' · ');
-   let status='SOURCE COUNTER · '+basis;
-   if(statusText.includes('UNRECONCILED'))status='PREFILTER COUNTS WITHHELD · reconciliation failed';
-   else if(statusText.includes('ACCOUNTING ERROR'))status='ACCOUNTING ERROR · source counts do not reconcile';
-   else if(statusText.includes('Not evaluated'))status='NOT EVALUATED · stage was not reached';
-   else if(statusText.includes('N/A')||statusText.includes('SHARED GATE'))status='COUNTER NOT PUBLISHED OR SHARED · '+basis;
-   rows.push('<tr'+(kind?' class="signal-flow-'+esc(kind)+'"':'')+'><td class="signal-flow-number">'+esc(number)+'</td><td class="signal-flow-stage">'+esc(stage)+'</td><td class="signal-flow-rule">'+esc(rule)+'</td>'+longCounts.map(countCell).join('')+shortCounts.map(countCell).join('')+'<td class="signal-flow-status">'+esc(status)+'</td></tr>');
+   let status='SOURCE · '+basis;
+   if(statusText.includes('UNRECONCILED'))status='PREFILTER UNRECONCILED';
+   else if(statusText.includes('ACCOUNTING ERROR'))status='ACCOUNTING ERROR';
+   else if(statusText.includes('Not evaluated'))status='NOT EVALUATED';
+   else if(statusText.includes('N/A')||statusText.includes('SHARED GATE'))status='NO INDIVIDUAL COUNTER · '+basis;
+   rows.push('<tr'+(kind?' class="signal-flow-'+esc(kind)+'"':'')+'><td class="signal-flow-number">'+esc(number)+'</td><td class="signal-flow-stage">'+esc(stage)+'</td><td class="signal-flow-rule">'+esc(rule)+'</td>'+compactCounts(longCounts)+compactCounts(shortCounts)+'<td class="signal-flow-status">'+esc(status)+'</td></tr>');
   };
   const componentOutcome=(filterNumber,side)=>{
    const row=signalFlowCounts?.[String(filterNumber)]?.[side];
@@ -2550,7 +2550,7 @@ function renderHistorical(payload){
   const warning=!prefilterReconciled
    ?' PREFILTER COUNTS WITHHELD · total bars '+(prefilterTotal??'N/A')+' · setup entries '+(setupReached??'N/A')+' · expected rejects '+(expectedRejected??'N/A')+' · recorded rejects '+knownRejected+' · grouped rejects '+groupedRejections+'.'
    :'';
-  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">'+esc(caption+warning)+'</caption><thead><tr><th>NO.</th><th>STAGE / FILTER</th><th>EXACT CONDITIONS APPLIED</th><th>LONG ELIGIBLE</th><th>LONG EVALUATED</th><th>LONG PASSED</th><th>LONG REJECTED</th><th>LONG MISSING</th><th>SHORT ELIGIBLE</th><th>SHORT EVALUATED</th><th>SHORT PASSED</th><th>SHORT REJECTED</th><th>SHORT MISSING</th><th>STATUS / REASON</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
+  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">'+esc(caption+warning)+'</caption><thead><tr><th>#</th><th>STAGE / FILTER</th><th>EXACT CONDITIONS APPLIED</th><th>LONG · E/P/R/M</th><th>SHORT · E/P/R/M</th><th>STATUS / REASON</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
  }
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
