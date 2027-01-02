@@ -2199,7 +2199,7 @@ function renderHistorical(payload){
   const signalFlowCounts=candidateFunnel.signal_flow_filter_counts||diag.signal_flow_filter_counts||{};
   const filterOutcome=(filterNumber,side)=>{
    if(filterNumber===5&&side==='SHORT')return 'N/A · no separate bearish daily-proxy gate';
-   return 'Gate diagnostic only · not part of the candidate funnel';
+   return 'Count withheld · independent gate population, not a sequential candidate stage';
   };
   const stageFlowOutcome=(side,key,unit='attempts')=>{
    const row=sideFunnel?.[side]?.stage_flow?.[key];
