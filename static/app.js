@@ -2332,12 +2332,9 @@ function renderHistorical(payload){
   add('13 · Stock 15m ADX14 persistence',
    'Latest '+String(policy.minimum_adx_confirmation_bars??'Not published')+' completed 15m bars meet the ADX14 minimum · '+component(8,'LONG'),
    'Latest '+String(policy.minimum_adx_confirmation_bars??'Not published')+' completed 15m bars meet the ADX14 minimum · '+component(8,'SHORT'));
-  add('14 · Same-session candle integrity',
-   'One session; timestamps ordered and unique · '+component(10,'LONG'),
-   'Same candle integrity requirements · '+component(10,'SHORT'));
-  add('15 · Same-session setup warm-up',
-   'Minimum completed 5m setup bars in current session; included in same-session readiness accounting',
-   'Same setup warm-up requirement');
+  add('14 · Same-session candle integrity and setup warm-up',
+   'One session; timestamps ordered, unique and contiguous; minimum completed 5m setup bars · '+component(10,'LONG'),
+   'Same candle integrity and setup warm-up requirements · '+component(10,'SHORT'));
 
   // Stage 3 is one combined gate. Its component checks are evaluated in
   // parallel against the same entrants; they are not chained one after another.
@@ -2428,7 +2425,7 @@ function renderHistorical(payload){
   add('42 · Validated replay signals',
    sidePassReject('LONG','validated_signals','validated_signal_rejections','decision-validated candidates'),
    sidePassReject('SHORT','validated_signals','validated_signal_rejections','decision-validated candidates'));
-  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">Rows 1–10 are replay-level short-circuit prefilters in actual application order; each row uses the preceding row’s passed evaluation bars. Rows 11–15 are evaluate_setup() readiness checks in execution order. Rows 16–22 are Stage 3 component diagnostics: all seven checks are evaluated together against the same Stage 3 entrants and are not a sequential component-to-component funnel. Rows 23–30 are identity-linked candidate stages; each stage is eligible only after the preceding stage passes. Market-regime directional alignment is explicitly counted after trigger-candle direction and before trigger confirmation. Rows 31–36 are parallel trigger-component checks on regime-aligned candidates; row 37 is the combined trigger result. Score follows trigger confirmation, stop follows score, and the independent validators run in sequence. Candidate IDs bind symbol, session, trigger time, window bounds and side.</caption><thead><tr><th>FILTER · ACTUAL APPLICATION ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
+  funnel.innerHTML='<caption class="scanner-panel-copy" style="caption-side:top;text-align:left;padding:8px 0">Rows 1–10 are replay-level short-circuit prefilters in actual application order; each row uses the preceding row’s passed evaluation bars. Rows 11–14 are evaluate_setup() readiness checks in execution order. Rows 16–22 are Stage 3 component diagnostics: all seven checks are evaluated together against the same Stage 3 entrants and are not a sequential component-to-component funnel. Rows 23–30 are identity-linked candidate stages; each stage is eligible only after the preceding stage passes. Market-regime directional alignment is explicitly counted after trigger-candle direction and before trigger confirmation. Rows 31–36 are parallel trigger-component checks on regime-aligned candidates; row 37 is the combined trigger result. Score follows trigger confirmation, stop follows score, and the independent validators run in sequence. Candidate IDs bind symbol, session, trigger time, window bounds and side.</caption><thead><tr><th>FILTER · ACTUAL APPLICATION ORDER</th><th>LONG</th><th>SHORT</th></tr></thead><tbody>'+rows.join('')+'</tbody>';
  }
  const tradeLedger=$('historical-trade-ledger');
  state.historicalTradeRows=tradeRows;
