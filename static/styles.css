@@ -1716,3 +1716,9 @@ td{color:#b8c4ce}
 .historical-signal-flow-table tr.signal-flow-prefilter td{background:#111f2b}
 .historical-signal-flow-table tr.signal-flow-sequential td.signal-flow-result{color:#d8e9f7}
 .historical-signal-flow-table tr.signal-flow-validation td.signal-flow-result{color:#b7d7c9}
+
+.historical-signal-flow-table th:nth-child(1),.historical-signal-flow-table td:nth-child(1){width:48px;min-width:48px}
+.historical-signal-flow-table th:nth-child(2),.historical-signal-flow-table td:nth-child(2){width:205px;min-width:205px}
+.historical-signal-flow-table th:nth-child(3),.historical-signal-flow-table td:nth-child(3),.historical-signal-flow-table th:nth-child(4),.historical-signal-flow-table td:nth-child(4){width:225px;min-width:225px}
+.historical-signal-flow-table th:nth-child(5),.historical-signal-flow-table td:nth-child(5){width:165px;min-width:165px}
+.historical-signal-flow-table th:nth-child(6),.historical-signal-flow-table td:nth-child(6){width:285px;min-width:285px}
