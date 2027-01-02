@@ -1621,10 +1621,13 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
                     adx_pass = adx_value_for_filter is not None and dec(adx_value_for_filter) >= HISTORICAL_MINIMUM_ADX_15M
                     _record_signal_flow_filter(filter_counts, 7, "LONG", adx_pass)
                     _record_signal_flow_filter(filter_counts, 7, "SHORT", adx_pass)
-                    previous_adx_for_filter = indicator_values.get("adx14_15m_previous")
-                    persistence_pass = previous_adx_for_filter is not None and dec(previous_adx_for_filter) >= HISTORICAL_MINIMUM_ADX_15M
-                    _record_signal_flow_filter(filter_counts, 8, "LONG", persistence_pass)
-                    _record_signal_flow_filter(filter_counts, 8, "SHORT", persistence_pass)
+                    # Persistence is evaluated only for candidates that passed
+                    # the latest 15m ADX minimum, matching evaluate_setup().
+                    if adx_pass:
+                        previous_adx_for_filter = indicator_values.get("adx14_15m_previous")
+                        persistence_pass = previous_adx_for_filter is not None and dec(previous_adx_for_filter) >= HISTORICAL_MINIMUM_ADX_15M
+                        _record_signal_flow_filter(filter_counts, 8, "LONG", persistence_pass)
+                        _record_signal_flow_filter(filter_counts, 8, "SHORT", persistence_pass)
                 failed_stage = str(stage_diagnostics.get("failed_stage") or "")
                 session_integrity_pass = failed_stage not in {"SAME_SESSION_CANDLES", "SAME_SESSION_SETUP"}
                 if failed_stage in {"SAME_SESSION_CANDLES", "SAME_SESSION_SETUP"}:
