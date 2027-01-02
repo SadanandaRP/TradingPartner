@@ -257,6 +257,38 @@ def _empty_directional_setup_funnel():
     return {side: {field: 0 for field in fields} for side in ("LONG", "SHORT")}
 
 
+
+def _empty_signal_flow_filter_counts():
+    """Per-filter outcomes for the first 19 replay gates, split by direction."""
+    return {
+        str(index): {
+            side: {"evaluated": 0, "passed": 0, "rejected": 0}
+            for side in ("LONG", "SHORT")
+        }
+        for index in range(1, 20)
+    }
+
+
+def _record_signal_flow_filter(counts, filter_number, side, passed):
+    """Record only an actually evaluated filter outcome; never infer a pass."""
+    row = (counts or {}).get(str(filter_number))
+    side = str(side or "").upper()
+    if not isinstance(row, dict) or side not in row or passed is None:
+        return
+    row[side]["evaluated"] += 1
+    row[side]["passed" if passed else "rejected"] += 1
+
+
+def _merge_signal_flow_filter_counts(target, source):
+    for filter_number, sides in (source or {}).items():
+        if filter_number not in target:
+            continue
+        for side in ("LONG", "SHORT"):
+            incoming = (sides or {}).get(side) or {}
+            current = target[filter_number][side]
+            for field in ("evaluated", "passed", "rejected"):
+                current[field] += int(incoming.get(field) or 0)
+
 def _merge_directional_setup_funnels(target, source):
     """Add per-side directional setup-funnel counters from a symbol replay.
 
@@ -322,6 +354,7 @@ def _failed_symbol_replay_result(symbol, exc):
             "by_regime": {},
         },
         "directional_setup_funnel": _empty_directional_setup_funnel(),
+        "signal_flow_filter_counts": _empty_signal_flow_filter_counts(),
         "adx_gate_counts": {"passes": 0, "failures": 0},
         "daily_regime_gate": {"bullish_bars_checked": 0, "allowed_bullish_daily": 0, "allowed_sideways_daily": 0, "rejected_bearish_daily": 0, "rejected_unavailable": 0},
         "signals": 0,
@@ -812,6 +845,10 @@ def generate_point_in_time_signals(candles_by_symbol, daily_by_symbol, tick_size
             _merge_directional_setup_funnels(
                 diagnostics["directional_setup_funnel"],
                 diag.get("directional_setup_funnel") or {},
+            )
+            _merge_signal_flow_filter_counts(
+                diagnostics["signal_flow_filter_counts"],
+                diag.get("signal_flow_filter_counts") or {},
             )
             for gate, count in (diag.get("adx_gate_counts") or {}).items():
                 diagnostics["adx_gate_counts"][gate] = (
