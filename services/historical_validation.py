@@ -263,7 +263,21 @@ def _empty_directional_setup_funnel():
         "unique_vwap_distance_passes", "unique_trigger_confirmation_passes",
         "unique_score_passes", "unique_stop_valid_passes",
     )
-    return {side: {field: 0 for field in fields} for side in ("LONG", "SHORT")}
+    return {
+        side: {
+            **{field: 0 for field in fields},
+            "stage_flow": {
+                name: {"evaluated": 0, "passed": 0, "rejected": 0}
+                for name in (
+                    "window_continuity", "directional_impulse", "impulse_quality",
+                    "pullback_retracement", "pullback_rejection", "pullback_vwap",
+                    "trigger_direction", "trigger_confirmation", "composite_score",
+                    "structural_stop",
+                )
+            },
+        }
+        for side in ("LONG", "SHORT")
+    }
 
 
 
@@ -318,6 +332,14 @@ def _merge_directional_setup_funnels(target, source):
         for field in target_counts:
             current = target_counts.get(field, 0)
             increment = source_counts.get(field, 0)
+            if field == "stage_flow":
+                for stage_name, stage_counts in (increment or {}).items():
+                    target_stage = current.setdefault(stage_name, {
+                        "evaluated": 0, "passed": 0, "rejected": 0,
+                    })
+                    for outcome in ("evaluated", "passed", "rejected"):
+                        target_stage[outcome] += int(stage_counts.get(outcome) or 0)
+                continue
             if current is None:
                 current = 0
             if increment is None:
@@ -390,12 +412,40 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
     Structural-stop validity is counted independently of later setup stages.
     """
     unique = {}
+    def record_stage(counts, stage_name, passed):
+        if passed is None:
+            return
+        stage = counts["stage_flow"][stage_name]
+        stage["evaluated"] += 1
+        stage["passed" if passed else "rejected"] += 1
+
     for window in (setup_diagnostics or {}).get("window_records") or []:
+        side = str(window.get("impulse_direction") or "").upper()
+        if side in funnel:
+            counts = funnel[side]
+            contiguous = window.get("rejection_reason") != "GAP_IN_SETUP_WINDOW"
+            record_stage(counts, "window_continuity", contiguous)
+            if contiguous:
+                record_stage(counts, "directional_impulse", side in {"LONG", "SHORT"})
+                quality = window.get("long_impulse_quality" if side == "LONG" else "short_impulse_quality")
+                if isinstance(quality, dict) and isinstance(quality.get("passed"), bool):
+                    record_stage(counts, "impulse_quality", quality["passed"])
         for attempt in window.get("attempts") or []:
             side = str(attempt.get("side") or "").upper()
             if side not in funnel:
                 continue
             counts = funnel[side]
+            record_stage(counts, "pullback_retracement", attempt.get("pullback_in_directional_band"))
+            if attempt.get("pullback_in_directional_band") is True:
+                rejection = attempt.get("pullback_rejection") or {}
+                if isinstance(rejection.get("passed"), bool):
+                    record_stage(counts, "pullback_rejection", rejection["passed"])
+            pullback_vwap_key = "stock_pullback_above_vwap" if side == "LONG" else "stock_pullback_below_vwap"
+            pullback_vwap_result = attempt.get(pullback_vwap_key)
+            if pullback_vwap_result is not None and (attempt.get("pullback_rejection") or {}).get("passed") is True:
+                record_stage(counts, "pullback_vwap", pullback_vwap_result)
+            if pullback_vwap_result is True:
+                record_stage(counts, "trigger_direction", attempt.get("trigger_candle_direction_match"))
             counts["attempts"] += 1
             counts["impulse_windows"] += 1
             pullback_rejection = attempt.get("pullback_rejection") or {}
@@ -439,8 +489,10 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 counts["vwap_distance_passes" if checks.get("vwap_distance_within_2_2_atr") is True else "vwap_distance_rejections"] += 1
             if trigger.get("passed") is True:
                 counts["trigger_confirmation_passes"] += 1
+                record_stage(counts, "trigger_confirmation", True)
             elif trigger.get("passed") is False:
                 counts["trigger_confirmation_rejections"] += 1
+                record_stage(counts, "trigger_confirmation", False)
             try:
                 score = Decimal(str(attempt.get("score")))
                 minimum = Decimal(str(minimum_score_required))
@@ -449,10 +501,13 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             score_passed = score is not None and minimum is not None and score >= minimum
             if score is not None and minimum is not None:
                 counts["score_passes" if score_passed else "score_rejections"] += 1
+                record_stage(counts, "composite_score", score_passed)
             if attempt.get("risk_result"):
                 counts["stop_valid_passes"] += 1
+                record_stage(counts, "structural_stop", True)
             elif attempt.get("structural_stop_failure_reason"):
                 counts["stop_valid_rejections"] += 1
+                record_stage(counts, "structural_stop", False)
 
             state = unique.setdefault(side, {
                 "pullback": False, "direction": False, "break": False,
