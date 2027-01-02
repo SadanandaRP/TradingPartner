@@ -2270,15 +2270,15 @@ function renderHistorical(payload){
   const prefilterTotal=integerCount(diag.evaluation_bars_seen);
   const setupReached=integerCount(diag.evaluation_setup_evaluations);
   const prefilterGroups=[
-   {number:'01',stage:'Historical 5m indicator warm-up',keys:['INDICATOR_WARMUP'],rule:'At least 40 completed 5m bars for the replay EMA20 / ATR14 / ADX14 / RVOL20 indicator warm-up.'},
+   {number:'01',stage:'Historical 5m indicator warm-up',keys:['INDICATOR_WARMUP'],rule:'At least 40 prior completed 5m bars before the current evaluation bar, for the replay EMA20 / ATR14 / ADX14 / RVOL20 indicator warm-up.'},
    {number:'02',stage:'Same-session warm-up',keys:['SESSION_WARMUP'],rule:'At least 5 completed 5m bars in the current session before setup evaluation.'},
-   {number:'03',stage:'Historical market-context availability',keys:['HISTORICAL_MARKET_CONTEXT_UNAVAILABLE'],rule:'Point-in-time NIFTY and VIX context must be available.'},
-   {number:'04',stage:'Stage 2 · NIFTY market-regime gate',keys:['HISTORICAL_MARKET_REGIME_BLOCKED:*'],rule:'Combined NIFTY market-quality gate and two completed 15m regime confirmations.'},
+   {number:'03',stage:'Historical market-context availability',keys:['HISTORICAL_MARKET_CONTEXT_UNAVAILABLE'],rule:'A point-in-time completed NIFTY/VIX market-context timeline row must exist for the evaluation timestamp.'},
+   {number:'04',stage:'Stage 2 · NIFTY market-regime gate',keys:['HISTORICAL_MARKET_REGIME_BLOCKED:*'],rule:'Combined NIFTY market-quality, breadth, DI and directional-regime gate; require the same eligible regime on two consecutive distinct completed 15m bars.'},
    {number:'05',stage:'Daily historical context readiness',keys:['DAILY_CONTEXT_UNAVAILABLE','INDEX_DAILY_CONTEXT_UNAVAILABLE','RELATIVE_STRENGTH_UNAVAILABLE','DAILY_SESSION_CONTEXT_REJECTED'],rule:'Stock/index completed daily context and relative-strength inputs must be available.'},
    {number:'06',stage:'Daily regime proxy',keys:['BULLISH_DAILY_REGIME_BEARISH','BULLISH_DAILY_REGIME_UNAVAILABLE'],rule:'Bullish intraday regimes require an allowed bullish/sideways daily NIFTY proxy; no separate bearish daily gate.'},
    {number:'07',stage:'15m historical context warm-up',keys:['15M_CONTEXT_WARMUP'],rule:'At least 30 completed 15m context bars must be available.'},
    {number:'08',stage:'Time-of-day RVOL history',keys:['TIME_OF_DAY_RVOL_UNAVAILABLE'],rule:'A validated 20-session time-of-day volume reference must be available and produce a positive cumulative time-of-day RVOL.'},
-   {number:'09',stage:'ADR score readiness',keys:['ADR_SCORE_UNAVAILABLE'],rule:'The 14-session historical ADR ranking input must be available.'},
+   {number:'09',stage:'ADR ranking-input readiness',keys:['ADR_SCORE_UNAVAILABLE'],rule:'The 14-session ADR score input must be computable for candidate ranking; it is not a separate strategy-composite score threshold.'},
    {number:'10',stage:'Session choppiness latch',keys:['STOCK_CHOP_REJECTED_FOR_SESSION'],rule:'A prior Stage 3 choppiness failure blocks later bars in that session.'}
   ];
   const validReasonCounts=Object.entries(prefilterRejects).every(([,value])=>integerCount(value)!==null);
@@ -2327,7 +2327,7 @@ function renderHistorical(payload){
     prefilterReconciled?'Eligible '+eligible+' · Eval '+eligible+' · Pass '+passed+' · Reject '+rejected+' · Missing 0':'UNRECONCILED',
     'SHARED GATE','Sequential replay 5m bars',group.rule,'prefilter');
    if(group.number==='04'){
-    addComponent('04A','Stage 2 · NIFTY market-quality component',1,'Per-symbol 5m bars with market context','5m ADX14 ≥ '+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥ '+stage2Value('index_er10_5m_minimum')+'; VWAP-cross limit and 15m EMA alignment.');
+    addComponent('04A','Stage 2 · NIFTY market-quality component',1,'Per-symbol 5m bars with market context','5m ADX14 ≥ '+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥ '+stage2Value('index_er10_5m_minimum')+'; ≤3 VWAP crossings since 09:45; directional 5m VWAP; 15m EMA20/EMA50 alignment; close versus 15m EMA20; directional EMA20 slope; DI dominance; three-bar ADX decline and regime-specific session breadth checks.');
     addUncountedCondition('04A1','NIFTY 5m ADX14 minimum','NIFTY completed 5m ADX14 ≥ '+stage2Value('index_adx14_5m_minimum')+'.');
     addUncountedCondition('04A2','NIFTY 5m ATR14 adaptive floor','NIFTY completed 5m ATR14 ≥ '+indexAtrFloor+'.');
     addUncountedCondition('04A3','NIFTY 5m ER10 minimum','NIFTY completed 5m ER10 ≥ '+stage2Value('index_er10_5m_minimum')+'.');
@@ -2337,7 +2337,7 @@ function renderHistorical(payload){
     addUncountedCondition('04A7','NIFTY 15m EMA20 position and slope','Bullish regime requires NIFTY close above 15m EMA20; bearish regime requires close below it; EMA20 slope must be strictly directional.');
     addComponent('04B','Stage 2 · Directional regime + 15m confirmation',2,'Per-symbol 5m bars with market context','Active side must match the directional regime after '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' completed 15m confirmations.');
     addUncountedCondition('04B1','Directional regime state','LONG candidates require bullish intraday regime; SHORT candidates require bearish intraday regime.');
-    addUncountedCondition('04B2','Two completed 15m confirmations','Require '+published('minimum_adx_confirmation_bars')+' distinct completed 15m confirmations before accepting the regime.');
+    addUncountedCondition('04B2','Two completed 15m confirmations','Require '+String(marketContext.hysteresis_required_distinct_15m_bars??'—')+' distinct completed 15m confirmations of the same eligible regime.');
     addUncountedCondition('04B3','Consecutive 15m ADX decline rejection','Reject consecutive 15m ADX14 declines across the latest three completed 15m bars.');
     addComponent('04C','Stage 2 · Breadth coverage',3,'Active-regime-side per-symbol 5m bars','Breadth ≥ '+String(breadthMinimum)+' observations and ≥ '+String(breadthCoverage)+'% coverage.');
     addUncountedCondition('04C1','Minimum breadth observations','At least '+String(breadthMinimum)+' valid breadth observations.');
@@ -2379,13 +2379,7 @@ function renderHistorical(payload){
   ];
   for(const row of stage3Components)addComponent(row[0],row[1],row[2],row[3],row[4]);
   addComponent('21A','Stage 3 · Directional market-regime alignment',18,'Stage 3-passing market bars','Only the side aligned with the confirmed bullish/bearish market regime is eligible.');
-  addUncountedCondition('21B','Choppiness latch · Stock ADX14','Latch the symbol for the rest of the session when 5m ADX14 < '+stage3Value('adx14_5m_minimum')+'.');
-  addUncountedCondition('21C','Choppiness latch · Stock ER10','Latch the symbol for the rest of the session when 5m ER10 < '+stage3Value('er10_minimum')+'.');
-  addUncountedCondition('21D','Choppiness latch · VWAP crossings','Latch when close-side VWAP crossings since '+stage3Value('vwap_close_crosses_since')+' exceed '+stage3Value('vwap_close_crosses_maximum')+'; neutral AT-VWAP closes are ignored.');
-  addUncountedCondition('21E','Choppiness latch · EMA20 slope','Latch when EMA20 slope is flat or opposing versus '+stage3Value('ema20_slope_lookback_completed_5m_bars')+' completed 5m bars earlier.');
-  addUncountedCondition('21F','EMA20 slope unavailable handling','If the required EMA20 slope history is unavailable, block the setup; do not latch the symbol.');
-  addUncountedCondition('21G','Historical circuit-limit protection','NOT EVALUATED: historical circuit-limit data is unavailable; approved Option B. This is not an entry rejection.','Policy limitation · no replay counter applies.');
-  addComponent('22A','Engine diagnostic · Directional setup-window continuity',19,'Directional impulse windows','Raw engine count: gap-free impulse/pullback/trigger window; the identity-linked window funnel below is the canonical candidate-stage count.');
+  addUncountedCondition('21B','Session choppiness latch behavior','A Stage 3 failure in 5m ADX14, ER10, VWAP-cross limit or EMA20 slope latches the symbol for the rest of the session. If EMA20 slope history is unavailable, block the current setup but do not latch the symbol.','Stateful consequence of existing Stage 3 gates; not an additional independent filter.');
 
   const longPullback=fractionPctPolicy('pullback_retracement_long_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
   const shortPullback=fractionPctPolicy('pullback_retracement_short_minimum')+'–'+fractionPctPolicy('pullback_retracement_maximum');
@@ -2525,27 +2519,26 @@ function renderHistorical(payload){
    'Decision-validated candidates',
    'Directional regime-specific score floor; passing candidates become validated replay signals.',
    'validation');
-  add('43','POST-SIGNAL SIMULATOR CONTROLS','N/A','N/A','Separate simulator policy; not included in signal-flow counter denominators','The following controls apply after a strategy signal is validated. Their outcomes belong to the simulator/ledger, not the setup funnel.','section');
+  add('43','POST-SIGNAL SIMULATOR GOVERNANCE · NOT SIGNAL FILTERS','N/A','N/A','Separate simulator policy; not included in signal-flow counter denominators','The following controls apply after a strategy signal is validated. Their outcomes belong to the simulator/ledger, not the setup funnel.','section');
   add('44','Entry time window','N/A','N/A','Historical simulator policy','Entries permitted 09:45–14:45 IST.','validation');
-  add('45','End-of-day entry cutoff','N/A','N/A','Historical simulator policy','No new entries after 15:12 IST.','validation');
+  add('45','End-of-day exit cutoff','N/A','N/A','Historical simulator exit policy','The 15:12 IST cutoff governs end-of-day position exits; new-entry eligibility is already governed by the 09:45–14:45 entry window.','validation');
   add('46','Configured position capacity','N/A','N/A','Historical simulator policy','Maximum open positions are read dynamically from the configured paper-risk position limit; no fixed slot count is assumed.','validation');
   add('47','Per-trade risk budget','N/A','N/A','Historical simulator policy','Risk budget = 2.00% of current marked portfolio equity per trade.','validation');
   add('48','Aggregate active stop-risk cap','N/A','N/A','Historical simulator policy','Dynamic cap = 2.00% × configured maximum open positions; not a hardcoded 4.00%.','validation');
   add('49','Daily loss limit','N/A','N/A','Historical simulator policy','Daily net-loss limit = 6.00% of the applicable equity basis.','validation');
   add('50','Maximum daily losing trades','N/A','N/A','Historical simulator policy','Maximum 3 losing trades per NSE session.','validation');
   add('51','Consecutive-loss entry pause','N/A','N/A','Historical simulator policy','Pause new entries after 3 consecutive losses within one NSE session.','validation');
-  add('52','Weekly loss warning','N/A','N/A','Historical simulator policy','Position-scaled warning = 5.00% × configured positions / 2.','validation');
+  add('52','Weekly loss warning · non-blocking','N/A','N/A','Historical simulator warning; does not itself reject entries','Position-scaled warning = 5.00% × configured positions / 2.','validation');
   add('53','Weekly loss limit','N/A','N/A','Historical simulator policy','Position-scaled weekly loss limit = 8.00% × configured positions / 2.','validation');
   add('54','Peak drawdown limit','N/A','N/A','Historical simulator policy','Position-scaled maximum peak drawdown = 10.00% × configured positions / 2.','validation');
   add('55','MIS leverage limit','N/A','N/A','Historical simulator policy','Maximum simulated MIS leverage = 4.00×.','validation');
   add('56','Cash utilization cap','N/A','N/A','Historical simulator policy','Maximum cash utilization = 98.00%.','validation');
   add('57','Market-volume participation cap','N/A','N/A','Historical simulator policy','Maximum order participation = 2.00% of the applicable 5m volume.','validation');
   add('58','Minimum risk utilization','N/A','N/A','Historical simulator policy','Reject below 20.00% of the per-trade risk budget after costs, risk-margin and participation quantity caps; exactly 20.00% passes.','validation');
-  add('59','Slippage cost assumption','N/A','N/A','Historical simulator cost model','Default ₹0.05 per share; environment override is supported. This is a cost assumption, not a signal rejection filter.','validation');
-  add('60','2R runway requirement','N/A','N/A','Not present in current historical setup decision validator','No 2R runway gate is published by the current historical replay decision validator; do not treat it as applied.','validation');
+  add('59','Execution slippage assumption · cost model','N/A','N/A','Historical simulator cost assumption; not a filter','Default ₹0.05 per share; environment override is supported. This is a cost assumption, not a signal rejection filter.','validation');
 
   const caption=prefilterReconciled
-   ?'Numbers are replay-source counts. Prefilters are sequential per-symbol 5m bars; component rows show recorded checks; candidate rows use identity-linked windows and candidates. Component rows do not invent eligible or missing counts.'
+   ?'Rows 01–42 show applied replay gates, setup checks and explanatory subconditions. Rows 44–58 are post-signal simulator governance, not signal filters; row 59 is a cost assumption. A dash means no independent counter is published, not zero. Circuit-distance protection is not evaluated under approved Option B.'
    :'PREFILTER ACCOUNTING ERROR. Prefilter outcomes are withheld; other rows show only source-recorded counters.';
   const warning=!prefilterReconciled
    ?' PREFILTER COUNTS WITHHELD · total bars '+(prefilterTotal??'N/A')+' · setup entries '+(setupReached??'N/A')+' · expected rejects '+(expectedRejected??'N/A')+' · recorded rejects '+knownRejected+' · grouped rejects '+groupedRejections+'.'
