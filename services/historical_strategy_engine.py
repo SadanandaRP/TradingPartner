@@ -1082,7 +1082,18 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
         bullish=imp_close>imp_open
         bearish=imp_close<imp_open
         sides=[]
-        window_record={"impulse_bars":impulse_len,"pullback_bars":pull_len,
+        trigger_ts = normalize_epoch_seconds(c["timestamp"])
+        impulse_start_ts = normalize_epoch_seconds(impulse[0]["timestamp"])
+        pullback_start_ts = normalize_epoch_seconds(pull[0]["timestamp"])
+        window_id = (
+            f"{symbol}|{epoch_ist_date(c['timestamp']).isoformat()}|"
+            f"{trigger_ts}|{impulse_start_ts}|{pullback_start_ts}|"
+            f"{impulse_len}|{pull_len}"
+        )
+        window_record={"window_id":window_id,"symbol":str(symbol),
+            "session_date":epoch_ist_date(c["timestamp"]).isoformat(),
+            "trigger_candle_timestamp":trigger_ts,
+            "impulse_bars":impulse_len,"pullback_bars":pull_len,
             "impulse_direction":"LONG" if bullish else ("SHORT" if bearish else "NON_DIRECTIONAL"),
             "impulse_open":str(imp_open),"impulse_close":str(imp_close),
             "impulse_high":str(imp_high),"impulse_low":str(imp_low),
@@ -1129,6 +1140,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             retrace=pullback_retracement("LONG",imp_high,imp_low,pull)
             in_band=retrace is not None and HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
             long_attempt={
+                "window_id": window_id,
+                "candidate_id": f"{window_id}|LONG",
                 "side": "LONG", "retracement": str(retrace) if retrace is not None else None,
                 "pullback_retracement_minimum": str(HISTORICAL_LONG_MINIMUM_PULLBACK_RETRACEMENT),
                 "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
@@ -1183,6 +1196,8 @@ def evaluate_setup(symbol,candles_5m,candles_15m,*,tick_size,
             retrace=pullback_retracement("SHORT",imp_high,imp_low,pull)
             in_band=retrace is not None and HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT <= retrace <= HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT
             short_attempt={
+                "window_id": window_id,
+                "candidate_id": f"{window_id}|SHORT",
                 "side": "SHORT", "retracement": str(retrace) if retrace is not None else None,
                 "pullback_retracement_minimum": str(HISTORICAL_SHORT_MINIMUM_PULLBACK_RETRACEMENT),
                 "pullback_retracement_maximum": str(HISTORICAL_MAXIMUM_PULLBACK_RETRACEMENT),
