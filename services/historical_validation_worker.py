@@ -491,6 +491,25 @@ def _daily_coverage(rows, *, start_date, end_date, holidays, as_of_date,
     }
 
 
+def _coverage_status(rows, coverage, failure=None):
+    """Normalize shared market-series readiness without hiding partial or invalid data."""
+    coverage = coverage or {}
+    status = str(coverage.get("status") or "UNAVAILABLE").upper()
+    if not rows or not coverage.get("expected_candles", coverage.get("expected_sessions", 0)):
+        return "UNAVAILABLE"
+    if (
+        status in {"INVALID_ROWS", "DUPLICATE_TIMESTAMPS", "UNEXPECTED_TIMESTAMPS"}
+        or coverage.get("invalid_rows", 0)
+        or coverage.get("duplicate_timestamps", 0)
+        or coverage.get("unexpected_timestamps", 0)
+        or (failure and "INVALID" in str(failure).upper())
+    ):
+        return "INVALID"
+    if failure or status != "COMPLETE" or coverage.get("missing_candles", 0) or coverage.get("missing_sessions", 0):
+        return "PARTIAL"
+    return "COMPLETE"
+
+
 def _fetch_history_range(symbol, resolution, *, start_date, end_date,
                          max_request_calendar_days, now, holidays, special_sessions=None):
     """Load one replay history range through the feed's validated history adapter.
@@ -1071,11 +1090,19 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 f"unexpected={item.get('unexpected_timestamps', 0)}, "
                 f"invalid_rows={item.get('invalid_rows', 0)})",
             )
-        valid_intraday_symbols = sum(bool(rows) for rows in candles_by_symbol.values())
+        # Data presence is not replay eligibility. A symbol is 5m-eligible
+        # only when both its selected evaluation window and its indicator/RVOL
+        # warm-up are complete and no loader/integrity failure was recorded.
+        valid_intraday_symbols = sum(
+            intraday_5m_coverage.get(symbol, {}).get("status") == "COMPLETE"
+            and intraday_5m_warmup_coverage.get(symbol, {}).get("status") == "COMPLETE"
+            and symbol not in history_failures["intraday_5m"]
+            for symbol in symbols
+        )
         for symbol in symbols:
             candles_by_symbol.setdefault(symbol, [])
         if valid_intraday_symbols == 0:
-            raise RuntimeError("NO_VALID_INTRADAY_HISTORY_FOR_REPLAY: " + str(history_failures["intraday_5m"])[:500])
+            raise RuntimeError("NO_REPLAY_ELIGIBLE_INTRADAY_HISTORY: " + str(history_failures["intraday_5m"])[:500])
         _update(symbols_loaded=valid_intraday_symbols)
         # Define the chronological evaluation window before publishing coverage;
         # the coverage payload below reports these exact sessions and replay reuses them.
@@ -1113,6 +1140,16 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 ),
                 "intraday_5m_symbols_loaded": intraday_symbols_with_data,
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
+                "intraday_5m_symbols_with_data": intraday_symbols_with_data,
+                "symbols_fully_data_eligible": sum(
+                    daily_coverage_by_symbol.get(symbol, {}).get("status") == "COMPLETE"
+                    and daily_coverage_by_symbol.get(symbol, {}).get("prior_warmup_sessions_ready", False)
+                    and symbol not in history_failures["daily"]
+                    and intraday_5m_coverage.get(symbol, {}).get("status") == "COMPLETE"
+                    and intraday_5m_warmup_coverage.get(symbol, {}).get("status") == "COMPLETE"
+                    and symbol not in history_failures["intraday_5m"]
+                    for symbol in symbols
+                ),
                 "requested_period": period,
                 "requested_months": selected_month_keys,
                 "requested_period_start": history_start_date.isoformat(),
@@ -1574,6 +1611,16 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 ),
                 "intraday_5m_symbols_loaded": intraday_symbols_with_data,
                 "intraday_5m_symbols_replay_eligible": valid_intraday_symbols,
+                "intraday_5m_symbols_with_data": intraday_symbols_with_data,
+                "symbols_fully_data_eligible": sum(
+                    daily_coverage_by_symbol.get(symbol, {}).get("status") == "COMPLETE"
+                    and daily_coverage_by_symbol.get(symbol, {}).get("prior_warmup_sessions_ready", False)
+                    and symbol not in history_failures["daily"]
+                    and intraday_5m_coverage.get(symbol, {}).get("status") == "COMPLETE"
+                    and intraday_5m_warmup_coverage.get(symbol, {}).get("status") == "COMPLETE"
+                    and symbol not in history_failures["intraday_5m"]
+                    for symbol in symbols
+                ),
                 "symbols_skipped_by_replay": replay.get("diagnostics", {}).get("symbols_skipped", {}),
                 "daily_required_sessions": REQUIRED_PRIOR_DAILY_SESSIONS,
                 "requested_period": period,
@@ -1630,16 +1677,22 @@ def _run(period=DEFAULT_HISTORICAL_REPLAY_PERIOD, selected_months=None):
                 "evaluation_session_policy": "NSE_SESSIONS_IN_EXPLICITLY_SELECTED_MONTHS_ONLY",
                 "evaluation_session_start": evaluation_sessions[0].isoformat(),
                 "evaluation_session_end": evaluation_sessions[-1].isoformat(),
-                "nifty_daily_context_status": (
-                    "COMPLETE" if "NSE:NIFTY50-INDEX" not in history_failures["daily"]
-                    else "PARTIAL"
+                "nifty_daily_context_status": _coverage_status(
+                    index_daily, index_daily_coverage,
+                    history_failures["daily"].get("NSE:NIFTY50-INDEX"),
                 ),
                 "nifty_daily_coverage": index_daily_coverage,
                 "nifty_daily_sessions_available": len(index_daily),
                 "nifty_intraday_5m_rows": len(index_intraday_5m),
-                "nifty_intraday_5m_status": "AVAILABLE" if index_intraday_5m else "UNAVAILABLE",
+                "nifty_intraday_5m_status": _coverage_status(
+                    index_intraday_5m, index_intraday_coverage,
+                    history_failures["index_intraday_5m"].get("NSE:NIFTY50-INDEX"),
+                ),
                 "india_vix_intraday_5m_rows": len(vix_intraday_5m),
-                "india_vix_intraday_5m_status": "AVAILABLE" if vix_intraday_5m else "UNAVAILABLE",
+                "india_vix_intraday_5m_status": _coverage_status(
+                    vix_intraday_5m, vix_intraday_coverage,
+                    history_failures["vix_intraday_5m"].get("NSE:INDIAVIX-INDEX"),
+                ),
                 "nifty_intraday_5m_coverage": index_intraday_coverage,
                 "nifty_intraday_5m_warmup_coverage": index_intraday_warmup_coverage,
                 "india_vix_intraday_5m_coverage": vix_intraday_coverage,
