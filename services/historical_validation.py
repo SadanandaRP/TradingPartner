@@ -420,19 +420,29 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
         stage["passed" if passed else "rejected"] += 1
 
     for window in (setup_diagnostics or {}).get("window_records") or []:
-        side = str(window.get("impulse_direction") or "").upper()
-        if side in funnel:
+        window_id = str(window.get("window_id") or "")
+        if not window_id:
+            continue
+        window_side = str(window.get("impulse_direction") or "").upper()
+        contiguous = window.get("rejection_reason") != "GAP_IN_SETUP_WINDOW"
+        # Every contiguous setup window is tested for both directional hypotheses.
+        # The opposite and NON_DIRECTIONAL outcomes are explicit rejections rather
+        # than silently disappearing from the denominator.
+        for side in ("LONG", "SHORT"):
             counts = funnel[side]
-            contiguous = window.get("rejection_reason") != "GAP_IN_SETUP_WINDOW"
             record_stage(counts, "window_continuity", contiguous)
-            if contiguous:
-                record_stage(counts, "directional_impulse", side in {"LONG", "SHORT"})
+            if not contiguous:
+                continue
+            directional_pass = window_side == side
+            record_stage(counts, "directional_impulse", directional_pass)
+            if directional_pass:
                 quality = window.get("long_impulse_quality" if side == "LONG" else "short_impulse_quality")
                 if isinstance(quality, dict) and isinstance(quality.get("passed"), bool):
                     record_stage(counts, "impulse_quality", quality["passed"])
         for attempt in window.get("attempts") or []:
             side = str(attempt.get("side") or "").upper()
-            if side not in funnel:
+            candidate_id = str(attempt.get("candidate_id") or "")
+            if side not in funnel or not candidate_id or attempt.get("window_id") != window_id:
                 continue
             counts = funnel[side]
             record_stage(counts, "pullback_retracement", attempt.get("pullback_in_directional_band"))
@@ -487,10 +497,11 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
                 counts["close_location_passes" if checks.get("close_location") is True else "close_location_rejections"] += 1
             if "vwap_distance_within_2_2_atr" in checks:
                 counts["vwap_distance_passes" if checks.get("vwap_distance_within_2_2_atr") is True else "vwap_distance_rejections"] += 1
-            if trigger.get("passed") is True:
+            direction_passed = attempt.get("trigger_candle_direction_match") is True
+            if direction_passed and trigger.get("passed") is True:
                 counts["trigger_confirmation_passes"] += 1
                 record_stage(counts, "trigger_confirmation", True)
-            elif trigger.get("passed") is False:
+            elif direction_passed and trigger.get("passed") is False:
                 counts["trigger_confirmation_rejections"] += 1
                 record_stage(counts, "trigger_confirmation", False)
             try:
@@ -499,15 +510,16 @@ def _accumulate_directional_setup_funnel(funnel, setup_diagnostics, minimum_scor
             except Exception:
                 score = minimum = None
             score_passed = score is not None and minimum is not None and score >= minimum
-            if score is not None and minimum is not None:
+            if trigger.get("passed") is True and score is not None and minimum is not None:
                 counts["score_passes" if score_passed else "score_rejections"] += 1
                 record_stage(counts, "composite_score", score_passed)
-            if attempt.get("risk_result"):
-                counts["stop_valid_passes"] += 1
-                record_stage(counts, "structural_stop", True)
-            elif attempt.get("structural_stop_failure_reason"):
-                counts["stop_valid_rejections"] += 1
-                record_stage(counts, "structural_stop", False)
+            if score_passed:
+                if attempt.get("risk_result"):
+                    counts["stop_valid_passes"] += 1
+                    record_stage(counts, "structural_stop", True)
+                elif attempt.get("structural_stop_failure_reason"):
+                    counts["stop_valid_rejections"] += 1
+                    record_stage(counts, "structural_stop", False)
 
             state = unique.setdefault(side, {
                 "pullback": False, "direction": False, "break": False,
