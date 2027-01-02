@@ -451,7 +451,7 @@ def _build_six_stage_signal_funnel(diagnostics, market_context_timeline):
     add_setup_group(stage4, (
         "window_continuity", "directional_impulse", "impulse_quality",
         "pullback_retracement", "pullback_rejection", "pullback_vwap",
-        "trigger_direction",
+        "trigger_direction", "regime_alignment",
     ))
     result["stages"]["4"] = stage4
 
