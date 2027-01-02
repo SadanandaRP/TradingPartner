@@ -2201,7 +2201,7 @@ function renderHistorical(payload){
    const row=signalFlowCounts[String(filterNumber)]?.[side];
    if(filterNumber===5&&side==='SHORT')return 'N/A · no separate bearish daily-proxy gate';
    if(!row||!Number.isInteger(row.evaluated)||row.evaluated===0)return 'Not reached / no eligible evaluation';
-   const unit=filterNumber===19?'setup windows':filterNumber<=5?'symbol/bar evaluations':'setup evaluations';
+   const unit=filterNumber===19?'setup windows':filterNumber<=5?'symbol/bar evaluations':filterNumber===9?'pre-setup bar evaluations':'setup evaluations';
    return 'Evaluated '+row.evaluated+' '+unit+' · Passed '+row.passed+' · Rejected '+row.rejected;
   };
   const stageTotals=candidateFunnel.setup_stage_totals||{};
