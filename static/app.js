@@ -2197,8 +2197,14 @@ function renderHistorical(payload){
   const policy=candidateFunnel.setup_policy||{};
   const sideFunnel=candidateFunnel.directional_setup_funnel||diag.directional_setup_funnel||{};
   const stageTotals=candidateFunnel.setup_stage_totals||{};
-  const regimeQuality=candidateFunnel.historical_market_context?.regime_quality_policy||{};
+  const marketContext=diag.historical_market_context||{};
+  const regimeQuality=marketContext.regime_quality_policy||{};
+  const stage2=policy.adaptive_market_regime_stage2||{};
+  const stage3=policy.adaptive_stock_regime_stage3||{};
   const published=(key)=>policy[key]===undefined||policy[key]===null?'Not published':String(policy[key]);
+  const stage2Value=(key)=>stage2[key]===undefined||stage2[key]===null?'Not published':String(stage2[key]);
+  const stage3Value=(key)=>stage3[key]===undefined||stage3[key]===null?'Not published':String(stage3[key]);
+  const windowCount=(key)=>{const n=stageTotals[key];return Number.isInteger(n)&&n>=0?String(n)+' qualifying windows':'Window count not published';};
   const pctPolicy=(key)=>policy[key]===undefined||policy[key]===null?'Not published':pct(policy[key]);
   const sideCount=(side,key)=>{
    const n=sideFunnel?.[side]?.[key];
@@ -2218,12 +2224,14 @@ function renderHistorical(payload){
   const shortPullback=pctPolicy('pullback_retracement_short_minimum')+'–'+pctPolicy('pullback_retracement_maximum');
   const rows=[];
   const add=(filter,longRule,shortRule)=>rows.push('<tr><td>'+esc(filter)+'</td><td>'+esc(longRule)+'</td><td>'+esc(shortRule)+'</td></tr>');
+  const indexAtrFloor=stage2Value('index_atr14_5m_floor').replaceAll('SMA_ATR14_50','SMA(ATR14,50)');
+  const confirmationBars=marketContext.hysteresis_required_distinct_15m_bars??'Not published';
   add('01 · Stage 2 — NIFTY market regime quality',
-   'NIFTY 5m ADX14 ≥20; ATR14 ≥ max(12.0, 0.85 × SMA(ATR14,50)); ER10 ≥0.35; ≤3 VWAP crosses since 09:45',
-   'Same shared market-regime gate');
+   '5m ADX14 ≥'+stage2Value('index_adx14_5m_minimum')+'; ATR14 ≥ '+indexAtrFloor+'; ER10 ≥'+stage2Value('index_er10_5m_minimum')+'; VWAP crosses since 09:45 ≤'+stage2Value('index_vwap_crosses_since_0945_maximum')+'; reject consecutive NIFTY 15m ADX declines',
+   'Same shared NIFTY market-regime gate');
   add('02 · Stage 2 — NIFTY 15m trend alignment',
-   'EMA20 above EMA50; close above session VWAP; two completed 15m regime confirmations',
-   'EMA20 below EMA50; close below session VWAP; two completed 15m regime confirmations');
+   'EMA20 above EMA50; close above session VWAP; '+String(confirmationBars)+' distinct completed 15m regime confirmations',
+   'EMA20 below EMA50; close below session VWAP; '+String(confirmationBars)+' distinct completed 15m regime confirmations');
   add('03 · Stage 2 — market breadth',
    '≥ '+String(breadthMin??'Not published')+' observations; coverage ≥ '+String(breadthPct??'Not published')+'%; bullish breadth alignment',
    '≥ '+String(breadthMin??'Not published')+' observations; coverage ≥ '+String(breadthPct??'Not published')+'%; bearish breadth alignment');
@@ -2231,7 +2239,7 @@ function renderHistorical(payload){
    '+DI dominance ≥ '+String(diMin??'Not published')+'%',
    '−DI dominance ≥ '+String(diMin??'Not published')+'%');
   add('05 · Stage 2 — daily regime proxy',
-   'Bullish or sideways daily proxy required for bullish intraday regimes',
+   'Allowed bullish daily regimes: '+String(policy.bullish_allowed_daily_regimes??'Not published'),
    'No separate bearish daily proxy gate');
   add('06 · Historical input and indicator readiness',
    'Required completed 5m/15m history and EMA20, ATR14, VWAP, per-bar RVOL20 and 15m ADX14 available',
@@ -2240,8 +2248,8 @@ function renderHistorical(payload){
    'ADX14 ≥ '+String(candidateFunnel.minimum_adx_15m??'Not published'),
    'ADX14 ≥ '+String(candidateFunnel.minimum_adx_15m??'Not published'));
   add('08 · 15m ADX14 persistence',
-   'Latest '+String(policy.minimum_adx_confirmation_bars??'Not published')+' completed 15m bars meet minimum; deterioration rule applied',
-   'Same persistence rule');
+   'Latest '+String(policy.minimum_adx_confirmation_bars??'Not published')+' completed 15m bars each meet the 15m ADX14 minimum; no stock ADX-decline rejection',
+   'Same two-bar minimum confirmation; stock ADX trend is diagnostic only');
   add('09 · Time-of-day RVOL',
    'Valid cumulative time-of-day RVOL20 >0',
    'Valid cumulative time-of-day RVOL20 >0');
@@ -2249,44 +2257,44 @@ function renderHistorical(payload){
    'Single ordered session; contiguous setup candles; minimum session warm-up',
    'Same session and candle requirements');
   add('11 · Stage 3 — daily NATR14',
-   'Latest completed daily NATR14 ≥ max(0.12%, 0.85 × previous 20-session median)',
+   'Latest completed daily NATR14 ≥ '+stage3Value('natr_adaptive_floor'),
    'Same daily volatility floor');
   add('12 · Stage 3 — stock RVOL20',
-   '5m RVOL20 ≥1.25',
-   '5m RVOL20 ≥1.25');
+   '5m RVOL20 ≥'+stage3Value('rvol20_minimum'),
+   '5m RVOL20 ≥'+stage3Value('rvol20_minimum'));
   add('13 · Stage 3 — stock 5m ADX14',
-   '5m ADX14 ≥22',
-   '5m ADX14 ≥22');
+   '5m ADX14 ≥'+stage3Value('adx14_5m_minimum'),
+   '5m ADX14 ≥'+stage3Value('adx14_5m_minimum'));
   add('14 · Stage 3 — stock 5m ER10',
-   '5m ER10 ≥0.35',
-   '5m ER10 ≥0.35');
+   '5m ER10 ≥'+stage3Value('er10_5m_minimum'),
+   '5m ER10 ≥'+stage3Value('er10_5m_minimum'));
   add('15 · Stage 3 — opening-range breakout',
    'Close above 09:15–09:30 opening-range high',
    'Close below 09:15–09:30 opening-range low');
   add('16 · Stage 3 — stock VWAP choppiness',
-   '≤3 close-side VWAP crosses since 09:30; neutral AT-VWAP closes ignored',
+   '≤'+stage3Value('vwap_close_crosses_maximum')+' close-side VWAP crosses since '+stage3Value('vwap_close_crosses')+'; neutral AT-VWAP closes ignored',
    'Same VWAP-crossing limit');
   add('17 · Stage 3 — stock EMA20 slope',
-   'EMA20 strictly rising versus 3 completed 5m bars earlier',
-   'EMA20 strictly falling versus 3 completed 5m bars earlier');
+   'EMA20 strictly rising versus '+stage3Value('ema20_slope_lookback_completed_5m_bars')+' completed 5m bars earlier',
+   'EMA20 strictly falling versus '+stage3Value('ema20_slope_lookback_completed_5m_bars')+' completed 5m bars earlier');
   add('18 · Market-regime direction alignment',
    'Only STRONG_BULLISH / WEAK_BULLISH regimes',
    'Only STRONG_BEARISH / WEAK_BEARISH regimes');
   add('19 · Setup-window continuity',
-   '3–5 impulse bars + 1–4 pullback bars; contiguous completed 5m candles',
+   String(policy.impulse_bar_counts??'Not published')+' impulse bars + '+String(policy.pullback_bar_counts??'Not published')+' pullback bars; contiguous completed 5m candles',
    'Same window lengths and continuity');
   add('20 · Directional impulse',
-   withCount('Bullish impulse opportunity', 'LONG','unique_trigger_opportunities'),
-   withCount('Bearish impulse opportunity', 'SHORT','unique_trigger_opportunities'));
+   'Bullish impulse opportunities observed · '+sideCount('LONG','unique_trigger_opportunities').replace(' passed',''),
+   'Bearish impulse opportunities observed · '+sideCount('SHORT','unique_trigger_opportunities').replace(' passed',''));
   add('21 · Impulse structure and quality',
-   'Higher-high / higher-low structure; ≥50% transitions; ≥2 bullish candles; close in upper 40%',
-   'Lower-high / lower-low structure; ≥50% transitions; ≥2 bearish candles; close in lower 40%');
+   'HH/HL; ≥'+pctPolicy('long_structure_minimum_higher_transition_fraction')+' transitions; ≥'+published('long_impulse_minimum_bullish_candles')+' bullish candles; counter-body ≤'+published('long_impulse_maximum_counter_body_ratio')+'; close location ≥'+pctPolicy('long_impulse_close_location_minimum')+' · '+windowCount('long_impulse_quality_passes'),
+   'LH/LL; ≥'+pctPolicy('short_structure_minimum_lower_transition_fraction')+' transitions; ≥'+published('short_impulse_minimum_bearish_candles')+' bearish candles; counter-body ≤'+published('short_impulse_maximum_counter_body_ratio')+'; close location ≤'+pctPolicy('short_impulse_close_location_maximum')+' · '+windowCount('short_impulse_quality_passes'));
   add('22 · Pullback retracement',
    withCount(longPullback,'LONG','unique_pullback_passes'),
    withCount(shortPullback,'SHORT','unique_pullback_passes'));
   add('23 · Final pullback rejection candle',
-   'Bullish; close in upper half; lower wick ≥50% of body',
-   'Bearish; close in lower half; upper wick ≥50% of body');
+   'Bullish; close location ≥'+pctPolicy('pullback_rejection_long_close_location_minimum')+'; lower wick ≥'+published('pullback_rejection_long_lower_wick_body_minimum')+' × body',
+   'Bearish; close location ≤'+pctPolicy('pullback_rejection_short_close_location_maximum')+'; upper wick ≥'+published('pullback_rejection_short_upper_wick_body_minimum')+' × body');
   add('24 · Pullback position relative to VWAP',
    'Entire pullback range above session VWAP',
    'Entire pullback range below session VWAP');
@@ -2318,8 +2326,8 @@ function renderHistorical(payload){
    withCount(longScore,'LONG','unique_score_passes'),
    withCount(shortScore,'SHORT','unique_score_passes'));
   add('34 · Structural stop construction and validation',
-   withCount('Pullback low − '+published('structural_stop_atr_buffer_multiple')+' × ATR14; stop-distance and tick checks','LONG','unique_stop_valid_passes'),
-   withCount('Pullback high + '+published('structural_stop_atr_buffer_multiple')+' × ATR14; stop-distance and tick checks','SHORT','unique_stop_valid_passes'));
+   withCount('Pullback low − '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks','LONG','unique_stop_valid_passes'),
+   withCount('Pullback high + '+published('structural_stop_atr_buffer_multiple')+' × ATR14; minimum distance '+published('minimum_stop_distance_atr_multiple')+' × ATR14; configured stop-distance and tick checks','SHORT','unique_stop_valid_passes'));
   add('35 · Independent indicator validation',
    sideCount('LONG','indicator_validation_passes'),
    sideCount('SHORT','indicator_validation_passes'));
